@@ -8,28 +8,37 @@ import asyncio
 import logging
 import sqlite3
 import subprocess
-import time
 from pathlib import Path
 
+from jacked.api import session_diff
 from jacked.api.websocket import WebSocketRegistry
 from jacked.session_ancestry import session_processes_running, tracked_pid
+from jacked.web.database import MAX_SESSION_STALENESS_MINUTES
 
 logger = logging.getLogger(__name__)
 
 
 async def session_accounts_watch_loop(app, interval: int = 3):
-    """Watch session_accounts table for changes, broadcast via WebSocket.
+    """Send ``sessions_changed`` for each visible change to the open sessions.
 
-    Uses PRAGMA data_version (connection-scoped) to cheaply detect when any
-    external process writes to the DB.  Only queries session_accounts when
-    the version changes, and only broadcasts when the actual MAX timestamps
-    differ from cached values.
+    PRAGMA data_version (scoped to this loop's own connection) tells the loop
+    cheaply that another connection wrote to the database. After each such
+    write, a worker thread reads ``get_active_session_states`` with the
+    longest staleness window. ``jacked.api.session_diff`` compares the read
+    with the previous one. The loop broadcasts only when a session enters or
+    leaves the set, when a column that the page can show changes, or when an
+    idle session becomes active again (a resurrection).
 
-    Also forces a periodic broadcast every ~60s of WALL-CLOCK time to handle
-    time-based session expiry. (A cycle count would stretch with system
-    sleep: each sleep slice counts once however long the process slept.)
+    The loop has no timer broadcast. A heartbeat inside an active session
+    sends nothing. The page removes a session that passes its own staleness
+    setting at that time, with no message from the server.
 
-    >>> # Verified via integration test
+    The first read after start seeds the comparison and sends nothing. The
+    loop moves its data_version mark only after a read succeeds, so a read
+    that fails (for example ``database is locked``) is done again on the
+    next cycle and the change is not lost.
+
+    >>> # Verified in tests/unit/test_session_watcher_broadcast.py
     """
     db_obj = getattr(app.state, "db", None)
     if db_obj is None:
@@ -38,57 +47,35 @@ async def session_accounts_watch_loop(app, interval: int = 3):
     if not db_path or not Path(db_path).exists():
         return
 
-    # Single raw connection — PRAGMA data_version is connection-scoped
+    # Single raw connection: PRAGMA data_version is connection-scoped
     conn = sqlite3.connect(db_path, timeout=2.0, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
 
-    last_data_version: int | None = None
-    last_max_detected: str | None = None
-    last_max_ended: str | None = None
-    force_broadcast_seconds = 60.0
-    last_forced_at = time.time()
+    def _data_version() -> int:
+        return conn.execute("PRAGMA data_version").fetchone()[0]
 
-    # Seed initial values
-    try:
-        last_data_version = conn.execute("PRAGMA data_version").fetchone()[0]
-        row = conn.execute(
-            "SELECT MAX(detected_at), MAX(ended_at) FROM session_accounts"
-        ).fetchone()
-        if row:
-            last_max_detected, last_max_ended = row[0], row[1]
-    except sqlite3.Error:
-        pass
+    def _read_states() -> list[dict]:
+        return db_obj.get_active_session_states(MAX_SESSION_STALENESS_MINUTES)
+
+    last_data_version: int | None = None
+    previous: session_diff.Snapshot | None = None
 
     try:
         while True:
             await asyncio.sleep(interval)
             try:
-                should_broadcast = False
-
-                # Periodic forced broadcast for time-based session expiry
-                if time.time() - last_forced_at >= force_broadcast_seconds:
-                    last_forced_at = time.time()
-                    should_broadcast = True
-
-                dv = await asyncio.to_thread(
-                    lambda: conn.execute("PRAGMA data_version").fetchone()[0]
-                )
-                if dv != last_data_version:
-                    last_data_version = dv
-                    row = await asyncio.to_thread(
-                        lambda: conn.execute(
-                            "SELECT MAX(detected_at), MAX(ended_at) FROM session_accounts"
-                        ).fetchone()
-                    )
-                    cur_detected = row[0] if row else None
-                    cur_ended = row[1] if row else None
-                    if cur_detected != last_max_detected or cur_ended != last_max_ended:
-                        last_max_detected = cur_detected
-                        last_max_ended = cur_ended
-                        should_broadcast = True
-
-                if not should_broadcast:
+                dv = await asyncio.to_thread(_data_version)
+                if previous is not None and dv == last_data_version:
+                    continue
+                current = session_diff.snapshot(await asyncio.to_thread(_read_states))
+                last_data_version = dv
+                if previous is None:
+                    previous = current
+                    continue
+                is_change = session_diff.changed(previous, current)
+                previous = current
+                if not is_change:
                     continue
 
                 registry: WebSocketRegistry = getattr(app.state, "ws_registry", None)
@@ -97,7 +84,7 @@ async def session_accounts_watch_loop(app, interval: int = 3):
                         "sessions_changed", source="session_watcher"
                     )
                     logger.debug(
-                        "Session accounts changed — notified %d client(s)",
+                        "Open sessions changed: notified %d client(s)",
                         registry.client_count,
                     )
             except sqlite3.Error as e:
@@ -228,6 +215,13 @@ async def process_alive_sweeper_loop(app, interval: int = 60):
     For sessions without a usable PID (none, 0 or 1): fall back to the old
     "any claude running?" heuristic.
 
+    The sweeper sends no WebSocket message itself. Its writes go through the
+    Database connection, so ``session_accounts_watch_loop`` sees them and
+    applies its one rule. A closed session leaves the set and broadcasts
+    once. The bump of an idle live session (once each hour, when the session
+    passes the 60 minute staleness window) still broadcasts once: it moves
+    the activity time forward by an hour, which is a resurrection.
+
     >>> # Verified via integration test
     """
     db_obj = getattr(app.state, "db", None)
@@ -241,8 +235,6 @@ async def process_alive_sweeper_loop(app, interval: int = 60):
                 stale = await asyncio.to_thread(db_obj.get_stale_open_sessions)
                 if not stale:
                     continue
-
-                changed = False
 
                 # Split into PID-tracked and non-PID sessions
                 pid_sessions = [s for s in stale if tracked_pid(s) is not None]
@@ -259,12 +251,10 @@ async def process_alive_sweeper_loop(app, interval: int = 60):
                         await asyncio.to_thread(
                             db_obj.heartbeat_session, sess["session_id"]
                         )
-                        changed = True
                     else:
                         await asyncio.to_thread(
                             db_obj.end_session_account, sess["session_id"]
                         )
-                        changed = True
                         logger.info(
                             "Sweeper: closed session %s (PID %s ended or reused)",
                             sess["session_id"][-8:],
@@ -275,22 +265,9 @@ async def process_alive_sweeper_loop(app, interval: int = 60):
                 if no_pid_sessions:
                     alive = await asyncio.to_thread(_any_claude_process_alive)
                     if alive:
-                        count = await asyncio.to_thread(
-                            db_obj.bump_all_stale_sessions
-                        )
-                        if count > 0:
-                            changed = True
+                        await asyncio.to_thread(db_obj.bump_all_stale_sessions)
                     else:
-                        count = await asyncio.to_thread(db_obj.close_dead_sessions)
-                        if count > 0:
-                            changed = True
-
-                if changed:
-                    registry = getattr(app.state, "ws_registry", None)
-                    if registry and registry.client_count > 0:
-                        await registry.broadcast(
-                            "sessions_changed", source="process_sweeper"
-                        )
+                        await asyncio.to_thread(db_obj.close_dead_sessions)
 
             except Exception as e:
                 logger.warning("Process sweeper error: %s", e)
