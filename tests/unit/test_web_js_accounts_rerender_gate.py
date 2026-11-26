@@ -134,8 +134,31 @@ function makeEl(id) {
         set textContent(v) { this.children = []; this._text = String(v); },
         get textContent() { return this._text; },
         innerHTML: '',
+        // Enough of the parse for _usageUpdateCardDOM's temp nodes.
+        _html: '',
+        insertAdjacentHTML(pos, h) { this._html = String(h); },
+        get firstElementChild() { return /<[a-zA-Z]/.test(this._html) ? makeEl(null) : null; },
+        replaceWith(n) { this.replacedBy = n; },
     };
     return el;
+}
+// An account card with every part that _usageUpdateCardDOM owns. A test can
+// leave a part out.
+function fakeCard(omit) {
+    const skip = new Set(omit || []);
+    const bar5h = makeEl(null), bar7d = makeEl(null), binding = makeEl(null);
+    const usage = makeEl(null);
+    usage.children = [bar5h, bar7d, binding];
+    usage.querySelector = (sel) => (sel === '[data-binding-bar]' ? binding : null);
+    const plan = makeEl(null), cache = makeEl(null);
+    const card = makeEl(null);
+    card.querySelector = (sel) => {
+        if (sel === '[data-usage-container]') return skip.has('usage') ? null : usage;
+        if (sel === '[data-plan-label]') return skip.has('plan') ? null : plan;
+        if (sel === '[data-cache-age]') return skip.has('cache') ? null : cache;
+        return null;
+    };
+    return card;
 }
 function elFromTag(attrs) {
     const el = makeEl(null);
@@ -657,11 +680,11 @@ _PATCH_SETUP = _SETUP + r"""
 jackedWS.connect();
 sockets.forEach((s) => s._serverOpen());
 await advance(10);
-cards['1'] = makeEl(null);             // the card that the patch finds
+cards['1'] = fakeCard();               // the card that the patch finds
 take();
 writes = 0;
-const poll = (pct) => serverSend({ type: 'usage_poll_updated',
-    payload: { account_id: 1, account_data: { id: 1, cached_usage_5h: pct } } });
+const poll = (pct, extra) => serverSend({ type: 'usage_poll_updated',
+    payload: { account_id: 1, account_data: Object.assign({ id: 1, cached_usage_5h: pct }, extra || {}) } });
 """
 
 
@@ -765,3 +788,46 @@ out({ before, early, writes, after: markers().length,
     assert result["writes"] == 1, "the reset is a time boundary that writes"
     assert result["after"] == 1, "the written markup has no 5h marker"
     assert result["hidden"] == 0
+
+
+def test_a_usage_poll_that_also_changes_a_label_does_not_hide_it(tmp_path):
+    """The poll payload carries more than usage (display_name, for one). The
+    patch draws only the usage parts, so the gate must not take the new
+    state's markup: the next accounts_changed writes the label."""
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+poll(45, { display_name: 'Work' });
+await advance(10);
+accountRows = [account({ cached_usage_5h: 45, display_name: 'Work' })];
+serverSend({ type: 'accounts_changed', payload: {} });
+await advance(10);
+out({ writes, shown: html.includes('>Work<') });
+""")
+    assert result == {"writes": 1, "shown": True}
+
+
+def test_a_bulk_progress_payload_that_changes_validation_writes_on_the_final_render(tmp_path):
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+window.jackedState._usageRefreshInProgress = true;
+const full = account({ cached_usage_5h: 50, validation_status: 'invalid', last_error: 'token revoked' });
+serverSend({ type: 'usage_refresh_progress',
+             payload: { account_id: 1, status: 'done', account_data: full } });
+await advance(10);
+window.jackedState._usageRefreshInProgress = false;
+accountRows = [full];
+await refreshAndRender();              // the final render of the bulk refresh
+await advance(10);
+out({ writes, shown: html.includes('token revoked') });
+""")
+    assert result == {"writes": 1, "shown": True}
+
+
+def test_a_card_missing_its_usage_container_gets_no_sync(tmp_path):
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+cards['1'] = fakeCard(['usage']);
+poll(45);
+await advance(10);
+rerenderAccountsView();
+await advance(10);
+out({ writes });
+""")
+    assert result == {"writes": 1}, "the patch drew no bars: the next render writes"

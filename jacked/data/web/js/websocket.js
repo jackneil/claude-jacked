@@ -436,7 +436,7 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
     const find = (id) => (window.jackedState.accounts || []).find((a) => a.id === id);
     const before = new Map(ids.map((id) => [id, _usageCardShape(find(id))]));
     // The gate's view of the page before the new values arrive (app.js).
-    const keyBefore = typeof accountsGateKeyNow === 'function' ? accountsGateKeyNow() : null;
+    const snapshot = typeof accountsGateSnapshot === 'function' ? accountsGateSnapshot() : null;
     await loadAccounts();
     // A bulk usage refresh draws every card itself when it finishes.
     if (window.jackedState._usageRefreshInProgress) return;
@@ -449,16 +449,18 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
         const acct = find(id);
         const card = document.querySelector('[data-account-id="' + id + '"]');
         if (!acct || !card) { allPatched = false; continue; }
-        _usageUpdateCardDOM(card, acct);
+        if (!_usageUpdateCardDOM(card, acct)) allPatched = false;
         // The per-model list and the extra usage credits, inside the details
         // section. The section node stays, so an expanded section stays open.
         const details = card.querySelector('.account-details[data-details-id="' + id + '"]');
         if (details && typeof renderPerModelBars === 'function' && typeof renderExtraUsageCredits === 'function') {
             details.innerHTML = renderPerModelBars(acct.usage) + renderExtraUsageCredits(acct.usage);
+        } else if (details) {
+            allPatched = false;
         }
     }
     // Each listed card shows the new values: keep the gate in step.
-    if (allPatched && typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(keyBefore);
+    if (allPatched && typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(snapshot, ids, true);
 });
 
 // The remote-access setting changed. The event carries no value, because
@@ -556,8 +558,60 @@ function _usageRemoveOverlay(card) {
 }
 
 /**
+ * The account fields that an in-place usage patch draws, and only those.
+ * _usageUpdateCardDOM draws them into the bars (the values, the resets and
+ * the windows), the binding bar (usage.binding_model, from _binding_model or
+ * usage), the plan label (plan) and the cache age (usage_cached_at and the
+ * poll fields). The details section (usage.per_model, usage.extra_usage) is
+ * drawn only by the accounts_usage_changed path. keeper_state is not here:
+ * the bars read it, but the menu dot draws it too, and the patch does not
+ * draw the dot. The gate (app.js syncAccountsGateAfterPatch) reads this
+ * list: it follows a patch only when these fields explain all of the change.
+ */
+const USAGE_PATCH_FIELDS = [
+    'cached_usage_5h', 'cached_usage_7d', 'cached_5h_resets_at', 'cached_7d_resets_at',
+    'windows', 'plan', 'usage_cached_at', '_binding_model',
+    '_poll_interval', '_poll_tier', '_last_poll_at',
+];
+
+/**
+ * A copy of the accounts before a usage patch, with only the fields that
+ * the patch draws (USAGE_PATCH_FIELDS) taken from the accounts now, for the
+ * listed ids. withDetails: the patch drew the details section too.
+ * @param {Array<object>} beforeAccounts - A copy taken before the merge.
+ * @param {Array<number>} ids - The patched accounts.
+ * @param {boolean} withDetails
+ * @returns {Array<object>}
+ */
+function usagePatchedCopy(beforeAccounts, ids, withDetails) {
+    const nowAccounts = (window.jackedState && window.jackedState.accounts) || [];
+    return beforeAccounts.map((a) => {
+        if (!ids.includes(a.id)) return a;
+        const cur = nowAccounts.find((x) => x.id === a.id);
+        if (!cur) return a;
+        const copy = Object.assign({}, a);
+        for (const f of USAGE_PATCH_FIELDS) {
+            if (Object.prototype.hasOwnProperty.call(cur, f)) copy[f] = cur[f];
+            else delete copy[f];
+        }
+        const curUsage = cur.usage || {};
+        const usage = Object.assign({}, a.usage || {}, { binding_model: curUsage.binding_model });
+        if (withDetails) {
+            usage.per_model = curUsage.per_model;
+            usage.extra_usage = curUsage.extra_usage;
+        }
+        copy.usage = (a.usage == null && cur.usage == null) ? cur.usage : usage;
+        return copy;
+    });
+}
+
+/**
  * Surgically update usage bars + cache age in an existing card DOM
  * without replacing the entire card (preserves event listeners).
+ * Returns true only when it replaced every part that it owns (the bars, the
+ * binding bar, the plan label when the event carries a plan, the cache age).
+ * A card that lacks a part, or a missing helper, returns false: the caller
+ * then leaves the gate as it is, so the next render writes.
  *
  * Depends on data attributes set in accounts.js card template:
  *   [data-usage-container] — wraps 5h + 7d bar elements (children 0, 1)
@@ -566,7 +620,8 @@ function _usageRemoveOverlay(card) {
  *   [data-cache-age]       — the cache age span in the info row
  */
 function _usageUpdateCardDOM(card, acctData) {
-    if (!acctData) return;
+    if (!acctData || !card) return false;
+    let complete = true;
 
     // Resolve the binding model from whichever payload shape arrived: the
     // active-poll payload carries a flat _binding_model; the bulk-refresh
@@ -600,11 +655,12 @@ function _usageUpdateCardDOM(card, acctData) {
     // A provider with no usage reader (Grok) has no bars to replace: its
     // first children are other rows.
     const noUsage = typeof providerHasUsage === 'function' && !providerHasUsage(merged);
-    if (usageContainer && !noUsage &&
-        typeof renderUsageBar === 'function' &&
+    const barHelpers = typeof renderUsageBar === 'function' &&
         typeof windowElapsed === 'function' &&
         typeof usageBarOpts === 'function' &&
-        typeof renderModelBar === 'function') {
+        typeof renderModelBar === 'function';
+    if (!noUsage && (!usageContainer || !barHelpers)) complete = false;
+    if (usageContainer && !noUsage && barHelpers) {
 
         // First two children of [data-usage-container] are the 5h and 7d bar wrappers
         const bar5h = usageContainer.children[0];
@@ -613,10 +669,14 @@ function _usageUpdateCardDOM(card, acctData) {
             const temp5h = document.createElement('div');
             temp5h.insertAdjacentHTML('afterbegin', renderUsageBar(merged.cached_usage_5h, merged.cached_5h_resets_at, windowElapsed(merged, 'five_hour'), '5h limit', usageBarOpts(merged, 'five_hour')));
             if (temp5h.firstElementChild) bar5h.replaceWith(temp5h.firstElementChild);
+            else complete = false;
 
             const temp7d = document.createElement('div');
             temp7d.insertAdjacentHTML('afterbegin', renderUsageBar(merged.cached_usage_7d, merged.cached_7d_resets_at, windowElapsed(merged, 'seven_day'), '7d limit', usageBarOpts(merged, 'seven_day')));
             if (temp7d.firstElementChild) bar7d.replaceWith(temp7d.firstElementChild);
+            else complete = false;
+        } else {
+            complete = false;
         }
 
         // Inline binding-model bar (the [data-binding-bar] child after 7d). The
@@ -628,29 +688,38 @@ function _usageUpdateCardDOM(card, acctData) {
         const bindingWrap = usageContainer.querySelector('[data-binding-bar]');
         if (bindingWrap) {
             bindingWrap.innerHTML = resolvedBinding ? renderModelBar(resolvedBinding) : '';
+        } else {
+            complete = false;
         }
     }
 
     // Plan label: only an event that carries a plan changes it. An event
     // without one (the active-poll payload from an older server) keeps the
     // label the card has.
-    if (acctData.plan && typeof acctData.plan === 'object' && typeof renderPlanLabel === 'function') {
+    if (acctData.plan && typeof acctData.plan === 'object') {
         const planSpan = card.querySelector('[data-plan-label]');
-        if (planSpan) {
+        if (planSpan && typeof renderPlanLabel === 'function') {
             const tempPlan = document.createElement('div');
             tempPlan.insertAdjacentHTML('afterbegin', renderPlanLabel(merged));
             if (tempPlan.firstElementChild) planSpan.replaceWith(tempPlan.firstElementChild);
+            else complete = false;
+        } else {
+            complete = false;
         }
     }
 
-    // Update cache age text via data attribute
-    if (typeof renderCacheAge === 'function') {
+    // Update cache age text via data attribute. A provider with no usage
+    // reader has no cache age on its card.
+    if (!noUsage) {
         const cacheSpan = card.querySelector('[data-cache-age]');
-        if (cacheSpan) {
+        if (cacheSpan && typeof renderCacheAge === 'function') {
             const tempCache = document.createElement('div');
             tempCache.insertAdjacentHTML('afterbegin', renderCacheAge(merged.usage_cached_at, merged.id));
             const newCache = tempCache.firstElementChild;
             if (newCache) cacheSpan.replaceWith(newCache);
+            else complete = false;
+        } else {
+            complete = false;
         }
     }
 
@@ -658,6 +727,7 @@ function _usageUpdateCardDOM(card, acctData) {
     // their reset times are new time boundaries.
     if (typeof onAccountsViewPatched === 'function') onAccountsViewPatched(card);
     else if (typeof formatTimeElements === 'function') formatTimeElements(card);
+    return complete;
 }
 
 // ---------------------------------------------------------------------------
@@ -704,9 +774,10 @@ jackedWS.on('usage_refresh_progress', (msg) => {
             _usageInjectOverlay(card, 'done', 'Updated!');
             // Surgically patch usage data in the card DOM
             if (d.account_data) {
-                const keyBefore = typeof accountsGateKeyNow === 'function' ? accountsGateKeyNow() : null;
-                _usageUpdateCardDOM(card, d.account_data);
-                if (typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(keyBefore);
+                const snapshot = typeof accountsGateSnapshot === 'function' ? accountsGateSnapshot() : null;
+                if (_usageUpdateCardDOM(card, d.account_data) && typeof syncAccountsGateAfterPatch === 'function') {
+                    syncAccountsGateAfterPatch(snapshot, [d.account_id], false);
+                }
             }
             setTimeout(() => {
                 _usageRemoveOverlay(card);
@@ -907,7 +978,7 @@ jackedWS.on('usage_poll_updated', (msg) => {
 
     // The gate's view of the page before the merge (app.js).
     var card = document.querySelector('[data-account-id="' + d.account_id + '"]');
-    var keyBefore = card && typeof accountsGateKeyNow === 'function' ? accountsGateKeyNow() : null;
+    var snapshot = card && typeof accountsGateSnapshot === 'function' ? accountsGateSnapshot() : null;
 
     // Update the account in jackedState so countdown reads fresh data
     var accounts = window.jackedState.accounts || [];
@@ -920,8 +991,9 @@ jackedWS.on('usage_poll_updated', (msg) => {
 
     // Surgically update the card DOM (usage bars + cache age)
     if (card && typeof _usageUpdateCardDOM === 'function') {
-        _usageUpdateCardDOM(card, d.account_data);
-        if (typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(keyBefore);
+        if (_usageUpdateCardDOM(card, d.account_data) && typeof syncAccountsGateAfterPatch === 'function') {
+            syncAccountsGateAfterPatch(snapshot, [d.account_id], false);
+        }
     }
 });
 

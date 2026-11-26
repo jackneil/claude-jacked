@@ -591,31 +591,53 @@ function onAccountsViewPatched(root) {
 }
 
 /**
- * The compared markup of the accounts view for the state now, or null when
- * the view is not shown or the gate has no markup. A usage patch path calls
- * it before it merges new values into the state (string work only).
+ * The gate's view of the page before a usage patch merges new values: the
+ * compared markup of the state now and a copy of the accounts. Null when the
+ * view is not shown or the gate has no markup. String work only.
+ * @returns {{key: string, accounts: Array<object>}|null}
  */
-function accountsGateKeyNow() {
+function accountsGateSnapshot() {
     if (window.jackedState.activeRoute !== 'accounts' || _accountsGate.markup === null) return null;
     if (typeof renderAccounts !== 'function') return null;
-    return accountsCompareKey(renderAccounts(window.jackedState.accounts));
+    const accounts = window.jackedState.accounts || [];
+    return {
+        key: accountsCompareKey(renderAccounts(accounts)),
+        accounts: JSON.parse(JSON.stringify(accounts)),
+    };
 }
 
 /**
  * Keep the gate in step after an in-place usage patch (_usageUpdateCardDOM).
- * When the page was in step before the patch (keyBefore equals the gate's
- * markup), the patched page shows the new state: the gate takes the
- * markup of the new state, and the next render with the same data skips.
- * Otherwise the gate stays as it is, and the next render writes. String
- * work only: no DOM write.
- * @param {string|null} keyBefore - accountsGateKeyNow() before the merge.
+ * The gate takes the markup of the new state only when all three hold:
+ *   - the page was in step before the patch (the snapshot key is the gate's);
+ *   - every listed card took the whole patch (the caller checks that);
+ *   - the patch drew every change: the pre-patch accounts with ONLY the
+ *     fields that the patch draws (usagePatchedCopy, websocket.js) render
+ *     the same markup as the new state. A payload that also changed another
+ *     field (a label, a validation status) fails this, and the next render
+ *     writes.
+ * String work only: no DOM write.
+ * @param {{key: string, accounts: Array<object>}|null} snapshot - accountsGateSnapshot() before the merge.
+ * @param {Array<number>} ids - The patched accounts.
+ * @param {boolean} withDetails - The patch drew the details sections too.
  */
-function syncAccountsGateAfterPatch(keyBefore) {
-    if (keyBefore === null || keyBefore !== _accountsGate.markup) return;
+function syncAccountsGateAfterPatch(snapshot, ids, withDetails) {
+    if (!snapshot || snapshot.key !== _accountsGate.markup) return;
+    if (typeof usagePatchedCopy !== 'function') return;
+    const real = window.jackedState.accounts;
+    const drawn = usagePatchedCopy(snapshot.accounts, ids, withDetails);
+    let drawnKey;
+    // Sub-renders read the state (renderCacheAge finds the account there).
+    window.jackedState.accounts = drawn;
+    try {
+        drawnKey = accountsCompareKey(renderAccounts(drawn));
+    } finally {
+        window.jackedState.accounts = real;
+    }
     if (typeof resetTimeBoundaries === 'function') resetTimeBoundaries();
-    const markup = renderAccounts(window.jackedState.accounts);
+    const fullKey = accountsCompareKey(renderAccounts(real));
     _accountsGate.boundaries = typeof takeTimeBoundaries === 'function' ? takeTimeBoundaries() : null;
-    _accountsGate.markup = accountsCompareKey(markup);
+    if (drawnKey === fullKey) _accountsGate.markup = fullKey;
     armAccountsBoundaryTimer();
 }
 
