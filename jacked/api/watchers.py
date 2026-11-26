@@ -38,7 +38,9 @@ async def session_accounts_watch_loop(app, interval: int = 3):
     interval after start is a change from the seed and broadcasts. The loop
     moves its data_version mark only after a read succeeds, so a read that
     fails (for example ``database is locked``) is done again on the next
-    cycle and the change is not lost.
+    cycle and the change is not lost. When the seed read fails, the read
+    that seeds later also broadcasts once, because a change can land before
+    it.
 
     A ``sqlite3`` error logs at DEBUG. Another error logs at WARNING the
     first time that its type occurs, then at DEBUG until a cycle succeeds,
@@ -67,9 +69,12 @@ async def session_accounts_watch_loop(app, interval: int = 3):
     last_data_version: int | None = None
     previous: session_diff.Snapshot | None = None
     warned_kinds: set[type] = set()
+    # True after a seed read fails: a change can land before the next read,
+    # so the read that seeds then broadcasts once.
+    seed_failed = False
 
     async def _cycle() -> None:
-        nonlocal last_data_version, previous
+        nonlocal last_data_version, previous, seed_failed
         dv = await asyncio.to_thread(_data_version)
         if previous is not None and dv == last_data_version:
             return
@@ -77,9 +82,13 @@ async def session_accounts_watch_loop(app, interval: int = 3):
         last_data_version = dv
         if previous is None:
             previous = current
-            return
-        is_change = session_diff.changed(previous, current)
-        previous = current
+            if not seed_failed:
+                return
+            seed_failed = False
+            is_change = True
+        else:
+            is_change = session_diff.changed(previous, current)
+            previous = current
         if not is_change:
             return
 
@@ -92,11 +101,14 @@ async def session_accounts_watch_loop(app, interval: int = 3):
             )
 
     async def _guarded_cycle() -> None:
+        nonlocal seed_failed
         try:
             await _cycle()
         except sqlite3.Error as e:
+            seed_failed = seed_failed or previous is None
             logger.debug("Session watcher DB error: %s", e)
         except Exception as e:
+            seed_failed = seed_failed or previous is None
             kind = type(e)
             if kind in warned_kinds:
                 logger.debug("Session watcher error (repeated): %s", e)

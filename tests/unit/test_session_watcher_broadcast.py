@@ -395,6 +395,25 @@ def test_a_repeated_error_logs_one_warning_until_a_cycle_succeeds(
         and "repeated" in r.getMessage()
     ]
     assert len(repeated) == 3
+    # The seed failed, so the read that seeds sends once; the write sends once.
+    assert len(_sessions_changed(calls)) == 2
+
+
+def test_a_failed_seed_read_cannot_hide_a_change(db, monkeypatch):
+    """The seed read fails, a change lands, the next read seeds and sends once."""
+    _session(db, "sess-old")
+    real = db.get_active_session_states
+    fails = {"left": 1}
+
+    def flaky(*args, **kwargs):
+        if fails["left"]:
+            fails["left"] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(db, "get_active_session_states", flaky)
+    calls = _drive(db, [lambda: _session(db, "sess-new")], quiet_first_cycle=False)
+    assert fails["left"] == 0
     assert len(_sessions_changed(calls)) == 1
 
 
