@@ -169,8 +169,12 @@ global.window = {
 };
 global.location = { protocol: 'http:', host: 'dashboard.test' };
 global.escapeHtml = (s) => String(s == null ? '' : s);
-// The account card renderer (accounts.js) is not under test.
-global.renderAccounts = () => '<div></div>';
+// The account card renderer (accounts.js) is not under test. Each call
+// returns new markup, so each render through the gate writes #content: these
+// tests count the renders that an event causes. The gate itself is in
+// test_web_js_accounts_rerender_gate.py.
+let renderSeq = 0;
+global.renderAccounts = () => '<div>' + (++renderSeq) + '</div>';
 console.log = () => {};
 console.warn = () => {};
 console.error = () => {};
@@ -194,7 +198,9 @@ global.fetch = async (path) => {
 };
 
 eval(__SOURCES__ + '\n;globalThis.jackedWS = jackedWS;'
-    + '\n;bindAccountEvents = function () {}; bindAutoSwapEvents = function () {};');
+    + '\n;bindAccountEvents = function () {}; bindAutoSwapEvents = function () {};'
+    // The one-second time-value tick is not a poll: it reads nothing.
+    + '\n;_startCheckCountdown = function () {};');
 const window_ = window;
 window_.jackedState.sessionStalenessMs = 3600000;
 
@@ -245,8 +251,8 @@ out({{ fetches: take(), rebuilds }});
 """)
 
 
-# Each event: the endpoints that it must refetch, and whether it rebuilds the
-# accounts view (a rebuild also reloads the swap log and the decision log).
+# Each event: the endpoints that it must refetch, and whether it renders the
+# accounts view (a render keeps the drawn swap log and decision log).
 INVENTORY = {
     "accounts_changed": ({ACCOUNTS, CREDENTIAL}, True),
     "credentials_changed": ({CREDENTIAL, ACCOUNTS, SESSIONS}, True),

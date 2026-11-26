@@ -12,7 +12,7 @@ const CC_LABEL = 'CC Token';
  * Status pills are <span>, actionable pills are <button> with dashed border + chevron.
  */
 function _renderSinglePill(cfg) {
-    const { label, isPrimary, expiresInSecs, hasToken, needsAuth,
+    const { label, isPrimary, expiresInSecs, expiresAtMs, hasToken, needsAuth,
             validationStatus, isExpired, accountId, email, hasRefreshToken } = cfg;
 
     let dotClass, statusText, isActionable = false, cssModifier = '', action = '', ariaLabel = '';
@@ -57,13 +57,18 @@ function _renderSinglePill(cfg) {
         action = isPrimary ? 'reauth-primary' : 'auth-cc';
         ariaLabel = `Re-auth ${label} for ${escapeHtml(email)}`;
     } else {
-        // Non-refreshable (e.g. API key) — show time remaining
+        // Non-refreshable (e.g. API key) — show time remaining. The text is
+        // a time value (utils.js): the markup holds the expiry time, and
+        // formatTimeElements() fills "2h 5m". The color changes at the
+        // warning threshold, which the token clock notes as a time boundary.
         const timeStr = formatTimeRemaining(expiresInSecs);
         if (!timeStr) {
             return `<span class="token-pill"><span class="pill-dot filled green"></span><span class="pill-label">${label}</span></span>`;
         }
         dotClass = expiresInSecs < TOKEN_EXPIRY_WARN_SECS ? 'filled yellow' : 'filled green';
-        statusText = timeStr;
+        statusText = (Number.isFinite(expiresAtMs) && typeof timeValueSpan === 'function')
+            ? timeValueSpan(expiresAtMs, 'remaining')
+            : timeStr;
     }
 
     const statusHtml = statusText
@@ -119,14 +124,18 @@ function renderTokenPills(acct) {
     if (provider !== 'claude') {
         return _renderManagedCliPill(acct, provider === 'codex' ? 'Codex' : (provider === 'grok' ? 'Grok' : provider));
     }
+    // The token times from the absolute expiry times (utils.js), else the
+    // server-computed fields of the answer.
+    const clock = typeof accountTokenClock === 'function' ? accountTokenClock(acct) : null;
     const primaryPill = _renderSinglePill({
         label: PRIMARY_LABEL,
         isPrimary: true,
-        expiresInSecs: acct.expires_in_seconds,
+        expiresInSecs: clock ? clock.expiresInSecs : acct.expires_in_seconds,
+        expiresAtMs: clock ? clock.expiresAtMs : null,
         hasToken: true,
         needsAuth: false,
         validationStatus: acct.validation_status,
-        isExpired: acct.is_expired,
+        isExpired: clock ? clock.isExpired : acct.is_expired,
         accountId: acct.id,
         email: acct.email || '',
         hasRefreshToken: !!acct.has_refresh_token,
@@ -138,17 +147,20 @@ function renderTokenPills(acct) {
 
     let ccExpiresInSecs = null;
     let ccIsExpired = false;
+    let ccExpiresAtMs = null;
     if (acct.has_cc_token && acct.cc_expires_at) {
-        ccExpiresInSecs = acct.cc_expires_at - Math.floor(Date.now() / 1000);
+        ccExpiresInSecs = clock ? clock.ccExpiresInSecs : acct.cc_expires_at - Math.floor(Date.now() / 1000);
         ccIsExpired = ccExpiresInSecs <= 0;
+        ccExpiresAtMs = acct.cc_expires_at * 1000;
     }
 
     const ccPill = _renderSinglePill({
         label: CC_LABEL,
         isPrimary: false,
         expiresInSecs: ccExpiresInSecs,
+        expiresAtMs: ccExpiresAtMs,
         hasToken: acct.has_cc_token,
-        needsAuth: acct.cc_needs_auth,
+        needsAuth: clock ? clock.ccNeedsAuth : acct.cc_needs_auth,
         validationStatus: null,
         isExpired: ccIsExpired,
         accountId: acct.id,

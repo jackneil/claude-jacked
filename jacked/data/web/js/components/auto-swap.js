@@ -80,10 +80,13 @@ function renderSwapPauseState(s) {
         if (remainMs > 0) {
             isPaused = true;
             pausedUntilTime = pauseEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            const remainMin = Math.ceil(remainMs / 60000);
-            pauseLabel = remainMin >= 60
-                ? `${Math.floor(remainMin / 60)}h ${remainMin % 60}m`
-                : `${remainMin}m`;
+            // The notice and the badge go away at the pause end.
+            if (typeof noteTimeBoundary === 'function') noteTimeBoundary(pauseEnd.getTime());
+            // The time left is a time value (utils.js): formatTimeElements()
+            // fills it, so the markup does not change each minute.
+            pauseLabel = typeof timeValueSpan === 'function'
+                ? timeValueSpan(pauseEnd.getTime(), 'pause-left')
+                : escapeHtml(timeValueTextFallback(remainMs));
         }
     }
 
@@ -100,7 +103,7 @@ function renderSwapPauseState(s) {
         <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
                 <span class="text-slate-400 text-sm">Pause Auto-Swap</span>
-                ${isPaused ? `<span class="text-xs px-2 py-0.5 bg-amber-600/20 text-amber-400 border border-amber-600/30 rounded">Paused: ${escapeHtml(pauseLabel)} left</span>` : ''}
+                ${isPaused ? `<span class="text-xs px-2 py-0.5 bg-amber-600/20 text-amber-400 border border-amber-600/30 rounded">Paused: ${pauseLabel} left</span>` : ''}
             </div>
             <div class="flex items-center gap-1.5">
                 ${isPaused
@@ -114,6 +117,12 @@ function renderSwapPauseState(s) {
             </div>
         </div>
     `;
+}
+
+/** The pause time left ("1h 5m", "12m") when utils.js is not loaded. */
+function timeValueTextFallback(remainMs) {
+    const remainMin = Math.ceil(remainMs / 60000);
+    return remainMin >= 60 ? `${Math.floor(remainMin / 60)}h ${remainMin % 60}m` : `${remainMin}m`;
 }
 
 // What the panel's controls show for stored settings: the render and the
@@ -142,8 +151,9 @@ function renderAutoSwapPanel() {
     const fiveHourSliderOff = fiveHourRules ? '' : ' disabled';
     const fiveHourRowClass = fiveHourRules ? '' : ` class="${SWAP_5H_DIM_CLASS}"`;
 
-    const swapsLast24h = window.jackedState.swapsLast24h;
-    const counterText = swapsLast24h == null ? '' : `${swapsLast24h} swaps / 24h`;
+    // The 24h counter belongs to the swap log (loadSwapLog): the markup has
+    // an empty counter, and updateSwapCounter() fills it after each write of
+    // the accounts view. So a swap log read changes no markup.
 
     return `
         <div id="swap-exhaustion-banner" class="hidden mb-3"></div>
@@ -172,7 +182,7 @@ function renderAutoSwapPanel() {
                                 <div class="flex items-center justify-between">
                                     <div class="flex items-center gap-2">
                                         <span class="text-slate-400 text-sm">Enable Auto-Swap</span>
-                                        <span id="auto-swap-24h-counter" class="text-xs text-slate-500 tabular-nums">${escapeHtml(counterText)}</span>
+                                        <span id="auto-swap-24h-counter" class="text-xs text-slate-500 tabular-nums"></span>
                                     </div>
                                     <label class="toggle-switch">
                                         <input type="checkbox" id="chk-auto-swap" ${autoSwapEnabled ? 'checked' : ''}>
@@ -783,6 +793,8 @@ function _refreshSwapPauseState() {
     const slot = document.getElementById('swap-pause-state');
     if (!slot) return;
     slot.innerHTML = renderSwapPauseState(window.jackedState.swapSettings || {});
+    // The time left is a time value, and the pause end is a time boundary.
+    if (typeof onAccountsViewPatched === 'function') onAccountsViewPatched(slot);
     _bindSwapPauseEvents();
 }
 

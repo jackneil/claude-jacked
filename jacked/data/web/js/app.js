@@ -117,17 +117,27 @@ function updateNavHighlight(route) {
     });
 }
 
-async function renderRoute(route) {
+/**
+ * Draw a route into #content. The accounts route goes through the gate of
+ * drawAccountsView(): a call with the same markup does no DOM work.
+ * opts.force: rebuild the accounts view even when its markup is the same.
+ */
+async function renderRoute(route, opts) {
     const content = document.getElementById('content');
+    const routeChanged = window.jackedState.activeRoute !== route;
 
-    // Clean up any active OAuth polling before switching routes
-    if (window.jackedState.flowPolling) {
+    // Clean up any active OAuth polling when the user leaves a route. A
+    // render of the route that is open keeps the flow: drawAccountsView()
+    // carries its banner across a rebuild.
+    if (routeChanged && window.jackedState.flowPolling) {
         clearInterval(window.jackedState.flowPolling);
         window.jackedState.flowPolling = null;
         window.jackedState._accountActionInFlight = false;
     }
 
     window.jackedState.activeRoute = route;
+    // A write for another route clears the accounts gate.
+    if (route !== 'accounts') forgetAccountsView();
     updateNavHighlight(route);
 
     // Save active tab to localStorage
@@ -136,12 +146,9 @@ async function renderRoute(route) {
     switch (route) {
         case 'accounts':
             if (typeof renderAccounts === 'function') {
-                content.innerHTML = renderAccounts(window.jackedState.accounts);
-                if (typeof bindAccountEvents === 'function') bindAccountEvents();
-                if (typeof bindAutoSwapEvents === 'function') bindAutoSwapEvents();
-                reloadSwapLog();
-                if (typeof renderDecisionLog === 'function') renderDecisionLog('decision-log-container');
-                // Auto-validate stale accounts on mount
+                drawAccountsView(opts);
+                // Auto-validate stale accounts (it validates only accounts
+                // whose last check is older than one hour).
                 autoValidateStaleAccounts();
             }
             break;
@@ -249,9 +256,25 @@ async function loadAllData() {
     ]);
 }
 
-async function refreshAndRender() {
+async function refreshAndRender(opts) {
     await loadAllData();
-    renderRoute(getRoute());
+    renderRoute(getRoute(), opts);
+}
+
+/**
+ * Read the swap log and the decision log again into their containers. The
+ * socket's open handler calls this: the page can have missed their events
+ * while the socket was closed. A rebuild of the accounts view keeps the
+ * drawn logs; it does not read them again.
+ */
+function reloadAccountsLogs() {
+    if (window.jackedState.activeRoute !== 'accounts') return Promise.resolve();
+    const jobs = [];
+    if (document.getElementById('swap-history-container')) jobs.push(reloadSwapLog());
+    if (document.getElementById('decision-log-container') && typeof renderDecisionLog === 'function') {
+        jobs.push(renderDecisionLog('decision-log-container'));
+    }
+    return Promise.all(jobs);
 }
 
 /**
@@ -274,13 +297,159 @@ function reloadSwapLog() {
 }
 
 // ---------------------------------------------------------------------------
-// Centralized accounts re-render (preserves UI expansion state)
+// The accounts view: one gate for each write to #content
 // ---------------------------------------------------------------------------
-function rerenderAccountsView() {
-    if (window.jackedState.activeRoute !== 'accounts') return;
-    if (typeof renderAccounts !== 'function') return;
+// Each rebuild of the accounts view (content.innerHTML = ...) leaves Blink
+// heap behind, so the view is written only when its markup changes. The gate
+// keeps the compared markup of the last write or skip (one string, no
+// history). The compared markup has no time values: a text that changes with
+// the clock renders as a time value (utils.js timeValueSpan), and its
+// data-ts value is blanked here. A skip writes the new data-ts values into
+// the elements in place and runs the formatter.
+//
+// A time-dependent branch or class stays in the markup (the token-expiry
+// status, a reset that passed). The render notes the time of each one
+// (noteTimeBoundary, utils.js). ONE timer renders through the gate at the
+// earliest of these times, a shown session's fade time and local midnight.
 
+const _accountsGate = {
+    markup: null,        // the compared markup of the last write or skip
+    boundaries: null,    // {at, fadeAt} that the last render noted
+    timer: null,         // the next-time-boundary setTimeout
+};
+
+// The shortest wait of the boundary timer. At a fade time the server can
+// still return the session (its cutoff is "after", and a remote page's
+// clock can run ahead): the timer then waits this long, not 0 ms.
+const _TIME_BOUNDARY_MIN_MS = 1000;
+// The timer fires this long after a noted time, so that the render reads
+// the new side of a comparison such as "less than one hour left".
+const _TIME_BOUNDARY_SLACK_MS = 50;
+const _FADE_RETRY_MS = 60000;
+
+const _TIME_VALUE_RE = /data-ts="[^"]*"/g;
+const _MARKER_LEFT_RE = /(class="elapsed-marker" style="left: )[^"]*(")/g;
+
+/** The markup that the gate compares: the time values blanked. */
+function accountsCompareKey(markup) {
+    return String(markup).replace(_TIME_VALUE_RE, 'data-ts=""').replace(_MARKER_LEFT_RE, '$1$2');
+}
+
+/** The data-ts values of a markup string, in document order. */
+function _timeValuesOf(markup) {
+    const values = [];
+    const re = /data-ts="([^"]*)"/g;
+    let m;
+    while ((m = re.exec(markup)) !== null) values.push(m[1]);
+    return values;
+}
+
+/**
+ * Write the data-ts values of a skipped markup into the elements that show
+ * them. Returns false when the page holds another count of time values
+ * than the markup (the DOM is not the last written markup): the caller then
+ * writes the view.
+ */
+function _patchTimeValues(content, markup) {
+    if (!content || typeof content.querySelectorAll !== 'function') return true;
+    const values = _timeValuesOf(markup);
+    const els = content.querySelectorAll('[data-ts]');
+    if (els.length !== values.length) return false;
+    for (let i = 0; i < els.length; i++) {
+        const el = els[i];
+        if (el.dataset && el.dataset.ts !== values[i]) {
+            if (typeof el.setAttribute === 'function') el.setAttribute('data-ts', values[i]);
+            el.dataset.ts = values[i];
+        }
+    }
+    return true;
+}
+
+/** Forget the accounts gate: the next accounts write is a full write. */
+function forgetAccountsView() {
+    _accountsGate.markup = null;
+    _accountsGate.boundaries = null;
+    if (_accountsGate.timer !== null) {
+        clearTimeout(_accountsGate.timer);
+        _accountsGate.timer = null;
+    }
+}
+
+/** Epoch ms of the next local midnight after nowMs. */
+function _nextLocalMidnight(nowMs) {
+    const d = new Date(nowMs);
+    d.setHours(24, 0, 0, 0);
+    return d.getTime();
+}
+
+/**
+ * Set the one boundary timer again, from the times that the last render
+ * noted. It does not run while the page is hidden; the visibility handler
+ * sets it again.
+ */
+function armAccountsBoundaryTimer() {
+    if (_accountsGate.timer !== null) {
+        clearTimeout(_accountsGate.timer);
+        _accountsGate.timer = null;
+    }
+    if (window.jackedState.activeRoute !== 'accounts' || _accountsGate.markup === null) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const now = Date.now();
+    const b = _accountsGate.boundaries || { at: Infinity, fadeAt: Infinity };
+    // A fade time that passed is a session that the server still returned:
+    // ask again after a short wait, not in a loop.
+    const fadeAt = b.fadeAt <= now ? now + _FADE_RETRY_MS : b.fadeAt;
+    const at = Math.min(b.at, _nextLocalMidnight(now), fadeAt);
+    if (!Number.isFinite(at)) return;
+    const fade = fadeAt <= at;
+    const delay = Math.max(_TIME_BOUNDARY_MIN_MS, at - now + _TIME_BOUNDARY_SLACK_MS);
+    _accountsGate.timer = setTimeout(() => {
+        _accountsGate.timer = null;
+        onAccountsTimeBoundary(fade);
+    }, delay);
+}
+
+/**
+ * A noted time is here. At a fade time the page reads the session states
+ * again: the server leaves out the sessions that passed the staleness
+ * setting, and keeps a session that had new activity. The page never drops
+ * a session from its own old copy. Then the view renders through the gate.
+ */
+async function onAccountsTimeBoundary(fade) {
+    if (window.jackedState.activeRoute !== 'accounts') return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (fade) await loadActiveSessions();
+    // A bulk usage refresh draws the view when it finishes.
+    if (window.jackedState._usageRefreshInProgress) {
+        armAccountsBoundaryTimer();
+        return;
+    }
+    rerenderAccountsView();
+}
+
+/**
+ * Draw the accounts view through the gate. With the same compared markup
+ * as the last write and no opts.force, it does no DOM write: it patches the
+ * time values in place. Otherwise it writes #content and keeps the
+ * expanded accounts, the repo groups, the lookup text, the OAuth banner,
+ * the open account menu and the drawn swap and decision logs.
+ * @param {{force?: boolean}} [opts]
+ * @returns {'write'|'skip'}
+ */
+function drawAccountsView(opts) {
+    const force = !!(opts && opts.force);
     const content = document.getElementById('content');
+    if (typeof resetTimeBoundaries === 'function') resetTimeBoundaries();
+    const markup = renderAccounts(window.jackedState.accounts);
+    _accountsGate.boundaries = typeof takeTimeBoundaries === 'function' ? takeTimeBoundaries() : null;
+    const key = accountsCompareKey(markup);
+
+    if (!force && _accountsGate.markup === key && _patchTimeValues(content, markup)) {
+        _afterAccountsDraw(content);
+        return 'skip';
+    }
+
+    const mounted = _accountsGate.markup !== null;
     // Save expanded account details
     const expandedDetails = new Set();
     document.querySelectorAll('.account-details:not(.hidden)').forEach(el => {
@@ -298,12 +467,44 @@ function rerenderAccountsView() {
     // (a Claude Code session starting or stopping), so without this the menu
     // vanishes under the user's pointer with no action of their own.
     const savedOpenMenuId = typeof openAccountMenuId === 'function' ? openAccountMenuId() : null;
+    // Save the drawn swap log and decision log. Each has its own event
+    // (swap_log_changed, decision_log_entry), so a rebuild moves the drawn
+    // nodes and reads neither log again.
+    const savedLogs = {};
+    if (mounted) {
+        for (const id of ['swap-history-container', 'decision-log-container']) {
+            const el = document.getElementById(id);
+            if (el) savedLogs[id] = [...(el.childNodes || [])];
+        }
+    }
 
-    content.innerHTML = renderAccounts(window.jackedState.accounts);
+    content.innerHTML = markup;
+    _accountsGate.markup = key;
     if (typeof bindAccountEvents === 'function') bindAccountEvents();
     if (typeof bindAutoSwapEvents === 'function') bindAutoSwapEvents();
-    reloadSwapLog();
-    if (typeof renderDecisionLog === 'function') renderDecisionLog('decision-log-container');
+
+    // Restore the logs, or read a log that the page has not drawn yet.
+    const swapBox = document.getElementById('swap-history-container');
+    if (swapBox) {
+        if (savedLogs['swap-history-container']) {
+            swapBox.textContent = '';
+            savedLogs['swap-history-container'].forEach(node => swapBox.appendChild(node));
+        } else {
+            reloadSwapLog();
+        }
+    }
+    const decisionBox = document.getElementById('decision-log-container');
+    if (decisionBox) {
+        if (savedLogs['decision-log-container']) {
+            decisionBox.textContent = '';
+            savedLogs['decision-log-container'].forEach(node => decisionBox.appendChild(node));
+        } else if (typeof renderDecisionLog === 'function') {
+            renderDecisionLog('decision-log-container');
+        }
+    }
+
+    // The 24h swap counter belongs to the swap log: fill it from state.
+    if (typeof updateSwapCounter === 'function') updateSwapCounter();
 
     // Restore expanded details
     expandedDetails.forEach(id => {
@@ -337,6 +538,58 @@ function rerenderAccountsView() {
         const chevron = [...document.querySelectorAll('.repo-group-chevron')].find(el => el.dataset.groupKey === key);
         if (sessionsEl) sessionsEl.classList.remove('hidden');
         if (chevron) chevron.classList.add('expanded');
+    });
+
+    _afterAccountsDraw(content);
+    return 'write';
+}
+
+/** After each write and each skip: fill the time values, set the timer. */
+function _afterAccountsDraw(content) {
+    if (typeof formatTimeElements === 'function') formatTimeElements(content);
+    // The tick that keeps the time values current (account-actions.js).
+    if (typeof _startCheckCountdown === 'function') _startCheckCountdown();
+    armAccountsBoundaryTimer();
+}
+
+/**
+ * A part of the accounts view was patched in place (a usage card, the
+ * auto-swap pause block). Fill its time values, and add the times that its
+ * render noted to the boundary timer: the collector still holds the times of
+ * the last full render, so the earliest time of both applies. A time that a
+ * removed part noted can make one extra render, which the gate skips.
+ */
+function onAccountsViewPatched(root) {
+    if (typeof formatTimeElements === 'function') formatTimeElements(root);
+    if (_accountsGate.markup === null || typeof takeTimeBoundaries !== 'function') return;
+    _accountsGate.boundaries = takeTimeBoundaries();
+    armAccountsBoundaryTimer();
+}
+
+/**
+ * Re-render the accounts view through the gate (drawAccountsView). A call
+ * on another route does nothing.
+ * @param {{force?: boolean}} [opts]
+ */
+function rerenderAccountsView(opts) {
+    if (window.jackedState.activeRoute !== 'accounts') return;
+    if (typeof renderAccounts !== 'function') return;
+    drawAccountsView(opts);
+}
+
+// The boundary timer does not run while the page is hidden. When the page
+// shows again, the timer is set again; a time that passed while the page
+// was hidden then fires after the shortest wait.
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            if (_accountsGate.timer !== null) {
+                clearTimeout(_accountsGate.timer);
+                _accountsGate.timer = null;
+            }
+            return;
+        }
+        armAccountsBoundaryTimer();
     });
 }
 

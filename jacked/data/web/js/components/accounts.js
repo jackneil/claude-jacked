@@ -13,30 +13,47 @@ const MODEL_DISPLAY_NAMES = {
 };
 
 /**
+ * The token times of an account now (accountTokenClock, utils.js). The
+ * server fields apply when utils.js is not loaded.
+ */
+function _accountClock(acct) {
+    if (typeof accountTokenClock === 'function') return accountTokenClock(acct);
+    const ccRemaining = acct.cc_expires_at ? acct.cc_expires_at - Math.floor(Date.now() / 1000) : null;
+    return {
+        isExpired: !!acct.is_expired,
+        expiresInSecs: acct.expires_in_seconds === undefined ? null : acct.expires_in_seconds,
+        ccNeedsAuth: !!acct.cc_needs_auth,
+        ccExpiresInSecs: ccRemaining,
+    };
+}
+
+/**
  * Determine visual status for an account (worst-of-two: primary + CC).
- * Uses server-computed fields: acct.is_expired, acct.expires_in_seconds.
+ * Reads the token times from the absolute expiry times (accountTokenClock),
+ * so the status changes at its threshold on an open page with no event.
  * Priority: disabled > expired/invalid > warning > cc-missing > checking > valid > unknown
  */
 function getAccountStatus(acct) {
     if (!acct.is_active) return 'disabled';
+    const clock = _accountClock(acct);
     // Only flag expired for non-refreshable accounts (API keys); OAuth tokens
     // renew automatically so the card should not show an expired state.
-    if (acct.is_expired && !acct.has_refresh_token) return 'expired';
+    if (clock.isExpired && !acct.has_refresh_token) return 'expired';
     if (acct.validation_status === 'invalid') return 'invalid';
 
     // Near-expiry warning (primary < 1h) — only for non-refreshable (API key) accounts.
     // OAuth tokens renew automatically; showing a warning would contradict the pill's "valid".
-    if (!acct.has_refresh_token && acct.expires_in_seconds != null && acct.expires_in_seconds < TOKEN_EXPIRY_WARN_SECS) {
+    if (!acct.has_refresh_token && clock.expiresInSecs != null && clock.expiresInSecs < TOKEN_EXPIRY_WARN_SECS) {
         return 'warning';
     }
 
     // CC worst-of-two (only if CC fields present — backward compat)
     if (acct.has_cc_token !== undefined) {
         if (!acct.has_cc_token) return 'cc-missing';
-        if (acct.cc_needs_auth) return 'warning';
+        if (clock.ccNeedsAuth) return 'warning';
         // CC expiry check — only flag for non-refreshable CC tokens
         if (acct.cc_expires_at && !acct.has_cc_refresh_token) {
-            const ccRemaining = acct.cc_expires_at - Math.floor(Date.now() / 1000);
+            const ccRemaining = clock.ccExpiresInSecs;
             if (ccRemaining <= 0) return 'expired';
             if (ccRemaining < TOKEN_EXPIRY_WARN_SECS) return 'warning';
         }
@@ -110,30 +127,37 @@ const USAGE_POLL_DEFAULT_SECS = 300;
  * Render cache age display.
  * NOTE: data-cache-age is a DOM contract — queried by _usageUpdateCardDOM (websocket.js)
  * for surgical updates during usage refresh. Do not rename without updating consumers.
+ * The age ("5m ago") and the next-check countdown are time values
+ * (timeValueSpan, utils.js): formatTimeElements() fills their text, so the
+ * markup changes only when the data changes.
  */
 function renderCacheAge(usageCachedAt, acctId) {
     if (usageCachedAt === null || usageCachedAt === undefined) {
         return '<span class="text-xs text-slate-500" data-cache-age>Usage: never fetched</span>';
     }
-    const ago = timeAgoFromUnix(usageCachedAt);
+    const ago = typeof timeValueSpan === 'function'
+        ? timeValueSpan(usageCachedAt * 1000, 'updated')
+        : escapeHtml(timeAgoFromUnix(usageCachedAt));
     let checkHtml = '';
     const ss = window.jackedState.swapSettings || {};
     if (ss.auto_swap_enabled && acctId === window.jackedState.activeCredentialAccountId) {
         var acctArr = window.jackedState.accounts || [];
         var acctObj = acctArr.find(function(a) { return a.id === acctId; });
-        var ageS = Math.floor(Date.now() / 1000) - usageCachedAt;
-        // The active-poll WS broadcast publishes the REAL interval and tier
-        // (_poll_interval, _poll_tier). Before the first broadcast, count down
-        // from the backend default and show no tier: a tier guessed from the
-        // 5h value is wrong for a plan with no 5-hour window.
+        // The active-poll WS broadcast publishes the REAL interval, tier and
+        // last poll time (_poll_interval, _poll_tier, _last_poll_at). Before
+        // the first broadcast, count down from the usage read with the
+        // backend default and show no tier: a tier guessed from the 5h value
+        // is wrong for a plan with no 5-hour window.
         var published = acctObj ? Number(acctObj._poll_interval) : NaN;
         var pollInterval = Number.isFinite(published) && published > 0 ? published : USAGE_POLL_DEFAULT_SECS;
-        var rem = Math.max(0, pollInterval - ageS);
-        var label = rem > 0 ? escapeHtml(rem + 's') : 'checking\u2026';
-        var tierLabel = (acctObj && acctObj._poll_tier) ? ' (' + acctObj._poll_tier + ')' : '';
-        checkHtml = ' \u00b7 <span class="text-teal-500" data-next-check data-cached-at="' + usageCachedAt + '">' + label + escapeHtml(tierLabel) + '</span>';
+        var lastPollAt = (acctObj && acctObj._last_poll_at) || usageCachedAt;
+        var tier = (acctObj && acctObj._poll_tier) || '';
+        var countdown = typeof timeValueSpan === 'function'
+            ? timeValueSpan(lastPollAt * 1000, 'countdown', { 'next-check': ' ', interval: pollInterval, tier: tier }, 'text-teal-500')
+            : '';
+        checkHtml = ' \u00b7 ' + countdown;
     }
-    return '<span class="text-xs text-slate-500" data-cache-age>Usage updated ' + escapeHtml(ago) + checkHtml + '</span>';
+    return '<span class="text-xs text-slate-500" data-cache-age>Usage updated ' + ago + checkHtml + '</span>';
 }
 
 /**

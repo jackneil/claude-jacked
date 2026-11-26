@@ -661,7 +661,15 @@ window.jackedState.swapSettings = {{ auto_swap_enabled: true }};
 window.jackedState.activeCredentialAccountId = 1;
 const a = {json.dumps(acct)};
 window.jackedState.accounts = [a];
-out(renderCacheAge(a.usage_cached_at, 1));
+// The countdown is a time value: fill its text as formatTimeElements() does.
+const html = renderCacheAge(a.usage_cached_at, 1).replace(
+    /(<span[^>]*data-ts="([^"]*)" data-fmt="countdown"([^>]*)>)<[/]span>/,
+    (all, open, ts, rest) => {{
+        const attr = (n) => {{ const m = new RegExp('data-' + n + '="([^"]*)"').exec(rest); return m ? m[1] : ''; }};
+        return open + timeValueText('countdown', Number(ts), Date.now(),
+            {{ interval: attr('interval'), tier: attr('tier') }}) + '</span>';
+    }});
+out(html);
 """)
 
     def test_no_broadcast_yet_counts_down_from_the_default_without_a_tier(self, tmp_path):

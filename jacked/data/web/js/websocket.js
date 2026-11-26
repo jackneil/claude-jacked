@@ -124,8 +124,15 @@ const jackedWS = {
             if (typeof stopPolling === 'function') stopPolling();
             if (typeof stopLogsFallbackPolling === 'function') stopLogsFallbackPolling();
             // Fetch fresh account data on reconnect so the countdown
-            // has _last_poll_at from the backend immediately.
-            if (typeof refreshAndRender === 'function') refreshAndRender();
+            // has _last_poll_at from the backend immediately. The swap log
+            // and the decision log read again too: their events can have
+            // gone by while the socket was closed.
+            if (typeof refreshAndRender === 'function') {
+                refreshAndRender().then(() => {
+                    if (typeof reloadAccountsLogs === 'function') return reloadAccountsLogs();
+                    return null;
+                }).catch((e) => console.error('[WS] Refresh after open failed:', e));
+            }
         };
 
         ws.onmessage = (event) => {
@@ -641,6 +648,11 @@ function _usageUpdateCardDOM(card, acctData) {
             if (newCache) cacheSpan.replaceWith(newCache);
         }
     }
+
+    // The patched bars and cache age hold time values with no text yet, and
+    // their reset times are new time boundaries.
+    if (typeof onAccountsViewPatched === 'function') onAccountsViewPatched(card);
+    else if (typeof formatTimeElements === 'function') formatTimeElements(card);
 }
 
 // ---------------------------------------------------------------------------
@@ -966,14 +978,12 @@ document.addEventListener('visibilitychange', () => {
         // Same for an in-flight account action, and the manual OAuth flow is
         // exactly why. A remote dashboard sends the user to Claude's
         // authorization page in ANOTHER TAB, so switching back here fires this
-        // handler mid-flow. renderRoute() rebuilds the accounts view wholesale
-        // and takes #oauth-flow-status with it, destroying the auth link and
-        // the code paste box at the precise moment the user returns holding the
-        // code — the flow keeps polling invisibly until it times out, with
-        // nowhere left to paste. rerenderAccountsView() carries that banner
-        // across a re-render; renderRoute() does not, so while a flow is live
-        // the only safe move is not to re-render at all. startPolling() already
-        // guards on this same flag for the same reason.
+        // handler mid-flow, at the precise moment the user returns holding the
+        // code. renderRoute() on the open accounts route now goes through the
+        // gate (drawAccountsView, app.js), which carries #oauth-flow-status
+        // across a rebuild; the guard stays so that no refetch and no rebuild
+        // runs under a live flow at all. startPolling() guards on this same
+        // flag for the same reason.
         if (window.jackedState && window.jackedState._accountActionInFlight) return;
         if (typeof loadAllData === 'function') {
             loadAllData().then(() => {

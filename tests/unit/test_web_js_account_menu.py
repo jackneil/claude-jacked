@@ -610,7 +610,13 @@ Object.defineProperty(content, 'innerHTML', {
     set: () => { mountCards(); },
 });
 
-global.renderAccounts = () => '<accounts/>';
+// Each call returns new markup, so each rerenderAccountsView() passes the
+// gate and rebuilds (the gate is in test_web_js_accounts_rerender_gate.py).
+let __renderSeq = 0;
+global.renderAccounts = () => '<accounts n="' + (++__renderSeq) + '"/>';
+// The boundary timer is a real setTimeout here (up to local midnight): it
+// would keep node alive. The gate test drives it with a fake clock.
+armAccountsBoundaryTimer = () => {};
 window.jackedState.activeRoute = 'accounts';
 window.jackedState.expandedRepoGroups = new Set();
 window.jackedState.accounts = [{ id: 1 }, { id: 2 }];

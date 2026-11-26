@@ -7,48 +7,16 @@
 let _autoRefreshInterval = null;
 let _checkCountdownInterval = null;
 
+// The one-second tick of the time values on the page: the "Xm ago" texts,
+// the usage age, the next-check countdown, the token time left and the
+// usage-bar markers (formatTimeElements, utils.js). It writes only a text
+// that changed. The accounts view starts it after each write and each skip.
 function _startCheckCountdown() {
     if (_checkCountdownInterval) return;
     _checkCountdownInterval = setInterval(function() {
-        var els = document.querySelectorAll('[data-next-check]');
-        if (els.length === 0) return;
-        var now = Math.floor(Date.now() / 1000);
-        // Read latest usage_cached_at from state — updated in real time
-        // by the usage_poll_updated WebSocket event.
-        var activeId = window.jackedState.activeCredentialAccountId;
-        var accounts = window.jackedState.accounts || [];
-        var activeAcct = accounts.find(function(a) { return a.id === activeId; });
-        var cachedAt = activeAcct ? activeAcct.usage_cached_at : null;
-        // Use backend-provided poll interval and last-poll timestamp
-        // instead of guessing from raw usage thresholds.
-        var pollInterval = activeAcct._poll_interval || 300;
-        var lastPollAt = activeAcct._last_poll_at || cachedAt;
-        if (!lastPollAt) {
-            els.forEach(function(el) {
-                el.textContent = 'starting\u2026';
-            });
-            return;
-        }
-        var rem = Math.max(0, pollInterval - (now - lastPollAt));
-        var tierLabel = activeAcct._poll_tier ? ' (' + activeAcct._poll_tier + ')' : '';
-        els.forEach(function(el) {
-            if (rem > 0) {
-                el.textContent = rem + 's' + tierLabel;
-            } else if (lastPollAt && (now - lastPollAt) > 2 * pollInterval) {
-                el.textContent = 'delayed';
-            } else {
-                el.textContent = 'checking\u2026';
-            }
-            el.setAttribute('data-cached-at', String(lastPollAt));
-        });
+        if (typeof formatTimeElements !== 'function') return;
+        formatTimeElements(document.getElementById('content'));
     }, 1000);
-}
-
-function _stopCheckCountdown() {
-    if (_checkCountdownInterval) {
-        clearInterval(_checkCountdownInterval);
-        _checkCountdownInterval = null;
-    }
 }
 
 let _autoRefreshCountdown = 0;
@@ -1132,7 +1100,8 @@ function _stopAutoRefresh() {
         clearInterval(_autoRefreshInterval);
         _autoRefreshInterval = null;
     }
-    _stopCheckCountdown();
+    // The time-value tick (_startCheckCountdown) keeps running: it carries
+    // every clock text of the page, not only the auto-refresh.
     // Clearing _lastAutoRefreshAt ensures re-enable takes the "fresh start" path in
     // _changeAutoRefreshInterval (null timestamp = no elapsed time to carry over).
     // This applies to both: user selecting "Off" (manual stop) and the error circuit-breaker

@@ -349,7 +349,8 @@ window.jackedState.swapSettings = {
 };
 const expiredHtml = renderAutoSwapPanel();
 
-// 24h counter next to the Enable Auto-Swap toggle
+// 24h counter next to the Enable Auto-Swap toggle. The markup holds an
+// empty counter (the swap log owns the value); updateSwapCounter() fills it.
 window.jackedState.swapsLast24h = 4;
 window.jackedState.swapSettings = {};
 const counterHtml = renderAutoSwapPanel();
@@ -360,7 +361,7 @@ out({
     uiHasNotice: uiHtml.includes('Auto-swap paused until'),
     uiHasSuffix: uiHtml.includes('(manual switch)'),
     expiredHasNotice: expiredHtml.includes('Auto-swap paused until'),
-    counterShown: counterHtml.includes('4 swaps / 24h'),
+    counterEmpty: counterHtml.includes('id="auto-swap-24h-counter" class="text-xs text-slate-500 tabular-nums"></span>'),
     counterId: counterHtml.includes('id="auto-swap-24h-counter"'),
 });
 """)
@@ -369,7 +370,7 @@ out({
         assert result["uiHasNotice"] is True
         assert result["uiHasSuffix"] is False
         assert result["expiredHasNotice"] is False
-        assert result["counterShown"] is True
+        assert result["counterEmpty"] is True, "the swap count is not in the compared markup"
         assert result["counterId"] is True
 
 

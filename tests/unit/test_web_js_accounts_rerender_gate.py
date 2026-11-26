@@ -1,0 +1,550 @@
+"""The Accounts view does DOM work only when what it shows changes.
+
+Each rebuild of the view (``content.innerHTML = renderAccounts(...)``) leaves
+Blink heap behind, so app.js writes ``#content`` only when the markup
+changes. The markup has no clock text: a text that changes with the clock is
+a time value (``data-ts`` + ``data-fmt``) that ``formatTimeElements`` fills,
+and one timer renders through the gate at the next time boundary (a fade
+time, a token threshold, local midnight).
+
+The web UI is plain browser JS with no bundler, so these tests drive ``node``
+from pytest. One eval loads the real utils.js, provider.js, usage.js,
+token-pills.js, auto-swap.js, accounts.js, sessions.js, account-actions.js,
+app.js and websocket.js in one scope, as the browser loads them. The harness
+gives them a fake clock, a fake ``WebSocket``, a ``fetch`` that answers from
+test data, and a small DOM: the ``innerHTML`` setter of ``#content`` counts
+each write and makes the elements of the written markup that the gate reads
+(the ``[data-ts]`` elements and the elements with an id). Skipped when node
+is not on PATH.
+"""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
+SOURCES = [
+    WEB_JS / "utils.js",
+    WEB_JS / "util" / "provider.js",
+    WEB_JS / "components" / "usage.js",
+    WEB_JS / "components" / "token-pills.js",
+    WEB_JS / "components" / "auto-swap.js",
+    WEB_JS / "components" / "accounts.js",
+    WEB_JS / "components" / "sessions.js",
+    WEB_JS / "components" / "account-actions.js",
+    WEB_JS / "app.js",
+    WEB_JS / "websocket.js",
+]
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+
+SESSIONS = "/api/auth/session-states?staleness=60"
+SWAP_LOG = "/api/settings/swap-log?limit=20"
+
+# eval is safe here: it only executes first-party source checked into this
+# repo, and it is the only way to load non-module browser scripts in node.
+_HARNESS = r"""
+const realSetImmediate = setImmediate;
+
+// Fake clock: timer callbacks run only when the test advances time.
+let now = __START__;
+let nextTimerId = 1;
+const timers = new Map();  // id -> { at, fn, every }
+global.setTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { at: now + (ms || 0), fn, every: 0 });
+    return id;
+};
+global.setInterval = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { at: now + ms, fn, every: ms });
+    return id;
+};
+global.clearTimeout = (id) => { timers.delete(id); };
+global.clearInterval = (id) => { timers.delete(id); };
+Date.now = () => now;
+const flush = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => realSetImmediate(resolve));
+};
+async function advance(ms) {
+    const end = now + ms;
+    for (;;) {
+        await flush();
+        let dueId = null;
+        let due = null;
+        for (const [id, t] of timers) {
+            if (t.at <= end && (due === null || t.at < due.at)) { dueId = id; due = t; }
+        }
+        if (due === null) break;
+        now = Math.max(now, due.at);
+        if (due.every > 0) due.at = now + due.every; else timers.delete(dueId);
+        due.fn();
+    }
+    now = end;
+    await flush();
+}
+
+// Fake WebSocket, as in test_web_js_push_inventory.py.
+const sockets = [];
+class FakeWebSocket {
+    constructor() { this.readyState = FakeWebSocket.CONNECTING; sockets.push(this); }
+    close() {
+        if (this.readyState >= FakeWebSocket.CLOSING) return;
+        this.readyState = FakeWebSocket.CLOSING;
+        setTimeout(() => {
+            this.readyState = FakeWebSocket.CLOSED;
+            if (this.onclose) this.onclose({ type: 'close' });
+        }, 0);
+    }
+    _serverOpen() {
+        if (this.readyState !== FakeWebSocket.CONNECTING) return;
+        this.readyState = FakeWebSocket.OPEN;
+        if (this.onopen) this.onopen({ type: 'open' });
+    }
+    _serverMessage(obj) {
+        if (this.readyState === FakeWebSocket.OPEN && this.onmessage) {
+            this.onmessage({ data: JSON.stringify(obj) });
+        }
+    }
+}
+FakeWebSocket.CONNECTING = 0;
+FakeWebSocket.OPEN = 1;
+FakeWebSocket.CLOSING = 2;
+FakeWebSocket.CLOSED = 3;
+global.WebSocket = FakeWebSocket;
+const serverSend = (obj) => sockets.forEach((s) => s._serverMessage(obj));
+
+// A small DOM. An element made from markup has the data-* attributes and
+// the style of its tag.
+const camel = (n) => n.replace(/-([a-z])/g, (m, c) => c.toUpperCase());
+function makeEl(id) {
+    const el = {
+        id, children: [], dataset: {}, style: {}, value: '', _text: '',
+        classList: { add() {}, remove() {}, contains: () => false, toggle() {} },
+        appendChild(child) { this.children.push(child); return child; },
+        prepend(child) { this.children.unshift(child); },
+        remove() {}, addEventListener() {},
+        setAttribute(n, v) { if (n.startsWith('data-')) this.dataset[camel(n.slice(5))] = String(v); },
+        getAttribute(n) { return n.startsWith('data-') ? (this.dataset[camel(n.slice(5))] ?? null) : null; },
+        querySelector: () => null, querySelectorAll: () => [],
+        get childNodes() { return this.children; },
+        set textContent(v) { this.children = []; this._text = String(v); },
+        get textContent() { return this._text; },
+        innerHTML: '',
+    };
+    return el;
+}
+function elFromTag(attrs) {
+    const el = makeEl(null);
+    const re = /([a-zA-Z-]+)="([^"]*)"/g;
+    let m;
+    while ((m = re.exec(attrs)) !== null) {
+        if (m[1].startsWith('data-')) el.dataset[camel(m[1].slice(5))] = m[2];
+        if (m[1] === 'style') {
+            const left = /left:\s*([^;]+)/.exec(m[2]);
+            if (left) el.style.left = left[1].trim();
+        }
+        if (m[1] === 'id') el.id = m[2];
+    }
+    return el;
+}
+let writes = 0;
+let html = '';
+let timeEls = [];
+let idEls = {};
+const content = makeEl('content');
+Object.defineProperty(content, 'innerHTML', {
+    get: () => html,
+    set: (v) => {
+        writes++;
+        html = String(v);
+        timeEls = [];
+        idEls = {};
+        const re = /<([a-zA-Z]+)\b([^>]*)>/g;
+        let m;
+        while ((m = re.exec(html)) !== null) {
+            if (!/\s(data-ts|id)="/.test(m[2])) continue;
+            const el = elFromTag(m[2]);
+            if ('ts' in el.dataset) timeEls.push(el);
+            if (el.id) idEls[el.id] = el;
+        }
+    },
+});
+content.querySelectorAll = (sel) => (sel === '[data-ts]' ? timeEls : []);
+const toasts = makeEl('toast-container');
+const docListeners = {};
+global.document = {
+    visibilityState: 'visible',
+    documentElement: { classList: { contains: () => false } },
+    addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
+    getElementById: (id) => (id === 'content' ? content : id === 'toast-container' ? toasts : (idEls[id] || null)),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createElement: () => makeEl(null),
+    body: makeEl('body'),
+};
+global.localStorage = { getItem: (k) => (k === 'jacked_tip_dismissed' ? '1' : null), setItem() {}, removeItem() {} };
+global.window = { location: { hash: '#accounts' }, addEventListener() {}, innerWidth: 1280 };
+global.location = { protocol: 'http:', host: 'dashboard.test' };
+console.log = () => {};
+console.warn = () => {};
+console.error = () => {};
+
+// fetch answers from the test data and records each path.
+const DAY = 86400000;
+const iso = (ms) => new Date(ms).toISOString();
+let accountRows = [];
+let sessionRows = [];
+let swapSettings = { auto_swap_enabled: true };
+const fetches = [];
+global.fetch = async (path) => {
+    fetches.push(path);
+    let body = {};
+    if (path.startsWith('/api/auth/accounts?')) body = accountRows;
+    else if (path.startsWith('/api/auth/session-states')) body = { sessions: sessionRows, desired_global: null };
+    else if (path.startsWith('/api/auth/active-credential')) body = { account_id: 1, allow_credential_activation: true };
+    else if (path.startsWith('/api/settings/swap-settings')) body = swapSettings;
+    else if (path.startsWith('/api/settings/swap-log')) body = { swaps: [], swaps_last_24h: 0 };
+    else if (path.startsWith('/api/settings/decision-log')) body = [];
+    else if (path.startsWith('/api/version')) body = { current: '1', latest: '1', outdated: false };
+    return { ok: true, status: 200, json: async () => body };
+};
+
+eval(__SOURCES__ + '\n;globalThis.jackedWS = jackedWS;'
+    + '\n;bindAccountEvents = function () {}; bindAutoSwapEvents = function () {};');
+// A string escape: utils.js escapes through a DOM node that this DOM lacks.
+escapeHtml = (s) => (s ? String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;') : '');
+window.jackedState.sessionStalenessMs = 3600000;
+
+const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
+const take = () => fetches.splice(0, fetches.length);
+const textOf = (fmt) => timeEls.filter((e) => e.dataset.fmt === fmt).map((e) => e.textContent);
+const tsOf = (fmt) => timeEls.filter((e) => e.dataset.fmt === fmt).map((e) => Number(e.dataset.ts));
+
+// A realistic account: an API-key usage token (time left on its pill), a
+// live 5-hour window (its marker moves), a 7-day window and an auto-swap
+// countdown. A session is open on it.
+function account(over) {
+    return Object.assign({
+        id: 1, provider: 'claude', email: 'a@example.test', display_name: null,
+        is_active: true, is_deleted: false, priority: 0, validation_status: 'valid',
+        last_validated_at: Math.floor(now / 1000),
+        expires_at: Math.floor(now / 1000) + 3 * 3600, is_expired: false,
+        expires_in_seconds: 3 * 3600, has_refresh_token: false,
+        has_cc_token: true, has_cc_refresh_token: true,
+        cc_expires_at: Math.floor(now / 1000) + 10 * 3600, cc_needs_auth: false,
+        cached_usage_5h: 40, cached_5h_resets_at: iso(now + 2 * 3600000),
+        cached_usage_7d: 20, cached_7d_resets_at: iso(now + 3 * DAY),
+        usage_cached_at: Math.floor(now / 1000) - 60,
+        plan: { label: 'Max', drift: [] },
+        windows: { five_hour: { state: 'present', seconds: 18000 },
+                   seven_day: { state: 'present', seconds: 604800 } },
+        usage: { per_model: {}, binding_model: null },
+    }, over || {});
+}
+function session(activityMs, over) {
+    return Object.assign({
+        session_id: 'abcd1234', repo_path: '/work/repo', is_subagent: false,
+        detected_at: iso(activityMs - 60000), last_activity_at: iso(activityMs),
+        observed_configuration: { account_id: 1, email: 'a@example.test' },
+        started_as: { account_id: 1, email: 'a@example.test' },
+        scope: 'global', evidence: 'observer', state: 'observed',
+    }, over || {});
+}
+// Load the data and draw the accounts route once, then clear the counts.
+async function mount() {
+    await loadAllData();
+    await renderRoute('accounts');
+    await advance(10);
+    take();
+    writes = 0;
+}
+(async () => {
+__SNIPPET__
+})().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });
+"""
+
+# 2026-11-26 15:00 UTC: a fixed start, so a run does not depend on the date.
+_START = "Date.UTC(2026, 10, 26, 15, 0, 0)"
+
+
+def _run(tmp_path, snippet, start=_START):
+    sources = "\n;\n".join(p.read_text(encoding="utf-8") for p in SOURCES)
+    program = (
+        _HARNESS.replace("__SOURCES__", json.dumps(sources))
+        .replace("__START__", start)
+        .replace("__SNIPPET__", snippet)
+    )
+    script = tmp_path / "gate_harness.js"
+    script.write_bytes(program.encode("utf-8"))
+    proc = subprocess.run(
+        ["node", str(script)], capture_output=True, text=True,
+        encoding="utf-8", timeout=60,
+    )
+    assert proc.returncode == 0, f"node failed:\nstderr={proc.stderr}\nstdout={proc.stdout}"
+    lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
+    return json.loads(lines[-1])
+
+
+_SETUP = r"""
+accountRows = [account()];
+sessionRows = [session(now - 5 * 60000)];
+await mount();
+"""
+
+
+def test_a_rerender_with_the_same_data_does_no_dom_write(tmp_path):
+    result = _run(tmp_path, _SETUP + r"""
+const before = { ago: textOf('ago'), left: textOf('remaining'),
+                 marker: timeEls.filter((e) => e.dataset.fmt === 'elapsed').map((e) => e.style.left) };
+await advance(7 * 60000);              // the clock moves: ages, time left, the marker
+rerenderAccountsView();
+await advance(10);
+const after = { ago: textOf('ago'), left: textOf('remaining'),
+                marker: timeEls.filter((e) => e.dataset.fmt === 'elapsed').map((e) => e.style.left) };
+out({ writes, fetches: take(), before, after, countdown: textOf('countdown') });
+""")
+    assert result["writes"] == 0, result
+    assert SWAP_LOG not in result["fetches"], "a skip reads no log"
+    assert result["before"]["ago"] == [" \u00b7 5m ago"]
+    assert result["after"]["ago"] == [" \u00b7 12m ago"], "the formatter keeps the age current"
+    assert result["before"]["left"] == ["3h"] and result["after"]["left"] == ["2h 52m"]
+    assert len(result["after"]["marker"]) == 2
+    assert result["after"]["marker"] != result["before"]["marker"], "the marker moves"
+    # The last read was 8 minutes ago and the poll interval is 5 minutes.
+    assert result["countdown"] == ["checking\u2026"]
+
+
+def test_render_route_on_accounts_with_the_same_data_does_no_dom_write(tmp_path):
+    """The visibility handler, the socket's open handler and the end of a bulk
+    usage refresh all reach renderRoute() through refreshAndRender()."""
+    result = _run(tmp_path, _SETUP + r"""
+await advance(3 * 60000);
+await refreshAndRender();
+await advance(10);
+const viaRefresh = writes;
+await renderRoute('accounts');
+await advance(10);
+out({ viaRefresh, writes, fetched: take().includes('/api/auth/accounts?include_inactive=true') });
+""")
+    assert result == {"viaRefresh": 0, "writes": 0, "fetched": True}
+
+
+def test_a_rerender_with_a_changed_account_writes_the_dom_once(tmp_path):
+    result = _run(tmp_path, _SETUP + r"""
+accountRows = [account({ display_name: 'Work' })];
+await loadAccounts();
+rerenderAccountsView();
+const first = writes;
+rerenderAccountsView();
+await advance(10);
+out({ first, writes, shown: html.includes('>Work<') });
+""")
+    assert result == {"first": 1, "writes": 1, "shown": True}
+
+
+def test_another_route_then_accounts_rebuilds(tmp_path):
+    result = _run(tmp_path, _SETUP + r"""
+renderSettings = () => '<div>settings</div>';
+await renderRoute('settings');
+const onSettings = writes;
+await renderRoute('accounts');
+await advance(10);
+out({ onSettings, writes, logRead: take().includes('/api/settings/swap-log?limit=20') });
+""")
+    # The accounts write after another route reads the swap log again: the
+    # page has not drawn it since the route changed.
+    assert result == {"onSettings": 1, "writes": 2, "logRead": True}
+
+
+def test_a_heartbeat_only_change_patches_the_time_and_does_no_dom_write(tmp_path):
+    result = _run(tmp_path, _SETUP + r"""
+jackedWS.connect();
+sockets.forEach((s) => s._serverOpen());
+await advance(10);
+take();
+writes = 0;
+const node = timeEls.find((e) => e.dataset.fmt === 'ago');
+const beat = now;
+sessionRows = [session(beat)];         // only the activity time moved
+serverSend({ type: 'sessions_changed', payload: {} });
+await advance(10);
+const same = timeEls.find((e) => e.dataset.fmt === 'ago');
+out({ writes, sameNode: same === node, ts: Number(same.dataset.ts), beat, text: same.textContent,
+      fetches: take() });
+""")
+    assert result["writes"] == 0
+    assert result["sameNode"] is True
+    assert result["ts"] == result["beat"], "the new activity time is written in place"
+    assert result["text"] == " \u00b7 just now"
+    assert SESSIONS in result["fetches"]
+
+
+_FADE_SETUP = r"""
+accountRows = [account()];
+sessionRows = [session(now - 50 * 60000)];   // fades 10 minutes from now
+await mount();
+"""
+
+
+def test_at_a_fade_time_the_page_refetches_and_keeps_a_live_session(tmp_path):
+    result = _run(tmp_path, _FADE_SETUP + r"""
+// The session had new activity with no event; the server still returns it.
+sessionRows = [session(now + 9 * 60000)];
+await advance(9 * 60000 + 59000);
+const early = take().filter((p) => p === '/api/auth/session-states?staleness=60').length;
+await advance(2000);                   // the fade time passes
+const atFade = take().filter((p) => p === '/api/auth/session-states?staleness=60').length;
+const kept = timeEls.filter((e) => e.dataset.fmt === 'ago').length;
+out({ early, atFade, writes, kept, text: textOf('ago') });
+""")
+    assert result["early"] == 0, "no read before the fade time"
+    assert result["atFade"] == 1
+    assert result["kept"] == 1, "the live session stays"
+    assert result["writes"] == 0, "same markup: the time is patched in place"
+    assert result["text"] == [" \u00b7 1m ago"]
+
+
+def test_at_a_fade_time_an_idle_session_leaves_the_view(tmp_path):
+    result = _run(tmp_path, _FADE_SETUP + r"""
+// The server leaves the session out from its fade time on.
+sessionRows = [];
+await advance(9 * 60000);
+const before = { writes, shown: html.includes('abcd1234') };
+await advance(2 * 60000);
+out({ before, writes, shown: html.includes('abcd1234'),
+      reads: take().filter((p) => p === '/api/auth/session-states?staleness=60').length });
+""")
+    assert result["before"] == {"writes": 0, "shown": True}, "the page never drops it from its own copy"
+    assert result["writes"] == 1
+    assert result["shown"] is False
+    assert result["reads"] == 1
+
+
+def test_a_token_expiry_threshold_changes_the_status_once(tmp_path):
+    result = _run(tmp_path, r"""
+// An API-key token that reaches its one-hour warning in 5 minutes.
+accountRows = [account({ expires_at: Math.floor(now / 1000) + 3600 + 300,
+                         expires_in_seconds: 3600 + 300 })];
+await mount();
+const before = { valid: html.includes('status-dot valid'), yellow: html.includes('filled yellow') };
+await advance(4 * 60000);
+const early = writes;
+await advance(2 * 60000);              // the threshold passes
+const after = { warning: html.includes('status-dot warning'), yellow: html.includes('filled yellow') };
+const atThreshold = writes;
+await advance(10 * 60000);
+out({ before, early, after, atThreshold, writes });
+""")
+    assert result["before"] == {"valid": True, "yellow": False}
+    assert result["early"] == 0
+    assert result["after"] == {"warning": True, "yellow": True}
+    assert result["atThreshold"] == 1
+    assert result["writes"] == 1, "the status changes once"
+
+
+def test_midnight_changes_the_reset_text(tmp_path):
+    # 23:50 local time on the start day.
+    start = "(() => { const d = new Date(2026, 10, 26, 23, 50, 0, 0); return d.getTime(); })()"
+    result = _run(tmp_path, r"""
+const reset = new Date(2026, 10, 27, 10, 0, 0, 0).getTime();   // tomorrow 10:00 local
+accountRows = [account({ cached_usage_5h: null, cached_5h_resets_at: null,
+                         cached_7d_resets_at: iso(reset),
+                         usage_cached_at: Math.floor(now / 1000) - 60 })];
+await mount();
+const time = new Date(reset).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const sameDay = '>resets ' + time + '</span>';
+const before = html.includes(sameDay);
+await advance(5 * 60000);
+const early = writes;
+await advance(10 * 60000);             // local midnight passes
+out({ before, early, writes, after: html.includes(sameDay) });
+""", start=start)
+    assert result["before"] is False, "before midnight the text carries the date"
+    assert result["early"] == 0
+    assert result["writes"] == 1
+    assert result["after"] is True, "after midnight the reset is today: the time only"
+
+
+def test_the_menu_rows_lookup_text_and_oauth_banner_survive_a_real_rebuild(tmp_path):
+    result = _run(tmp_path, _SETUP + r"""
+// The user opened the menu of account 1, typed a session id and has a live
+// sign-in banner. The swap log is drawn.
+openAccountMenuId = () => '1';
+const reopened = [];
+openAccountMenuForId = (id) => { reopened.push(id); return true; };
+document.getElementById('inp-session-lookup').value = 'abcd12';
+const banner = makeEl(null);
+document.getElementById('oauth-flow-status').appendChild(banner);
+const drawnLog = makeEl(null);
+const logBox = document.getElementById('swap-history-container');
+logBox.textContent = '';
+logBox.appendChild(drawnLog);
+take();
+// A real change: the account gets a label.
+accountRows = [account({ display_name: 'Work' })];
+await loadAccounts();
+rerenderAccountsView();
+await advance(10);
+out({
+    writes,
+    reopened,
+    menuRows: ['btn-copy-cmd', 'btn-edit-label', 'btn-reauth', 'btn-authorize-cc', 'btn-toggle', 'btn-delete']
+        .every((c) => new RegExp('class="' + c + ' account-menu-item[^>]*data-id="1"').test(html)),
+    menuFor: html.includes('data-menu-for="1"'),
+    lookup: document.getElementById('inp-session-lookup').value,
+    banner: document.getElementById('oauth-flow-status').children.includes(banner),
+    log: document.getElementById('swap-history-container').children.includes(drawnLog),
+    logRead: take().includes('/api/settings/swap-log?limit=20'),
+    ago: textOf('ago'),
+});
+""")
+    assert result["writes"] == 1
+    assert result["reopened"] == ["1"]
+    assert result["menuRows"] is True
+    assert result["menuFor"] is True
+    assert result["lookup"] == "abcd12"
+    assert result["banner"] is True
+    assert result["log"] is True, "the drawn swap log moves into the new view"
+    assert result["logRead"] is False, "a rebuild reads no log"
+    assert result["ago"] == [" \u00b7 5m ago"], "the formatter fills the new time values"
+
+
+def test_the_boundary_timer_does_not_run_while_the_page_is_hidden(tmp_path):
+    result = _run(tmp_path, _FADE_SETUP + r"""
+sessionRows = [];
+document.visibilityState = 'hidden';
+(docListeners.visibilitychange || []).forEach((fn) => fn());
+await advance(20 * 60000);             // the fade time passes while hidden
+const hidden = { reads: take().filter((p) => p === '/api/auth/session-states?staleness=60').length,
+                 writes, shown: html.includes('abcd1234') };
+document.visibilityState = 'visible';
+(docListeners.visibilitychange || []).forEach((fn) => fn());
+await advance(2000);
+out({ hidden, shown: html.includes('abcd1234') });
+""")
+    assert result["hidden"] == {"reads": 0, "writes": 0, "shown": True}
+    assert result["shown"] is False, "the view catches up when the page shows again"
+
+
+def test_an_auto_swap_pause_counts_down_with_no_write_and_ends_once(tmp_path):
+    result = _run(tmp_path, r"""
+accountRows = [account()];
+swapSettings = { auto_swap_enabled: true, auto_swap_paused_until: iso(now + 12 * 60000) };
+await mount();
+const first = textOf('pause-left');
+await advance(5 * 60000);
+const later = textOf('pause-left');
+const during = writes;
+await advance(8 * 60000);              // the pause ends
+out({ first, later, during, writes, paused: html.includes('Paused:') });
+""")
+    assert result["first"] == ["12m"]
+    assert result["later"] == ["7m"]
+    assert result["during"] == 0
+    assert result["writes"] == 1
+    assert result["paused"] is False
