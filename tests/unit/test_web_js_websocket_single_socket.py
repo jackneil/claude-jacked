@@ -42,6 +42,10 @@ global.setTimeout = (fn, ms) => {
     return id;
 };
 global.clearTimeout = (id) => { timers.delete(id); };
+Date.now = () => now;
+// Move the clock with no timer callback, as a hidden tab that the browser
+// throttles does.
+const skip = (ms) => { now += ms; };
 const flush = () => new Promise((resolve) => realSetImmediate(resolve));
 async function advance(ms) {
     const end = now + ms;
@@ -119,8 +123,11 @@ global.document = {
     addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
     querySelector: () => null,
     querySelectorAll: () => [],
-    getElementById: () => null,
+    getElementById: (id) => (id === 'upgrade-modal' ? upgradeModal : null),
 };
+let upgradeModal = null;
+let healthPolls = 0;
+global._startHealthPolling = () => { healthPolls++; };
 const wake = () => (docListeners.visibilitychange || []).forEach((fn) => fn());
 console.log = () => {};
 console.warn = () => {};
@@ -155,8 +162,9 @@ for (let i = 0; i < 5; i++) {
     wake();
     await advance(10);
 }
-// Past the longest backoff (15 s), so every stale reconnect timer fires.
-await advance(60000);
+// Inside the open deadline (10 s). On the old code the stale reconnect
+// timers fire at 1, 2 and 4 s here, and at 8 and 15 s below.
+await advance(5000);
 serverAcceptAll();
 await advance(60000);
 out({ open: openCount(), live: liveCount(), created: sockets.length,
@@ -228,7 +236,7 @@ const timerAfterReplacedClose = jackedWS._reconnectTimer;
 // The current socket's close still schedules a reconnect.
 second._serverDrop();
 const timerAfterCurrentClose = jackedWS._reconnectTimer !== null;
-await advance(60000);
+await advance(1500);                       // the 1 s backoff, inside the open deadline
 out({ createdAfterReplacedClose, timerAfterReplacedClose, timerAfterCurrentClose,
       createdAfterCurrentClose: sockets.length, current: jackedWS.ws === sockets[sockets.length - 1] });
 """)
@@ -240,14 +248,18 @@ out({ createdAfterReplacedClose, timerAfterReplacedClose, timerAfterCurrentClose
 
 
 def test_force_reconnect_clears_a_pending_reconnect_timer(tmp_path):
-    """forceReconnect() clears a pending reconnect timer, also while it does not connect."""
+    """forceReconnect() clears a pending reconnect timer, also while it does not connect.
+
+    Production cannot reach this state (a CONNECTING socket with a pending
+    reconnect timer). The test builds it only to pin the timer clear.
+    """
     result = _run(tmp_path, r"""
 jackedWS.connect();                        // current socket is CONNECTING
 jackedWS._scheduleReconnect();             // a reconnect timer is pending
 const pendingBefore = jackedWS._reconnectTimer !== null;
 jackedWS.forceReconnect();
 const timerAfter = jackedWS._reconnectTimer;
-await advance(60000);
+await advance(5000);                       // inside the open deadline
 out({ pendingBefore, timerAfter, created: sockets.length, live: liveCount() });
 """)
     assert result["pendingBefore"] is True
@@ -268,20 +280,20 @@ jackedWS.connect();
 wake();
 await advance(10);
 serverAcceptAll();
-await advance(60000);
+await advance(20000);
 serverAcceptAll();
 
 // 2. The server drops the socket, and the backoff timer reconnects.
 jackedWS.ws._serverDrop();
-await advance(60000);
+await advance(5000);
 serverAcceptAll();
 
 // 3. A wake after the socket went CLOSING (a zombie socket).
 jackedWS.ws.readyState = WebSocket.CLOSING;
 wake();
-await advance(60000);
+await advance(5000);
 serverAcceptAll();
-await advance(60000);
+await advance(20000);
 serverAcceptAll();
 
 serverBroadcast({ type: 'sessions_changed' });
@@ -291,3 +303,120 @@ out({ runs, open: openCount(), currentIsOpen: jackedWS.isConnected() });
     assert result["open"] == 1, result
     assert result["runs"] == {"typed": 1, "wildcard": 1}, result
     assert result["currentIsOpen"] is True
+
+
+def test_a_handshake_that_hangs_is_replaced_after_the_open_deadline(tmp_path):
+    """A socket that stays CONNECTING is retired at 10 s, and the backoff makes one new socket."""
+    result = _run(tmp_path, r"""
+jackedWS.connect();
+const first = jackedWS.ws;
+await advance(9999);
+const beforeDeadline = { created: sockets.length, live: liveCount() };
+await advance(1001 + 1000);                // the 10 s deadline, then the 1 s backoff
+const afterDeadline = { created: sockets.length, live: liveCount(),
+    firstDetached: [first.onopen, first.onmessage, first.onclose, first.onerror].every((h) => h === null),
+    firstClosed: first.readyState >= 2 };
+serverAcceptAll();
+await advance(10);
+out({ beforeDeadline, afterDeadline, open: openCount(), live: liveCount(),
+      currentIsOpen: jackedWS.isConnected(), deadlineCleared: jackedWS._openDeadline === null });
+""")
+    assert result["beforeDeadline"] == {"created": 1, "live": 1}
+    after = result["afterDeadline"]
+    assert after["created"] == 2, result
+    assert after["live"] == 1, result
+    assert after["firstDetached"] is True
+    assert after["firstClosed"] is True
+    assert result["open"] == 1
+    assert result["live"] == 1
+    assert result["currentIsOpen"] is True
+    assert result["deadlineCleared"] is True
+
+
+def test_a_socket_retired_while_closing_still_starts_the_health_poll(tmp_path):
+    """An upgrade modal waits on the health poll, so a socket retired mid-close must start it."""
+    result = _run(tmp_path, r"""
+upgradeModal = { dataset: {} };            // an upgrade modal that is not terminal
+jackedWS.connect();
+serverAcceptAll();
+await advance(10);
+jackedWS.ws.readyState = WebSocket.CLOSING; // its close event has not arrived yet
+wake();
+await advance(10);
+const pollsAfterRetire = healthPolls;
+// The cleanup runs once for each outage: a second run in the same outage adds nothing.
+jackedWS._onDisconnected();
+const pollsAfterRepeat = healthPolls;
+serverAcceptAll();
+await advance(10);
+const openAfterReplace = openCount();
+// A new outage after the replacement opened runs the cleanup again.
+jackedWS.ws._serverDrop();
+out({ pollsAfterRetire, openAfterReplace, pollsAfterRepeat, pollsAfterNextOutage: healthPolls });
+""")
+    assert result["pollsAfterRetire"] == 1, result
+    assert result["openAfterReplace"] == 1
+    assert result["pollsAfterRepeat"] == 1
+    assert result["pollsAfterNextOutage"] == 2
+
+
+def test_pings_every_keepalive_interval_keep_the_socket(tmp_path):
+    """Server pings every 30 s keep an OPEN socket alive; pings run no handler."""
+    result = _run(tmp_path, r"""
+let pingRuns = 0;
+jackedWS.on('ping', () => { pingRuns++; });
+jackedWS.on('*', () => { pingRuns++; });
+jackedWS.connect();
+serverAcceptAll();
+for (let i = 0; i < 10; i++) {
+    await advance(30000);
+    jackedWS.ws._serverMessage({ type: 'ping' });
+}
+await advance(30000);
+out({ created: sockets.length, open: openCount(), pingRuns });
+""")
+    assert result == {"created": 1, "open": 1, "pingRuns": 0}
+
+
+def test_silence_past_the_limit_replaces_the_socket(tmp_path):
+    """75 s with no message on an OPEN socket retires it and makes one new socket."""
+    result = _run(tmp_path, r"""
+jackedWS.connect();
+serverAcceptAll();
+const first = jackedWS.ws;
+await advance(74999);
+const beforeLimit = sockets.length;
+await advance(1);
+const afterLimit = { created: sockets.length, firstClosed: first.readyState >= 2,
+    firstDetached: [first.onopen, first.onmessage, first.onclose, first.onerror].every((h) => h === null) };
+serverAcceptAll();
+await advance(10);
+out({ beforeLimit, afterLimit, open: openCount(), live: liveCount() });
+""")
+    assert result["beforeLimit"] == 1
+    assert result["afterLimit"] == {"created": 2, "firstClosed": True, "firstDetached": True}
+    assert result["open"] == 1
+    assert result["live"] == 1
+
+
+def test_a_wake_after_the_silence_limit_replaces_the_socket_at_once(tmp_path):
+    """A hidden tab throttles timers, so the wake itself replaces a socket past the silence limit."""
+    result = _run(tmp_path, r"""
+jackedWS.connect();
+serverAcceptAll();
+await advance(10);
+const first = jackedWS.ws;
+skip(60000);                               // under the limit: the wake keeps the socket
+wake();
+const afterEarlyWake = sockets.length;
+skip(20000);                               // past the limit, and no timer ran
+wake();
+const afterLateWake = sockets.length;
+serverAcceptAll();
+await advance(10);
+out({ afterEarlyWake, afterLateWake, firstClosed: first.readyState >= 2, open: openCount() });
+""")
+    assert result["afterEarlyWake"] == 1
+    assert result["afterLateWake"] == 2
+    assert result["firstClosed"] is True
+    assert result["open"] == 1

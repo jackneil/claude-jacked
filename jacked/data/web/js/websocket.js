@@ -49,12 +49,29 @@ function _clearAllCheckingWatchdogs() {
     _checkingWatchdogs.clear();
 }
 
+// Liveness limits for the dashboard socket. These are timeouts, not data caps.
+//
+// The opening handshake takes milliseconds on loopback or the tailnet. A
+// socket that is still CONNECTING after this time is on a dead path (for
+// example a phone that woke on a network that is gone). Chrome waits up to
+// 240 s before it fails such a handshake, so the page sets its own deadline.
+const _WS_OPEN_DEADLINE_MS = 10_000;
+// The server sends a ping every WS_KEEPALIVE_INTERVAL seconds
+// (jacked/api/main.py). An OPEN socket that receives no message (pings
+// included) for 2.5 intervals is on a dead TCP path: replace it.
+const _WS_KEEPALIVE_INTERVAL_MS = 30_000;
+const _WS_SILENCE_LIMIT_MS = 2.5 * _WS_KEEPALIVE_INTERVAL_MS;
+
 const jackedWS = {
     ws: null,
     handlers: {},           // type -> [callback, ...]
     reconnectDelay: 1000,   // Exponential backoff: 1s -> 2s -> 4s -> ... -> 15s max
     maxReconnectDelay: 15000,
     _reconnectTimer: null,
+    _openDeadline: null,    // setTimeout id of the open deadline of this.ws
+    _silenceTimer: null,    // setTimeout id of the silence watchdog of this.ws
+    _lastMessageAt: 0,      // Date.now() of the last message on this.ws
+    _disconnectHandled: false,  // true after _onDisconnected() ran for this outage
     _messageQueue: Promise.resolve(),  // Serializes async handler execution
 
     connect() {
@@ -81,10 +98,25 @@ const jackedWS = {
         }
         this.ws = ws;
 
+        // A handshake that does not finish in time is retired, and the
+        // backoff timer makes a new socket.
+        this._openDeadline = setTimeout(() => {
+            this._openDeadline = null;
+            if (ws !== this.ws || ws.readyState !== WebSocket.CONNECTING) return;
+            console.warn('[WS] Handshake did not finish in', _WS_OPEN_DEADLINE_MS + 'ms; reconnecting');
+            this._retire(ws);
+            this.ws = null;
+            this._scheduleReconnect();
+        }, _WS_OPEN_DEADLINE_MS);
+
         // Each handler closes over its own socket and does nothing after
         // that socket is replaced.
         ws.onopen = () => {
             if (ws !== this.ws) return;
+            this._clearSocketTimers();
+            this._disconnectHandled = false;
+            this._lastMessageAt = Date.now();
+            this._armSilenceWatchdog(ws);
             console.log('[WS] Connected');
             this.reconnectDelay = 1000;  // Reset backoff on successful connect
             // Stop logs fallback polling now that WS is live
@@ -96,6 +128,7 @@ const jackedWS = {
 
         ws.onmessage = (event) => {
             if (ws !== this.ws) return;
+            this._lastMessageAt = Date.now();  // pings count: they prove the path is live
             let msg;
             try {
                 msg = JSON.parse(event.data);
@@ -121,31 +154,8 @@ const jackedWS = {
         ws.onclose = () => {
             if (ws !== this.ws) return;
             console.log('[WS] Disconnected — reconnecting in', this.reconnectDelay + 'ms');
-            // Insert disconnect marker in server logs tab
-            if (typeof _srvInsertDisconnectMarker === 'function') _srvInsertDisconnectMarker();
-            // Reset polling to fast interval since WS is no longer providing updates
-            if (typeof _wsPollingAdjusted !== 'undefined') _wsPollingAdjusted = false;
-            if (typeof stopPolling === 'function' && typeof startPolling === 'function') {
-                stopPolling();
-                startPolling();
-            }
-            // Start logs fallback polling while WS is down
-            if (typeof startLogsFallbackPolling === 'function') startLogsFallbackPolling();
-            // Clean up stuck usage refresh states (no completion messages will arrive)
-            document.querySelectorAll('[data-account-id].usage-checking, [data-account-id].usage-queued').forEach(
-                el => el.classList.remove('usage-checking', 'usage-queued')
-            );
-            document.querySelectorAll('.usage-status-overlay').forEach(el => el.remove());
-            // Cancel any pending watchdogs — they'd clobber the fresh render on reconnect.
-            _clearAllCheckingWatchdogs();
-            // If upgrade modal is open and WS drops, server is likely restarting — begin health poll.
-            // Skip a TERMINAL modal (a remote page that turned remote access off): that page will
-            // never reconnect, so polling would only clobber its terminal message and dead-end on a
-            // false "taking longer than expected" error.
-            const upModal = document.getElementById('upgrade-modal');
-            if (upModal && upModal.dataset.terminal !== '1' && typeof _startHealthPolling === 'function') {
-                _startHealthPolling();
-            }
+            this._clearSocketTimers();
+            this._onDisconnected();
             this._scheduleReconnect();
         };
 
@@ -157,11 +167,89 @@ const jackedWS = {
     },
 
     /**
+     * Run the page cleanup for a lost socket: the disconnect marker, the
+     * fast poll, the logs fallback poll, the stuck usage states and the
+     * health poll of an open upgrade modal. It runs once for each outage;
+     * the next open resets it.
+     */
+    _onDisconnected() {
+        if (this._disconnectHandled) return;
+        this._disconnectHandled = true;
+        // Insert disconnect marker in server logs tab
+        if (typeof _srvInsertDisconnectMarker === 'function') _srvInsertDisconnectMarker();
+        // Reset polling to fast interval since WS is no longer providing updates
+        if (typeof _wsPollingAdjusted !== 'undefined') _wsPollingAdjusted = false;
+        if (typeof stopPolling === 'function' && typeof startPolling === 'function') {
+            stopPolling();
+            startPolling();
+        }
+        // Start logs fallback polling while WS is down
+        if (typeof startLogsFallbackPolling === 'function') startLogsFallbackPolling();
+        // Clean up stuck usage refresh states (no completion messages will arrive)
+        document.querySelectorAll('[data-account-id].usage-checking, [data-account-id].usage-queued').forEach(
+            el => el.classList.remove('usage-checking', 'usage-queued')
+        );
+        document.querySelectorAll('.usage-status-overlay').forEach(el => el.remove());
+        // Cancel any pending watchdogs — they'd clobber the fresh render on reconnect.
+        _clearAllCheckingWatchdogs();
+        // If upgrade modal is open and WS drops, server is likely restarting — begin health poll.
+        // Skip a TERMINAL modal (a remote page that turned remote access off): that page will
+        // never reconnect, so polling would only clobber its terminal message and dead-end on a
+        // false "taking longer than expected" error.
+        const upModal = document.getElementById('upgrade-modal');
+        if (upModal && upModal.dataset.terminal !== '1' && typeof _startHealthPolling === 'function') {
+            _startHealthPolling();
+        }
+    },
+
+    _clearSocketTimers() {
+        if (this._openDeadline) {
+            clearTimeout(this._openDeadline);
+            this._openDeadline = null;
+        }
+        if (this._silenceTimer) {
+            clearTimeout(this._silenceTimer);
+            this._silenceTimer = null;
+        }
+    },
+
+    /**
+     * Replace an OPEN socket that received no message for
+     * _WS_SILENCE_LIMIT_MS. The timer fires at the limit and checks again.
+     */
+    _armSilenceWatchdog(ws) {
+        const wait = Math.max(0, _WS_SILENCE_LIMIT_MS - (Date.now() - this._lastMessageAt));
+        this._silenceTimer = setTimeout(() => {
+            this._silenceTimer = null;
+            if (ws !== this.ws || ws.readyState !== WebSocket.OPEN) return;
+            if (this._isSilent()) {
+                console.warn('[WS] No message for', _WS_SILENCE_LIMIT_MS + 'ms; reconnecting');
+                this._replace();
+                return;
+            }
+            this._armSilenceWatchdog(ws);
+        }, wait);
+    },
+
+    /**
+     * True when the current socket is OPEN but received no message
+     * for _WS_SILENCE_LIMIT_MS.
+     */
+    _isSilent() {
+        return !!this.ws && this.ws.readyState === WebSocket.OPEN
+            && Date.now() - this._lastMessageAt >= _WS_SILENCE_LIMIT_MS;
+    },
+
+    /**
      * Detach the four handlers of a socket and close it. A retired socket
      * runs no handler, so it cannot schedule a reconnect or handle a message.
+     * A socket that was not OPEN can be mid-close with its close event not
+     * yet delivered, so its page cleanup runs here.
      */
     _retire(ws) {
         if (!ws) return;
+        if (ws === this.ws) this._clearSocketTimers();
+        const wasOpen = ws.readyState === WebSocket.OPEN;
         ws.onopen = null;
         ws.onmessage = null;
         ws.onclose = null;
@@ -169,6 +257,7 @@ const jackedWS = {
         if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) {
             try { ws.close(); } catch {}
         }
+        if (!wasOpen) this._onDisconnected();
     },
 
     _scheduleReconnect() {
@@ -188,10 +277,17 @@ const jackedWS = {
             clearTimeout(this._reconnectTimer);
             this._reconnectTimer = null;
         }
-        // A socket that is still connecting gets its own open or close event.
-        // Closing it here would only start a second socket.
+        // A socket that is still connecting gets its own open or close event,
+        // or the open deadline retires it. Closing it here would only start
+        // a second socket.
         if (this.ws && this.ws.readyState === WebSocket.CONNECTING) return;
-        // connect() retires the current socket before it makes a new one.
+        this._replace();
+    },
+
+    /**
+     * Make a new socket now. connect() retires the current socket first.
+     */
+    _replace() {
         this._messageQueue = Promise.resolve();  // Discard stale queued messages
         this.reconnectDelay = 1000;
         this.connect();
@@ -758,7 +854,8 @@ let _lastVisibilityRefresh = 0;
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
         // Page is back in foreground — socket may be zombie
-        if (!jackedWS.isConnected()) {
+        // An OPEN socket that went silent past the limit is a zombie too.
+        if (!jackedWS.isConnected() || jackedWS._isSilent()) {
             _wsPollingAdjusted = false;
             jackedWS.forceReconnect();
         }
