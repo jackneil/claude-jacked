@@ -329,7 +329,9 @@ const _TIME_BOUNDARY_SLACK_MS = 50;
 const _FADE_RETRY_MS = 60000;
 
 const _TIME_VALUE_RE = /data-ts="[^"]*"/g;
-const _MARKER_LEFT_RE = /(class="elapsed-marker" style="left: )[^"]*(")/g;
+// Only the dashboard marker, which carries data-fmt="elapsed" (usage.js
+// renderUsageBar): no other style is blanked.
+const _MARKER_LEFT_RE = /(class="elapsed-marker" style="left: )[^"]*("(?= data-ts="[^"]*" data-fmt="elapsed"))/g;
 
 /** The markup that the gate compares: the time values blanked. */
 function accountsCompareKey(markup) {

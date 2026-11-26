@@ -81,8 +81,9 @@ function renderUsageBar(percentage, resetTime, elapsedFraction, label, opts) {
     if (Number.isFinite(resetMs)) _usageNoteBoundary(resetMs);
 
     let markerHtml = '';
-    if (elapsedFraction !== null && elapsedFraction !== undefined && elapsedFraction >= 0 && elapsedFraction <= 1) {
-        const markerPos = (elapsedFraction * 100).toFixed(1);
+    const markerLeft = elapsedMarkerLeft(elapsedFraction);
+    if (markerLeft !== null) {
+        const markerPos = markerLeft.slice(0, -1);
         // The dashboard marker is a time value: data-ts (the reset) and
         // data-window (the window length) let formatTimeElements() (utils.js)
         // move it, and the accounts view compares its markup without the
@@ -221,6 +222,20 @@ function computeElapsedFraction(resetsAt, windowSeconds, nowMs) {
     const elapsed = (now - (resetMs - windowMs)) / windowMs;
     if (!Number.isFinite(elapsed) || elapsed >= 1) return null;
     return Math.max(0, elapsed);
+}
+
+/**
+ * The left offset of the elapsed ("now") marker for an elapsed fraction:
+ * "42.0%", or null when there is no marker (no fraction, or one outside
+ * 0..1). renderUsageBar and the time-value formatter (utils.js
+ * formatTimeElements) both use it, so the marker a render draws and the one
+ * the formatter moves cannot differ.
+ * @param {number|null} fraction - From computeElapsedFraction.
+ * @returns {string|null}
+ */
+function elapsedMarkerLeft(fraction) {
+    if (fraction === null || fraction === undefined || !(fraction >= 0 && fraction <= 1)) return null;
+    return (fraction * 100).toFixed(1) + '%';
 }
 
 /**

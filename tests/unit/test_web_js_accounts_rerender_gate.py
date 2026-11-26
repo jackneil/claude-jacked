@@ -586,3 +586,58 @@ out({ first, later, during, writes, paused: html.includes('Paused:') });
     assert result["during"] == 0
     assert result["writes"] == 1
     assert result["paused"] is False
+
+
+def test_two_renders_60_s_apart_skip_the_write_and_move_the_marker(tmp_path):
+    result = _run(tmp_path, _SETUP + r"""
+const markers = () => timeEls.filter((e) => e.dataset.fmt === 'elapsed');
+const before = markers().map((e) => e.style.left);
+const nodes = markers();
+await advance(60000);
+rerenderAccountsView();
+await advance(10);
+out({ writes, before, after: markers().map((e) => e.style.left),
+      sameNodes: markers().every((e, i) => e === nodes[i]) });
+""")
+    assert result["writes"] == 0
+    assert result["sameNodes"] is True
+    # The 5h marker moves 1 minute of 300 (0.3 %); the 7d marker less than 0.1 %.
+    assert result["after"][0] != result["before"][0]
+    assert float(result["after"][0].rstrip("%")) == pytest.approx(
+        float(result["before"][0].rstrip("%")) + 100 / 300, abs=0.11)
+
+
+def test_the_formatter_moves_the_marker_with_the_render_math(tmp_path):
+    """The left offset the formatter writes equals the one a fresh render
+    draws, at each moment, and the marker hides after the reset passes."""
+    result = _run(tmp_path, _SETUP + r"""
+const resetMs = new Date(window.jackedState.accounts[0].cached_5h_resets_at).getTime();
+const el = timeEls.find((e) => e.dataset.fmt === 'elapsed');
+const pairs = [];
+for (const back of [4 * 3600000, 3600000, 61000, 1000]) {
+    const t = resetMs - back;
+    formatTimeElements(content, t);
+    const drawn = renderUsageBar(40, iso(resetMs), computeElapsedFraction(iso(resetMs), 18000, t), '5h limit',
+                                 { windowSeconds: 18000 });
+    pairs.push([el.style.left, /style="left: ([^"]*)"/.exec(drawn)[1], el.style.display || '']);
+}
+formatTimeElements(content, resetMs + 10);
+out({ pairs, after: el.style.display });
+""")
+    for formatted, drawn, display in result["pairs"]:
+        assert formatted == drawn
+        assert display == ""
+    assert result["after"] == "none", "after the reset the render draws no marker"
+
+
+def test_the_gate_blanks_only_the_dashboard_marker_offset(tmp_path):
+    result = _run(tmp_path, r"""
+const compact = renderUsageBar(40, iso(now + 3600000), 0.8, '5h', { compact: true, windowSeconds: 18000 });
+const dash = renderUsageBar(40, iso(now + 3600000), 0.8, '5h limit', { windowSeconds: 18000 });
+const other = '<div class="elapsed-marker" style="left: 12.0%"></div>';
+out({ compactSame: accountsCompareKey(compact) === compact,
+      otherSame: accountsCompareKey(other) === other,
+      dashBlank: /class="elapsed-marker" style="left: " data-ts="" data-fmt="elapsed"/.test(accountsCompareKey(dash)),
+      compactHasTs: compact.includes('data-ts') });
+""")
+    assert result == {"compactSame": True, "otherSame": True, "dashBlank": True, "compactHasTs": False}

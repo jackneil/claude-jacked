@@ -251,10 +251,16 @@ function formatTimeElements(root, nowMs) {
         const el = els[i];
         const data = el.dataset || {};
         if (data.fmt === 'elapsed') {
-            if (typeof computeElapsedFraction !== 'function') continue;
-            const f = computeElapsedFraction(Number(data.ts), Number(data.window), now);
-            if (f === null || !el.style) continue;
-            const left = (f * 100).toFixed(1) + '%';
+            // The same math as the render (usage.js computeElapsedFraction and
+            // elapsedMarkerLeft). After the reset passes there is no marker:
+            // the formatter hides it until the boundary render removes it.
+            if (typeof computeElapsedFraction !== 'function' || typeof elapsedMarkerLeft !== 'function' || !el.style) continue;
+            const left = elapsedMarkerLeft(computeElapsedFraction(Number(data.ts), Number(data.window), now));
+            if (left === null) {
+                if (el.style.display !== 'none') el.style.display = 'none';
+                continue;
+            }
+            if (el.style.display === 'none') el.style.display = '';
             if (el.style.left !== left) el.style.left = left;
             continue;
         }
