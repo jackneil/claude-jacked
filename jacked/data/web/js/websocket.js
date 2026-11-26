@@ -435,6 +435,8 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
     if (!ids.length || typeof loadAccounts !== 'function') return;
     const find = (id) => (window.jackedState.accounts || []).find((a) => a.id === id);
     const before = new Map(ids.map((id) => [id, _usageCardShape(find(id))]));
+    // The gate's view of the page before the new values arrive (app.js).
+    const keyBefore = typeof accountsGateKeyNow === 'function' ? accountsGateKeyNow() : null;
     await loadAccounts();
     // A bulk usage refresh draws every card itself when it finishes.
     if (window.jackedState._usageRefreshInProgress) return;
@@ -442,10 +444,11 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
         _rerenderAfterPush();
         return;
     }
+    let allPatched = true;
     for (const id of ids) {
         const acct = find(id);
         const card = document.querySelector('[data-account-id="' + id + '"]');
-        if (!acct || !card) continue;
+        if (!acct || !card) { allPatched = false; continue; }
         _usageUpdateCardDOM(card, acct);
         // The per-model list and the extra usage credits, inside the details
         // section. The section node stays, so an expanded section stays open.
@@ -454,6 +457,8 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
             details.innerHTML = renderPerModelBars(acct.usage) + renderExtraUsageCredits(acct.usage);
         }
     }
+    // Each listed card shows the new values: keep the gate in step.
+    if (allPatched && typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(keyBefore);
 });
 
 // The remote-access setting changed. The event carries no value, because
@@ -698,7 +703,11 @@ jackedWS.on('usage_refresh_progress', (msg) => {
             _clearCheckingWatchdog(d.account_id);
             _usageInjectOverlay(card, 'done', 'Updated!');
             // Surgically patch usage data in the card DOM
-            if (d.account_data) _usageUpdateCardDOM(card, d.account_data);
+            if (d.account_data) {
+                const keyBefore = typeof accountsGateKeyNow === 'function' ? accountsGateKeyNow() : null;
+                _usageUpdateCardDOM(card, d.account_data);
+                if (typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(keyBefore);
+            }
             setTimeout(() => {
                 _usageRemoveOverlay(card);
                 card.classList.remove('usage-done');
@@ -896,6 +905,10 @@ jackedWS.on('usage_poll_updated', (msg) => {
     var d = msg.payload || msg;
     if (!d.account_id || !d.account_data) return;
 
+    // The gate's view of the page before the merge (app.js).
+    var card = document.querySelector('[data-account-id="' + d.account_id + '"]');
+    var keyBefore = card && typeof accountsGateKeyNow === 'function' ? accountsGateKeyNow() : null;
+
     // Update the account in jackedState so countdown reads fresh data
     var accounts = window.jackedState.accounts || [];
     for (var i = 0; i < accounts.length; i++) {
@@ -906,9 +919,9 @@ jackedWS.on('usage_poll_updated', (msg) => {
     }
 
     // Surgically update the card DOM (usage bars + cache age)
-    var card = document.querySelector('[data-account-id="' + d.account_id + '"]');
     if (card && typeof _usageUpdateCardDOM === 'function') {
         _usageUpdateCardDOM(card, d.account_data);
+        if (typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(keyBefore);
     }
 });
 

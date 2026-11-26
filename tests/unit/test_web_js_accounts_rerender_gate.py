@@ -175,13 +175,18 @@ Object.defineProperty(content, 'innerHTML', {
 });
 content.querySelectorAll = (sel) => (sel === '[data-ts]' ? timeEls : []);
 const toasts = makeEl('toast-container');
+const cards = {};
 const docListeners = {};
 global.document = {
     visibilityState: 'visible',
     documentElement: { classList: { contains: () => false } },
     addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
     getElementById: (id) => (id === 'content' ? content : id === 'toast-container' ? toasts : (idEls[id] || null)),
-    querySelector: () => null,
+    // An account card, found by data-account-id as the page finds it.
+    querySelector: (sel) => {
+        const m = /^\[data-account-id="(\d+)"\]$/.exec(sel);
+        return m ? (cards[m[1]] || null) : null;
+    },
     querySelectorAll: () => [],
     createElement: () => makeEl(null),
     body: makeEl('body'),
@@ -499,6 +504,8 @@ out({
     lookup: document.getElementById('inp-session-lookup').value,
     banner: document.getElementById('oauth-flow-status').children.includes(banner),
     log: document.getElementById('swap-history-container').children.includes(drawnLog),
+    counter: document.getElementById('auto-swap-24h-counter').textContent,
+    swapsLast24h: window.jackedState.swapsLast24h,
     logRead: take().includes('/api/settings/swap-log?limit=20'),
     ago: textOf('ago'),
 });
@@ -510,6 +517,8 @@ out({
     assert result["lookup"] == "abcd12"
     assert result["banner"] is True
     assert result["log"] is True, "the drawn swap log moves into the new view"
+    assert result["swapsLast24h"] == 0
+    assert result["counter"] == "0 swaps / 24h", "the rebuild fills the 24h counter from state"
     assert result["logRead"] is False, "a rebuild reads no log"
     assert result["ago"] == [" \u00b7 5m ago"], "the formatter fills the new time values"
 
@@ -641,3 +650,95 @@ out({ compactSame: accountsCompareKey(compact) === compact,
       compactHasTs: compact.includes('data-ts') });
 """)
     assert result == {"compactSame": True, "otherSame": True, "dashBlank": True, "compactHasTs": False}
+
+
+_PATCH_SETUP = _SETUP + r"""
+jackedWS.connect();
+sockets.forEach((s) => s._serverOpen());
+await advance(10);
+cards['1'] = makeEl(null);             // the card that the patch finds
+take();
+writes = 0;
+const poll = (pct) => serverSend({ type: 'usage_poll_updated',
+    payload: { account_id: 1, account_data: { id: 1, cached_usage_5h: pct } } });
+"""
+
+
+def test_a_usage_patch_then_a_same_data_rerender_does_no_write(tmp_path):
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+poll(45);
+await advance(10);
+rerenderAccountsView();
+await advance(10);
+const viaPoll = writes;
+accountRows = [account({ cached_usage_5h: 55 })];
+serverSend({ type: 'accounts_usage_changed', payload: { account_ids: [1] } });
+await advance(10);
+rerenderAccountsView();
+await advance(10);
+out({ viaPoll, writes });
+""")
+    assert result == {"viaPoll": 0, "writes": 0}
+
+
+def test_a_usage_patch_while_the_gate_is_out_of_step_still_writes(tmp_path):
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+// The state changed with no render: the page shows the old label.
+accountRows = [account({ display_name: 'Work' })];
+await loadAccounts();
+poll(45);
+await advance(10);
+rerenderAccountsView();
+await advance(10);
+out({ writes, shown: html.includes('>Work<') });
+""")
+    assert result == {"writes": 1, "shown": True}
+
+
+def test_a_patch_then_a_refetch_back_to_the_old_values_writes(tmp_path):
+    """The page shows the patched 45 %. A full refetch brings back 40 %: the
+    render must write, not skip on the old snapshot."""
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+poll(45);
+await advance(10);
+accountRows = [account()];             // 40 %, the values before the patch
+await loadAccounts();
+rerenderAccountsView();
+await advance(10);
+out({ writes });
+""")
+    assert result == {"writes": 1}
+
+
+def test_a_failed_session_read_at_a_fade_time_sets_the_timer_again(tmp_path):
+    result = _run(tmp_path, _FADE_SETUP + r"""
+let reads = 0;
+loadActiveSessions = async () => { reads++; throw new Error('read failed'); };
+await advance(10 * 60000 + 2000);      // the fade time: the read fails
+const atFade = reads;
+await advance(61000);                  // the timer is still alive: it asks again
+out({ atFade, reads });
+""")
+    assert result["atFade"] == 1
+    assert result["reads"] == 2
+
+
+def test_the_timer_fires_once_during_a_bulk_usage_refresh(tmp_path):
+    result = _run(tmp_path, r"""
+// The token warning threshold is 5 s away.
+accountRows = [account({ expires_at: Math.floor(now / 1000) + 3600 + 5 })];
+await mount();
+let fired = 0;
+const realBoundary = onAccountsTimeBoundary;
+onAccountsTimeBoundary = (fade) => { fired++; return realBoundary(fade); };
+window.jackedState._usageRefreshInProgress = true;
+await advance(30000);
+const during = fired;
+window.jackedState._usageRefreshInProgress = false;
+await refreshAndRender();              // the refresh end draws and sets the timer
+await advance(10);
+out({ during, writes, warning: html.includes('status-dot warning') });
+""")
+    assert result["during"] == 1
+    assert result["writes"] == 1
+    assert result["warning"] is True

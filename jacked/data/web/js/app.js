@@ -412,7 +412,11 @@ function armAccountsBoundaryTimer() {
     _accountsGate.timer = setTimeout(() => {
         _accountsGate.timer = null;
         if (fade) _accountsGate.fadeRead = fadeTime;
-        onAccountsTimeBoundary(fade);
+        // onAccountsTimeBoundary sets the timer again after a failed read;
+        // the failure is logged here, not left unhandled.
+        Promise.resolve(onAccountsTimeBoundary(fade)).catch((e) => {
+            console.error('Time boundary render failed:', e);
+        });
     }, delay);
 }
 
@@ -425,13 +429,22 @@ function armAccountsBoundaryTimer() {
 async function onAccountsTimeBoundary(fade) {
     if (window.jackedState.activeRoute !== 'accounts') return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    if (fade) await loadActiveSessions();
-    // A bulk usage refresh draws the view when it finishes.
-    if (window.jackedState._usageRefreshInProgress) {
-        armAccountsBoundaryTimer();
-        return;
+    // Each path below sets the timer again, or leaves that to a draw that
+    // follows. A failed read must not leave the timer dead.
+    let handedOn = false;
+    try {
+        if (fade) await loadActiveSessions();
+        // A bulk usage refresh draws the view, and sets the timer, when it
+        // finishes. Setting it here would fire again each second.
+        if (window.jackedState._usageRefreshInProgress) {
+            handedOn = true;
+            return;
+        }
+        rerenderAccountsView();
+        handedOn = true;
+    } finally {
+        if (!handedOn) armAccountsBoundaryTimer();
     }
-    rerenderAccountsView();
 }
 
 /**
@@ -574,6 +587,35 @@ function onAccountsViewPatched(root) {
     if (typeof formatTimeElements === 'function') formatTimeElements(root);
     if (_accountsGate.markup === null || typeof takeTimeBoundaries !== 'function') return;
     _accountsGate.boundaries = takeTimeBoundaries();
+    armAccountsBoundaryTimer();
+}
+
+/**
+ * The compared markup of the accounts view for the state now, or null when
+ * the view is not shown or the gate has no markup. A usage patch path calls
+ * it before it merges new values into the state (string work only).
+ */
+function accountsGateKeyNow() {
+    if (window.jackedState.activeRoute !== 'accounts' || _accountsGate.markup === null) return null;
+    if (typeof renderAccounts !== 'function') return null;
+    return accountsCompareKey(renderAccounts(window.jackedState.accounts));
+}
+
+/**
+ * Keep the gate in step after an in-place usage patch (_usageUpdateCardDOM).
+ * When the page was in step before the patch (keyBefore equals the gate's
+ * markup), the patched page shows the new state: the gate takes the
+ * markup of the new state, and the next render with the same data skips.
+ * Otherwise the gate stays as it is, and the next render writes. String
+ * work only: no DOM write.
+ * @param {string|null} keyBefore - accountsGateKeyNow() before the merge.
+ */
+function syncAccountsGateAfterPatch(keyBefore) {
+    if (keyBefore === null || keyBefore !== _accountsGate.markup) return;
+    if (typeof resetTimeBoundaries === 'function') resetTimeBoundaries();
+    const markup = renderAccounts(window.jackedState.accounts);
+    _accountsGate.boundaries = typeof takeTimeBoundaries === 'function' ? takeTimeBoundaries() : null;
+    _accountsGate.markup = accountsCompareKey(markup);
     armAccountsBoundaryTimer();
 }
 
