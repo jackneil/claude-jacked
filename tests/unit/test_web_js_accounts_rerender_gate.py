@@ -522,13 +522,51 @@ document.visibilityState = 'hidden';
 await advance(20 * 60000);             // the fade time passes while hidden
 const hidden = { reads: take().filter((p) => p === '/api/auth/session-states?staleness=60').length,
                  writes, shown: html.includes('abcd1234') };
+// An account action is in flight: the visibility handler reads no data, so
+// only the boundary timer can bring the view up to date.
+window.jackedState._accountActionInFlight = true;
 document.visibilityState = 'visible';
 (docListeners.visibilitychange || []).forEach((fn) => fn());
 await advance(2000);
-out({ hidden, shown: html.includes('abcd1234') });
+out({ hidden, reads: take().filter((p) => p === '/api/auth/session-states?staleness=60').length,
+      shown: html.includes('abcd1234') });
 """)
     assert result["hidden"] == {"reads": 0, "writes": 0, "shown": True}
-    assert result["shown"] is False, "the view catches up when the page shows again"
+    assert result["reads"] == 1, "a fade time that passed while hidden is read at once"
+    assert result["shown"] is False
+
+
+def test_a_session_the_server_still_returns_is_read_again_after_a_wait(tmp_path):
+    """At its fade time the server can still return a session (a remote
+    page's clock can run ahead). The page asks again after a minute, not in
+    a loop."""
+    result = _run(tmp_path, _FADE_SETUP + r"""
+await advance(10 * 60000 + 2000);      // the fade time passes; the server keeps it
+const atFade = take().filter((p) => p === '/api/auth/session-states?staleness=60').length;
+await advance(50000);
+const soon = take().filter((p) => p === '/api/auth/session-states?staleness=60').length;
+sessionRows = [];
+await advance(20000);
+out({ atFade, soon, later: take().filter((p) => p === '/api/auth/session-states?staleness=60').length,
+      shown: html.includes('abcd1234') });
+""")
+    assert result["atFade"] == 1
+    assert result["soon"] == 0
+    assert result["later"] == 1
+    assert result["shown"] is False
+
+
+def test_a_rebuild_keeps_the_decision_log_filter_of_its_rows(tmp_path):
+    result = _run(tmp_path, _SETUP + r"""
+const box = document.getElementById('decision-log-container');
+box.dataset.showAll = 'true';
+accountRows = [account({ display_name: 'Work' })];
+await loadAccounts();
+rerenderAccountsView();
+await advance(10);
+out({ writes, showAll: document.getElementById('decision-log-container').dataset.showAll });
+""")
+    assert result == {"writes": 1, "showAll": "true"}
 
 
 def test_an_auto_swap_pause_counts_down_with_no_write_and_ends_once(tmp_path):

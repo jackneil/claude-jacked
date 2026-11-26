@@ -555,11 +555,15 @@ function buildDecisionDetailHtml(d, detailId) {
 }
 
 async function renderDecisionLog(containerId) {
+    const first = document.getElementById(containerId);
+    if (!first) return;
+
+    const showAll = first.dataset.showAll === 'true';
+    const entries = await loadDecisionLog(showAll);
+    // A rebuild of the accounts view during the read makes a new container:
+    // draw into the one on the page.
     const container = document.getElementById(containerId);
     if (!container) return;
-
-    const showAll = container.dataset.showAll === 'true';
-    const entries = await loadDecisionLog(showAll);
 
     const toggleLabel = showAll ? 'Show swaps only' : 'Show all checks';
     const toggleBtn = '<button onclick="toggleDecisionLogFilter()" ' +

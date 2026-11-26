@@ -178,6 +178,9 @@ function timeValueSpan(ms, fmt, attrs, cls) {
     return `<span${clsAttr} data-ts="${ts}" data-fmt="${fmt}"${extra}></span>`;
 }
 
+/** The text kinds that formatTimeElements() fills. */
+const TIME_VALUE_KINDS = ['ago', 'updated', 'remaining', 'countdown', 'pause-left'];
+
 /**
  * The text of one time value at nowMs.
  *   ago       "just now", "5m ago", "3h ago", "2d ago"; '' for a future time
@@ -255,6 +258,8 @@ function formatTimeElements(root, nowMs) {
             if (el.style.left !== left) el.style.left = left;
             continue;
         }
+        // An element of another kind (or of none) is not ours: leave it.
+        if (!TIME_VALUE_KINDS.includes(data.fmt)) continue;
         const text = timeValueText(data.fmt, data.ts === '' ? NaN : Number(data.ts), now, data);
         if (el.textContent !== text) el.textContent = text;
     }

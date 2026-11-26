@@ -357,6 +357,9 @@ out({ intervals, closedFetches, openFetches: take(), intervalsAfter: intervalCou
     polled = [p for p in result["closedFetches"] if p in POLL_PATHS]
     # Three 30 s ticks in 95 s, each one reads the three values.
     assert sorted(polled) == sorted(list(POLL_PATHS) * 3), result
+    # The logs have only socket events: each tick reads them too.
+    assert result["closedFetches"].count(SWAP_LOG) == 3, result
+    assert result["closedFetches"].count(DECISION_LOG) == 3, result
     assert result["openFetches"] == []
     assert result["intervalsAfter"] == 0
 

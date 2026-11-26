@@ -1015,9 +1015,11 @@ async function _triggerSingleUsageRefresh(accountId) {
         if (typeof _clearCheckingWatchdog === 'function') _clearCheckingWatchdog(accountId);
         if (window.jackedState.activeRoute === 'accounts') {
             await refreshAndRender();
-            // Apply success overlay to the newly-rendered card (old DOM node was replaced)
+            // Apply the success overlay to the card. A rebuild made a new node;
+            // a gate skip (same markup) kept the node, with its checking state.
             const fresh = document.querySelector('[data-account-id="' + accountId + '"]');
             if (fresh) {
+                fresh.classList.remove('usage-checking');
                 fresh.classList.add('usage-done');
                 if (typeof _usageInjectOverlay === 'function') {
                     _usageInjectOverlay(fresh, 'done', 'Updated!');

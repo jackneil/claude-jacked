@@ -316,6 +316,7 @@ const _accountsGate = {
     markup: null,        // the compared markup of the last write or skip
     boundaries: null,    // {at, fadeAt} that the last render noted
     timer: null,         // the next-time-boundary setTimeout
+    fadeRead: null,      // the fade time that the page last read the sessions for
 };
 
 // The shortest wait of the boundary timer. At a fade time the server can
@@ -396,15 +397,19 @@ function armAccountsBoundaryTimer() {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const now = Date.now();
     const b = _accountsGate.boundaries || { at: Infinity, fadeAt: Infinity };
-    // A fade time that passed is a session that the server still returned:
-    // ask again after a short wait, not in a loop.
-    const fadeAt = b.fadeAt <= now ? now + _FADE_RETRY_MS : b.fadeAt;
+    // A fade time that passed and that the page read the sessions for is a
+    // session that the server still returned: ask again after a wait, not in
+    // a loop. A fade time that passed while the page was hidden is read at once.
+    let fadeAt = b.fadeAt;
+    if (fadeAt <= now) fadeAt = fadeAt === _accountsGate.fadeRead ? now + _FADE_RETRY_MS : now;
     const at = Math.min(b.at, _nextLocalMidnight(now), fadeAt);
     if (!Number.isFinite(at)) return;
     const fade = fadeAt <= at;
+    const fadeTime = b.fadeAt;
     const delay = Math.max(_TIME_BOUNDARY_MIN_MS, at - now + _TIME_BOUNDARY_SLACK_MS);
     _accountsGate.timer = setTimeout(() => {
         _accountsGate.timer = null;
+        if (fade) _accountsGate.fadeRead = fadeTime;
         onAccountsTimeBoundary(fade);
     }, delay);
 }
@@ -471,11 +476,14 @@ function drawAccountsView(opts) {
     // (swap_log_changed, decision_log_entry), so a rebuild moves the drawn
     // nodes and reads neither log again.
     const savedLogs = {};
+    let savedShowAll = null;  // the decision log filter that the drawn rows use
     if (mounted) {
         for (const id of ['swap-history-container', 'decision-log-container']) {
             const el = document.getElementById(id);
             if (el) savedLogs[id] = [...(el.childNodes || [])];
         }
+        const box = document.getElementById('decision-log-container');
+        if (box && box.dataset) savedShowAll = box.dataset.showAll;
     }
 
     content.innerHTML = markup;
@@ -496,6 +504,7 @@ function drawAccountsView(opts) {
     const decisionBox = document.getElementById('decision-log-container');
     if (decisionBox) {
         if (savedLogs['decision-log-container']) {
+            if (savedShowAll !== null && savedShowAll !== undefined) decisionBox.dataset.showAll = savedShowAll;
             decisionBox.textContent = '';
             savedLogs['decision-log-container'].forEach(node => decisionBox.appendChild(node));
         } else if (typeof renderDecisionLog === 'function') {
@@ -653,6 +662,9 @@ function startPolling() {
         // offering a Use Account button the server now refuses.
         await loadActiveCredential();
         rerenderAccountsView();
+        // The swap log and the decision log have only socket events, and a
+        // rebuild does not read them again: the poll reads them.
+        reloadAccountsLogs();
     }, FALLBACK_POLL_MS);
 }
 
