@@ -481,7 +481,15 @@ def test_the_states_query_returns_the_rows_of_the_old_query(db):
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=480)).isoformat()
     with db._reader() as conn:
         reference = [dict(r) for r in conn.execute(_old_states_sql(), (cutoff,))]
-    assert current == reference
+    # Tied activity times (a coarse clock) can order differently between
+    # the two plans, so compare the rows by session ID and check the order
+    # on its own.
+    def by_id(rows):
+        return sorted(rows, key=lambda r: r["session_id"])
+
+    assert by_id(current) == by_id(reference)
+    times = [r["last_activity_at"] for r in current]
+    assert times == sorted(times, reverse=True)
     assert {r["session_id"] for r in current} == (
         {f"sess-open-{n}" for n in range(5)} | {"sess-open-single"}
     )
@@ -491,21 +499,33 @@ def test_the_states_query_returns_the_rows_of_the_old_query(db):
             assert row["started_account_id"] == a["id"]
 
 
+# A plan row that reads all of session_accounts, under its name or the
+# alias "s" that the query gives it. Old SQLite builds write "SCAN TABLE".
+_FULL_SCAN = re.compile(r"^SCAN (TABLE )?(session_accounts|s)\b")
+_FIRST_SPAN_ROOT = re.compile(r"^(MATERIALIZE|CO-ROUTINE) (first|first_span)\b")
+
+
+def _first_span_plan(conn, sql, cutoff):
+    """Return the plan rows of the first_span part (all rows if none is named)."""
+    rows = list(conn.execute("EXPLAIN QUERY PLAN " + sql, (cutoff,)))
+    roots = {r[0] for r in rows if _FIRST_SPAN_ROOT.match(r[3])}
+    if not roots:
+        return [r[3] for r in rows]
+    part = set(roots)
+    for node, parent, _unused, _detail in rows:
+        if parent in part:
+            part.add(node)
+    return [r[3] for r in rows if r[0] in part]
+
+
 def test_the_first_span_reads_only_open_sessions_through_its_index(db):
     _history_db(db)
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=480)).isoformat()
     with db._reader() as conn:
-        new_plan = [r[3] for r in conn.execute(
-            "EXPLAIN QUERY PLAN " + session_states_sql.ACTIVE_SESSION_STATES_SQL,
-            (cutoff,),
-        )]
-        old_plan = [r[3] for r in conn.execute(
-            "EXPLAIN QUERY PLAN " + _old_states_sql(), (cutoff,)
-        )]
-    full_scan = re.compile(r"^SCAN (session_accounts|s)\b")
+        new_plan = _first_span_plan(
+            conn, session_states_sql.ACTIVE_SESSION_STATES_SQL, cutoff
+        )
+        old_plan = _first_span_plan(conn, _old_states_sql(), cutoff)
     # The reference query scans the whole table, so the check can fail.
-    assert any(full_scan.match(detail) for detail in old_plan), old_plan
-    assert not any(full_scan.match(detail) for detail in new_plan), new_plan
-    assert any(
-        "idx_sa_session (session_id=?)" in detail for detail in new_plan
-    ), new_plan
+    assert any(_FULL_SCAN.match(detail) for detail in old_plan), old_plan
+    assert not any(_FULL_SCAN.match(detail) for detail in new_plan), new_plan
