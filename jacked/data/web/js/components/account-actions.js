@@ -493,6 +493,8 @@ async function requestSwitch(id, email, ids) {
     };
     try {
         const result = await api.post(`/api/auth/accounts/${id}/use`, undefined, { headers });
+        // The session observer sends credentials_changed for this switch.
+        if (typeof noteExpectedCredential === 'function') noteExpectedCredential(id);
         showCredentialActivationResult(result, email);
         await loadActiveCredential();
     } catch (e) {
@@ -506,6 +508,7 @@ async function requestSwitch(id, email, ids) {
         } else if (outcome.status === 'unsupported') {
             showToast(outcome.message || 'This Claude build is not certified for credential switching.', 'error', 8000);
         } else if (outcome.status === 'observed_target_unfenced') {
+            if (typeof noteExpectedCredential === 'function') noteExpectedCredential(id);
             showCredentialActivationResult(outcome, email);
         } else if (e.code === 'CREDENTIAL_SWITCH_RATE_LIMITED') {
             // A remote peer hit the per-browser switch cap. Not the user's

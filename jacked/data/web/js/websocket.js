@@ -359,21 +359,94 @@ function _rerenderAfterPush() {
     if (typeof rerenderAccountsView === 'function') rerenderAccountsView();
 }
 
+// How long a switch that the page knows about (its own switch, or an
+// auto-swap that the server announced) explains a credentials_changed.
+const _EXPECTED_CREDENTIAL_MS = 30_000;
+
+/**
+ * Record that the active credential is about to move to accountId. A
+ * credentials_changed that lands on that account inside the window is the
+ * known switch, so the page shows no "Credentials changed" notice for it.
+ */
+function noteExpectedCredential(accountId) {
+    if (accountId === null || accountId === undefined || !window.jackedState) return;
+    window.jackedState._expectedCredential = {
+        accountId: Number(accountId),
+        until: Date.now() + _EXPECTED_CREDENTIAL_MS,
+    };
+}
+
+function _isExpectedCredential() {
+    const expected = window.jackedState && window.jackedState._expectedCredential;
+    if (!expected || Date.now() >= expected.until) return false;
+    return Number(window.jackedState.activeCredentialAccountId) === expected.accountId;
+}
+
 // The active credential identity changed (the session observer sends it).
 // The event carries no credential: the page refetches the active credential,
 // the accounts and the session states (the selected account is in them).
+// The notice shows only for a change that the page did not expect.
 jackedWS.on('credentials_changed', async (msg) => {
     if (typeof loadActiveCredential === 'function') await loadActiveCredential();
     if (typeof loadAccounts === 'function') await loadAccounts();
     if (typeof loadActiveSessions === 'function') await loadActiveSessions();
     _rerenderAfterPush();
-    showPersistentCredentialToast(msg.timestamp);
+    if (!_isExpectedCredential()) showPersistentCredentialToast(msg.timestamp);
 });
 
-// A row of the accounts table changed (the accounts watcher sends it).
+// A row of the accounts table changed (the accounts watcher sends it). The
+// active credential is read again too: a deleted active account makes that
+// answer unusable.
 jackedWS.on('accounts_changed', async () => {
     if (typeof loadAccounts === 'function') await loadAccounts();
+    if (typeof loadActiveCredential === 'function') await loadActiveCredential();
     _rerenderAfterPush();
+});
+
+/**
+ * The parts of a card that the usage data draws and that
+ * _usageUpdateCardDOM() does not patch: the usage block badge, and whether
+ * the card has a details section. When one of them changes, the card needs
+ * a rebuild.
+ */
+function _usageCardShape(acct) {
+    if (!acct) return null;
+    const usage = acct.usage || {};
+    return JSON.stringify([
+        typeof renderUsageBlockBadge === 'function' ? renderUsageBlockBadge(acct) : null,
+        !!(usage.per_model && Object.keys(usage.per_model).length),
+        !!(usage.extra_usage && usage.extra_usage.is_enabled),
+    ]);
+}
+
+// Only the usage columns of some accounts changed (the accounts watcher
+// sends their ids, and no value). The page refetches the accounts and
+// patches each card in place, as usage_poll_updated does: no rebuild.
+jackedWS.on('accounts_usage_changed', async (msg) => {
+    const d = msg.payload || {};
+    const ids = Array.isArray(d.account_ids) ? d.account_ids.filter(Number.isInteger) : [];
+    if (!ids.length || typeof loadAccounts !== 'function') return;
+    const find = (id) => (window.jackedState.accounts || []).find((a) => a.id === id);
+    const before = new Map(ids.map((id) => [id, _usageCardShape(find(id))]));
+    await loadAccounts();
+    // A bulk usage refresh draws every card itself when it finishes.
+    if (window.jackedState._usageRefreshInProgress) return;
+    if (ids.some((id) => _usageCardShape(find(id)) !== before.get(id))) {
+        _rerenderAfterPush();
+        return;
+    }
+    for (const id of ids) {
+        const acct = find(id);
+        const card = document.querySelector('[data-account-id="' + id + '"]');
+        if (!acct || !card) continue;
+        _usageUpdateCardDOM(card, acct);
+        // The per-model list and the extra usage credits, inside the details
+        // section. The section node stays, so an expanded section stays open.
+        const details = card.querySelector('.account-details[data-details-id="' + id + '"]');
+        if (details && typeof renderPerModelBars === 'function' && typeof renderExtraUsageCredits === 'function') {
+            details.innerHTML = renderPerModelBars(acct.usage) + renderExtraUsageCredits(acct.usage);
+        }
+    }
 });
 
 // The remote-access setting changed. The event carries no value, because
@@ -747,6 +820,8 @@ jackedWS.on('auto_swap_triggered', (msg) => {
     banner.appendChild(close);
     document.body.appendChild(banner);
     setTimeout(function() { if (banner.parentNode) banner.remove(); }, 300000);
+    // The session observer sends credentials_changed for this switch too.
+    noteExpectedCredential(d.to_account_id);
     if (typeof loadActiveCredential === 'function') loadActiveCredential();
     if (typeof refreshAndRender === 'function') refreshAndRender();
 });

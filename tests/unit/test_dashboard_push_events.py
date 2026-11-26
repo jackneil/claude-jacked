@@ -68,6 +68,12 @@ def _drive_accounts(db, actions, idle_cycles=3, *, quiet_first_cycle=True):
     thread (the Database refuses the event loop). The return value is the
     list of event names that the loop broadcast.
     """
+    return [name for name, _payload in _drive_accounts_calls(
+        db, actions, idle_cycles, quiet_first_cycle=quiet_first_cycle)]
+
+
+def _drive_accounts_calls(db, actions, idle_cycles=3, *, quiet_first_cycle=True):
+    """As _drive_accounts, but return (event, payload) for each broadcast."""
     registry = _registry()
     app = SimpleNamespace(state=SimpleNamespace(db=db, ws_registry=registry))
     script = ([None] if quiet_first_cycle else []) + list(actions)
@@ -85,7 +91,7 @@ def _drive_accounts(db, actions, idle_cycles=3, *, quiet_first_cycle=True):
     with patch.object(watchers.asyncio, "sleep", _sleep):
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(watchers.accounts_watch_loop(app, interval=0))
-    return [c.args[0] for c in registry.broadcast.await_args_list]
+    return [c.args for c in registry.broadcast.await_args_list]
 
 
 # ---------------------------------------------------------------------------
@@ -112,13 +118,36 @@ def test_a_new_account_and_a_deleted_account_each_send_accounts_changed(db):
     assert events == ["accounts_changed", "accounts_changed"]
 
 
-def test_a_usage_write_with_no_other_message_sends_accounts_changed(db):
-    """Most usage writers send no WebSocket message, so the digest keeps usage."""
-    account_id = _account(db)
-    events = _drive_accounts(
-        db, [lambda: db.update_account_usage_cache(account_id, five_hour=42.0)]
+def test_a_usage_only_write_sends_accounts_usage_changed_and_not_accounts_changed(db):
+    """Most usage writers send no WebSocket message, so the digest keeps usage,
+    in its own hash: the page patches the card and does not rebuild the view."""
+    _account(db)
+    other = _account(db, email="b@example.test")
+    calls = _drive_accounts_calls(
+        db, [lambda: db.update_account_usage_cache(other, five_hour=42.0)]
     )
-    assert events == ["accounts_changed"]
+    assert calls == [("accounts_usage_changed", {"account_ids": [other]})]
+
+
+def test_an_unchanged_usage_poll_still_patches_the_card_age(db):
+    """usage_cached_at moves on each write; the page shows it as the cache age."""
+    account_id = _account(db)
+    db.update_account_usage_cache(account_id, five_hour=42.0)
+    calls = _drive_accounts_calls(
+        db, [_raw(db, "UPDATE accounts SET usage_cached_at = usage_cached_at + 60 "
+                      "WHERE id = ?", (account_id,))],
+    )
+    assert calls == [("accounts_usage_changed", {"account_ids": [account_id]})]
+
+
+def test_a_usage_write_and_a_field_write_in_one_cycle_send_one_rebuild(db):
+    account_id = _account(db)
+
+    def both():
+        db.update_account_usage_cache(account_id, five_hour=42.0)
+        _raw(db, "UPDATE accounts SET display_name = 'Work' WHERE id = ?", (account_id,))()
+
+    assert _drive_accounts(db, [both]) == ["accounts_changed"]
 
 
 # The stamp columns, written out here so that a change to the module
@@ -127,6 +156,7 @@ def test_a_usage_write_with_no_other_message_sends_accounts_changed(db):
 STAMP_COLUMNS = [
     "cached_5h_read_at", "cached_7d_read_at", "last_error_at", "last_used_at",
     "last_validated_at", "profile_fetched_at", "updated_at",
+    "refresh_last_failed_at", "cc_refresh_last_failed_at",
 ]
 
 
@@ -280,7 +310,7 @@ def test_the_events_carry_no_value(db):
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(watchers.accounts_watch_loop(app, interval=0))
     (call,) = registry.broadcast.await_args_list
-    assert call.args == ("accounts_changed",)
+    assert call.args == ("accounts_changed", None)
     assert call.kwargs == {"source": "accounts_watcher"}
 
 
@@ -289,18 +319,18 @@ def test_the_events_carry_no_value(db):
 # ---------------------------------------------------------------------------
 
 
-def _update(state="resolved", observed=1, desired=1, evidence=()):
+def _update(state="resolved", observed=1, desired=1, evidence=(), org="org-1"):
     return SimpleNamespace(
         state=SimpleNamespace(value=state),
-        observed=SimpleNamespace(account_id=observed) if observed else None,
+        observed=SimpleNamespace(account_id=observed, organization_id=org) if observed else None,
         desired=SimpleNamespace(account_id=desired) if desired else None,
         evidence=evidence,
     )
 
 
-def _drive_observer(passes):
+def _drive_observer(passes, registry=None):
     """Run session_observation_loop over a list of updates (or exceptions)."""
-    registry = _registry()
+    registry = registry or _registry()
     app = SimpleNamespace(state=SimpleNamespace(db=None, ws_registry=registry))
     script = list(passes)
 
@@ -346,8 +376,9 @@ def test_an_evidence_change_alone_sends_nothing():
         _update(state="unusable", observed=None),
         _update(state="conflict"),
         _update(desired=2),
+        _update(org="org-2"),
     ],
-    ids=["state", "conflict", "selected-account"],
+    ids=["state", "conflict", "selected-account", "organization"],
 )
 def test_a_state_or_selected_account_change_sends_credentials_changed(after):
     calls = _drive_observer([_update(), after, after])
@@ -413,3 +444,31 @@ def test_a_refused_remote_put_sends_nothing(remote_app):
     )
     assert resp.status_code == 403
     assert registry.broadcast.await_args_list == []
+
+
+def test_a_failed_send_is_done_again_on_the_next_pass(caplog):
+    registry = _registry()
+    registry.broadcast.side_effect = [RuntimeError("socket gone"), None]
+    calls = _drive_observer([_update(), _update(observed=2), _update(observed=2),
+                             _update(observed=2)], registry=registry)
+    assert [c.args for c in calls] == [("credentials_changed",)] * 2
+    assert "credentials_changed broadcast failed: RuntimeError" in caplog.text
+
+
+def test_a_failed_refresh_does_not_hide_the_next_change():
+    calls = _drive_observer([_update(), RuntimeError("authority locked"),
+                             _update(observed=2), _update(observed=2)])
+    assert len(calls) == 1
+
+
+def test_the_watcher_warning_names_the_error_type_only(db, caplog):
+    _account(db)
+    secret = "row-value-that-must-not-reach-the-log"
+
+    def boom(**_kwargs):
+        raise ValueError(secret)
+
+    with patch.object(db, "list_accounts", boom):
+        _drive_accounts(db, [], idle_cycles=1)
+    assert "Accounts watcher error: ValueError" in caplog.text
+    assert secret not in caplog.text

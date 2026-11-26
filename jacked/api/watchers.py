@@ -214,7 +214,7 @@ async def logs_watch_loop(app, interval: int = 3):
 
 
 async def accounts_watch_loop(app, interval: int = 3):
-    """Send ``accounts_changed``, ``swap_log_changed`` and ``decision_log_entry``.
+    """Send the accounts, swap log and decision log events for each real change.
 
     The writers of these tables are the API routes, the CLI and other
     jacked processes, so the loop watches the database file and not one
@@ -225,7 +225,11 @@ async def accounts_watch_loop(app, interval: int = 3):
 
     * ``accounts_changed``: the account rows
       (``Database.list_accounts(include_inactive=True)``, the rows that
-      ``GET /api/auth/accounts`` converts), without the stamp columns.
+      ``GET /api/auth/accounts`` converts), without the stamp columns,
+      changed outside the usage columns (``account_changes``).
+    * ``accounts_usage_changed``: only the usage columns of some accounts
+      changed. Its payload is ``{"account_ids": [...]}`` and nothing else;
+      the page refetches the accounts and patches those cards in place.
     * ``swap_log_changed``: ``SWAP_LOG_DIGEST_SQL``.
     * ``decision_log_entry``: ``SWAP_DECISION_DIGEST_SQL``, the decision
       rows that a credential switch writes. Those writers send no message.
@@ -234,13 +238,15 @@ async def accounts_watch_loop(app, interval: int = 3):
 
     data_version moves on a write to any table, so the loop compares each
     digest with that of the previous read, and sends an event only when its
-    own digest changed. The events carry no value: each page refetches.
+    own digest changed. The events carry no value (the usage event carries
+    only account ids): each page refetches.
 
     The seed, retry and failed-seed rules are those of
     ``session_accounts_watch_loop``. The first read seeds the digests and
     sends nothing. The data_version mark moves only after a read succeeds,
     so a failed read is done again on the next cycle. When the seed read
-    fails, the read that seeds later sends each event once, because a
+    fails, the read that seeds later sends ``accounts_changed``,
+    ``swap_log_changed`` and ``decision_log_entry`` once, because a
     change can land before it.
 
     >>> # Verified in tests/unit/test_dashboard_push_events.py
@@ -265,7 +271,7 @@ async def accounts_watch_loop(app, interval: int = 3):
         swaps = conn.execute(dashboard_digest.SWAP_LOG_DIGEST_SQL).fetchall()
         decisions = conn.execute(dashboard_digest.SWAP_DECISION_DIGEST_SQL).fetchall()
         return dv, {
-            "accounts_changed": dashboard_digest.accounts_digest(accounts),
+            "accounts": dashboard_digest.accounts_snapshot(accounts),
             "swap_log_changed": dashboard_digest.rows_digest(swaps),
             "decision_log_entry": dashboard_digest.rows_digest(decisions),
         }
@@ -282,20 +288,34 @@ async def accounts_watch_loop(app, interval: int = 3):
                 return
         dv, current = await asyncio.to_thread(_read)
         last_data_version = dv
+        events: list[tuple[str, dict | None]] = []
         if previous is None:
-            events = list(current) if seed_failed else []
+            if seed_failed:
+                events = [("accounts_changed", None), ("swap_log_changed", None),
+                          ("decision_log_entry", None)]
             seed_failed = False
         else:
-            events = [name for name in current if current[name] != previous[name]]
+            rebuild, usage_ids = dashboard_digest.account_changes(
+                previous["accounts"], current["accounts"]
+            )
+            if rebuild:
+                events.append(("accounts_changed", None))
+            elif usage_ids:
+                events.append(("accounts_usage_changed", {"account_ids": usage_ids}))
+            for name in ("swap_log_changed", "decision_log_entry"):
+                if current[name] != previous[name]:
+                    events.append((name, None))
         previous = current
 
         registry: WebSocketRegistry = getattr(app.state, "ws_registry", None)
         if not events or not registry or registry.client_count == 0:
             return
-        for event in events:
-            await registry.broadcast(event, source="accounts_watcher")
+        for event, payload in events:
+            await registry.broadcast(event, payload, source="accounts_watcher")
         logger.debug(
-            "%s: notified %d client(s)", ", ".join(events), registry.client_count
+            "%s: notified %d client(s)",
+            ", ".join(name for name, _ in events),
+            registry.client_count,
         )
 
     async def _guarded_cycle() -> None:
@@ -309,7 +329,8 @@ async def accounts_watch_loop(app, interval: int = 3):
                 logger.debug("Accounts watcher error: %s", e)
             else:
                 warned_kinds.add(kind)
-                logger.warning("Accounts watcher error: %s", e)
+                # The type only: the text of an error can hold row values.
+                logger.warning("Accounts watcher error: %s", kind.__name__)
         else:
             warned_kinds.clear()
 

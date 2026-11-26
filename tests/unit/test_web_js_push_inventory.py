@@ -145,12 +145,18 @@ Object.defineProperty(content, 'innerHTML', {
 });
 makeEl('swap-history-container');
 makeEl('decision-log-container');
+const toasts = makeEl('toast-container');
+// Account cards, found by data-account-id as the page finds them.
+const cards = {};
 const docListeners = {};
 global.document = {
     visibilityState: 'visible',
     addEventListener: (type, fn) => { (docListeners[type] = docListeners[type] || []).push(fn); },
     getElementById: (id) => elements[id] || null,
-    querySelector: () => null,
+    querySelector: (sel) => {
+        const m = /^\[data-account-id="(\d+)"\]$/.exec(sel);
+        return m ? (cards[m[1]] || null) : null;
+    },
     querySelectorAll: () => [],
     createElement: () => makeEl(null),
     body: makeEl('body'),
@@ -170,11 +176,13 @@ console.warn = () => {};
 console.error = () => {};
 
 // fetch records each path and answers with an empty value of its shape.
+// A test can set the account list that /api/auth/accounts answers.
+let accountRows = [];
 const fetches = [];
 global.fetch = async (path) => {
     fetches.push(path);
     let body = {};
-    if (path.startsWith('/api/auth/accounts')) body = [];
+    if (path.startsWith('/api/auth/accounts')) body = accountRows;
     else if (path.startsWith('/api/auth/session-states')) body = { sessions: [], desired_global: null };
     else if (path.startsWith('/api/auth/active-credential')) body = { account_id: 1, allow_credential_activation: true };
     else if (path.startsWith('/api/settings/swap-log')) body = { swaps: [], swaps_last_24h: 0 };
@@ -237,7 +245,7 @@ out({{ fetches: take(), rebuilds }});
 # Each event: the endpoints that it must refetch, and whether it rebuilds the
 # accounts view (a rebuild also reloads the swap log and the decision log).
 INVENTORY = {
-    "accounts_changed": ({ACCOUNTS}, True),
+    "accounts_changed": ({ACCOUNTS, CREDENTIAL}, True),
     "credentials_changed": ({CREDENTIAL, ACCOUNTS, SESSIONS}, True),
     "remote_access_changed": ({CREDENTIAL}, True),
     "sessions_changed": ({SESSIONS, ACCOUNTS}, True),
@@ -356,3 +364,112 @@ await advance(30000);
 out({ fetches: take().filter((p) => p !== '/api/version'), intervals: intervalCount() });
 """)
     assert result == {"fetches": [], "intervals": 0}
+
+
+_USAGE_SETUP = r"""
+await openSocket();
+accountRows = [{ id: 1, cached_usage_5h: 20, usage: { per_model: {} } },
+               { id: 2, cached_usage_5h: 5, usage: { per_model: {} } }];
+await loadAccounts();
+cards['1'] = makeEl(null);
+cards['2'] = makeEl(null);
+const patched = [];
+_usageUpdateCardDOM = (card, acct) => { patched.push([acct.id, acct.cached_usage_5h]); };
+take();
+rebuilds = 0;
+"""
+
+
+def test_a_usage_only_event_fetches_once_and_patches_with_no_rebuild(tmp_path):
+    result = _run(tmp_path, _USAGE_SETUP + r"""
+accountRows = [{ id: 1, cached_usage_5h: 55, usage: { per_model: {} } },
+               { id: 2, cached_usage_5h: 5, usage: { per_model: {} } }];
+serverSend({ type: 'accounts_usage_changed', payload: { account_ids: [1] } });
+await advance(10);
+out({ fetches: take(), rebuilds, patched });
+""")
+    assert result == {"fetches": [ACCOUNTS], "rebuilds": 0, "patched": [[1, 55]]}
+
+
+def test_a_usage_change_that_adds_a_block_badge_rebuilds(tmp_path):
+    """The usage block badge is outside the in-place patch: the card rebuilds."""
+    result = _run(tmp_path, _USAGE_SETUP + r"""
+global.renderUsageBlockBadge = (a) => (a.usage_block ? 'blocked' : '');
+renderUsageBlockBadge = global.renderUsageBlockBadge;
+accountRows = [{ id: 1, cached_usage_5h: 100, usage_block: { reason: 'limit_reached' },
+                 usage: { per_model: {} } },
+               { id: 2, cached_usage_5h: 5, usage: { per_model: {} } }];
+serverSend({ type: 'accounts_usage_changed', payload: { account_ids: [1] } });
+await advance(10);
+out({ rebuilds, patched });
+""")
+    assert result == {"rebuilds": 1, "patched": []}
+
+
+def test_the_page_own_switch_shows_no_credentials_notice(tmp_path):
+    result = _run(tmp_path, r"""
+await openSocket();
+await requestSwitch(1, 'a@example.test', { actionId: 'a', operationId: 'o', pageSessionId: 'p' });
+toasts.children = [];
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+out({ toasts: toasts.children.length, rebuilds });
+""")
+    assert result["toasts"] == 0
+    assert result["rebuilds"] == 1
+
+
+def test_an_auto_swap_then_credentials_changed_shows_no_notice(tmp_path):
+    result = _run(tmp_path, r"""
+await openSocket();
+serverSend({ type: 'auto_swap_triggered', payload: { to_account_id: 1, to_label: 'A' } });
+await advance(10);
+toasts.children = [];
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+out({ toasts: toasts.children.length });
+""")
+    assert result == {"toasts": 0}
+
+
+def test_an_unexpected_credentials_change_shows_the_notice(tmp_path):
+    result = _run(tmp_path, r"""
+await openSocket();
+// A switch to account 2 was expected; the credential moved to account 1.
+noteExpectedCredential(2);
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+const wrongTarget = toasts.children.length;
+toasts.children = [];
+// The page's own switch to account 1, but the change lands after 30 s.
+noteExpectedCredential(1);
+await advanceLive(31000);
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+out({ wrongTarget, late: toasts.children.length });
+""")
+    assert result == {"wrongTarget": 1, "late": 1}
+
+
+def test_a_silent_socket_with_a_hung_handshake_starts_the_poll(tmp_path):
+    """Open, then 75 s of silence: the watchdog replaces the socket. The new
+    handshake hangs for 10 s: the open deadline retires it, and the poll starts."""
+    result = _run(tmp_path, r"""
+await openSocket();
+const first = jackedWS.ws;
+await advance(75000);                 // no ping: the watchdog fires
+const replaced = jackedWS.ws !== first && jackedWS.ws.readyState === WebSocket.CONNECTING;
+const intervalsWhileConnecting = intervalCount();
+await advance(10000);                 // the handshake never finishes
+const intervalsAfterDeadline = intervalCount();
+take();
+await advance(30000);
+out({ replaced, intervalsWhileConnecting, intervalsAfterDeadline,
+      polled: take().filter((p) => p === '/api/auth/accounts?include_inactive=true'
+          || p === '/api/auth/session-states?staleness=60'
+          || p === '/api/auth/active-credential').sort() });
+""")
+    assert result["replaced"] is True
+    assert result["intervalsWhileConnecting"] == 0
+    assert result["intervalsAfterDeadline"] == 1
+    assert result["polled"] == sorted(POLL_PATHS)
