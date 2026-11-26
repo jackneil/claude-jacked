@@ -10,7 +10,7 @@ import sqlite3
 import subprocess
 from pathlib import Path
 
-from jacked.api import session_diff
+from jacked.api import dashboard_digest, session_diff
 from jacked.api.websocket import WebSocketRegistry
 from jacked.session_ancestry import session_processes_running, tracked_pid
 from jacked.web.database import MAX_SESSION_STALENESS_MINUTES
@@ -206,6 +206,118 @@ async def logs_watch_loop(app, interval: int = 3):
             except Exception as e:
                 logger.warning("Logs watcher error: %s", e)
                 continue
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+async def accounts_watch_loop(app, interval: int = 3):
+    """Send ``accounts_changed``, ``swap_log_changed`` and ``decision_log_entry``.
+
+    The writers of these tables are the API routes, the CLI and other
+    jacked processes, so the loop watches the database file and not one
+    write path. PRAGMA data_version (scoped to this loop's own connection,
+    as in ``logs_watch_loop``) tells the loop that another connection
+    wrote. After each such write, a worker thread reads three digests from
+    ``jacked.api.dashboard_digest``:
+
+    * ``accounts_changed``: the account rows
+      (``Database.list_accounts(include_inactive=True)``, the rows that
+      ``GET /api/auth/accounts`` converts), without the stamp columns.
+    * ``swap_log_changed``: ``SWAP_LOG_DIGEST_SQL``.
+    * ``decision_log_entry``: ``SWAP_DECISION_DIGEST_SQL``, the decision
+      rows that a credential switch writes. Those writers send no message.
+      The auto-swap tick sends ``decision_log_entry`` for its own rows, with
+      a payload; the event from this loop has no payload.
+
+    data_version moves on a write to any table, so the loop compares each
+    digest with that of the previous read, and sends an event only when its
+    own digest changed. The events carry no value: each page refetches.
+
+    The seed, retry and failed-seed rules are those of
+    ``session_accounts_watch_loop``. The first read seeds the digests and
+    sends nothing. The data_version mark moves only after a read succeeds,
+    so a failed read is done again on the next cycle. When the seed read
+    fails, the read that seeds later sends each event once, because a
+    change can land before it.
+
+    >>> # Verified in tests/unit/test_dashboard_push_events.py
+    """
+    db_obj = getattr(app.state, "db", None)
+    if db_obj is None:
+        return
+    db_path = getattr(db_obj, "db_path", None)
+    if not db_path or not Path(db_path).exists():
+        return
+
+    conn = sqlite3.connect(db_path, timeout=2.0, check_same_thread=False)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout = 5000")
+
+    def _data_version() -> int:
+        return conn.execute("PRAGMA data_version").fetchone()[0]
+
+    def _read() -> tuple[int, dict[str, object]]:
+        dv = _data_version()
+        accounts = db_obj.list_accounts(include_inactive=True)
+        swaps = conn.execute(dashboard_digest.SWAP_LOG_DIGEST_SQL).fetchall()
+        decisions = conn.execute(dashboard_digest.SWAP_DECISION_DIGEST_SQL).fetchall()
+        return dv, {
+            "accounts_changed": dashboard_digest.accounts_digest(accounts),
+            "swap_log_changed": dashboard_digest.rows_digest(swaps),
+            "decision_log_entry": dashboard_digest.rows_digest(decisions),
+        }
+
+    last_data_version: int | None = None
+    previous: dict[str, object] | None = None
+    seed_failed = False
+    warned_kinds: set[type] = set()
+
+    async def _cycle() -> None:
+        nonlocal last_data_version, previous, seed_failed
+        if previous is not None:
+            if await asyncio.to_thread(_data_version) == last_data_version:
+                return
+        dv, current = await asyncio.to_thread(_read)
+        last_data_version = dv
+        if previous is None:
+            events = list(current) if seed_failed else []
+            seed_failed = False
+        else:
+            events = [name for name in current if current[name] != previous[name]]
+        previous = current
+
+        registry: WebSocketRegistry = getattr(app.state, "ws_registry", None)
+        if not events or not registry or registry.client_count == 0:
+            return
+        for event in events:
+            await registry.broadcast(event, source="accounts_watcher")
+        logger.debug(
+            "%s: notified %d client(s)", ", ".join(events), registry.client_count
+        )
+
+    async def _guarded_cycle() -> None:
+        nonlocal seed_failed
+        try:
+            await _cycle()
+        except Exception as e:
+            seed_failed = seed_failed or previous is None
+            kind = type(e)
+            if isinstance(e, sqlite3.Error) or kind in warned_kinds:
+                logger.debug("Accounts watcher error: %s", e)
+            else:
+                warned_kinds.add(kind)
+                logger.warning("Accounts watcher error: %s", e)
+        else:
+            warned_kinds.clear()
+
+    try:
+        await _guarded_cycle()
+        while True:
+            await asyncio.sleep(interval)
+            await _guarded_cycle()
     finally:
         try:
             conn.close()

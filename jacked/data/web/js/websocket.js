@@ -119,7 +119,9 @@ const jackedWS = {
             this._armSilenceWatchdog(ws);
             console.log('[WS] Connected');
             this.reconnectDelay = 1000;  // Reset backoff on successful connect
-            // Stop logs fallback polling now that WS is live
+            // Stop the fallback polls now that WS is live: each value on
+            // the page has a push event while the socket is open.
+            if (typeof stopPolling === 'function') stopPolling();
             if (typeof stopLogsFallbackPolling === 'function') stopLogsFallbackPolling();
             // Fetch fresh account data on reconnect so the countdown
             // has _last_poll_at from the backend immediately.
@@ -189,12 +191,8 @@ const jackedWS = {
         this._disconnectHandled = true;
         // Insert disconnect marker in server logs tab
         if (typeof _srvInsertDisconnectMarker === 'function') _srvInsertDisconnectMarker();
-        // Reset polling to fast interval since WS is no longer providing updates
-        if (typeof _wsPollingAdjusted !== 'undefined') _wsPollingAdjusted = false;
-        if (typeof stopPolling === 'function' && typeof startPolling === 'function') {
-            stopPolling();
-            startPolling();
-        }
+        // Start the fallback poll: no push event arrives while WS is down
+        if (typeof startPolling === 'function') startPolling();
         // Start logs fallback polling while WS is down
         if (typeof startLogsFallbackPolling === 'function') startLogsFallbackPolling();
         // Clean up stuck usage refresh states (no completion messages will arrive)
@@ -350,18 +348,47 @@ function showPersistentCredentialToast(timestamp) {
 // ---------------------------------------------------------------------------
 // Default event handlers — registered before connect() is called
 // ---------------------------------------------------------------------------
+/**
+ * Re-render the accounts view after a push event, unless a bulk usage
+ * refresh runs: its handler calls refreshAndRender() when it finishes.
+ * rerenderAccountsView() keeps the open menu, the expanded accounts, the
+ * OAuth banner and the typed text.
+ */
+function _rerenderAfterPush() {
+    if (window.jackedState && window.jackedState._usageRefreshInProgress) return;
+    if (typeof rerenderAccountsView === 'function') rerenderAccountsView();
+}
+
+// The active credential identity changed (the session observer sends it).
+// The event carries no credential: the page refetches the active credential,
+// the accounts and the session states (the selected account is in them).
 jackedWS.on('credentials_changed', async (msg) => {
     if (typeof loadActiveCredential === 'function') await loadActiveCredential();
-    if (window.jackedState && window.jackedState.activeRoute === 'accounts') {
-        // Suppress re-renders during bulk usage refresh — the refresh handler
-        // calls refreshAndRender() itself when it finishes.
-        if (window.jackedState && window.jackedState._usageRefreshInProgress) {
-            showPersistentCredentialToast(msg.timestamp);
-            return;
-        }
-        if (typeof refreshAndRender === 'function') await refreshAndRender();
-    }
+    if (typeof loadAccounts === 'function') await loadAccounts();
+    if (typeof loadActiveSessions === 'function') await loadActiveSessions();
+    _rerenderAfterPush();
     showPersistentCredentialToast(msg.timestamp);
+});
+
+// A row of the accounts table changed (the accounts watcher sends it).
+jackedWS.on('accounts_changed', async () => {
+    if (typeof loadAccounts === 'function') await loadAccounts();
+    _rerenderAfterPush();
+});
+
+// The remote-access setting changed. The event carries no value, because
+// the answer (may this page switch accounts?) depends on the address of
+// each page: the page asks the server again.
+jackedWS.on('remote_access_changed', async () => {
+    if (typeof loadActiveCredential === 'function') await loadActiveCredential();
+    _rerenderAfterPush();
+});
+
+// The swap log changed (the accounts watcher sends it). Only the swap
+// history reloads; the accounts view is not rebuilt.
+jackedWS.on('swap_log_changed', async () => {
+    if (!document.getElementById('swap-history-container')) return;
+    if (typeof reloadSwapLog === 'function') await reloadSwapLog();
 });
 
 // ---------------------------------------------------------------------------
@@ -839,18 +866,6 @@ jackedWS.on('analytics_flag_resolved', (msg) => {
     if (typeof onAnalyticsFlagResolved === 'function') onAnalyticsFlagResolved(d);
 });
 
-// Adjust polling interval when WebSocket connects (less aggressive polling)
-let _wsPollingAdjusted = false;
-jackedWS.on('*', () => {
-    if (!_wsPollingAdjusted && jackedWS.isConnected()) {
-        _wsPollingAdjusted = true;
-        if (typeof stopPolling === 'function' && typeof startPolling === 'function') {
-            stopPolling();
-            startPolling();
-        }
-    }
-});
-
 // Visibility change handler — reconnect when page comes back to foreground
 // (mobile tab suspension, phone screen unlock, etc.)
 // Debounced to prevent API hammering on rapid tab switches.
@@ -864,7 +879,6 @@ document.addEventListener('visibilitychange', () => {
         // it buffered. The result is one extra reconnect, and the page still
         // holds one socket. That cost is accepted.
         if (!jackedWS.isConnected() || jackedWS._isSilent()) {
-            _wsPollingAdjusted = false;
             jackedWS.forceReconnect();
         }
         // Debounce: skip data refresh if we did one within the last 5 seconds

@@ -343,8 +343,9 @@ def test_use_account_handler_checks_the_flag_and_the_attribute():
     assert "window.jackedState.credentialActivationAllowed === false" in handler
     assert "btn.disabled" in handler
     assert handler.index("return") < handler.index("activateAccountFromDashboard")
-    # There is no websocket event that carries a remote-access change, so the
-    # comment must not claim one.
+    # The remote_access_changed event carries no permission (the answer depends
+    # on each page's address), so the click guard reads the state that
+    # loadActiveCredential() stored and its comment must not claim an event.
     assert "websocket" not in handler.lower()
 
 

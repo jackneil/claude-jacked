@@ -139,13 +139,7 @@ async function renderRoute(route) {
                 content.innerHTML = renderAccounts(window.jackedState.accounts);
                 if (typeof bindAccountEvents === 'function') bindAccountEvents();
                 if (typeof bindAutoSwapEvents === 'function') bindAutoSwapEvents();
-                // Load swap history
-                if (typeof loadSwapLog === 'function' && typeof renderSwapLogTable === 'function') {
-                    loadSwapLog().then(entries => {
-                        const el = document.getElementById('swap-history-container');
-                        if (el) el.textContent = '', el.appendChild(Object.assign(document.createElement('div'), {innerHTML: renderSwapLogTable(entries)}));
-                    });
-                }
+                reloadSwapLog();
                 if (typeof renderDecisionLog === 'function') renderDecisionLog('decision-log-container');
                 // Auto-validate stale accounts on mount
                 autoValidateStaleAccounts();
@@ -260,6 +254,25 @@ async function refreshAndRender() {
     renderRoute(getRoute());
 }
 
+/**
+ * Fetch the swap history and draw it into its container. Only the
+ * container changes: the rest of the accounts view stays as it is.
+ * renderSwapLogTable escapes all user data.
+ */
+function reloadSwapLog() {
+    if (typeof loadSwapLog !== 'function' || typeof renderSwapLogTable !== 'function') {
+        return Promise.resolve();
+    }
+    return loadSwapLog().then(entries => {
+        const el = document.getElementById('swap-history-container');
+        if (!el) return;
+        el.textContent = '';
+        const w = document.createElement('div');
+        w.innerHTML = renderSwapLogTable(entries);
+        el.appendChild(w);
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Centralized accounts re-render (preserves UI expansion state)
 // ---------------------------------------------------------------------------
@@ -289,13 +302,7 @@ function rerenderAccountsView() {
     content.innerHTML = renderAccounts(window.jackedState.accounts);
     if (typeof bindAccountEvents === 'function') bindAccountEvents();
     if (typeof bindAutoSwapEvents === 'function') bindAutoSwapEvents();
-    // Refresh swap history (renderSwapLogTable escapeHtml's all user data)
-    if (typeof loadSwapLog === 'function' && typeof renderSwapLogTable === 'function') {
-        loadSwapLog().then(entries => {
-            const el = document.getElementById('swap-history-container');
-            if (el) { el.textContent = ''; const w = document.createElement('div'); w.innerHTML = renderSwapLogTable(entries); el.appendChild(w); }
-        });
-    }
+    reloadSwapLog();
     if (typeof renderDecisionLog === 'function') renderDecisionLog('decision-log-container');
 
     // Restore expanded details
@@ -367,15 +374,23 @@ async function autoValidateStaleAccounts() {
 }
 
 // ---------------------------------------------------------------------------
-// Polling (30s default, 120s when WebSocket connected)
+// Fallback polling: every 30 s, and only while the WebSocket is closed
 // ---------------------------------------------------------------------------
-function _currentPollInterval() {
-    return (typeof jackedWS !== 'undefined' && jackedWS.isConnected()) ? 120000 : 30000;
+// While the socket is open, each value on the page has a push event
+// (websocket.js), so the page does not poll. The socket's open handler stops
+// the poll, and its disconnect handler starts it.
+const FALLBACK_POLL_MS = 30000;
+
+function _socketOpen() {
+    return typeof jackedWS !== 'undefined' && !!jackedWS.isConnected();
 }
 
 function startPolling() {
     stopPolling();
+    if (_socketOpen()) return;
     window.jackedState.polling = setInterval(async () => {
+        // The socket can open between two ticks.
+        if (_socketOpen()) { stopPolling(); return; }
         if (window.jackedState._accountActionInFlight) return;
         if (window.jackedState._usageRefreshInProgress) return;
         await loadAccounts();
@@ -385,7 +400,7 @@ function startPolling() {
         // offering a Use Account button the server now refuses.
         await loadActiveCredential();
         rerenderAccountsView();
-    }, _currentPollInterval());
+    }, FALLBACK_POLL_MS);
 }
 
 function stopPolling() {
@@ -444,7 +459,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Pill handlers are registered via bindAccountEvents() inside renderRoute()
     // No standalone call needed here — it would double-attach on initial load.
 
-    // Start account polling
+    // Start the fallback poll. The socket is not open yet; its open
+    // handler stops the poll.
     startPolling();
 
     // Connect WebSocket event bus (handlers defined in websocket.js)
