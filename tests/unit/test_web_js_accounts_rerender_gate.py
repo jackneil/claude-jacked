@@ -742,3 +742,25 @@ out({ during, writes, warning: html.includes('status-dot warning') });
     assert result["during"] == 1
     assert result["writes"] == 1
     assert result["warning"] is True
+
+
+def test_a_reset_that_passes_is_a_boundary_that_writes_out_the_marker(tmp_path):
+    """The formatter only hides a marker after its reset (the compare cannot
+    see that), so the reset time must be a boundary whose render writes the
+    markup with no marker. This fails if the reset leaves the collector."""
+    result = _run(tmp_path, r"""
+accountRows = [account({ cached_5h_resets_at: iso(now + 90000) })];
+await mount();
+const markers = () => timeEls.filter((e) => e.dataset.fmt === 'elapsed');
+const before = markers().length;
+await advance(80000);
+const early = writes;
+await advance(20000);                  // the 5h reset passes
+out({ before, early, writes, after: markers().length,
+      hidden: markers().filter((e) => e.style.display === 'none').length });
+""")
+    assert result["before"] == 2
+    assert result["early"] == 0
+    assert result["writes"] == 1, "the reset is a time boundary that writes"
+    assert result["after"] == 1, "the written markup has no 5h marker"
+    assert result["hidden"] == 0
