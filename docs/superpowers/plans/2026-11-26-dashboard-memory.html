@@ -270,7 +270,8 @@
 <li>The growth comes from <code>content.innerHTML = renderAccounts(...)</code> (<code>app.js:289</code>), about 19 KB for each rebuild. The data fetches alone and the countdown ticks alone are flat.</li>
 <li>Rebuild drivers: the forced <code>sessions_changed</code> broadcast every 60 s with no change (<code>jacked/api/watchers.py:49-73</code>), the poll (<code>app.js:378</code>), and the visibility handler.</li>
 <li>Multiplier: <code>forceReconnect()</code> (<code>websocket.js:154</code>) closes a socket that is still connecting; that socket's <code>onclose</code> (<code>:106</code>) then calls <code>_scheduleReconnect()</code> and <code>connect()</code> overwrites <code>this.ws</code> (<code>:69</code>). The replaced socket stays open with its <code>onmessage</code>, so each broadcast is handled once per orphan. Five wakes left six open sockets.</li>
-<li>A 5.1 s event-loop stall came from the JSON encoding of one large analytics answer. FastAPI encodes a <code>def</code> route's return value on the event loop.</li>
+<li>The stall watchdog logged a 5.1 s event-loop stall in the JSON encoding of one large answer; the service report names two analytics routes as likely. FastAPI encodes a route's return value on the event loop.</li>
+<li>Observed traffic: about 13 <code>sessions_changed</code> per 10 minutes, 10 of them forced and 3 from real changes.</li>
 <li>The service on a Windows host grew to several gigabytes in a week, 85-90% of the current growth in the C heap. The cause is not proven. The repros that the service team ran excluded the HTTP request path, the WS broadcast, httpx/TLS churn and the analytics monitor in steady state.</li>
 <li><code>/api/admin/debug/tasks</code> (<code>jacked/api/routes/system.py:150</code>) says "the dashboard binds to 127.0.0.1, so no auth is layered here". With remote access on, the dashboard serves the tailnet, so that route answers remote callers.</li>
 </ul>
@@ -292,7 +293,8 @@
 <li>A session that passes the page's own staleness setting leaves the view at that time, with no server message and no poll.</li>
 <li>The open account menu, an expanded account, the OAuth banner and typed text survive every update path.</li>
 <li>A page that loses its socket and gets it back holds exactly one socket, and the server count of clients matches the number of tabs.</li>
-<li>Each page looks the same after the Tailwind move, in light and dark mode, including classes that JS builds at run time.</li>
+<li>Each page looks the same after the Tailwind move, in both themes, at desktop and mobile size, with menus, modals and banners open, including classes that JS builds at run time.</li>
+<li>A socket that hangs while it connects, or that stays open on a dead path, is replaced; the page never freezes on an open but silent socket.</li>
 </ol>
 
 <h3>Task 1: one live WebSocket per page</h3>
@@ -302,6 +304,7 @@
 <li>Each handler closes over its own socket (<code>const ws = new WebSocket(...)</code>) and returns at once when <code>ws !== this.ws</code>.</li>
 <li><code>forceReconnect()</code> clears <code>_reconnectTimer</code>, and does nothing while the current socket is <code>CONNECTING</code>.</li>
 <li>Only the current socket's <code>onclose</code> schedules a reconnect.</li>
+<li>Added after review: a 10 s open deadline replaces a socket that hangs while it connects; a socket with no message (pings included) for 75 s, 2.5 times the 30 s server keepalive, is replaced; a socket replaced while it closes still runs the disconnect cleanup (the upgrade modal's health poll).</li>
 </ul>
 <ul class="checklist">
 <li><input type="checkbox"> Write the failing tests with a fake <code>WebSocket</code> class in node:
@@ -315,100 +318,153 @@ def test_a_broadcast_runs_each_handler_once_after_three_reconnects()</pre></li>
 <li><input type="checkbox"> Commit: <code>fix(dashboard): a page holds one WebSocket, and a replaced socket runs no handler</code>.</li>
 </ul>
 
-<h3>Task 2: the server sends sessions_changed only for a real change</h3>
-<p><b>Files:</b> modify <code>jacked/api/watchers.py</code> (<code>session_accounts_watch_loop</code>); test <code>tests/unit/test_session_watcher_broadcast.py</code>.</p>
+<h3>Task 2: the server sends sessions_changed for each visible change, and not on a timer</h3>
+<p><b>Files:</b> modify <code>jacked/api/watchers.py</code> (<code>session_accounts_watch_loop</code> and the sweeper's broadcast); create <code>jacked/api/session_diff.py</code> (a pure diff function); test <code>tests/unit/test_session_watcher_broadcast.py</code>.</p>
 <ul>
 <li>Remove the 60 s forced broadcast (<code>force_broadcast_seconds</code>).</li>
-<li>On each <code>PRAGMA data_version</code> change, read the open sessions (<code>ended_at IS NULL</code>) with their <code>COALESCE(last_activity_at, detected_at)</code>, inside <code>MAX_SESSION_STALENESS_MINUTES</code>. Keep the last read in memory (session ID to activity time).</li>
-<li>Broadcast when a session is new, when a session ended, or when a session's activity time moves forward from a value older than the minimum staleness (5 minutes, the clamp floor in <code>database.py</code>): a resurrection. A heartbeat inside an active session broadcasts nothing.</li>
-<li>The time-based fade moves to the page (Task 3). Say this in the loop's docstring.</li>
+<li>On each <code>PRAGMA data_version</code> change, read <code>db.get_active_session_states(MAX_SESSION_STALENESS_MINUTES)</code> (<code>database.py:3176</code>). For each session keep two values: a hash of the whole row with the pure event-time columns removed (<code>last_activity_at</code> and <code>observed_at</code>; read the query and the page code, and name in the docstring every column you remove and why), and the activity time.</li>
+<li>Broadcast when a session enters or leaves that set, when its hash changes, or when its activity time moves forward from a value older than 5 minutes (the staleness floor in <code>database.py</code>): a resurrection. This rule is structural: any column the page can show triggers it, so a reassign (<code>database.py:3588</code>), an observation-state change (<code>:3286</code>), an account switch inside one session (a new span) and an evidence or credential-scope write all broadcast, with no list of cases.</li>
+<li>A heartbeat inside an active session broadcasts nothing. The page refetches at its own fade time (Task 4), so it never removes a live session.</li>
+<li>The sweeper's hourly bump of an idle live session (<code>watchers.py:291</code>) goes through the same diff; say in its docstring whether it still broadcasts.</li>
 </ul>
 <ul class="checklist">
-<li><input type="checkbox"> Failing tests (in-memory DB, a fake clock, a fake registry that counts broadcasts):
+<li><input type="checkbox"> Failing tests. Test the pure diff function directly, and test the loop with a temporary database file and a second writer connection (<code>PRAGMA data_version</code> moves only for another connection, and an in-memory database makes the loop return at <code>watchers.py:35-40</code>):
 <pre>def test_an_unchanged_set_of_sessions_broadcasts_nothing_for_an_hour()
 def test_a_new_session_broadcasts_once()
 def test_an_ended_session_broadcasts_once()
 def test_a_heartbeat_inside_an_active_session_broadcasts_nothing()
-def test_a_heartbeat_after_six_idle_minutes_broadcasts_once()</pre></li>
+def test_a_heartbeat_after_six_idle_minutes_broadcasts_once()
+def test_a_reassigned_session_broadcasts_once()
+def test_an_observation_state_change_broadcasts_once()
+def test_an_account_switch_inside_one_session_broadcasts_once()
+def test_an_evidence_or_scope_write_broadcasts_once()
+def test_the_loop_sees_a_write_from_a_second_connection()</pre></li>
 <li><input type="checkbox"> Implement, run the tests and every test file that imports <code>watchers</code>.</li>
-<li><input type="checkbox"> Commit: <code>fix(dashboard): sessions_changed is sent only when the sessions change</code>.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): sessions_changed is sent for each visible change, not every minute</code>.</li>
 </ul>
 
-<h3>Task 3: the Accounts view rebuilds only when its markup changes, and the page does not poll while the socket is open</h3>
-<p><b>Files:</b> modify <code>jacked/data/web/js/app.js</code>, <code>jacked/data/web/js/components/accounts.js</code>, <code>jacked/data/web/js/websocket.js</code>, and the server routes that must push an event the poll catches today; test <code>tests/unit/test_web_js_accounts_rerender_gate.py</code>.</p>
+<h3>Task 3: each value the page shows has a push event, and the poll runs only while the socket is closed</h3>
+<p><b>Files:</b> modify <code>jacked/api/watchers.py</code>, <code>jacked/api/main.py</code> (start the new loops), <code>jacked/api/routes/settings_remote.py</code>, the identity watcher, <code>jacked/data/web/js/websocket.js</code>, <code>jacked/data/web/js/app.js</code>; test <code>tests/unit/test_dashboard_push_events.py</code>, <code>tests/unit/test_web_js_push_inventory.py</code>.</p>
+<p>The inventory. Each row is one value the poll at <code>app.js:378</code> catches today. The implementer confirms each writer by reading the code and adds any row it finds.</p>
+<table>
+<tr><th>Value</th><th>Writers</th><th>Event</th><th>Page action</th></tr>
+<tr><td>Sessions</td><td>hooks, the sweeper, reassign</td><td><code>sessions_changed</code> (Task 2)</td><td>refetch session states</td></tr>
+<tr><td>Accounts list and fields</td><td>routes, the CLI, other jacked processes</td><td>new <code>accounts_changed</code> from an accounts-table <code>data_version</code> watcher (same pattern as <code>logs_watch_loop</code>)</td><td>refetch accounts</td></tr>
+<tr><td>Usage</td><td>usage loops</td><td><code>usage_updated</code> (exists)</td><td>patch the card in place (exists)</td></tr>
+<tr><td>Active credential identity</td><td>Claude Code <code>/login</code>, the CLI, other processes</td><td><code>credentials_changed</code> sent by the identity watcher or the active poll loop when the identity changes; the client handler at <code>websocket.js:216</code> exists and no server code sends it today</td><td>refetch the active credential</td></tr>
+<tr><td>Remote-access scope and <code>allow_credential_activation</code></td><td><code>PUT /remote-access</code> (<code>settings_remote.py:129-139</code>)</td><td>new <code>remote_access_changed</code>; it carries no value, because the answer depends on each client's address</td><td>refetch <code>/api/auth/active-credential</code></td></tr>
+<tr><td>Swap history</td><td>the swap write path</td><td>name the event that the write sends, or add one</td><td>reload the swap log only, no view rebuild</td></tr>
+<tr><td>Decision log</td><td>the decision writer</td><td><code>decision_log_entry</code> (exists)</td><td>re-render the log (exists)</td></tr>
+</table>
 <ul>
-<li><code>rerenderAccountsView()</code> builds the markup string first. When the Accounts view is on screen and the string equals the last string it put in the DOM, it returns before any DOM work, also before the swap log and decision log reloads.</li>
-<li>Any text that changes with time alone (relative times, countdowns) is not part of that string: it goes in a data attribute and the existing tick writes it. Otherwise the gate never skips.</li>
-<li>Session fade on the page: after each render, one <code>setTimeout</code> is set to the earliest time that a shown session passes the page's staleness setting (<code>sessionStalenessMs</code>), and it runs <code>rerenderAccountsView()</code>. This is a scheduled state change, not a poll.</li>
-<li>Inventory each value the poll at <code>app.js:378</code> reads (accounts, active sessions, active credential and its scope). For each, name the push event that already carries the change, or add one on the server. Then the poll runs only while the socket is closed.</li>
-<li>Inventory every caller of <code>rerenderAccountsView()</code>. A caller that needs a rebuild with the same markup (for example to clear a transient control) passes <code>{force: true}</code>; write the reason beside each one.</li>
+<li>The poll runs only while <code>!jackedWS.isConnected()</code>.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Tests:
+<pre>def test_an_accounts_write_from_a_second_connection_sends_accounts_changed()
+def test_an_identity_change_sends_credentials_changed_once()
+def test_the_remote_access_put_sends_remote_access_changed()
+def test_each_event_makes_the_page_refetch_its_endpoint()
+def test_no_poll_runs_while_the_socket_is_open()
+def test_the_poll_runs_while_the_socket_is_closed()
+def test_a_swap_write_reloads_the_swap_log_without_a_view_rebuild()</pre></li>
+<li><input type="checkbox"> Commit: <code>feat(dashboard): every value on the page has a push event, so an open socket replaces the poll</code>.</li>
+</ul>
+
+<h3>Task 4: the Accounts view does DOM work only when what it shows changes</h3>
+<p><b>Files:</b> modify <code>jacked/data/web/js/app.js</code>, <code>jacked/data/web/js/components/accounts.js</code>, <code>sessions.js</code>, <code>usage.js</code>, <code>account-actions.js</code>; test <code>tests/unit/test_web_js_accounts_rerender_gate.py</code>.</p>
+<ul>
+<li>One gate for each write to <code>#content</code> on the Accounts route: <code>rerenderAccountsView()</code> and <code>renderRoute()</code>/<code>refreshAndRender()</code> (the visibility handler, <code>onopen</code>, <code>auto_swap_triggered</code>, the bulk usage refresh). A write for another route clears the gate state.</li>
+<li>Time-dependent output does not go in the compared markup. Enumerate each <code>Date.now()</code> and <code>new Date()</code> in the <code>renderAccounts</code> call graph. Known: session "Xm ago" labels (<code>sessions.js:90, 202, 280</code>), "Usage updated" (<code>accounts.js:118, 136</code>), the poll countdown (<code>accounts.js:124-133</code>), reset times with a "today" branch (<code>usage.js:249-258</code>), the token-expiry status class (<code>accounts.js:39-41</code>). Each text renders as an element with an absolute time in <code>data-ts</code> and a format kind in <code>data-fmt</code>, with no text. One formatter fills those texts after each write and on the existing tick.</li>
+<li>The gate compares the markup with the <code>data-ts</code> values blanked. When it skips, it writes the new <code>data-ts</code> values in place and runs the formatter.</li>
+<li>A time-dependent class or branch (the token-expiry status) stays in the markup. One "next time boundary" timer runs at the earliest of: a shown session's fade time (activity time plus the page's staleness setting), a token-expiry threshold, and local midnight. At a fade time it refetches the session states (it never removes a session from its own old copy), then renders through the gate. It is set again after each render and after a change of the staleness setting (<code>sessions.js:302-309</code>).</li>
+<li>The swap log reload moves out of the rebuild (Task 3 gives it its own event).</li>
+<li>Inventory every caller of the two render paths. A caller that needs a rebuild with the same markup passes <code>{force: true}</code>, with the reason written beside it.</li>
 </ul>
 <ul class="checklist">
 <li><input type="checkbox"> Failing tests in node:
 <pre>def test_a_rerender_with_the_same_data_does_no_dom_write()
+def test_render_route_on_accounts_with_the_same_data_does_no_dom_write()
 def test_a_rerender_with_a_changed_account_writes_the_dom_once()
-def test_a_session_leaves_the_view_at_its_staleness_time_with_no_fetch()
-def test_no_poll_runs_while_the_socket_is_open()
-def test_the_poll_runs_while_the_socket_is_closed()
-def test_the_open_menu_and_expanded_rows_survive_a_real_rebuild()</pre></li>
-<li><input type="checkbox"> A server test for each new push event: the mutation broadcasts it once.</li>
+def test_another_route_then_accounts_rebuilds()
+def test_a_heartbeat_only_change_patches_the_time_and_does_no_dom_write()
+def test_at_a_fade_time_the_page_refetches_and_keeps_a_live_session()
+def test_at_a_fade_time_an_idle_session_leaves_the_view()
+def test_a_token_expiry_threshold_changes_the_status_once()
+def test_midnight_changes_the_reset_text()
+def test_the_menu_rows_lookup_text_and_oauth_banner_survive_a_real_rebuild()</pre></li>
 <li><input type="checkbox"> Implement; run the new tests and every <code>tests/unit/test_web_js_*.py</code> file that reads a changed file.</li>
-<li><input type="checkbox"> Commit: <code>fix(dashboard): an update with no change does no DOM work, and an open socket replaces the poll</code>.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): an update with no visible change does no DOM work</code>.</li>
 </ul>
 
-<h3>Task 4: prebuilt Tailwind CSS replaces the Play runtime</h3>
+<h3>Task 5: prebuilt Tailwind CSS replaces the Play runtime</h3>
 <p><b>Files:</b> create <code>scripts/build_css.sh</code>, <code>jacked/data/web/tailwind.config.js</code>, <code>jacked/data/web/css/tailwind.css</code> (generated, committed); modify <code>jacked/data/web/index.html</code>, <code>jacked/data/web/js/vendor/LICENSES.md</code>, <code>tests/unit/test_web_vendor_scripts.py</code>; delete <code>jacked/data/web/js/vendor/tailwindcss-3.4.17.js</code>; test <code>tests/unit/test_web_tailwind_build.py</code>.</p>
 <ul>
-<li>The build script runs the Tailwind CLI 3.4.17 at an exact version (the version the runtime uses today) with the config moved from the inline <code>tailwind.config</code> in <code>index.html</code>, <code>darkMode: 'class'</code> included. Content globs: every <code>.html</code> and <code>.js</code> under <code>jacked/data/web</code> except <code>vendor/</code>.</li>
-<li>Audit every class name that JS builds from parts (string concatenation or a template literal). Each one goes in the config <code>safelist</code>, with the source file:line in a comment.</li>
-<li><code>index.html</code> links <code>/css/tailwind.css</code> and loads no Tailwind script.</li>
+<li>The build script downloads the standalone Tailwind CLI 3.4.17 (the version the runtime uses today) into a temporary folder and refuses to run it unless its SHA-256 equals the hash written in the script. No <code>npx</code>.</li>
+<li>The config is the inline <code>tailwind.config</code> from <code>index.html</code>, <code>darkMode: 'class'</code> included. Content: each <code>.html</code> and <code>.js</code> under <code>jacked/data/web</code> except <code>vendor/</code>.</li>
+<li>Audit each class that JS builds from parts (concatenation or a template literal). Each one goes in the <code>safelist</code> with its source file:line in a comment.</li>
+<li>The Play runtime appends its style at the end of <code>&lt;head&gt;</code>, after <code>style.css</code>, <code>token-pills.css</code> and <code>swal-dark.css</code> (<code>index.html:39-41</code>), so Tailwind wins ties today. The new link is the last element of <code>&lt;head&gt;</code>.</li>
 </ul>
 <ul class="checklist">
 <li><input type="checkbox"> Tests:
 <pre>def test_no_page_loads_the_tailwind_runtime()
-def test_every_class_token_in_the_web_sources_is_in_the_css_or_is_a_house_class()
-def test_every_safelisted_class_is_in_the_css()</pre></li>
-<li><input type="checkbox"> Visual proof: for every route, in light and dark mode, a screenshot and a computed-style dump of every element on master and on the branch, from the scratch-HOME demo rig with seeded fake accounts (not the live :8321 service). Zero differences, or each difference named and fixed.</li>
+def test_the_tailwind_link_is_the_last_element_of_head()
+def test_every_class_in_a_class_context_is_in_the_css_or_is_a_house_class()
+def test_every_safelisted_class_is_in_the_css()
+def test_the_build_script_pins_the_cli_hash()</pre>
+The class test reads tokens only from class contexts (<code>class="..."</code>, <code>className</code>, <code>classList</code>).</li>
+<li><input type="checkbox"> Visual proof on the scratch-HOME demo rig with seeded fake accounts (never the live :8321 service): every route, in the classic and the America 250 themes (<code>index.html:16-18</code>), at a desktop and a mobile viewport, and with each open state (account menu, modals and alerts, toasts, the OAuth banner, the swap and exhaustion banners). A screenshot and a computed-style dump of every element on master and on the branch. Zero differences, or each difference named and fixed.</li>
 <li><input type="checkbox"> Commit: <code>perf(dashboard): ship prebuilt Tailwind CSS instead of the in-browser compiler</code>.</li>
 </ul>
 
-<h3>Task 5: large JSON answers are encoded off the event loop</h3>
-<p><b>Files:</b> create <code>jacked/api/threaded_json.py</code>; modify <code>jacked/api/routes/analytics.py</code> and every other sync route whose answer grows with stored data (sweep <code>jacked/api/routes/*.py</code> for <code>def</code> routes that return lists from the DB); test <code>tests/unit/test_threaded_json.py</code>.</p>
+<h3>Task 6: large JSON answers are encoded off the event loop</h3>
+<p><b>Files:</b> create <code>jacked/api/threaded_json.py</code>; modify <code>jacked/api/routes/analytics.py</code> and each other route whose answer grows with stored data, sync and async (the sweep includes <code>logs.py:15</code>, <code>auth.py:1076</code>, the session states and the swap log); test <code>tests/unit/test_threaded_json.py</code>.</p>
 <ul>
-<li><code>threaded_json(payload) -&gt; Response</code> runs <code>jsonable_encoder</code> and <code>json.dumps</code> in the calling worker thread and returns a <code>Response</code> with <code>application/json</code>, so FastAPI does no encoding on the event loop.</li>
+<li>A route with a <code>response_model</code> (<code>analytics.py:79, 124, 178</code>) keeps its validation and field filtering: validate the model and call <code>model_dump_json</code> in a worker thread.</li>
+<li>A route with no model gets bytes equal to <code>JSONResponse.render</code> (<code>ensure_ascii=False</code>, <code>allow_nan=False</code>, separators <code>(",", ":")</code>), after <code>jsonable_encoder</code>, in a worker thread. An async route awaits <code>asyncio.to_thread</code> for this.</li>
 <li>The answer stays complete: no limit, no page size.</li>
+<li>Evidence note: the stall watchdog logged one 5.1 s stall in JSON encoding; the service report names the two analytics routes as likely. The fix covers every list route, so it does not depend on which one it was.</li>
 </ul>
 <ul class="checklist">
 <li><input type="checkbox"> Tests:
-<pre>def test_threaded_json_bytes_equal_the_default_response_for_the_same_payload()
-def test_threaded_json_encodes_datetimes_like_fastapi()
-def test_each_listed_route_returns_a_response_object()
+<pre>def test_each_listed_route_gives_the_same_bytes_as_a_default_twin_route()
+def test_a_model_route_still_filters_and_validates()
+def test_the_encoding_runs_off_the_event_loop_thread()
 def test_a_listed_route_answer_holds_every_row()</pre></li>
-<li><input type="checkbox"> Commit: <code>perf(api): large answers are encoded in the worker thread</code>.</li>
+<li><input type="checkbox"> Commit: <code>perf(api): large answers are encoded in a worker thread</code>.</li>
 </ul>
 
-<h3>Task 6: memory diagnostics, and the debug routes answer loopback only</h3>
+<h3>Task 7: memory diagnostics, and the debug routes answer loopback only</h3>
 <p><b>Files:</b> modify <code>jacked/api/routes/system.py</code>; test <code>tests/unit/test_debug_routes_loopback.py</code>, <code>tests/unit/test_debug_memory.py</code>.</p>
 <ul>
-<li>Every <code>/api/admin/debug/*</code> route answers 403 to a client that is not loopback (use <code>remote_access</code>'s loopback check), also when remote access is on. Correct the docstring of <code>debug_tasks</code>.</li>
-<li><code>GET /api/admin/debug/memory</code>: process resident and private bytes (Windows <code>GetProcessMemoryInfo</code> through ctypes, POSIX from the OS), <code>sys.getallocatedblocks()</code>, GC counts, the top types by object count (computed in a thread; <code>top</code> query parameter, default 30), and, when tracing is on, the top growth lines against the baseline snapshot.</li>
-<li><code>POST /api/admin/debug/memory/trace</code> starts <code>tracemalloc</code> (25 frames) and takes the baseline; <code>DELETE</code> stops it. The answer holds sizes, counts, type names and file:line only, never a value.</li>
+<li>One router-level dependency gates every <code>/api/admin/debug/*</code> route (identity watcher at <code>system.py:129</code> and tasks at <code>:150</code> included): 403 for a client that is not loopback, also when remote access is on. Correct the <code>debug_tasks</code> docstring.</li>
+<li>The real remote path is <code>tailscale serve</code>: the peer is 127.0.0.1 and <code>X-Forwarded-For</code> holds the tailnet address (<code>serving.py:19-24</code>). The tests wrap the app in <code>ProxyHeadersMiddleware(trusted_hosts="127.0.0.1")</code> to walk that path.</li>
+<li><code>GET /api/admin/debug/memory</code>: process resident and private bytes (Windows <code>GetProcessMemoryInfo</code> through ctypes, POSIX from the OS), the tracemalloc traced total next to them (the C-heap part is private bytes minus traced: the service report puts 85-90% of the growth there), <code>sys.getallocatedblocks()</code>, GC counts. With tracing on: the top growth lines against the baseline (<code>top</code> query parameter, at least 1, default 30). The type census by <code>gc.get_objects()</code> runs only when asked (<code>census=1</code>), in a thread, because on a large heap it holds the GIL for seconds.</li>
+<li><code>POST /api/admin/debug/memory/trace</code> starts <code>tracemalloc</code> (25 frames) and takes the baseline; <code>DELETE</code> stops it. Tracing stops by itself after 12 hours and logs that it stopped, so a forgotten trace cannot grow the process. Snapshots and compares run in a thread.</li>
+<li>Bisection switch: <code>POST /api/admin/debug/loops/{name}/pause</code> and <code>/resume</code> for each background loop (the loops that <code>main.py</code> starts), so an operator can stop one loop at a time and watch private bytes. A paused loop logs one line at pause and at resume. The memory answer lists the paused loops.</li>
+<li>The answer holds sizes, counts, type names, loop names and file:line only, never a value.</li>
 </ul>
 <ul class="checklist">
 <li><input type="checkbox"> Tests:
-<pre>def test_each_debug_route_refuses_a_tailnet_client_with_remote_access_on()
-def test_each_debug_route_answers_loopback()
+<pre>def test_every_debug_route_is_behind_the_loopback_dependency()
+def test_a_tailnet_client_through_the_proxy_gets_403()
+def test_a_loopback_peer_with_no_forwarded_header_gets_200()
+def test_a_forwarded_localhost_from_a_remote_peer_is_not_trusted()
 def test_memory_answer_holds_the_named_fields_and_no_environment_value()
-def test_trace_growth_names_the_line_that_allocated()</pre></li>
-<li><input type="checkbox"> Commit: <code>feat(api): a loopback-only memory report for the service</code>.</li>
+def test_trace_growth_names_the_line_that_allocated()
+def test_the_census_runs_only_when_asked()
+def test_a_paused_loop_runs_no_tick_until_resumed()</pre>
+The first test enumerates <code>app.routes</code> by prefix, so a new debug route cannot ship ungated.</li>
+<li><input type="checkbox"> Commit: <code>feat(api): a loopback-only memory report and loop switches for the service</code>.</li>
 </ul>
 
-<h3>Task 7: live proof, gate, review, PR</h3>
+<h3>Task 8: live proof, gate, review, PR</h3>
 <ul class="checklist">
-<li><input type="checkbox"> Rerun the accelerated week harness against the branch: renderer memory flat across 3,000 cycles (within 10 MB), zero <code>innerHTML</code> rebuilds on static data, one socket after five wakes while connecting. Put the before and after table in the PR.</li>
+<li><input type="checkbox"> Point the soak harness at the branch demo rig, never at :8321. First measure the noise between two fresh tabs. Then run two simulated weeks: frozen data, and varied data at the observed real-change rate (3 real <code>sessions_changed</code> per 10 minutes, account and usage changes, subagent rows). Bar: the week-old tab is within twice the fresh-tab noise of a fresh tab, and one socket after five wakes while connecting. Put the before and after table in the PR.</li>
+<li><input type="checkbox"> If the varied-data week misses the bar, the remaining cost is the full rebuild on real changes: change the Accounts view to patch only the changed account cards and session rows in place (keyed by account and session ID), then rerun the week.</li>
 <li><input type="checkbox"> <code>/qa</code> of every route in a browser on the demo rig.</li>
-<li><input type="checkbox"> On the Windows host, after its service runs again: start the trace, then read <code>/api/admin/debug/memory</code> at 0, 1 and 3 hours, and name the growing line or prove the growth is C-level. File the cause as an issue with that evidence when it is not fixed in this branch.</li>
 <li><input type="checkbox"> Full suite once, then the local CI replica, then <code>/dcr</code>, then open the PR and stop.</li>
+<li><input type="checkbox"> Not a gate for this PR: the Windows service trace needs this build released on the Windows host. File an issue with the trace procedure (start the trace, read the memory report at 0, 1 and 3 hours, pause loops one at a time) and link it from the PR.</li>
 </ul>
 
 <hr>
