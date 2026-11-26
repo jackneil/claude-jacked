@@ -33,10 +33,16 @@ async def session_accounts_watch_loop(app, interval: int = 3):
     sends nothing. The page removes a session that passes its own staleness
     setting at that time, with no message from the server.
 
-    The first read after start seeds the comparison and sends nothing. The
-    loop moves its data_version mark only after a read succeeds, so a read
-    that fails (for example ``database is locked``) is done again on the
-    next cycle and the change is not lost.
+    The loop reads the open sessions once before its first sleep. That read
+    seeds the comparison and sends nothing, so a change in the first
+    interval after start is a change from the seed and broadcasts. The loop
+    moves its data_version mark only after a read succeeds, so a read that
+    fails (for example ``database is locked``) is done again on the next
+    cycle and the change is not lost.
+
+    A ``sqlite3`` error logs at DEBUG. Another error logs at WARNING the
+    first time that its type occurs, then at DEBUG until a cycle succeeds,
+    so an error that repeats does not log a warning every cycle.
 
     >>> # Verified in tests/unit/test_session_watcher_broadcast.py
     """
@@ -60,39 +66,51 @@ async def session_accounts_watch_loop(app, interval: int = 3):
 
     last_data_version: int | None = None
     previous: session_diff.Snapshot | None = None
+    warned_kinds: set[type] = set()
+
+    async def _cycle() -> None:
+        nonlocal last_data_version, previous
+        dv = await asyncio.to_thread(_data_version)
+        if previous is not None and dv == last_data_version:
+            return
+        current = session_diff.snapshot(await asyncio.to_thread(_read_states))
+        last_data_version = dv
+        if previous is None:
+            previous = current
+            return
+        is_change = session_diff.changed(previous, current)
+        previous = current
+        if not is_change:
+            return
+
+        registry: WebSocketRegistry = getattr(app.state, "ws_registry", None)
+        if registry and registry.client_count > 0:
+            await registry.broadcast("sessions_changed", source="session_watcher")
+            logger.debug(
+                "Open sessions changed: notified %d client(s)",
+                registry.client_count,
+            )
+
+    async def _guarded_cycle() -> None:
+        try:
+            await _cycle()
+        except sqlite3.Error as e:
+            logger.debug("Session watcher DB error: %s", e)
+        except Exception as e:
+            kind = type(e)
+            if kind in warned_kinds:
+                logger.debug("Session watcher error (repeated): %s", e)
+            else:
+                warned_kinds.add(kind)
+                logger.warning("Session watcher error: %s", e)
+        else:
+            warned_kinds.clear()
 
     try:
+        await _guarded_cycle()
         while True:
             await asyncio.sleep(interval)
-            try:
-                dv = await asyncio.to_thread(_data_version)
-                if previous is not None and dv == last_data_version:
-                    continue
-                current = session_diff.snapshot(await asyncio.to_thread(_read_states))
-                last_data_version = dv
-                if previous is None:
-                    previous = current
-                    continue
-                is_change = session_diff.changed(previous, current)
-                previous = current
-                if not is_change:
-                    continue
-
-                registry: WebSocketRegistry = getattr(app.state, "ws_registry", None)
-                if registry and registry.client_count > 0:
-                    await registry.broadcast(
-                        "sessions_changed", source="session_watcher"
-                    )
-                    logger.debug(
-                        "Open sessions changed: notified %d client(s)",
-                        registry.client_count,
-                    )
-            except sqlite3.Error as e:
-                logger.debug("Session watcher DB error: %s", e)
-                continue
-            except Exception as e:
-                logger.warning("Session watcher error: %s", e)
-                continue
+            await _guarded_cycle()
     finally:
         try:
             conn.close()

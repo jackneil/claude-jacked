@@ -74,7 +74,7 @@ BASELINE: dict[str, int] = {
     "jacked/web/analytics_db.py": 625,
     "jacked/web/auth.py": 3092,
     "jacked/web/browser_launch.py": 576,
-    "jacked/web/database.py": 4020,
+    "jacked/web/database.py": 4003,
     "jacked/web/oauth.py": 1238,
 }
 

@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Optional
 from pydantic import BaseModel, computed_field
 
 from jacked.web import project_activity
+from jacked.web.session_states_sql import ACTIVE_SESSION_STATES_SQL
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,9 @@ SESSION_STALENESS_MINUTES = 60
 # its refresh token in memory and spends it when the access token expires),
 # so a session idle for hours still counts as a holder of its lineage.
 MAX_SESSION_STALENESS_MINUTES = 480
+# The floor of a staleness window: the shortest setting that a page can ask
+# for. The session watcher also uses it as its resurrection gap.
+MIN_SESSION_STALENESS_MINUTES = 5
 
 # Sessions with no Claude process alive for this long are auto-closed
 DEAD_SESSION_HOURS = 4
@@ -3154,7 +3158,10 @@ class Database:
         >>> active[0]["last_activity_at"] is not None
         True
         """
-        clamped = max(5, min(MAX_SESSION_STALENESS_MINUTES, staleness_minutes))
+        clamped = max(
+            MIN_SESSION_STALENESS_MINUTES,
+            min(MAX_SESSION_STALENESS_MINUTES, staleness_minutes),
+        )
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=clamped)).isoformat()
         with self._reader() as conn:
             cursor = conn.execute(
@@ -3179,44 +3186,14 @@ class Database:
         self, staleness_minutes: int = SESSION_STALENESS_MINUTES
     ) -> list[dict]:
         """Return one latest open span per session joined to immutable first use."""
-        clamped = max(5, min(MAX_SESSION_STALENESS_MINUTES, staleness_minutes))
+        clamped = max(
+            MIN_SESSION_STALENESS_MINUTES,
+            min(MAX_SESSION_STALENESS_MINUTES, staleness_minutes),
+        )
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=clamped)).isoformat()
         with self._reader() as conn:
             rows = conn.execute(
-                """WITH ranked_open AS (
-                       SELECT s.*,
-                              ROW_NUMBER() OVER (
-                                PARTITION BY session_id
-                                ORDER BY detected_at DESC, id DESC
-                              ) AS rn
-                       FROM session_accounts s
-                       WHERE ended_at IS NULL
-                         AND COALESCE(last_activity_at, detected_at) > ?
-                   ), first_span AS (
-                       SELECT s.session_id, s.account_id AS started_account_id,
-                              s.email AS started_email,
-                              s.detected_at AS started_at,
-                              s.detection_method AS started_method
-                       FROM session_accounts s
-                       JOIN (
-                           SELECT session_id, MIN(id) AS first_id
-                           FROM session_accounts GROUP BY session_id
-                       ) first ON first.first_id = s.id
-                   )
-                   SELECT latest.session_id, latest.account_id, latest.email,
-                          latest.detected_at, latest.last_activity_at,
-                          latest.detection_method, latest.repo_path,
-                          latest.is_subagent, latest.parent_session_id,
-                          latest.agent_type, latest.credential_scope,
-                          latest.observed_at, latest.evidence,
-                          latest.observation_state, latest.credential_revision,
-                          latest.launch_nonce, first.started_account_id,
-                          first.started_email, first.started_at,
-                          first.started_method
-                   FROM ranked_open latest
-                   JOIN first_span first ON first.session_id = latest.session_id
-                   WHERE latest.rn = 1
-                   ORDER BY latest.last_activity_at DESC""",
+                ACTIVE_SESSION_STATES_SQL,
                 (cutoff,),
             ).fetchall()
             return [dict(row) for row in rows]
@@ -3480,7 +3457,10 @@ class Database:
         >>> db.get_stale_open_sessions()
         []
         """
-        clamped = max(5, min(MAX_SESSION_STALENESS_MINUTES, staleness_minutes))
+        clamped = max(
+            MIN_SESSION_STALENESS_MINUTES,
+            min(MAX_SESSION_STALENESS_MINUTES, staleness_minutes),
+        )
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=clamped)).isoformat()
         with self._reader() as conn:
             cursor = conn.execute(
@@ -3517,7 +3497,10 @@ class Database:
         >>> db.bump_all_stale_sessions()
         0
         """
-        clamped = max(5, min(MAX_SESSION_STALENESS_MINUTES, staleness_minutes))
+        clamped = max(
+            MIN_SESSION_STALENESS_MINUTES,
+            min(MAX_SESSION_STALENESS_MINUTES, staleness_minutes),
+        )
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=clamped)).isoformat()
         now = datetime.now(timezone.utc).isoformat()
         with self._writer() as conn:

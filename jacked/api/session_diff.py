@@ -29,8 +29,8 @@ a scope, an evidence value, an observation state, a repo or a subagent tag.
 ``changed`` is True when a session enters or leaves the set, when its hash
 changes, or when its activity time moves forward by the floor or more. The
 last case is a resurrection: a page with the shortest staleness setting
-(the 5 minute floor in ``jacked.web.database``) can have dropped that
-session already.
+(``MIN_SESSION_STALENESS_MINUTES`` in ``jacked.web.database``) can have
+dropped that session already.
 
 >>> rows = [{"session_id": "s1", "account_id": 1,
 ...          "detected_at": "2026-11-26T10:00:00+00:00",
@@ -54,6 +54,8 @@ import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
+
+from jacked.web.database import MIN_SESSION_STALENESS_MINUTES
 
 # Columns that change on each heartbeat or observation. The module
 # docstring names the writers and why the page does not need them.
@@ -105,7 +107,12 @@ def _resurrected(before: str | None, after: str | None, floor: timedelta) -> boo
     return new - old >= floor
 
 
-def changed(previous: Snapshot, current: Snapshot, *, floor_minutes: int = 5) -> bool:
+def changed(
+    previous: Snapshot,
+    current: Snapshot,
+    *,
+    floor_minutes: int = MIN_SESSION_STALENESS_MINUTES,
+) -> bool:
     """Return True when the page would show a change.
 
     >>> changed({}, {})

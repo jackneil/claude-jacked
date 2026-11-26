@@ -8,6 +8,8 @@ the loop return at once.
 """
 
 import asyncio
+import logging
+import re
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
@@ -17,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from jacked.api import session_diff, watchers
+from jacked.web import session_states_sql
 from jacked.web.database import Database
 
 
@@ -45,17 +48,20 @@ def _session(db, session_id, account_id=1, *, idle_minutes=1.0, **fields):
         )
 
 
-def _drive(db, actions, idle_cycles=3):
-    """Run the loop: one seed cycle, each action in its own cycle, then idle.
+def _drive(db, actions, idle_cycles=3, *, quiet_first_cycle=True):
+    """Run the loop: one quiet cycle, each action in its own cycle, then idle.
 
-    Each action runs in a worker thread (the Database refuses the event
-    loop). The return value is the list of broadcast calls.
+    The loop seeds before its first sleep. With ``quiet_first_cycle`` False,
+    the first action runs inside the first sleep, between the seed and the
+    first tick. Each action runs in a worker thread (the Database refuses
+    the event loop). The return value is the list of broadcast calls.
     """
     registry = MagicMock()
     registry.client_count = 1
     registry.broadcast = AsyncMock()
     app = SimpleNamespace(state=SimpleNamespace(db=db, ws_registry=registry))
-    script = [None] + list(actions) + [None] * idle_cycles
+    script = ([None] if quiet_first_cycle else []) + list(actions)
+    script += [None] * idle_cycles
     real_sleep = asyncio.sleep
     # A fake wall clock: each cycle is 3 s, so a timer-based broadcast
     # (the removed 60 s force) would show up in these tests.
@@ -326,3 +332,161 @@ def test_the_sweeper_bump_of_an_idle_live_session_broadcasts_once(db):
     _session(db, "sess-quiet", idle_minutes=61)
     calls = _drive(db, [db.bump_all_stale_sessions])
     assert len(_sessions_changed(calls)) == 1
+
+
+# ---------------------------------------------------------------------------
+# Fix round 1
+# ---------------------------------------------------------------------------
+
+
+def test_a_write_between_start_and_the_first_tick_broadcasts_once(db):
+    """The seed read runs before the first sleep, so the write is a change."""
+    _session(db, "sess-old")
+    calls = _drive(db, [lambda: _session(db, "sess-new")], quiet_first_cycle=False)
+    assert len(_sessions_changed(calls)) == 1
+
+
+def test_close_dead_sessions_reaches_the_page_as_one_broadcast(db):
+    """The sweeper closes all dead sessions in one write: one message."""
+    _session(db, "sess-dead-1", idle_minutes=5 * 60)
+    _session(db, "sess-dead-2", idle_minutes=5 * 60 + 1)
+    _session(db, "sess-live", idle_minutes=1)
+    calls = _drive(db, [db.close_dead_sessions])
+    assert len(_sessions_changed(calls)) == 1
+    open_ids = {row["session_id"] for row in db.get_active_session_states(480)}
+    assert open_ids == {"sess-live"}
+
+
+def test_a_repeated_error_logs_one_warning_until_a_cycle_succeeds(
+    db, monkeypatch, caplog
+):
+    """Each error type warns once, then logs at DEBUG until a cycle succeeds."""
+    _session(db, "sess-old")
+    real = db.get_active_session_states
+    # Call 1 is the seed. Calls 1-3 and 5 fail with one type, call 4 with
+    # another, call 6 succeeds (the seed). The write then makes call 7 fail
+    # again (a new warning after the success) and call 8 succeed.
+    plan = iter([RuntimeError, RuntimeError, RuntimeError, ValueError,
+                 RuntimeError, None, RuntimeError, None])
+
+    def flaky(*args, **kwargs):
+        error = next(plan, None)
+        if error is not None:
+            raise error("boom")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(db, "get_active_session_states", flaky)
+    caplog.set_level(logging.DEBUG, logger=watchers.logger.name)
+    actions = [None] * 5 + [lambda: _session(db, "sess-new")]
+    calls = _drive(db, actions, quiet_first_cycle=False)
+
+    warnings = [
+        r.getMessage() for r in caplog.records
+        if r.name == watchers.logger.name and r.levelno == logging.WARNING
+    ]
+    assert warnings == [
+        "Session watcher error: boom",
+        "Session watcher error: boom",
+        "Session watcher error: boom",
+    ]
+    repeated = [
+        r for r in caplog.records
+        if r.name == watchers.logger.name and r.levelno == logging.DEBUG
+        and "repeated" in r.getMessage()
+    ]
+    assert len(repeated) == 3
+    assert len(_sessions_changed(calls)) == 1
+
+
+# The query before fix round 1: first_span grouped the whole table. It is
+# kept here as the reference for the result of the current query.
+_FIRST_SPAN_OVER_ALL_HISTORY = """           FROM session_accounts GROUP BY session_id"""
+_FIRST_SPAN_OVER_OPEN_SESSIONS = """           FROM session_accounts
+           WHERE session_id IN (
+               SELECT session_id FROM ranked_open WHERE rn = 1
+           )
+           GROUP BY session_id"""
+
+
+def _old_states_sql():
+    sql = session_states_sql.ACTIVE_SESSION_STATES_SQL
+    assert sql.count(_FIRST_SPAN_OVER_OPEN_SESSIONS) == 1
+    return sql.replace(_FIRST_SPAN_OVER_OPEN_SESSIONS, _FIRST_SPAN_OVER_ALL_HISTORY)
+
+
+def _history_db(db):
+    a = db.create_account("a@x.test", "tok-a", 9999999999)
+    b = db.create_account("b@x.test", "tok-b", 9999999999)
+    # Closed history: sessions that ended, some with several spans.
+    for n in range(40):
+        _session(db, f"sess-closed-{n}", account_id=a["id"], idle_minutes=30 + n)
+        if n % 3 == 0:
+            db.record_session_account(
+                f"sess-closed-{n}", account_id=b["id"], email="b@x.test",
+                detection_method="resolver_observation", repo_path="/repo",
+            )
+        db.end_session_account(f"sess-closed-{n}")
+    # Open sessions with several spans each: the first span is account a,
+    # the latest is account b.
+    for n in range(5):
+        sid = f"sess-open-{n}"
+        _session(db, sid, account_id=a["id"], idle_minutes=10 + n)
+        for _ in range(n + 1):
+            db.record_session_account(
+                sid, account_id=b["id"], email="b@x.test",
+                detection_method="resolver_observation", repo_path="/repo",
+            )
+            db.record_session_account(
+                sid, account_id=a["id"], email="a@x.test",
+                detection_method="resolver_observation", repo_path="/repo",
+            )
+        db.record_session_account(
+            sid, account_id=b["id"], email="b@x.test",
+            detection_method="resolver_observation", repo_path="/repo",
+        )
+    _session(db, "sess-open-single", account_id=a["id"], idle_minutes=2)
+    with db._reader() as conn:
+        spans = conn.execute(
+            "SELECT COUNT(*) FROM session_accounts WHERE session_id = 'sess-open-4'"
+        ).fetchone()[0]
+        closed = conn.execute(
+            "SELECT COUNT(*) FROM session_accounts WHERE ended_at IS NOT NULL"
+        ).fetchone()[0]
+    assert spans > 5 and closed > 40
+    return a, b
+
+
+def test_the_states_query_returns_the_rows_of_the_old_query(db):
+    a, b = _history_db(db)
+    current = db.get_active_session_states(480)
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=480)).isoformat()
+    with db._reader() as conn:
+        reference = [dict(r) for r in conn.execute(_old_states_sql(), (cutoff,))]
+    assert current == reference
+    assert {r["session_id"] for r in current} == (
+        {f"sess-open-{n}" for n in range(5)} | {"sess-open-single"}
+    )
+    for row in current:
+        if row["session_id"] != "sess-open-single":
+            assert row["account_id"] == b["id"]
+            assert row["started_account_id"] == a["id"]
+
+
+def test_the_first_span_reads_only_open_sessions_through_its_index(db):
+    _history_db(db)
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=480)).isoformat()
+    with db._reader() as conn:
+        new_plan = [r[3] for r in conn.execute(
+            "EXPLAIN QUERY PLAN " + session_states_sql.ACTIVE_SESSION_STATES_SQL,
+            (cutoff,),
+        )]
+        old_plan = [r[3] for r in conn.execute(
+            "EXPLAIN QUERY PLAN " + _old_states_sql(), (cutoff,)
+        )]
+    full_scan = re.compile(r"^SCAN (session_accounts|s)\b")
+    # The reference query scans the whole table, so the check can fail.
+    assert any(full_scan.match(detail) for detail in old_plan), old_plan
+    assert not any(full_scan.match(detail) for detail in new_plan), new_plan
+    assert any(
+        "idx_sa_session (session_id=?)" in detail for detail in new_plan
+    ), new_plan
