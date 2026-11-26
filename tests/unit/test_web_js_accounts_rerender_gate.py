@@ -204,6 +204,7 @@ const iso = (ms) => new Date(ms).toISOString();
 let accountRows = [];
 let sessionRows = [];
 let swapSettings = { auto_swap_enabled: true };
+let swapsLast24hCount = 0;
 const fetches = [];
 global.fetch = async (path) => {
     fetches.push(path);
@@ -212,7 +213,7 @@ global.fetch = async (path) => {
     else if (path.startsWith('/api/auth/session-states')) body = { sessions: sessionRows, desired_global: null };
     else if (path.startsWith('/api/auth/active-credential')) body = { account_id: 1, allow_credential_activation: true };
     else if (path.startsWith('/api/settings/swap-settings')) body = swapSettings;
-    else if (path.startsWith('/api/settings/swap-log')) body = { swaps: [], swaps_last_24h: 0 };
+    else if (path.startsWith('/api/settings/swap-log')) body = { swaps: [], swaps_last_24h: swapsLast24hCount };
     else if (path.startsWith('/api/settings/decision-log')) body = [];
     else if (path.startsWith('/api/version')) body = { current: '1', latest: '1', outdated: false };
     return { ok: true, status: 200, json: async () => body };
@@ -476,7 +477,7 @@ out({ before, early, writes, after: html.includes(sameDay) });
 
 
 def test_the_menu_rows_lookup_text_and_oauth_banner_survive_a_real_rebuild(tmp_path):
-    result = _run(tmp_path, _SETUP + r"""
+    result = _run(tmp_path, "swapsLast24hCount = 4;\n" + _SETUP + r"""
 // The user opened the menu of account 1, typed a session id and has a live
 // sign-in banner. The swap log is drawn.
 openAccountMenuId = () => '1';
@@ -517,8 +518,8 @@ out({
     assert result["lookup"] == "abcd12"
     assert result["banner"] is True
     assert result["log"] is True, "the drawn swap log moves into the new view"
-    assert result["swapsLast24h"] == 0
-    assert result["counter"] == "0 swaps / 24h", "the rebuild fills the 24h counter from state"
+    assert result["swapsLast24h"] == 4
+    assert result["counter"] == "4 swaps / 24h", "the rebuild fills the 24h counter from state"
     assert result["logRead"] is False, "a rebuild reads no log"
     assert result["ago"] == [" \u00b7 5m ago"], "the formatter fills the new time values"
 
