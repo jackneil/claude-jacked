@@ -64,16 +64,27 @@ const jackedWS = {
             this._reconnectTimer = null;
         }
 
+        // Retire the previous socket before a new one exists. Its handlers go
+        // first, so its late close cannot schedule a second reconnect and its
+        // late messages cannot run a handler: the page holds one socket.
+        this._retire(this.ws);
+        this.ws = null;
+
         const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        let ws;
         try {
-            this.ws = new WebSocket(`${protocol}//${location.host}/api/ws`);
+            ws = new WebSocket(`${protocol}//${location.host}/api/ws`);
         } catch (e) {
             console.error('[WS] Failed to create WebSocket:', e);
             this._scheduleReconnect();
             return;
         }
+        this.ws = ws;
 
-        this.ws.onopen = () => {
+        // Each handler closes over its own socket and does nothing after
+        // that socket is replaced.
+        ws.onopen = () => {
+            if (ws !== this.ws) return;
             console.log('[WS] Connected');
             this.reconnectDelay = 1000;  // Reset backoff on successful connect
             // Stop logs fallback polling now that WS is live
@@ -83,7 +94,8 @@ const jackedWS = {
             if (typeof refreshAndRender === 'function') refreshAndRender();
         };
 
-        this.ws.onmessage = (event) => {
+        ws.onmessage = (event) => {
+            if (ws !== this.ws) return;
             let msg;
             try {
                 msg = JSON.parse(event.data);
@@ -98,12 +110,16 @@ const jackedWS = {
             const handlers = [...callbacks, ...wildcards];
             this._messageQueue = this._messageQueue.then(async () => {
                 for (const cb of handlers) {
+                    // A message that waited in the queue while its socket
+                    // was replaced is dropped.
+                    if (ws !== this.ws) return;
                     try { await cb(msg); } catch (e) { console.error('[WS] Handler error:', e); }
                 }
             });
         };
 
-        this.ws.onclose = () => {
+        ws.onclose = () => {
+            if (ws !== this.ws) return;
             console.log('[WS] Disconnected — reconnecting in', this.reconnectDelay + 'ms');
             // Insert disconnect marker in server logs tab
             if (typeof _srvInsertDisconnectMarker === 'function') _srvInsertDisconnectMarker();
@@ -133,10 +149,26 @@ const jackedWS = {
             this._scheduleReconnect();
         };
 
-        this.ws.onerror = () => {
+        ws.onerror = () => {
+            if (ws !== this.ws) return;
             // onclose will fire after onerror, so just close cleanly
-            try { this.ws.close(); } catch {}
+            try { ws.close(); } catch {}
         };
+    },
+
+    /**
+     * Detach the four handlers of a socket and close it. A retired socket
+     * runs no handler, so it cannot schedule a reconnect or handle a message.
+     */
+    _retire(ws) {
+        if (!ws) return;
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        if (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN) {
+            try { ws.close(); } catch {}
+        }
     },
 
     _scheduleReconnect() {
@@ -152,9 +184,14 @@ const jackedWS = {
      * the page comes back to foreground and the socket may be zombie.
      */
     forceReconnect() {
-        if (this.ws) {
-            try { this.ws.close(); } catch {}
+        if (this._reconnectTimer) {
+            clearTimeout(this._reconnectTimer);
+            this._reconnectTimer = null;
         }
+        // A socket that is still connecting gets its own open or close event.
+        // Closing it here would only start a second socket.
+        if (this.ws && this.ws.readyState === WebSocket.CONNECTING) return;
+        // connect() retires the current socket before it makes a new one.
         this._messageQueue = Promise.resolve();  // Discard stale queued messages
         this.reconnectDelay = 1000;
         this.connect();
