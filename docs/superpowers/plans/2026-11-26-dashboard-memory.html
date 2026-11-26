@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!--
+  jacked artifact template — for plans, specs, research, checkpoints.
+  Replace placeholders, keep what you need, delete sections you don't.
+  Opens cleanly in any browser, offline. Mermaid diagrams load from CDN.
+-->
+<title>Dashboard and service memory: plan</title>
+
+<!-- Metadata block — adjust fields per artifact type -->
+<meta name="jacked:type" content="plan">
+<meta name="jacked:status" content="draft">
+<meta name="jacked:branch" content="jack_20261126_dashboard_memory">
+<meta name="jacked:date" content="2026-11-26">
+<meta name="jacked:project" content="claude-jacked">
+
+<style>
+  :root {
+    --fg: #1a1a1a;
+    --fg-muted: #555;
+    --bg: #fafaf7;
+    --bg-card: #fff;
+    --accent: #2266aa;
+    --accent-bg: #e7f0fa;
+    --warn: #b3681c;
+    --warn-bg: #fcf3e7;
+    --danger: #b32424;
+    --danger-bg: #fbe9e7;
+    --ok: #1f7a3f;
+    --ok-bg: #e8f4ec;
+    --border: #d8d4cc;
+    --code-bg: #f3efe8;
+    --shadow: 0 1px 3px rgba(0,0,0,.06);
+    --radius: 6px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8e6e1;
+      --fg-muted: #a8a5a0;
+      --bg: #161616;
+      --bg-card: #1f1f1f;
+      --accent: #6aa8e8;
+      --accent-bg: #1a2935;
+      --warn: #e0a85b;
+      --warn-bg: #3a2d18;
+      --danger: #ea7670;
+      --danger-bg: #3a1f1c;
+      --ok: #6acd8e;
+      --ok-bg: #1c3327;
+      --border: #2e2e2e;
+      --code-bg: #232323;
+      --shadow: 0 1px 3px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--fg);
+    background: var(--bg);
+    margin: 0;
+    padding: 2rem 1rem;
+  }
+  .wrap {
+    max-width: 880px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 2rem;
+    margin: 0 0 .25rem;
+    line-height: 1.2;
+  }
+  h2 {
+    font-size: 1.4rem;
+    margin: 2.5rem 0 .75rem;
+    padding-bottom: .35rem;
+    border-bottom: 1px solid var(--border);
+  }
+  h3 {
+    font-size: 1.1rem;
+    margin: 1.5rem 0 .5rem;
+    color: var(--fg-muted);
+  }
+  p { margin: .5rem 0 1rem; }
+  a { color: var(--accent); }
+  a:hover { text-decoration: underline; }
+
+  /* Metadata strip under title */
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+    margin: .5rem 0 2rem;
+    padding: .75rem 1rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    font-size: .9rem;
+  }
+  .meta .kv { display: flex; gap: .35rem; }
+  .meta .k { color: var(--fg-muted); }
+  .meta .v { font-family: var(--mono); }
+
+  /* Status badges — drop into a <span class="badge X"> */
+  .badge {
+    display: inline-block;
+    padding: .15rem .6rem;
+    border-radius: 99px;
+    font-size: .8rem;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  .badge.ok       { background: var(--ok-bg);     color: var(--ok); }
+  .badge.warn     { background: var(--warn-bg);   color: var(--warn); }
+  .badge.danger   { background: var(--danger-bg); color: var(--danger); }
+  .badge.info     { background: var(--accent-bg); color: var(--accent); }
+
+  /* Table of contents */
+  nav.toc {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.25rem;
+    margin-bottom: 2rem;
+    box-shadow: var(--shadow);
+  }
+  nav.toc h2 {
+    margin: 0 0 .5rem;
+    font-size: .9rem;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--fg-muted);
+    border: none;
+    padding: 0;
+  }
+  nav.toc ol {
+    margin: 0;
+    padding-left: 1.5rem;
+  }
+  nav.toc li { margin: .15rem 0; }
+
+  /* Callouts — drop into <aside class="callout warn"> ... </aside> */
+  aside.callout {
+    margin: 1rem 0;
+    padding: .9rem 1.1rem;
+    border-left: 4px solid var(--accent);
+    background: var(--accent-bg);
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  aside.callout.warn   { border-color: var(--warn);   background: var(--warn-bg); }
+  aside.callout.danger { border-color: var(--danger); background: var(--danger-bg); }
+  aside.callout.ok     { border-color: var(--ok);     background: var(--ok-bg); }
+  aside.callout > :first-child { margin-top: 0; }
+  aside.callout > :last-child  { margin-bottom: 0; }
+
+  /* Code */
+  code {
+    font-family: var(--mono);
+    font-size: .92em;
+    background: var(--code-bg);
+    padding: .12em .35em;
+    border-radius: 3px;
+  }
+  pre {
+    font-family: var(--mono);
+    font-size: .88rem;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: .9rem 1rem;
+    overflow-x: auto;
+    line-height: 1.45;
+  }
+  pre code { background: transparent; padding: 0; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    background: var(--bg-card);
+    border-radius: var(--radius);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  th, td {
+    text-align: left;
+    padding: .55rem .8rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--code-bg);
+    font-weight: 600;
+    font-size: .9rem;
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Task checklist — use <ul class="tasks"> + <li><input type="checkbox" disabled> ...</li> */
+  ul.tasks { list-style: none; padding-left: 0; }
+  ul.tasks li {
+    padding: .25rem 0;
+    display: flex;
+    align-items: flex-start;
+    gap: .6rem;
+  }
+  ul.tasks input[type="checkbox"] { margin-top: .4rem; }
+
+  /* Mermaid diagram wrappers */
+  .diagram {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem;
+    margin: 1rem 0;
+    text-align: center;
+    overflow-x: auto;
+  }
+  /* If mermaid fails (no network), fall back to showing the source in a code block */
+  .diagram pre.mermaid-source {
+    text-align: left;
+    display: none;
+  }
+  .diagram.failed pre.mermaid-source { display: block; }
+  .diagram.failed svg { display: none; }
+
+  blockquote {
+    border-left: 3px solid var(--border);
+    padding: .2rem 1rem;
+    margin: 1rem 0;
+    color: var(--fg-muted);
+    font-style: italic;
+  }
+
+  hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 2.5rem 0;
+  }
+
+  /* Print: paginate cleanly, drop the dark-mode flip, expand TOC */
+  @media print {
+    body { background: white; color: black; padding: 0; }
+    .wrap { max-width: none; }
+    nav.toc { break-inside: avoid; }
+    h2, h3 { break-after: avoid; }
+    pre, table, aside.callout, .diagram { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Dashboard and service memory: implementation plan</h1>
+<p class="meta">Branch <code>jack_20261126_dashboard_memory</code>. Plan for subagent-driven development: one implementer and one reviewer per task, in order.</p>
+
+<h2>Goal</h2>
+<p>A dashboard tab that stays open for a week keeps the memory of a fresh tab. A broadcast with no change does no DOM work. One tab holds one WebSocket. Large analytics answers do not stop the event loop. The service can report where its memory goes, to loopback callers only.</p>
+
+<h2>Evidence (measured 2026-11-26)</h2>
+<ul>
+<li>A fresh tab is about 105 MB. About 40 MB of it is the Tailwind Play runtime (<code>jacked/data/web/index.html:23</code>), a fixed cost.</li>
+<li>An accelerated week (10,000 cycles of the real message mix) took the renderer from 84 MB to 401 MB. The Blink (Oilpan) heap grew from 8.8 MB to 291.5 MB while live Blink objects stayed under 9 MB. Memory pressure plus GC freed 3 MB. JS heap, DOM nodes, listeners and timers stayed flat.</li>
+<li>The growth comes from <code>content.innerHTML = renderAccounts(...)</code> (<code>app.js:289</code>), about 19 KB for each rebuild. The data fetches alone and the countdown ticks alone are flat.</li>
+<li>Rebuild drivers: the forced <code>sessions_changed</code> broadcast every 60 s with no change (<code>jacked/api/watchers.py:49-73</code>), the poll (<code>app.js:378</code>), and the visibility handler.</li>
+<li>Multiplier: <code>forceReconnect()</code> (<code>websocket.js:154</code>) closes a socket that is still connecting; that socket's <code>onclose</code> (<code>:106</code>) then calls <code>_scheduleReconnect()</code> and <code>connect()</code> overwrites <code>this.ws</code> (<code>:69</code>). The replaced socket stays open with its <code>onmessage</code>, so each broadcast is handled once per orphan. Five wakes left six open sockets.</li>
+<li>A 5.1 s event-loop stall came from the JSON encoding of one large analytics answer. FastAPI encodes a <code>def</code> route's return value on the event loop.</li>
+<li>The service on a Windows host grew to several gigabytes in a week, 85-90% of the current growth in the C heap. The cause is not proven. The repros that the service team ran excluded the HTTP request path, the WS broadcast, httpx/TLS churn and the analytics monitor in steady state.</li>
+<li><code>/api/admin/debug/tasks</code> (<code>jacked/api/routes/system.py:150</code>) says "the dashboard binds to 127.0.0.1, so no auth is layered here". With remote access on, the dashboard serves the tailnet, so that route answers remote callers.</li>
+</ul>
+
+<h2>Global constraints</h2>
+<ul>
+<li>Server-to-client updates go by WebSocket push. While the socket is open the page does not poll. A fallback poll runs only while the socket is closed.</li>
+<li>No row cap, no page cap and no field cut on any answer. Large answers move off the event loop; they stay complete.</li>
+<li>Dashboard copy and docstrings in ASD-STE100 Simplified Technical English. No em-dash in user-visible text.</li>
+<li>JS behavior is tested with <code>node</code> from pytest, like <code>tests/unit/test_web_js_account_menu.py</code> (skip when node is absent). Python tests run with <code>uv run python -m pytest</code>.</li>
+<li>A test never starts a real service, a real browser or a real socket to the live dashboard on :8321.</li>
+<li>The suite runs on Linux, macOS and Windows in hosted CI.</li>
+<li>No AI-design tells in any UI change (house rule): this plan changes no visual design, and the Tailwind move must render each page the same, pixel for pixel.</li>
+</ul>
+
+<h2>Review focus</h2>
+<ol>
+<li>A real change (a new session, an ended session, a resurrected session, an account added or removed, a usage update, a credential scope change) still reaches an open page with no reload.</li>
+<li>A session that passes the page's own staleness setting leaves the view at that time, with no server message and no poll.</li>
+<li>The open account menu, an expanded account, the OAuth banner and typed text survive every update path.</li>
+<li>A page that loses its socket and gets it back holds exactly one socket, and the server count of clients matches the number of tabs.</li>
+<li>Each page looks the same after the Tailwind move, in light and dark mode, including classes that JS builds at run time.</li>
+</ol>
+
+<h3>Task 1: one live WebSocket per page</h3>
+<p><b>Files:</b> modify <code>jacked/data/web/js/websocket.js</code>; test <code>tests/unit/test_web_js_websocket_single_socket.py</code>.</p>
+<ul>
+<li><code>connect()</code> detaches the four handlers of the previous socket (sets them to null) and closes it, before it makes a new one.</li>
+<li>Each handler closes over its own socket (<code>const ws = new WebSocket(...)</code>) and returns at once when <code>ws !== this.ws</code>.</li>
+<li><code>forceReconnect()</code> clears <code>_reconnectTimer</code>, and does nothing while the current socket is <code>CONNECTING</code>.</li>
+<li>Only the current socket's <code>onclose</code> schedules a reconnect.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Write the failing tests with a fake <code>WebSocket</code> class in node:
+<pre>def test_five_wakes_while_connecting_leave_one_socket_open()
+def test_a_message_on_a_replaced_socket_runs_no_handler()
+def test_the_close_of_a_replaced_socket_schedules_no_reconnect()
+def test_force_reconnect_clears_a_pending_reconnect_timer()
+def test_a_broadcast_runs_each_handler_once_after_three_reconnects()</pre></li>
+<li><input type="checkbox"> Run them: they fail on master (five wakes give six open sockets).</li>
+<li><input type="checkbox"> Implement. Run the tests and every <code>tests/unit/test_web_js_*.py</code> file that reads <code>websocket.js</code>.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): a page holds one WebSocket, and a replaced socket runs no handler</code>.</li>
+</ul>
+
+<h3>Task 2: the server sends sessions_changed only for a real change</h3>
+<p><b>Files:</b> modify <code>jacked/api/watchers.py</code> (<code>session_accounts_watch_loop</code>); test <code>tests/unit/test_session_watcher_broadcast.py</code>.</p>
+<ul>
+<li>Remove the 60 s forced broadcast (<code>force_broadcast_seconds</code>).</li>
+<li>On each <code>PRAGMA data_version</code> change, read the open sessions (<code>ended_at IS NULL</code>) with their <code>COALESCE(last_activity_at, detected_at)</code>, inside <code>MAX_SESSION_STALENESS_MINUTES</code>. Keep the last read in memory (session ID to activity time).</li>
+<li>Broadcast when a session is new, when a session ended, or when a session's activity time moves forward from a value older than the minimum staleness (5 minutes, the clamp floor in <code>database.py</code>): a resurrection. A heartbeat inside an active session broadcasts nothing.</li>
+<li>The time-based fade moves to the page (Task 3). Say this in the loop's docstring.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Failing tests (in-memory DB, a fake clock, a fake registry that counts broadcasts):
+<pre>def test_an_unchanged_set_of_sessions_broadcasts_nothing_for_an_hour()
+def test_a_new_session_broadcasts_once()
+def test_an_ended_session_broadcasts_once()
+def test_a_heartbeat_inside_an_active_session_broadcasts_nothing()
+def test_a_heartbeat_after_six_idle_minutes_broadcasts_once()</pre></li>
+<li><input type="checkbox"> Implement, run the tests and every test file that imports <code>watchers</code>.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): sessions_changed is sent only when the sessions change</code>.</li>
+</ul>
+
+<h3>Task 3: the Accounts view rebuilds only when its markup changes, and the page does not poll while the socket is open</h3>
+<p><b>Files:</b> modify <code>jacked/data/web/js/app.js</code>, <code>jacked/data/web/js/components/accounts.js</code>, <code>jacked/data/web/js/websocket.js</code>, and the server routes that must push an event the poll catches today; test <code>tests/unit/test_web_js_accounts_rerender_gate.py</code>.</p>
+<ul>
+<li><code>rerenderAccountsView()</code> builds the markup string first. When the Accounts view is on screen and the string equals the last string it put in the DOM, it returns before any DOM work, also before the swap log and decision log reloads.</li>
+<li>Any text that changes with time alone (relative times, countdowns) is not part of that string: it goes in a data attribute and the existing tick writes it. Otherwise the gate never skips.</li>
+<li>Session fade on the page: after each render, one <code>setTimeout</code> is set to the earliest time that a shown session passes the page's staleness setting (<code>sessionStalenessMs</code>), and it runs <code>rerenderAccountsView()</code>. This is a scheduled state change, not a poll.</li>
+<li>Inventory each value the poll at <code>app.js:378</code> reads (accounts, active sessions, active credential and its scope). For each, name the push event that already carries the change, or add one on the server. Then the poll runs only while the socket is closed.</li>
+<li>Inventory every caller of <code>rerenderAccountsView()</code>. A caller that needs a rebuild with the same markup (for example to clear a transient control) passes <code>{force: true}</code>; write the reason beside each one.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Failing tests in node:
+<pre>def test_a_rerender_with_the_same_data_does_no_dom_write()
+def test_a_rerender_with_a_changed_account_writes_the_dom_once()
+def test_a_session_leaves_the_view_at_its_staleness_time_with_no_fetch()
+def test_no_poll_runs_while_the_socket_is_open()
+def test_the_poll_runs_while_the_socket_is_closed()
+def test_the_open_menu_and_expanded_rows_survive_a_real_rebuild()</pre></li>
+<li><input type="checkbox"> A server test for each new push event: the mutation broadcasts it once.</li>
+<li><input type="checkbox"> Implement; run the new tests and every <code>tests/unit/test_web_js_*.py</code> file that reads a changed file.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): an update with no change does no DOM work, and an open socket replaces the poll</code>.</li>
+</ul>
+
+<h3>Task 4: prebuilt Tailwind CSS replaces the Play runtime</h3>
+<p><b>Files:</b> create <code>scripts/build_css.sh</code>, <code>jacked/data/web/tailwind.config.js</code>, <code>jacked/data/web/css/tailwind.css</code> (generated, committed); modify <code>jacked/data/web/index.html</code>, <code>jacked/data/web/js/vendor/LICENSES.md</code>, <code>tests/unit/test_web_vendor_scripts.py</code>; delete <code>jacked/data/web/js/vendor/tailwindcss-3.4.17.js</code>; test <code>tests/unit/test_web_tailwind_build.py</code>.</p>
+<ul>
+<li>The build script runs the Tailwind CLI 3.4.17 at an exact version (the version the runtime uses today) with the config moved from the inline <code>tailwind.config</code> in <code>index.html</code>, <code>darkMode: 'class'</code> included. Content globs: every <code>.html</code> and <code>.js</code> under <code>jacked/data/web</code> except <code>vendor/</code>.</li>
+<li>Audit every class name that JS builds from parts (string concatenation or a template literal). Each one goes in the config <code>safelist</code>, with the source file:line in a comment.</li>
+<li><code>index.html</code> links <code>/css/tailwind.css</code> and loads no Tailwind script.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Tests:
+<pre>def test_no_page_loads_the_tailwind_runtime()
+def test_every_class_token_in_the_web_sources_is_in_the_css_or_is_a_house_class()
+def test_every_safelisted_class_is_in_the_css()</pre></li>
+<li><input type="checkbox"> Visual proof: for every route, in light and dark mode, a screenshot and a computed-style dump of every element on master and on the branch, from the scratch-HOME demo rig with seeded fake accounts (not the live :8321 service). Zero differences, or each difference named and fixed.</li>
+<li><input type="checkbox"> Commit: <code>perf(dashboard): ship prebuilt Tailwind CSS instead of the in-browser compiler</code>.</li>
+</ul>
+
+<h3>Task 5: large JSON answers are encoded off the event loop</h3>
+<p><b>Files:</b> create <code>jacked/api/threaded_json.py</code>; modify <code>jacked/api/routes/analytics.py</code> and every other sync route whose answer grows with stored data (sweep <code>jacked/api/routes/*.py</code> for <code>def</code> routes that return lists from the DB); test <code>tests/unit/test_threaded_json.py</code>.</p>
+<ul>
+<li><code>threaded_json(payload) -&gt; Response</code> runs <code>jsonable_encoder</code> and <code>json.dumps</code> in the calling worker thread and returns a <code>Response</code> with <code>application/json</code>, so FastAPI does no encoding on the event loop.</li>
+<li>The answer stays complete: no limit, no page size.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Tests:
+<pre>def test_threaded_json_bytes_equal_the_default_response_for_the_same_payload()
+def test_threaded_json_encodes_datetimes_like_fastapi()
+def test_each_listed_route_returns_a_response_object()
+def test_a_listed_route_answer_holds_every_row()</pre></li>
+<li><input type="checkbox"> Commit: <code>perf(api): large answers are encoded in the worker thread</code>.</li>
+</ul>
+
+<h3>Task 6: memory diagnostics, and the debug routes answer loopback only</h3>
+<p><b>Files:</b> modify <code>jacked/api/routes/system.py</code>; test <code>tests/unit/test_debug_routes_loopback.py</code>, <code>tests/unit/test_debug_memory.py</code>.</p>
+<ul>
+<li>Every <code>/api/admin/debug/*</code> route answers 403 to a client that is not loopback (use <code>remote_access</code>'s loopback check), also when remote access is on. Correct the docstring of <code>debug_tasks</code>.</li>
+<li><code>GET /api/admin/debug/memory</code>: process resident and private bytes (Windows <code>GetProcessMemoryInfo</code> through ctypes, POSIX from the OS), <code>sys.getallocatedblocks()</code>, GC counts, the top types by object count (computed in a thread; <code>top</code> query parameter, default 30), and, when tracing is on, the top growth lines against the baseline snapshot.</li>
+<li><code>POST /api/admin/debug/memory/trace</code> starts <code>tracemalloc</code> (25 frames) and takes the baseline; <code>DELETE</code> stops it. The answer holds sizes, counts, type names and file:line only, never a value.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Tests:
+<pre>def test_each_debug_route_refuses_a_tailnet_client_with_remote_access_on()
+def test_each_debug_route_answers_loopback()
+def test_memory_answer_holds_the_named_fields_and_no_environment_value()
+def test_trace_growth_names_the_line_that_allocated()</pre></li>
+<li><input type="checkbox"> Commit: <code>feat(api): a loopback-only memory report for the service</code>.</li>
+</ul>
+
+<h3>Task 7: live proof, gate, review, PR</h3>
+<ul class="checklist">
+<li><input type="checkbox"> Rerun the accelerated week harness against the branch: renderer memory flat across 3,000 cycles (within 10 MB), zero <code>innerHTML</code> rebuilds on static data, one socket after five wakes while connecting. Put the before and after table in the PR.</li>
+<li><input type="checkbox"> <code>/qa</code> of every route in a browser on the demo rig.</li>
+<li><input type="checkbox"> On the Windows host, after its service runs again: start the trace, then read <code>/api/admin/debug/memory</code> at 0, 1 and 3 hours, and name the growing line or prove the growth is C-level. File the cause as an issue with that evidence when it is not fixed in this branch.</li>
+<li><input type="checkbox"> Full suite once, then the local CI replica, then <code>/dcr</code>, then open the PR and stop.</li>
+</ul>
+
+<hr>
+
+<p style="color: var(--fg-muted); font-size: .85rem; text-align: center;">
+  Generated with the <a href="https://github.com/jackneil/claude-jacked">jacked</a>
+  HTML artifact template. Edit freely.
+</p>
+
+</div>
+
+<!-- Mermaid: render diagrams, fail gracefully if CDN unreachable -->
+<script type="module">
+  try {
+    const mermaid = (await import("https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs")).default;
+    // startOnLoad waits for the window "load" event, which has already fired by the time this
+    // dynamic import resolves, so it never renders. Render explicitly instead.
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default",
+      flowchart: { curve: "basis" },
+      securityLevel: "loose"
+    });
+    await mermaid.run({ querySelector: ".diagram pre.mermaid" });
+  } catch (err) {
+    // Network unreachable or import failed — show source instead of broken diagrams.
+    document.querySelectorAll(".diagram").forEach(d => d.classList.add("failed"));
+    console.warn("mermaid load failed, diagrams shown as source:", err);
+  }
+</script>
+
+</body>
+</html>
