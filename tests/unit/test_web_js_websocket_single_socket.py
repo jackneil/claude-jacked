@@ -32,6 +32,13 @@ _HARNESS = r"""
 const fs = require('fs');
 const realSetImmediate = setImmediate;
 
+// Every error that a timer callback, an event handler or a promise throws.
+// The page code catches handler errors and logs them, so the harness reads
+// console.error too. _run() fails a test whose list is not the expected one.
+const errors = [];
+const noteError = (e) => errors.push(String((e && e.stack) || e).split('\n')[0]);
+process.on('unhandledRejection', noteError);
+
 // Fake clock: setTimeout callbacks run only when the test advances time.
 let now = 0;
 let nextTimerId = 1;
@@ -59,7 +66,12 @@ async function advance(ms) {
         if (due === null) break;
         timers.delete(dueId);
         now = Math.max(now, due.at);
-        due.fn();
+        try {
+            const r = due.fn();
+            if (r && typeof r.catch === 'function') r.catch(noteError);
+        } catch (e) {
+            noteError(e);
+        }
     }
     now = end;
     await flush();
@@ -139,17 +151,20 @@ const endHealthPoll = () => { healthPollRunning = false; };
 const wake = () => (docListeners.visibilitychange || []).forEach((fn) => fn());
 console.log = () => {};
 console.warn = () => {};
+console.error = (...args) => noteError(args.map((a) => (a && a.stack) ? String(a.stack).split('\n')[0] : String(a)).join(' '));
 
 eval(fs.readFileSync(__TARGET__, 'utf8') + '\n;globalThis.jackedWS = jackedWS;');
 
-const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
+const out = (o) => process.stdout.write('\n' + JSON.stringify(Object.assign({}, o, { __errors: errors })) + '\n');
 (async () => {
 __SNIPPET__
 })().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });
 """
 
 
-def _run(tmp_path, snippet):
+def _run(tmp_path, snippet, errors=()):
+    """Run a snippet. It fails when the page threw or logged an error that
+    is not in ``errors`` (substrings, in order)."""
     program = _HARNESS.replace("__TARGET__", json.dumps(str(WEBSOCKET_JS))).replace("__SNIPPET__", snippet)
     script = tmp_path / "ws_harness.js"
     script.write_bytes(program.encode("utf-8"))
@@ -159,7 +174,11 @@ def _run(tmp_path, snippet):
     )
     assert proc.returncode == 0, f"node failed:\nstderr={proc.stderr}\nstdout={proc.stdout}"
     lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
-    return json.loads(lines[-1])
+    result = json.loads(lines[-1])
+    seen = result.pop("__errors", [])
+    assert len(seen) == len(errors) and all(e in s for e, s in zip(errors, seen)), (
+        f"unexpected page errors: {seen}")
+    return result
 
 
 def test_five_wakes_while_connecting_leave_one_socket_open(tmp_path):

@@ -840,8 +840,8 @@ await refreshAndRender();              // the final render of the bulk refresh
 await advance(10);
 out({ writes, patches, shown: html.includes('token revoked') });
 """)
-    # The patch ran and took every part, so only the gate's check refused the
-    # sync; the final render then writes the new status.
+    # The patch ran and returned true (it replaced every part it owns), and
+    # the final render shows the new status.
     assert result == {"writes": 1, "patches": [True], "shown": True}
 
 

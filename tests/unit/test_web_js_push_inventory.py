@@ -41,6 +41,13 @@ _HARNESS = r"""
 const fs = require('fs');
 const realSetImmediate = setImmediate;
 
+// Every error that a timer callback, an event handler or a promise throws.
+// The page code catches handler errors and logs them, so the harness reads
+// console.error too. _run() fails a test whose list is not the expected one.
+const errors = [];
+const noteError = (e) => errors.push(String((e && e.stack) || e).split('\n')[0]);
+process.on('unhandledRejection', noteError);
+
 // Fake clock: timer callbacks run only when the test advances time.
 let now = 0;
 let nextTimerId = 1;
@@ -74,7 +81,12 @@ async function advance(ms) {
         if (due === null) break;
         now = Math.max(now, due.at);
         if (due.every > 0) due.at = now + due.every; else timers.delete(dueId);
-        due.fn();
+        try {
+            const r = due.fn();
+            if (r && typeof r.catch === 'function') r.catch(noteError);
+        } catch (e) {
+            noteError(e);
+        }
     }
     now = end;
     await flush();
@@ -177,7 +189,7 @@ let renderSeq = 0;
 global.renderAccounts = () => '<div>' + (++renderSeq) + '</div>';
 console.log = () => {};
 console.warn = () => {};
-console.error = () => {};
+console.error = (...args) => noteError(args.map((a) => (a && a.stack) ? String(a.stack).split('\n')[0] : String(a)).join(' '));
 
 // fetch records each path and answers with an empty value of its shape.
 // A test can set the account list that /api/auth/accounts answers.
@@ -204,7 +216,7 @@ eval(__SOURCES__ + '\n;globalThis.jackedWS = jackedWS;'
 const window_ = window;
 window_.jackedState.sessionStalenessMs = 3600000;
 
-const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
+const out = (o) => process.stdout.write('\n' + JSON.stringify(Object.assign({}, o, { __errors: errors })) + '\n');
 const take = () => fetches.splice(0, fetches.length);
 // Advance the clock while the server sends its keepalive ping every 30 s,
 // as jacked/api/main.py does, so the silence watchdog keeps the socket.
@@ -228,7 +240,9 @@ __SNIPPET__
 """
 
 
-def _run(tmp_path, snippet):
+def _run(tmp_path, snippet, errors=()):
+    """Run a snippet. It fails when the page threw or logged an error that
+    is not in ``errors`` (substrings, in order)."""
     sources = "\n;\n".join(p.read_text(encoding="utf-8") for p in SOURCES)
     program = _HARNESS.replace("__SOURCES__", json.dumps(sources)).replace("__SNIPPET__", snippet)
     script = tmp_path / "push_harness.js"
@@ -239,7 +253,11 @@ def _run(tmp_path, snippet):
     )
     assert proc.returncode == 0, f"node failed:\nstderr={proc.stderr}\nstdout={proc.stdout}"
     lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
-    return json.loads(lines[-1])
+    result = json.loads(lines[-1])
+    seen = result.pop("__errors", [])
+    assert len(seen) == len(errors) and all(e in s for e, s in zip(errors, seen)), (
+        f"unexpected page errors: {seen}")
+    return result
 
 
 def _deliver(tmp_path, event, payload=None):
