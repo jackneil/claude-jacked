@@ -179,8 +179,11 @@ console.error = () => {};
 // A test can set the account list that /api/auth/accounts answers.
 let accountRows = [];
 const fetches = [];
+// A test can hold the switch POST open: set holdUse to a promise.
+let holdUse = null;
 global.fetch = async (path) => {
     fetches.push(path);
+    if (holdUse && path.endsWith('/use')) await holdUse;
     let body = {};
     if (path.startsWith('/api/auth/accounts')) body = accountRows;
     else if (path.startsWith('/api/auth/session-states')) body = { sessions: [], desired_global: null };
@@ -473,3 +476,72 @@ out({ replaced, intervalsWhileConnecting, intervalsAfterDeadline,
     assert result["intervalsWhileConnecting"] == 0
     assert result["intervalsAfterDeadline"] == 1
     assert result["polled"] == sorted(POLL_PATHS)
+
+
+def test_a_credentials_change_before_the_switch_answers_shows_no_notice(tmp_path):
+    """The observer can send credentials_changed between the commit and the
+    HTTP response: the page notes its target before it asks."""
+    result = _run(tmp_path, r"""
+await openSocket();
+let release;
+holdUse = new Promise((resolve) => { release = resolve; });
+const switching = requestSwitch(1, 'a@example.test',
+    { actionId: 'a', operationId: 'o', pageSessionId: 'p' });
+await advance(10);
+toasts.children = [];
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+const beforeAnswer = toasts.children.length;
+release();
+await switching;
+out({ beforeAnswer });
+""")
+    assert result == {"beforeAnswer": 0}
+
+
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ("{ per_model: { opus: { utilization: 10 } } }", "{ per_model: {} }"),
+        ("{ per_model: {} }", "{ per_model: { opus: { utilization: 10 } } }"),
+        ("{ per_model: {}, extra_usage: { is_enabled: false } }",
+         "{ per_model: {}, extra_usage: { is_enabled: true } }"),
+        ("{ per_model: {}, extra_usage: { is_enabled: true } }",
+         "{ per_model: {}, extra_usage: { is_enabled: false } }"),
+    ],
+    ids=["per-model-empties", "per-model-returns", "extra-usage-on", "extra-usage-off"],
+)
+def test_a_usage_change_that_adds_or_removes_the_details_rebuilds(tmp_path, before, after):
+    result = _run(tmp_path, _USAGE_SETUP + f"""
+accountRows = [{{ id: 1, cached_usage_5h: 20, usage: {before} }}];
+await loadAccounts();
+rebuilds = 0;
+accountRows = [{{ id: 1, cached_usage_5h: 30, usage: {after} }}];
+serverSend({{ type: 'accounts_usage_changed', payload: {{ account_ids: [1] }} }});
+await advance(10);
+out({{ rebuilds, patched }});
+""")
+    assert result == {"rebuilds": 1, "patched": []}
+
+
+def test_a_usage_change_patches_the_per_model_list_and_keeps_it_open(tmp_path):
+    result = _run(tmp_path, _USAGE_SETUP + r"""
+global.renderPerModelBars = (u) => 'models:' + u.per_model.opus.utilization;
+global.renderExtraUsageCredits = () => '';
+const details = makeEl(null);
+details.expanded = true;          // the user opened the section
+details.innerHTML = 'models:10';
+cards['1'].querySelector = (sel) =>
+    (sel === '.account-details[data-details-id="1"]' ? details : null);
+accountRows = [{ id: 1, cached_usage_5h: 20, usage: { per_model: { opus: { utilization: 10 } } } }];
+await loadAccounts();
+rebuilds = 0;
+accountRows = [{ id: 1, cached_usage_5h: 30, usage: { per_model: { opus: { utilization: 40 } } } }];
+serverSend({ type: 'accounts_usage_changed', payload: { account_ids: [1] } });
+await advance(10);
+const node = cards['1'].querySelector('.account-details[data-details-id="1"]');
+out({ rebuilds, patched, html: details.innerHTML, sameNode: node === details,
+      open: details.expanded });
+""")
+    assert result == {"rebuilds": 0, "patched": [[1, 30]], "html": "models:40",
+                      "sameNode": True, "open": True}
