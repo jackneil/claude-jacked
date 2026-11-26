@@ -167,12 +167,24 @@ const jackedWS = {
     },
 
     /**
-     * Run the page cleanup for a lost socket: the disconnect marker, the
-     * fast poll, the logs fallback poll, the stuck usage states and the
-     * health poll of an open upgrade modal. It runs once for each outage;
-     * the next open resets it.
+     * Run the page cleanup for a lost socket. The health poll of an open
+     * upgrade modal starts on each disconnect. The other steps (the
+     * disconnect marker, the fast poll, the logs fallback poll, the stuck
+     * usage states) run once for each outage; the next open resets them.
      */
     _onDisconnected() {
+        // The health poll stops after 30 s (header.js _startHealthPolling),
+        // and it returns at once while a poll runs. A restart that takes
+        // longer than 30 s gets a new poll on the next failed reconnect, so
+        // the page still reloads when the new server is up.
+        // If upgrade modal is open and WS drops, server is likely restarting — begin health poll.
+        // Skip a TERMINAL modal (a remote page that turned remote access off): that page will
+        // never reconnect, so polling would only clobber its terminal message and dead-end on a
+        // false "taking longer than expected" error.
+        const upModal = document.getElementById('upgrade-modal');
+        if (upModal && upModal.dataset.terminal !== '1' && typeof _startHealthPolling === 'function') {
+            _startHealthPolling();
+        }
         if (this._disconnectHandled) return;
         this._disconnectHandled = true;
         // Insert disconnect marker in server logs tab
@@ -192,14 +204,6 @@ const jackedWS = {
         document.querySelectorAll('.usage-status-overlay').forEach(el => el.remove());
         // Cancel any pending watchdogs — they'd clobber the fresh render on reconnect.
         _clearAllCheckingWatchdogs();
-        // If upgrade modal is open and WS drops, server is likely restarting — begin health poll.
-        // Skip a TERMINAL modal (a remote page that turned remote access off): that page will
-        // never reconnect, so polling would only clobber its terminal message and dead-end on a
-        // false "taking longer than expected" error.
-        const upModal = document.getElementById('upgrade-modal');
-        if (upModal && upModal.dataset.terminal !== '1' && typeof _startHealthPolling === 'function') {
-            _startHealthPolling();
-        }
     },
 
     _clearSocketTimers() {
@@ -855,6 +859,10 @@ document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
         // Page is back in foreground — socket may be zombie
         // An OPEN socket that went silent past the limit is a zombie too.
+        // A frozen page (iOS Safari, Chrome tab freezing) can run this check,
+        // or a late silence watchdog, before the browser dispatches the pings
+        // it buffered. The result is one extra reconnect, and the page still
+        // holds one socket. That cost is accepted.
         if (!jackedWS.isConnected() || jackedWS._isSilent()) {
             _wsPollingAdjusted = false;
             jackedWS.forceReconnect();

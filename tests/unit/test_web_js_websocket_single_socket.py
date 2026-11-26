@@ -15,13 +15,16 @@ Skipped when node is not on PATH.
 """
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-WEBSOCKET_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js" / "websocket.js"
+REPO = Path(__file__).resolve().parents[2]
+WEBSOCKET_JS = REPO / "jacked" / "data" / "web" / "js" / "websocket.js"
+MAIN_PY = REPO / "jacked" / "api" / "main.py"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -126,8 +129,16 @@ global.document = {
     getElementById: (id) => (id === 'upgrade-modal' ? upgradeModal : null),
 };
 let upgradeModal = null;
+// Mirrors header.js _startHealthPolling: it returns at once while a poll
+// runs, and the poll ends at its 30 s deadline (endHealthPoll).
 let healthPolls = 0;
-global._startHealthPolling = () => { healthPolls++; };
+let healthPollRunning = false;
+global._startHealthPolling = () => {
+    if (healthPollRunning) return;
+    healthPollRunning = true;
+    healthPolls++;
+};
+const endHealthPoll = () => { healthPollRunning = false; };
 const wake = () => (docListeners.visibilitychange || []).forEach((fn) => fn());
 console.log = () => {};
 console.warn = () => {};
@@ -351,6 +362,7 @@ serverAcceptAll();
 await advance(10);
 const openAfterReplace = openCount();
 // A new outage after the replacement opened runs the cleanup again.
+endHealthPoll();
 jackedWS.ws._serverDrop();
 out({ pollsAfterRetire, openAfterReplace, pollsAfterRepeat, pollsAfterNextOutage: healthPolls });
 """)
@@ -420,3 +432,35 @@ out({ afterEarlyWake, afterLateWake, firstClosed: first.readyState >= 2, open: o
     assert result["afterLateWake"] == 2
     assert result["firstClosed"] is True
     assert result["open"] == 1
+
+
+def test_the_upgrade_health_poll_restarts_on_each_disconnect(tmp_path):
+    """A restart over 30 s ends the first health poll; the next failed reconnect starts a new one."""
+    result = _run(tmp_path, r"""
+upgradeModal = { dataset: {} };            // an upgrade modal that is not terminal
+jackedWS.connect();
+serverAcceptAll();
+await advance(10);
+jackedWS.ws._serverDrop();                 // the server goes down for the restart
+const afterFirstClose = healthPolls;
+endHealthPoll();                           // header.js: the poll hit its 30 s deadline
+await advance(1000);                       // the 1 s backoff makes a new socket
+const reconnecting = jackedWS.ws;
+reconnecting._serverDrop();                // the server is still down: this connect fails
+out({ afterFirstClose, afterSecondClose: healthPolls,
+      sameOutage: jackedWS._disconnectHandled, created: sockets.length });
+""")
+    assert result["afterFirstClose"] == 1
+    assert result["afterSecondClose"] == 2, result
+    assert result["sameOutage"] is True
+    assert result["created"] == 2
+
+
+def test_the_keepalive_constant_matches_the_server_interval():
+    """The page's silence limit is built on the server ping interval; the two must agree."""
+    server = re.search(r"^WS_KEEPALIVE_INTERVAL = (\d+)\b", MAIN_PY.read_text(encoding="utf-8"), re.M)
+    page = re.search(r"^const _WS_KEEPALIVE_INTERVAL_MS = ([\d_]+);",
+                     WEBSOCKET_JS.read_text(encoding="utf-8"), re.M)
+    assert server, "WS_KEEPALIVE_INTERVAL not found in jacked/api/main.py"
+    assert page, "_WS_KEEPALIVE_INTERVAL_MS not found in websocket.js"
+    assert int(page.group(1).replace("_", "")) == int(server.group(1)) * 1000
