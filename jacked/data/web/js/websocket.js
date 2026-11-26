@@ -591,6 +591,11 @@ function usagePatchedCopy(beforeAccounts, ids, withDetails) {
         if (!cur) return a;
         const copy = Object.assign({}, a);
         for (const f of USAGE_PATCH_FIELDS) {
+            // The patch redraws the plan label only for a plan object.
+            if (f === 'plan') {
+                if (cur.plan && typeof cur.plan === 'object') copy.plan = cur.plan;
+                continue;
+            }
             if (Object.prototype.hasOwnProperty.call(cur, f)) copy[f] = cur[f];
             else delete copy[f];
         }

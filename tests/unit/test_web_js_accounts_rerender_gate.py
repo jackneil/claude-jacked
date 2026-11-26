@@ -49,6 +49,13 @@ SWAP_LOG = "/api/settings/swap-log?limit=20"
 _HARNESS = r"""
 const realSetImmediate = setImmediate;
 
+// Every error that a timer callback, an event handler or a promise throws.
+// The page code catches handler errors and logs them, so the harness reads
+// console.error too. _run() fails a test whose list is not the expected one.
+const errors = [];
+const noteError = (e) => errors.push(String((e && e.stack) || e).split('\n')[0]);
+process.on('unhandledRejection', noteError);
+
 // Fake clock: timer callbacks run only when the test advances time.
 let now = __START__;
 let nextTimerId = 1;
@@ -81,7 +88,12 @@ async function advance(ms) {
         if (due === null) break;
         now = Math.max(now, due.at);
         if (due.every > 0) due.at = now + due.every; else timers.delete(dueId);
-        due.fn();
+        try {
+            const r = due.fn();
+            if (r && typeof r.catch === 'function') r.catch(noteError);
+        } catch (e) {
+            noteError(e);
+        }
     }
     now = end;
     await flush();
@@ -212,6 +224,7 @@ global.document = {
     },
     querySelectorAll: () => [],
     createElement: () => makeEl(null),
+    createElementNS: () => makeEl(null),
     body: makeEl('body'),
 };
 global.localStorage = { getItem: (k) => (k === 'jacked_tip_dismissed' ? '1' : null), setItem() {}, removeItem() {} };
@@ -219,7 +232,7 @@ global.window = { location: { hash: '#accounts' }, addEventListener() {}, innerW
 global.location = { protocol: 'http:', host: 'dashboard.test' };
 console.log = () => {};
 console.warn = () => {};
-console.error = () => {};
+console.error = (...args) => noteError(args.map((a) => (a && a.stack) ? String(a.stack).split('\n')[0] : String(a)).join(' '));
 
 // fetch answers from the test data and records each path.
 const DAY = 86400000;
@@ -249,7 +262,7 @@ escapeHtml = (s) => (s ? String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;') : '');
 window.jackedState.sessionStalenessMs = 3600000;
 
-const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
+const out = (o) => process.stdout.write('\n' + JSON.stringify(Object.assign({}, o, { __errors: errors })) + '\n');
 const take = () => fetches.splice(0, fetches.length);
 const textOf = (fmt) => timeEls.filter((e) => e.dataset.fmt === fmt).map((e) => e.textContent);
 const tsOf = (fmt) => timeEls.filter((e) => e.dataset.fmt === fmt).map((e) => Number(e.dataset.ts));
@@ -301,7 +314,9 @@ __SNIPPET__
 _START = "Date.UTC(2026, 10, 26, 15, 0, 0)"
 
 
-def _run(tmp_path, snippet, start=_START):
+def _run(tmp_path, snippet, start=_START, errors=()):
+    """Run a snippet. It fails when the page threw or logged an error that
+    is not in ``errors`` (substrings, in order)."""
     sources = "\n;\n".join(p.read_text(encoding="utf-8") for p in SOURCES)
     program = (
         _HARNESS.replace("__SOURCES__", json.dumps(sources))
@@ -316,7 +331,11 @@ def _run(tmp_path, snippet, start=_START):
     )
     assert proc.returncode == 0, f"node failed:\nstderr={proc.stderr}\nstdout={proc.stdout}"
     lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
-    return json.loads(lines[-1])
+    result = json.loads(lines[-1])
+    seen = result.pop("__errors", [])
+    assert len(seen) == len(errors) and all(e in s for e, s in zip(errors, seen)), (
+        f"unexpected page errors: {seen}")
+    return result
 
 
 _SETUP = r"""
@@ -742,7 +761,7 @@ await advance(10 * 60000 + 2000);      // the fade time: the read fails
 const atFade = reads;
 await advance(61000);                  // the timer is still alive: it asks again
 out({ atFade, reads });
-""")
+""", errors=("read failed", "read failed"))
     assert result["atFade"] == 1
     assert result["reads"] == 2
 
@@ -807,6 +826,9 @@ out({ writes, shown: html.includes('>Work<') });
 
 def test_a_bulk_progress_payload_that_changes_validation_writes_on_the_final_render(tmp_path):
     result = _run(tmp_path, _PATCH_SETUP + r"""
+const patches = [];
+const realPatch = _usageUpdateCardDOM;
+_usageUpdateCardDOM = (card, data) => { const ok = realPatch(card, data); patches.push(ok); return ok; };
 window.jackedState._usageRefreshInProgress = true;
 const full = account({ cached_usage_5h: 50, validation_status: 'invalid', last_error: 'token revoked' });
 serverSend({ type: 'usage_refresh_progress',
@@ -816,9 +838,11 @@ window.jackedState._usageRefreshInProgress = false;
 accountRows = [full];
 await refreshAndRender();              // the final render of the bulk refresh
 await advance(10);
-out({ writes, shown: html.includes('token revoked') });
+out({ writes, patches, shown: html.includes('token revoked') });
 """)
-    assert result == {"writes": 1, "shown": True}
+    # The patch ran and took every part, so only the gate's check refused the
+    # sync; the final render then writes the new status.
+    assert result == {"writes": 1, "patches": [True], "shown": True}
 
 
 def test_a_card_missing_its_usage_container_gets_no_sync(tmp_path):
@@ -831,3 +855,16 @@ await advance(10);
 out({ writes });
 """)
     assert result == {"writes": 1}, "the patch drew no bars: the next render writes"
+
+
+def test_a_plan_that_goes_from_an_object_to_null_writes(tmp_path):
+    """The patch redraws the plan label only for a plan object, so a plan
+    that becomes null is an undrawn change: the next render writes."""
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+poll(40, { plan: null });
+await advance(10);
+rerenderAccountsView();
+await advance(10);
+out({ writes });
+""")
+    assert result == {"writes": 1}
