@@ -32,6 +32,7 @@ from tests._testdiet import (
     fixture_reports,
     git,
     make_case,
+    provenance,
     store_run,
     tree_of,
 )
@@ -221,13 +222,18 @@ def test_a_list_command_that_fails_stores_nothing_and_exits_1(repo, here):
 
 
 def test_a_real_collection_error_stores_nothing_and_prints_the_line_number_not_the_text(repo, here, capsys):
+    # The real capture: pytest printed this listing and exited 2 (PROVENANCE.json, pytest_import_error).
     path = REPORTS / "pytest_import_error.list.txt"
-    argv = [sys.executable, "-c", "import sys; sys.stdout.write(open(sys.argv[1], encoding='utf-8').read())",
-            str(path)]
+    [listed] = [c for run in provenance()["runs"] if run["name"] == "pytest_import_error"
+                for c in run["commands"] if c["kind"] == "list"]
+    assert listed["exit_code"] == 2
+    argv = [sys.executable, "-c", "import sys; sys.stdout.write(open(sys.argv[1], encoding='utf-8').read()); "
+                                  "sys.exit(2)", str(path)]
     result = invoke("collect", "--runner", "pytest", "--", *argv)
     assert result.exit_code == 1
-    assert result.stderr.splitlines() == ["jacked tests: the pytest listing holds an error at line 3, so collect "
-                                          "stores nothing."]
+    assert result.stderr.splitlines() == ["jacked tests: the pytest listing holds an error at line 3 (the list "
+                                          "command exited with 2), so collect stores nothing. Run the list "
+                                          "command alone to see the error."]
     for fragment in ("ImportError", "sample_module_that_does_not_exist", "ERRORS", "test_broken"):
         assert fragment not in result.output and fragment not in capsys.readouterr().err
     assert store.collection_ids(repo.store) == set()
@@ -241,6 +247,22 @@ def test_collect_refuses_jest_and_go(repo, here, tmp_path, runner):
     assert result.exit_code == 1
     assert len(result.stderr.splitlines()) == 1 and "run of the full gate" in result.stderr
     assert not marker.exists() and store.collection_ids(repo.store) == set()
+
+
+def test_a_tree_that_git_cannot_read_after_the_listing_names_git_and_not_a_change(repo, here, monkeypatch):
+    real = tree.tree_state
+    calls = []
+
+    def second_fails(cwd, **kw):
+        calls.append(cwd)
+        return real(cwd, **kw) if len(calls) == 1 else (None, "git cannot read the work tree (exit 128)")
+
+    monkeypatch.setattr(tree, "tree_state", second_fails)
+    result = invoke("collect", "--runner", "pytest", "--", *lister())
+    assert result.exit_code == 1 and len(calls) == 2
+    assert result.stderr.splitlines() == ["jacked tests: git cannot read the work tree (exit 128), so jacked tests "
+                                          "cannot prove this tree. Run git status to see the cause."]
+    assert store.collection_ids(repo.store) == set()
 
 
 def test_collect_refuses_a_listing_with_no_id_and_a_list_command_that_changes_the_tree(repo, here):

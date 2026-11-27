@@ -34,7 +34,7 @@ from jacked.testdiet.ledger_model import (
     is_run_folder,
     outside_paths,
 )
-from jacked.testdiet.model import ListingError, emit, error_text, one_line
+from jacked.testdiet.model import ListingError, emit, error_text, git_name, one_line
 from jacked.testdiet.idset import RefError, Sides, id_set
 from jacked.testdiet.reconcile import batch_entries, reconcile
 
@@ -52,9 +52,15 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
     The tree must be clean, and the list command must not change it. A list
     command that exits with a code that is not 0, a listing with an error
     line, and a listing with no ID store nothing and give exit 1. Each
-    message is one line on standard error; a listing error names the runner
-    and the line number, never the text. The collection ID is the last line
-    on standard output.
+    message is one line on standard error. The listing is read first, also
+    when the exit code is not 0, so a listing error names the runner and the
+    line number (never the text) for the real case: a runner that exits 2
+    on a collection error. The collection ID is the last line on standard
+    output.
+
+    The list command has no time-out, and its output has no size cap, the
+    same as the gate of ``jacked tests run``. A cap would drop the tests
+    after it, and the data-integrity rule forbids a cap that drops data.
     """
     if runner in NO_LISTING:
         emit(f"collect cannot list the tests of {runner}: its list command names no ID for each test. Use a run "
@@ -80,20 +86,25 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
              "and the edits first, then run collect again.")
         return 1, None
     code, text = _listing(list(argv), Path(cwd))
-    if code != 0:
-        emit(f"the {runner} list command exited with {code}, so collect stores nothing.")
-        return 1, None
     try:
         found = sorted(set(ids.ids_from_listing(runner, text, root=top)))
     except ListingError as exc:
-        emit(f"the {runner} listing holds an error at line {exc.line}, so collect stores nothing.")
+        exited = "" if code == 0 else f" (the list command exited with {code})"
+        emit(f"the {runner} listing holds an error at line {exc.line}{exited}, so collect stores nothing. Run the "
+             "list command alone to see the error.")
+        return 1, None
+    if code != 0:
+        emit(f"the {runner} list command exited with {code}, so collect stores nothing.")
         return 1, None
     if not found:
         emit(f"the {runner} listing holds no test ID, so collect stores nothing. Check the list command and "
              "its selection.")
         return 1, None
-    after, _ = tree.tree_state(top)
-    if after is None or after.tree != before.tree:
+    after, problem = tree.tree_state(top)
+    if after is None:
+        emit(tree.no_tree_line(problem))
+        return 1, None
+    if after.tree != before.tree:
         emit("the list command changed the tree, so collect stores nothing. Add the files that it writes to "
              ".gitignore.")
         return 1, None
@@ -119,7 +130,7 @@ def _listing(argv: list[str], cwd: Path) -> tuple[int, str]:
 
     Its standard error goes to the terminal. A command that cannot start
     gives ``process.EXIT_NOT_STARTED``. The output is UTF-8; a byte that is
-    not UTF-8 is kept as a lone surrogate, as ``model.git_name`` does.
+    not UTF-8 is kept as a lone surrogate (``model.git_name``).
     """
     try:
         done = subprocess.run(process.program_argv(argv), cwd=cwd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
@@ -128,7 +139,7 @@ def _listing(argv: list[str], cwd: Path) -> tuple[int, str]:
         name = os.path.basename(argv[0]) if argv else ""
         emit(f"the list command {one_line(name)!r} cannot start ({type(exc).__name__}).")
         return process.EXIT_NOT_STARTED, ""
-    return done.returncode, done.stdout.decode("utf-8", "surrogateescape")
+    return done.returncode, git_name(done.stdout)
 
 
 @dataclass(frozen=True)
