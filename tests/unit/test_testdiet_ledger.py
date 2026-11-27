@@ -1298,3 +1298,71 @@ def test_a_link_that_is_the_way_to_the_top_from_above_it_is_allowed(repo, tmp_pa
     _link_or_skip(tmp_path / "clone-alias", repo.top)
     place = ledger.LedgerPlace(store=repo.store, ledger_dir=tmp_path / "clone-alias" / RUN_FOLDER, top=repo.top)
     assert ledger.run_folder(place) == RUN_FOLDER
+
+
+# --------------------------------------------------------------------------- fix round 4
+
+
+def test_a_link_to_the_top_below_an_allowed_alias_is_refused(repo, tmp_path):
+    _link_or_skip(tmp_path / "alias", repo.top)
+    _link_or_skip(repo.top / "a", repo.top)
+    place = ledger.LedgerPlace(store=repo.store, ledger_dir=tmp_path / "alias" / "a" / RUN_FOLDER, top=repo.top)
+    with pytest.raises(ledger.LinkError):
+        ledger.run_folder(place)
+
+
+def test_a_link_to_the_git_directory_below_an_allowed_alias_is_refused(repo, tmp_path):
+    _link_or_skip(tmp_path / "alias", repo.top)
+    _link_or_skip(repo.top / "docs" / "test-diet" / "y", tree.common_dir(repo.top))
+    place = ledger.LedgerPlace(store=repo.store, ledger_dir=tmp_path / "alias" / "docs" / "test-diet" / "y",
+                               top=repo.top)
+    with pytest.raises(ledger.LinkError):
+        ledger.run_folder(place)
+
+
+def test_an_unknown_blob_name_is_refused_on_every_proof(store):
+    scratch = {"path": "tests/test_calc.py", "blob": "ab" * 20}
+    retain = make_row("R001", SUBJECT, mark="retain", kind=None,
+                      proof={"method": "defect", "blobs": {"scratch": scratch}})
+    wrong_method = covered_row(store, key="R002")
+    wrong_method["proof"]["method"] = "unskip"
+    wrong_method["proof"]["blobs"]["scratch"] = scratch
+    line = "the proof blob scratch is not subject, keeper or after"
+    problems = ledger.verify_ledger(make_ledger(store, [retain, wrong_method]), store.place)
+    assert texts(problems, "R001").count(line) == 1
+    assert texts(problems, "R002").count(line) == 1
+    assert line in texts(ledger_rows.static_problems(make_ledger(None, [retain]), Path("/x")), "R001")
+
+
+def _time_out(*args, **kwargs):
+    raise tree.GitTimeout("git did not answer in 30 seconds")
+
+
+STOPPED = ("a check of the ledger stopped (GitTimeout: git did not answer in 30 seconds), so the ledger is "
+           "not ready")
+
+
+def test_a_git_time_out_in_a_link_of_the_chain_is_a_stopped_check(repo, monkeypatch):
+    data, _, _, _, _ = _speed_chain(repo)
+    monkeypatch.setattr(tree, "changed_paths", _time_out)
+    problems = ledger.verify_ledger(data, repo.place)
+    assert STOPPED in texts(problems, None)
+    assert not any("is not in the repository" in t for t in texts(problems))
+
+
+def test_a_git_time_out_in_a_chain_proof_is_a_stopped_check(repo, monkeypatch):
+    data, _, _, _, _ = _speed_chain(repo)
+    monkeypatch.setattr(ledger, "outside_paths", lambda *args: [])
+    monkeypatch.setattr(tree, "changed_paths", _time_out)
+    problems = ledger.verify_ledger(data, repo.place)
+    assert STOPPED in texts(problems, None)
+    assert not any("is not in the repository" in t for t in texts(problems))
+
+
+def test_outside_paths_tells_a_missing_tree_from_a_git_failure(repo, monkeypatch):
+    with pytest.raises(ledger.MissingObject):
+        ledger.outside_paths(repo.top, RUN_FOLDER, repo.base_tree, "ab" * 20)
+    assert not issubclass(tree.GitTimeout, ledger.MissingObject)
+    monkeypatch.setattr(tree, "changed_paths", _time_out)
+    with pytest.raises(tree.GitTimeout):
+        ledger.outside_paths(repo.top, RUN_FOLDER, repo.base_tree, repo.base_tree)

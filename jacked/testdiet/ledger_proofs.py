@@ -32,6 +32,7 @@ from jacked.testdiet.ledger_model import (
     LEDGER_WORDS,
     Check,
     LinkError,
+    MissingObject,
     has_text,
     is_hex,
     open_no_link,
@@ -147,7 +148,7 @@ def _chain_commit(check: Check, label: str, row: Mapping, names: tuple[str, str]
     try:
         diff = outside_paths(top, check.folder, check.batches[batch][side],
                              tree.rev(top, f"{row['proof']['commits'][name]}^{{tree}}"))
-    except tree.TreeError:
+    except MissingObject:
         check.add(label, f"the {side} tree of batch {batch} is not in the repository")
         return
     if diff:
@@ -164,8 +165,6 @@ def _blobs(check: Check, label: str, row: Mapping, needed: list[str]) -> None:
     blobs = row["proof"].get("blobs")
     if not isinstance(blobs, Mapping):
         blobs = {}
-    for name in sorted(set(blobs) - set(BLOB_NAMES), key=str):
-        check.add(label, f"the proof blob {one_line(name)} is not subject, keeper or after")
     for name in needed:
         if name not in blobs:
             check.add(label, f"the proof needs the {name} blob")

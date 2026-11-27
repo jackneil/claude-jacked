@@ -43,6 +43,7 @@ from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of 
     LedgerError,
     LedgerPlace,
     LinkError,
+    MissingObject,
     Problem,
     is_hex,
     is_link,
@@ -129,12 +130,14 @@ def run_folder(place: LedgerPlace) -> str | None:
     while True:
         link = is_link(current)
         at_common, at_top = _same(current, common), _same(current, top)
-        if (at_common or at_top) and not link:
+        if at_common or at_top:
+            # Each match raises when a part below it is a link, the part itself a link or not.
             if linked:
                 raise LinkError(_LINKED)
-            return None if at_common else "/".join(reversed(parts)) or "."
-        if (at_common or at_top) and reached is None:
-            reached = (at_common, "/".join(reversed(parts)) or ".", linked)
+            if not link:
+                return None if at_common else "/".join(reversed(parts)) or "."
+            if reached is None:
+                reached = (at_common, "/".join(reversed(parts)) or ".", linked)
         linked = linked or link
         if current.parent == current:
             break
@@ -251,7 +254,7 @@ def _links(check: Check, base: str) -> None:
         before = check.batches[number]["before"]
         try:
             diff = outside_paths(Path(check.place.top), check.folder, previous, before)
-        except tree.TreeError:
+        except MissingObject:
             check.add(None, f"a tree of the chain is not in the repository (batch {number} or the tree before it)")
             return
         if diff:

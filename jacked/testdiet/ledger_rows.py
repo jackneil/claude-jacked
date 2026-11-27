@@ -30,6 +30,7 @@ from jacked.testdiet.ledger_model import (
     SET_VERDICTS,
     AREA_FIELDS,
     BLOB_FIELDS,
+    BLOB_NAMES,
     COMMITS_FIELDS,
     FAILING_SET_FIELDS,
     SHA256_RE,
@@ -137,6 +138,8 @@ def _proof_shape(check: Check, label: str, proof) -> None:
     if isinstance(proof.get("commits"), Mapping):
         unknown_fields(check, label, proof["commits"], COMMITS_FIELDS)
     if isinstance(proof.get("blobs"), Mapping):
+        for name in sorted(set(proof["blobs"]) - set(BLOB_NAMES), key=str):
+            check.add(label, f"the proof blob {one_line(name)} is not subject, keeper or after")
         for entry in proof["blobs"].values():
             if isinstance(entry, Mapping):
                 unknown_fields(check, label, entry, BLOB_FIELDS)

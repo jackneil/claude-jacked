@@ -29,8 +29,9 @@ def is_reparse_point(info: os.stat_result) -> bool:
     privilege, and ``stat.S_ISLNK`` does not see it. This is the one check
     in jacked; each module calls it. On POSIX the result is always False.
 
-    >>> is_reparse_point(os.lstat("."))
-    False
+    >>> from types import SimpleNamespace
+    >>> is_reparse_point(SimpleNamespace(st_file_attributes=0x400)), is_reparse_point(SimpleNamespace())
+    (True, False)
     """
     return bool(getattr(info, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT)
 
