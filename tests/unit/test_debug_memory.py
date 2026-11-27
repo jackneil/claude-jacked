@@ -128,12 +128,42 @@ def test_trace_growth_names_the_line_that_allocated(debug_client):
     assert len(debug_client.get(MEMORY).json()["tracing"]["growth"]) <= 30
     del held
 
-    assert debug_client.delete(TRACE).json() == {"stopped": True}
+    assert debug_client.delete(TRACE).json() == {"stopped": True, "held_by_another_owner": False}
     tracing = debug_client.get(MEMORY).json()["tracing"]
     assert tracing["active"] is False
+    assert tracing["owner"] is None
     assert tracing["growth"] == []
     assert tracing["traced_bytes"] is None
-    assert debug_client.delete(TRACE).json() == {"stopped": False}
+    assert debug_client.delete(TRACE).json() == {"stopped": False, "held_by_another_owner": False}
+
+
+def test_growth_locations_hold_no_absolute_path_and_no_home_folder(debug_client):
+    real_home = os.environ.get("JACKED_TESTS_REAL_HOME", "")
+    debug_client.post(TRACE)
+    held = _allocate_for_the_trace()
+
+    growth = debug_client.get(MEMORY, params={"top": 100}).json()["tracing"]["growth"]
+
+    assert growth
+    for row in growth:
+        path = row["location"].rsplit(":", 1)[0]
+        assert not os.path.isabs(path), row["location"]
+        assert "\\" not in path, row["location"]
+        if real_home:
+            assert real_home not in row["location"]
+        assert str(Path.home()) not in row["location"]
+    assert any(row["location"].endswith(f"test_debug_memory.py:{ALLOCATING_LINE}") for row in growth)
+    del held
+
+
+def test_relative_location_uses_the_longest_import_root(tmp_path):
+    site = tmp_path / "lib" / "site-packages"
+    package = site / "pkg" / "mod.py"
+    roots = memory_report._roots_for([str(tmp_path / "lib"), str(site)])
+
+    assert memory_report.relative_location(str(package), roots) == "pkg/mod.py"
+    assert memory_report.relative_location(str(tmp_path / "elsewhere" / "x.py"), roots) == "x.py"
+    assert memory_report.relative_location("<string>", roots) == "<string>"
 
 
 def test_top_is_at_least_one(debug_client):
@@ -166,17 +196,60 @@ def test_the_census_runs_only_when_asked(debug_client, monkeypatch):
     assert all(set(row) == {"type", "count"} for row in census)
 
 
+def test_the_timer_of_an_old_start_does_not_stop_a_new_trace(debug_client, caplog):
+    """The generation check: an old timer that fires after a new start (it
+    waited for the lock, or its cancel came too late) changes nothing."""
+    caplog.set_level(logging.INFO, logger="jacked.api.memory_report")
+    debug_client.post(TRACE)
+    old_generation = memory_report._generation
+    debug_client.post(TRACE)
+
+    memory_report._stop_at_limit(old_generation)
+
+    assert tracemalloc.is_tracing()
+    assert not [r for r in caplog.records if "stopped by itself" in r.getMessage()]
+    memory_report._stop_at_limit(memory_report._generation)
+    assert not tracemalloc.is_tracing()
+
+
+def test_a_trace_that_another_owner_started_is_never_stopped(debug_client, caplog):
+    caplog.set_level(logging.INFO, logger="jacked.api.memory_report")
+    tracemalloc.start(3)
+    try:
+        started = debug_client.post(TRACE).json()
+        assert started["active"] is True
+        assert started["owner"] == "other"
+        assert started["frames"] == 3
+
+        assert debug_client.delete(TRACE).json() == {
+            "stopped": False,
+            "held_by_another_owner": True,
+        }
+        assert tracemalloc.is_tracing()
+
+        debug_client.post(TRACE)
+        memory_report._stop_at_limit(memory_report._generation)
+        assert tracemalloc.is_tracing()
+        assert debug_client.get(MEMORY).json()["tracing"]["started_at"] is None
+        assert not [r for r in caplog.records if "stopped by itself" in r.getMessage()]
+        assert [r for r in caplog.records if "another owner started it" in r.getMessage()]
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_missing_smaps_rollup_keeps_the_resident_value(tmp_path):
+    status = tmp_path / "status"
+    status.write_bytes(b"Name:\tjacked\nVmRSS:\t  4096 kB\n")
+
+    resident, private, error = memory_report._linux_memory(
+        str(status), str(tmp_path / "no-smaps_rollup")
+    )
+
+    assert (resident, private, error) == (4096 * 1024, None, "FileNotFoundError")
+
+
 def test_tracing_stops_by_itself_at_the_limit_and_logs_it(debug_client, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="jacked.api.memory_report")
-
-    # A new start makes the timer of the old start stale: the first trace
-    # has a short limit, the second a long one, and the second keeps running.
-    monkeypatch.setattr(memory_report, "TRACE_LIMIT_SECONDS", 0.2)
-    debug_client.post(TRACE)
-    monkeypatch.setattr(memory_report, "TRACE_LIMIT_SECONDS", 60)
-    debug_client.post(TRACE)
-    time.sleep(0.5)
-    assert tracemalloc.is_tracing()
 
     monkeypatch.setattr(memory_report, "TRACE_LIMIT_SECONDS", 0.2)
     assert debug_client.post(TRACE).json()["active"] is True

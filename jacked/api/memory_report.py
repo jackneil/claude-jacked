@@ -11,19 +11,25 @@ file:line locations. It never holds a value of the process.
   Linux gives them in ``/proc/self/status`` (``VmRSS``) and
   ``/proc/self/smaps_rollup`` (``Private_Clean`` plus ``Private_Dirty``).
   A value that the system does not give is null. It is never an estimate.
+  ``error`` names the type of a failure, also when only one value is null.
 - ``python``: ``sys.getallocatedblocks()`` and the counts of the garbage
   collector.
 - ``tracing``: the tracemalloc state. While tracing is on, it holds the
   traced bytes, the private bytes that tracemalloc does not see (the C heap
   of the extension modules), and the lines whose allocations grew most
-  since the baseline.
+  since the baseline. Each location is relative to its import root (the
+  package or the site-packages folder), so no home folder is in the answer.
+  ``owner`` says who started tracemalloc: a trace that another owner started
+  is never stopped here.
 - ``census``: the number of live objects of each type. It walks every object
   that the garbage collector tracks, so it runs only when the caller asks.
 
 Each function here blocks: a snapshot, a compare and the census can take
 seconds on a large heap. Call them from a plain ``def`` route, which FastAPI
 runs in its threadpool, or through ``asyncio.to_thread``. Never call them in
-a coroutine.
+a coroutine. A worker thread does not make them free: ``take_snapshot`` and
+``gc.get_objects`` are each one C call that holds the GIL, so the event loop
+stops for that time and the stall watchdog can log it.
 
 Tracing has a cost: tracemalloc uses memory for each live allocation while
 it runs. :func:`start_trace` starts a daemon timer, and the timer stops
@@ -40,6 +46,7 @@ import ctypes.util
 import functools
 import gc
 import logging
+import os
 import sys
 import threading
 import time
@@ -71,6 +78,13 @@ _timer: threading.Timer | None = None
 # A new start makes the timer of an old start stale, also when that timer
 # has fired and waits for the lock.
 _generation = 0
+# True when this module started tracemalloc. A trace that someone else
+# started (PYTHONTRACEMALLOC, -X tracemalloc, other code) is never stopped
+# here: a stop only drops this module's baseline and timer.
+_owned = False
+
+OWNER_DEBUG_ROUTE = "debug_route"
+OWNER_OTHER = "other"
 
 
 def _iso(epoch: float | None) -> str | None:
@@ -125,13 +139,13 @@ def _windows_api():
     return get_current_process, get_memory_info
 
 
-def _windows_memory() -> tuple[int, int]:
+def _windows_memory() -> tuple[int, int, None]:
     get_current_process, get_memory_info = _windows_api()
     counters = _ProcessMemoryCountersEx()
     counters.cb = ctypes.sizeof(counters)
     if not get_memory_info(get_current_process(), ctypes.byref(counters), counters.cb):
         raise ctypes.WinError(ctypes.get_last_error())
-    return counters.WorkingSetSize, counters.PrivateUsage
+    return counters.WorkingSetSize, counters.PrivateUsage, None
 
 
 class _RUsageInfoV0(ctypes.Structure):
@@ -162,13 +176,11 @@ def _proc_pid_rusage():
     return function
 
 
-def _macos_memory() -> tuple[int, int]:
-    import os
-
+def _macos_memory() -> tuple[int, int, None]:
     info = _RUsageInfoV0()
     if _proc_pid_rusage()(os.getpid(), 0, ctypes.byref(info)) != 0:  # 0 = RUSAGE_INFO_V0
         raise OSError(ctypes.get_errno(), "proc_pid_rusage failed")
-    return info.ri_resident_size, info.ri_phys_footprint
+    return info.ri_resident_size, info.ri_phys_footprint, None
 
 
 def _proc_kib(path: str, fields: tuple[str, ...]) -> int | None:
@@ -192,10 +204,20 @@ def _proc_kib(path: str, fields: tuple[str, ...]) -> int | None:
     return sum(found.values())
 
 
-def _linux_memory() -> tuple[int | None, int | None]:
-    resident = _proc_kib("/proc/self/status", ("VmRSS",))
-    private = _proc_kib("/proc/self/smaps_rollup", ("Private_Clean", "Private_Dirty"))
-    return resident, private
+def _linux_memory(
+    status: str = "/proc/self/status", smaps: str = "/proc/self/smaps_rollup"
+) -> tuple[int | None, int | None, str | None]:
+    """``(resident, private, error)``. A missing smaps_rollup keeps the resident value.
+
+    ``/proc/self/smaps_rollup`` is not there before Linux 4.14 and in some
+    sandboxes. Then ``private`` is None and ``error`` names the failure.
+    """
+    resident = _proc_kib(status, ("VmRSS",))
+    try:
+        private = _proc_kib(smaps, ("Private_Clean", "Private_Dirty"))
+    except OSError as exc:
+        return resident, None, type(exc).__name__
+    return resident, private, None
 
 
 def process_memory() -> dict:
@@ -213,7 +235,7 @@ def process_memory() -> dict:
     else:
         return {"resident_bytes": None, "private_bytes": None, "source": None, "error": None}
     try:
-        resident, private = read()
+        resident, private, error = read()
     except (OSError, ValueError, AttributeError) as exc:
         logger.warning("Process memory read failed (%s): %s", source, type(exc).__name__)
         return {
@@ -222,7 +244,9 @@ def process_memory() -> dict:
             "source": source,
             "error": type(exc).__name__,
         }
-    return {"resident_bytes": resident, "private_bytes": private, "source": source, "error": None}
+    if error:
+        logger.warning("Process memory read is not complete (%s): %s", source, error)
+    return {"resident_bytes": resident, "private_bytes": private, "source": source, "error": error}
 
 
 # --- Tracing ----------------------------------------------------------------
@@ -236,12 +260,15 @@ def start_trace() -> dict:
     """Start tracemalloc with :data:`TRACE_FRAMES` frames and take the baseline.
 
     When tracing is on already, this takes a new baseline and starts a new
-    time limit. Returns :func:`trace_status`.
+    time limit. A trace that another owner started keeps its own frame
+    count, and this module does not take it over: see :func:`stop_trace`.
+    Returns :func:`trace_status`.
     """
-    global _baseline, _started_at, _timer, _generation
+    global _baseline, _started_at, _timer, _generation, _owned
     with _lock:
         if not tracemalloc.is_tracing():
             tracemalloc.start(TRACE_FRAMES)
+            _owned = True
         _baseline = _take_snapshot()
         _started_at = time.time()
         _generation += 1
@@ -255,39 +282,56 @@ def start_trace() -> dict:
     return trace_status()
 
 
-def _stop_locked() -> bool:
-    global _baseline, _started_at, _timer
+def _stop_locked() -> dict:
+    """Drop the baseline and the timer. Stop tracemalloc only when this module started it."""
+    global _baseline, _started_at, _timer, _owned
     if _timer is not None:
         _timer.cancel()
     _timer = None
     _baseline = None
     _started_at = None
-    if not tracemalloc.is_tracing():
-        return False
-    tracemalloc.stop()
-    return True
+    tracing = tracemalloc.is_tracing()
+    owned, _owned = _owned, False
+    if tracing and owned:
+        tracemalloc.stop()
+        return {"stopped": True, "held_by_another_owner": False}
+    return {"stopped": False, "held_by_another_owner": tracing}
 
 
-def stop_trace() -> bool:
-    """Stop tracemalloc and drop the baseline. Return True when it was on."""
+_NOT_OURS = (
+    "Memory tracing continues: another owner started it (PYTHONTRACEMALLOC, "
+    "-X tracemalloc or other code). The debug baseline is dropped."
+)
+
+
+def stop_trace() -> dict:
+    """Stop the trace that this module started, and drop the baseline.
+
+    Returns ``{"stopped": bool, "held_by_another_owner": bool}``. A trace
+    that another owner started keeps running, and the answer says so.
+    """
     with _lock:
-        stopped = _stop_locked()
-    if stopped:
+        result = _stop_locked()
+    if result["stopped"]:
         logger.info("Memory tracing stopped by the debug route")
-    return stopped
+    elif result["held_by_another_owner"]:
+        logger.info(_NOT_OURS)
+    return result
 
 
 def _stop_at_limit(generation: int) -> None:
     with _lock:
         if generation != _generation:
             return
-        stopped = _stop_locked()
-    if stopped:
+        result = _stop_locked()
+    if result["stopped"]:
         logger.warning(
             "Memory tracing stopped by itself after %d hours: tracing uses "
             "memory while it runs",
             TRACE_LIMIT_SECONDS // 3600,
         )
+    elif result["held_by_another_owner"]:
+        logger.warning("The %d hour debug trace limit came. %s", TRACE_LIMIT_SECONDS // 3600, _NOT_OURS)
 
 
 def trace_status() -> dict:
@@ -297,14 +341,47 @@ def trace_status() -> dict:
         started_at = _started_at
         traced, peak = tracemalloc.get_traced_memory() if active else (None, None)
         frames = tracemalloc.get_traceback_limit() if active else None
+        owner = (OWNER_DEBUG_ROUTE if _owned else OWNER_OTHER) if active else None
     return {
         "active": active,
+        "owner": owner,
         "frames": frames,
         "started_at": _iso(started_at),
         "stops_at": _iso(started_at + TRACE_LIMIT_SECONDS if started_at else None),
         "traced_bytes": traced,
         "traced_peak_bytes": peak,
     }
+
+
+def _roots_for(entries: list[str]) -> list[tuple[str, str]]:
+    """``(normcase root, root)`` for each entry, the longest first."""
+    roots = {os.path.normcase(os.path.abspath(entry)): os.path.abspath(entry) for entry in entries}
+    return sorted(roots.items(), key=lambda item: len(item[0]), reverse=True)
+
+
+def _path_roots() -> list[tuple[str, str]]:
+    """The import roots: each ``sys.path`` entry and the folder above ``jacked``."""
+    import jacked
+
+    entries = [entry for entry in sys.path if entry]
+    entries.append(str(Path(jacked.__file__).resolve().parents[1]))
+    return _roots_for(entries)
+
+
+def relative_location(filename: str, roots: list[tuple[str, str]]) -> str:
+    """``filename`` from the longest import root that holds it, with ``/``.
+
+    A file under no root gives its base name only, so the answer never holds
+    the home folder or the install path. A name such as ``<string>`` stays.
+    """
+    if filename.startswith("<"):
+        return filename
+    absolute = os.path.abspath(filename)
+    folded = os.path.normcase(absolute)
+    for folded_root, root in roots:
+        if folded.startswith(folded_root.rstrip(os.sep) + os.sep):
+            return Path(os.path.relpath(absolute, root)).as_posix()
+    return os.path.basename(filename)
 
 
 def growth(top: int) -> list[dict]:
@@ -318,10 +395,11 @@ def growth(top: int) -> list[dict]:
         baseline = _baseline
         current = _take_snapshot()
     rows = []
+    roots = _path_roots()
     for stat in current.compare_to(baseline, "lineno")[:top]:
         frame = stat.traceback[0]
         rows.append({
-            "location": f"{frame.filename}:{frame.lineno}",
+            "location": f"{relative_location(frame.filename, roots)}:{frame.lineno}",
             "size_bytes": stat.size,
             "size_diff_bytes": stat.size_diff,
             "count": stat.count,

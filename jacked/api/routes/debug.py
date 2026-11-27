@@ -141,10 +141,13 @@ def debug_memory(
     """Report the memory of the service process.
 
     ``top`` sets the number of growth lines while tracing is on. ``census=1``
-    adds the count of live objects of each type. The census walks every
-    tracked object, so it runs only when asked. This is a plain ``def``
-    route: FastAPI runs it in a worker thread, so the snapshot, the compare,
-    the census and the encoding do not stop the event loop.
+    adds the count of live objects of each type. This is a plain ``def``
+    route: FastAPI runs it in a worker thread, so the request is off the
+    event loop. That does not make it free. While tracing is on, each request
+    takes a full snapshot, and ``tracemalloc.take_snapshot`` and
+    ``gc.get_objects`` are each one C call that holds the GIL, so the event
+    loop stops for that time and the stall watchdog can log it. That is why
+    the census runs only when asked.
     """
     answer = memory_report.report(top=top, with_census=census)
     answer["paused_loops"] = loop_switches.paused()
@@ -162,8 +165,12 @@ def start_memory_trace() -> Response:
 
 @router.delete("/memory/trace")
 def stop_memory_trace() -> Response:
-    """Stop tracemalloc and drop the baseline."""
-    return threaded_json.json_response({"stopped": memory_report.stop_trace()})
+    """Stop the trace that this route started, and drop the baseline.
+
+    A trace that another owner started keeps running, and the answer says
+    so with ``held_by_another_owner``.
+    """
+    return threaded_json.json_response(memory_report.stop_trace())
 
 
 def _unknown_loop() -> Response:
