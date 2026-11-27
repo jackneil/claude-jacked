@@ -41,6 +41,10 @@ The three answers:
 - ``unknown``: no answer yet, or no CLI, an error exit, a time-out, or JSON
   that does not read. Local requests keep their old rule (a loopback address
   with no forwarding header is local), and an INFO line names the cause type.
+
+After a check found a forward, a check with no answer does not change that
+state: the forward stays until a check that reads says it is gone (fail
+closed). One WARNING line says that the state is kept.
 """
 
 from __future__ import annotations
@@ -235,19 +239,37 @@ class ServeForwardProbe:
         self._cause: str | None = PENDING
         self._checked_at: float | None = None
         self._checking = False
+        # True while a check with no answer keeps the last forward.
+        self._keeping = False
         self._watch_stop: threading.Event | None = None
         self._logged: dict[int, str] = {}
 
     def refresh(self) -> None:
-        """Run the CLI once and keep the answer. This call blocks."""
+        """Run the CLI once and keep the answer. This call blocks.
+
+        A check with no answer after one that found a forward keeps that
+        forward (fail closed): only a check that reads can clear it.
+        """
         try:
             ports, cause = read_serve_config(self._run)
         except Exception as exc:  # noqa: BLE001 - a check must never stay "running"
             ports, cause = None, type(exc).__name__
         with self._lock:
-            self._ports, self._cause = ports, cause
+            keep = ports is None and bool(self._ports)
+            start_keeping = keep and not self._keeping
+            self._keeping = keep
+            if keep:
+                self._cause = cause
+            else:
+                self._ports, self._cause = ports, cause
             self._checked_at = self._clock()
             self._checking = False
+        if start_keeping:
+            logger.warning(
+                "Could not re-read the tailscale serve config (%s); keeping the "
+                "raw TCP forward state until a check reads the config again.",
+                cause,
+            )
 
     def _claim(self, *, only_when_old: bool) -> bool:
         """Mark a check as running, unless one runs (or the answer is new)."""

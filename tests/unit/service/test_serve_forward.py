@@ -384,26 +384,71 @@ def test_one_warning_per_state_change_that_names_the_fix(caplog):
         assert HOST not in message
 
 
-def test_a_forward_that_turns_unknown_falls_back_to_the_old_rule(caplog):
-    """The lead's rule: unknown keeps the old behavior. One failed check
-    after a forward was seen therefore treats loopback as local again. The
-    INFO line records it."""
-    caplog.set_level(logging.INFO, logger="jacked.service.serve_forward")
-    clock = _Clock()
-    answers = [_cli(TOP_LEVEL_TCP), _timeout]
+def _sequence(*answers):
+    """A fake CLI that gives each answer in turn: a config dict or a failing CLI."""
     calls = []
 
     def run(args, timeout):
+        answer = answers[min(len(calls), len(answers) - 1)]
         calls.append(1)
-        return answers[len(calls) - 1](args, timeout)
+        return answer(args, timeout) if callable(answer) else _cli(answer)(args, timeout)
 
+    return run
+
+
+def _states(run, reads):
+    clock = _Clock()
     probe = _probe(run, clock)
-    assert probe.state(PORT) == FORWARDED
-    clock.now += serve_forward.WINDOW_SECONDS
-    assert probe.state(PORT) == UNKNOWN
+    states = []
+    for _ in range(reads):
+        states.append(probe.state(PORT))
+        clock.now += serve_forward.WINDOW_SECONDS
+    return states
 
-    messages = [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_forward"]
-    assert "(TimeoutExpired)" in messages[-1]
+
+@pytest.mark.parametrize(
+    "failure", [_timeout, _missing, _exit_one, _cli("not json {")],
+    ids=["time-out", "no CLI", "non-zero exit", "bad JSON"],
+)
+def test_a_forward_stays_while_the_cli_gives_no_answer(caplog, failure):
+    """Fail closed: a forward that was seen stays until a check reads the
+    config again. One WARNING says that the state is kept."""
+    caplog.set_level(logging.INFO, logger="jacked.service.serve_forward")
+
+    states = _states(_sequence(TOP_LEVEL_TCP, failure, failure), 3)
+
+    assert states == [FORWARDED, FORWARDED, FORWARDED]
+    kept = [r for r in caplog.records if "keeping the raw TCP forward state" in r.getMessage()]
+    assert len(kept) == 1
+    assert kept[0].levelno == logging.WARNING
+    assert HOST not in kept[0].getMessage()
+
+
+def test_a_good_check_clears_a_kept_forward():
+    states = _states(_sequence(TOP_LEVEL_TCP, _timeout, {}), 3)
+
+    assert states == [FORWARDED, FORWARDED, NOT_FORWARDED]
+
+
+def test_no_forward_ever_seen_and_no_answer_keeps_the_old_rule():
+    states = _states(_sequence({}, _timeout), 2)
+
+    assert states == [NOT_FORWARDED, UNKNOWN]
+
+
+def test_a_cleared_forward_is_not_kept_by_a_later_failure():
+    states = _states(_sequence(TOP_LEVEL_TCP, {}, _timeout), 3)
+
+    assert states == [FORWARDED, NOT_FORWARDED, UNKNOWN]
+
+
+def test_a_kept_forward_logs_again_after_a_good_check(caplog):
+    caplog.set_level(logging.INFO, logger="jacked.service.serve_forward")
+
+    _states(_sequence(TOP_LEVEL_TCP, _timeout, TOP_LEVEL_TCP, _timeout), 4)
+
+    kept = [r for r in caplog.records if "keeping the raw TCP forward state" in r.getMessage()]
+    assert len(kept) == 2
 
 
 # --- The wiring -----------------------------------------------------------------------

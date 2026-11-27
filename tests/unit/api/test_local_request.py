@@ -25,6 +25,7 @@ above.
 from __future__ import annotations
 
 import ast
+import json
 import logging
 import subprocess
 from pathlib import Path
@@ -657,3 +658,28 @@ def test_no_answer_from_the_cli_keeps_local_local(
     assert len(infos) == 1
     assert infos[0].levelno == logging.INFO
     assert "Could not read the tailscale serve config" in infos[0].getMessage()
+
+
+def test_a_forward_stays_refused_when_the_cli_then_times_out(
+    db, settings_writes, tailscale_serve_config
+):
+    """Fail closed at a site: the forward was seen, then the CLI times out."""
+    answers = [RAW_TCP_FORWARDS["top level"], _cli_time_out]
+
+    def run(args, timeout):
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if callable(answer):
+            return answer(args, timeout)
+        return subprocess.CompletedProcess(["tailscale", *args], 0, json.dumps(answer), "")
+
+    probe = tailscale_serve_config(run)
+    _remote_access(db, False)
+    client = _client(*LOCAL)
+
+    assert client.put("/api/claude-settings/raw", json=HOOK).status_code == 403
+    probe.refresh()  # the next check: the CLI times out
+    response = client.put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 403, response.text
+    assert settings_writes == []
+    assert client.get("/api/settings/remote-access").json()["raw_tcp_forward"] is True
