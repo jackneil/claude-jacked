@@ -51,7 +51,8 @@ LOCAL = (("127.0.0.1", 50000), {})
 
 def _client(peer, headers) -> TestClient:
     proxied = ProxyHeadersMiddleware(app, trusted_hosts=SERVER_SETTINGS["forwarded_allow_ips"])
-    return TestClient(proxied, client=peer, headers=headers)
+    # A copy: TestClient adds its user-agent to the dict that it gets.
+    return TestClient(proxied, client=peer, headers=dict(headers))
 
 
 @pytest.fixture
@@ -235,8 +236,15 @@ def test_the_write_gate_refuses_each_request_that_is_not_local(
     assert response.status_code == 403, response.text
     assert response.json()["error"]["code"] == "REMOTE_ACCESS_OFF"
     assert settings_writes == []
-    # The audit treats it as remote, so the refusal is on the record.
-    assert any("DENIED" in r.getMessage() for r in caplog.records)
+    # The audit treats it as remote, so the refusal is on the record. A
+    # request that came through a proxy says so, with the header names only.
+    denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
+    assert len(denied) == 1
+    headers = NOT_LOCAL[variant][1]
+    for name in headers:
+        assert name.lower() in denied[0]
+    if not headers:
+        assert "forwarded" not in denied[0]
 
 
 def test_the_write_gate_allows_a_plain_local_request(db, settings_writes, caplog):

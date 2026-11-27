@@ -223,10 +223,24 @@ def request_is_local(conn) -> bool:
     >>> request_is_local(conn('100.116.47.72')), request_is_local(conn(None))
     (False, False)
     """
-    if any(name in conn.headers for name in FORWARDING_HEADERS):
+    if forwarding_header_names(conn):
         return False
     client = conn.client
     return is_loopback_address(client.host if client else None)
+
+
+def forwarding_header_names(conn) -> list[str]:
+    """The names of the forwarding headers on ``conn``, never their values.
+
+    An audit line uses them to say why a request is not local.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> forwarding_header_names(Conn(headers={'forwarded': 'for=x', 'accept': '*'}))
+    ['forwarded']
+    >>> forwarding_header_names(Conn(headers={}))
+    []
+    """
+    return [name for name in FORWARDING_HEADERS if name in conn.headers]
 
 
 def credential_mutation_decision(

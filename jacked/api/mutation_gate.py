@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from jacked.api.remote_access import (
     credential_mutation_decision,
+    forwarding_header_names,
     read_enabled_scope,
     request_is_local,
 )
@@ -31,7 +32,10 @@ logger = logging.getLogger(__name__)
 # The action is part of the key: a denied upgrade is never hidden by a denied
 # switch from the same peer.
 DENIAL_LOG_INTERVAL_SECONDS = 60.0
-_denial_log_state: dict[tuple[str, str, str], tuple[float, int]] = {}
+# (action, host, reason, subject) -> (time of the last line, folded count).
+_denial_log_state: dict[tuple[str, str, str, str], tuple[float, int]] = {}
+
+CREDENTIAL_MUTATION = "credential mutation"
 
 
 def reset_denial_throttle() -> None:
@@ -39,7 +43,7 @@ def reset_denial_throttle() -> None:
     _denial_log_state.clear()
 
 
-def _prune_denial_throttle(now: float, keep: tuple[str, str, str]) -> None:
+def _prune_denial_throttle(now: float, keep: tuple[str, str, str, str]) -> None:
     """Drop every window that has ended, and write the count that it folded.
 
     A peer that stops being refused never reaches the line that would carry
@@ -52,10 +56,10 @@ def _prune_denial_throttle(now: float, keep: tuple[str, str, str]) -> None:
             continue
         _denial_log_state.pop(key, None)
         if folded:
-            audit, host, reason = key
+            audit, host, reason, subject = key
             logger.info(
-                "Remote credential mutation DENIED (%s) for client %s: %s "
-                "(%d more after the last line)",
+                "Remote %s DENIED (%s) for client %s: %s (%d more after the last line)",
+                subject,
                 audit,
                 host,
                 reason,
@@ -63,9 +67,18 @@ def _prune_denial_throttle(now: float, keep: tuple[str, str, str]) -> None:
             )
 
 
-def _log_denial(audit: str, host: str, reason: str, enabled: bool, scope: str) -> None:
+def log_denial(
+    audit: str, host: str, reason: str, detail: str = "", *, subject: str = CREDENTIAL_MUTATION
+) -> None:
+    """Write one values-free DENIED line, folded per action, host and reason.
+
+    ``detail`` is a short values-free text for the parentheses (setting
+    values, header names). ``subject`` names what was refused. The debug gate
+    (``jacked.api.routes.debug``) uses it too, so every refusal of a remote
+    client has the same audit line and the same fold.
+    """
     now = time.monotonic()
-    key = (audit, host, reason)
+    key = (audit, host, reason, subject)
     last_at, folded = _denial_log_state.get(key, (None, 0))
     if last_at is not None and now - last_at < DENIAL_LOG_INTERVAL_SECONDS:
         _denial_log_state[key] = (last_at, folded + 1)
@@ -73,16 +86,28 @@ def _log_denial(audit: str, host: str, reason: str, enabled: bool, scope: str) -
     _prune_denial_throttle(now, key)
     suffix = f" ({folded} more in the last {int(DENIAL_LOG_INTERVAL_SECONDS)} s)" if folded else ""
     logger.info(
-        "Remote credential mutation DENIED (%s) for client %s: %s "
-        "(enabled=%s, scope=%s)%s",
+        "Remote %s DENIED (%s) for client %s: %s%s%s",
+        subject,
         audit,
         host,
         reason,
-        enabled,
-        scope,
+        f" ({detail})" if detail else "",
         suffix,
     )
     _denial_log_state[key] = (now, 0)
+
+
+def forwarded_detail(conn) -> str:
+    """``forwarded: <header names>`` when ``conn`` came through a proxy, else ``""``.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> forwarded_detail(Conn(headers={'x-forwarded-for': '127.0.0.1'}))
+    'forwarded: x-forwarded-for'
+    >>> forwarded_detail(Conn(headers={}))
+    ''
+    """
+    names = forwarding_header_names(conn)
+    return f"forwarded: {', '.join(names)}" if names else ""
 
 
 def mutation_decision(
@@ -119,7 +144,12 @@ def mutation_decision(
                 scope,
             )
         else:
-            _log_denial(audit, str(host), str(reason), enabled, scope)
+            # A relayed loopback address would read as "the host was refused":
+            # the header names say that the request came through a proxy.
+            detail = ", ".join(
+                part for part in (f"enabled={enabled}, scope={scope}", forwarded_detail(request)) if part
+            )
+            log_denial(audit, str(host), str(reason), detail)
     return allowed, reason, host
 
 

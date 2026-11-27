@@ -9,6 +9,7 @@ request walks the same path as on the real server.
 
 from __future__ import annotations
 
+import logging
 import tracemalloc
 
 import pytest
@@ -181,3 +182,64 @@ def test_a_name_relayed_by_the_trusted_proxy_is_not_loopback(service_app):
     # 127.0.0.1, so this test names "testclient" on purpose.
     named_client = TestClient(service_app, client=("testclient", 50000))
     assert named_client.get(f"{DEBUG_PREFIX}/tasks").status_code == 403
+
+
+# --- The audit line of a refused debug request -------------------------------
+
+DEBUG_WRITES = [
+    ("POST", f"{DEBUG_PREFIX}/memory/trace"),
+    ("DELETE", f"{DEBUG_PREFIX}/memory/trace"),
+    ("POST", f"{DEBUG_PREFIX}/loops/token_refresh/pause"),
+    ("POST", f"{DEBUG_PREFIX}/loops/token_refresh/resume"),
+]
+
+
+def _audit_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "jacked.api.mutation_gate"]
+
+
+@pytest.mark.parametrize(("method", "path"), [*DEBUG_WRITES, ("GET", f"{DEBUG_PREFIX}/tasks")])
+def test_a_refused_debug_request_is_audited_as_denied_and_never_as_allowed(
+    service_app, caplog, method, path
+):
+    """Remote access is on and the tailnet client is in scope, so the app-wide
+    write gate would allow it. The debug gate refuses it, and the audit says
+    so: one DENIED line that names why, and no ALLOWED line."""
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+    client = _behind_the_proxy(service_app, LOOPBACK_PEER)
+
+    response = client.request(
+        method, path, headers={"X-Forwarded-For": f"localhost, {TAILNET_CLIENT}"}
+    )
+
+    assert response.status_code == 403
+    lines = _audit_lines(caplog)
+    assert [line for line in lines if "ALLOWED" in line] == []
+    denied = [line for line in lines if "DENIED" in line]
+    assert len(denied) == 1, lines
+    assert f"({method} " in denied[0]
+    assert f"for client {TAILNET_CLIENT}: forwarded" in denied[0]
+    assert "x-forwarded-for" in denied[0]
+    # Values-free: the header value that the client wrote is not in the line.
+    assert "localhost" not in denied[0]
+
+
+def test_a_direct_remote_peer_is_audited_as_not_loopback(service_app, caplog):
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+    direct = _behind_the_proxy(service_app, (TAILNET_CLIENT, 50000))
+
+    assert direct.get(f"{DEBUG_PREFIX}/tasks").status_code == 403
+
+    denied = [line for line in _audit_lines(caplog) if "DENIED" in line]
+    assert len(denied) == 1
+    assert f"for client {TAILNET_CLIENT}: not_loopback" in denied[0]
+
+
+def test_a_local_debug_request_writes_no_audit_line(service_app, caplog):
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+    local = _behind_the_proxy(service_app, LOOPBACK_PEER)
+
+    for method, path in DEBUG_WRITES:
+        assert local.request(method, path).status_code == 200, (method, path)
+
+    assert _audit_lines(caplog) == []

@@ -27,7 +27,8 @@ from fastapi.responses import JSONResponse, Response
 from starlette.requests import HTTPConnection
 
 from jacked.api import loop_switches, memory_report, threaded_json
-from jacked.api.remote_access import request_is_local
+from jacked.api.mutation_gate import forwarded_detail, log_denial
+from jacked.api.remote_access import forwarding_header_names, request_is_local
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,19 @@ async def require_loopback_client(conn: HTTPConnection) -> None:
     A caller on the host connects direct and sends no forwarding header.
     """
     if not request_is_local(conn):
+        # One values-free audit line, folded like every other refusal: the
+        # action, the client, and why (the header names, never their values).
+        route = conn.scope.get("route")
+        action = f"{conn.scope.get('method', 'WEBSOCKET')} {getattr(route, 'path', conn.url.path)}"
+        client = conn.client
+        reason = "forwarded" if forwarding_header_names(conn) else "not_loopback"
+        log_denial(
+            action,
+            str(client.host if client else None),
+            reason,
+            forwarded_detail(conn),
+            subject="debug request",
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=LOOPBACK_ONLY_TEXT,
