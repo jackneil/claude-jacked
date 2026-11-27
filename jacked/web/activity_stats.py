@@ -15,6 +15,9 @@ The rules are the same as the rules of the Python code that came before
   equal, the entry whose newest row is newer comes first, then the name.
 - An average is the sum divided by the count of the rows that have a
   duration, rounded to one decimal place.
+- The totals are the sums of the breakdown rows. One query gives both, so
+  they come from one snapshot and always agree. A second query could see a
+  row that the first did not.
 - A hook execution is a success when its ``success`` value is true in
   Python: not NULL, not zero, not empty.
 
@@ -26,6 +29,7 @@ which refuses to run on the event loop. Call these functions from a plain
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 # Python truth of a stored value, in SQL. ``success`` is BOOLEAN, so it is
@@ -41,6 +45,17 @@ END"""
 # The name of a hook execution: its hook_name, or its hook_type when the
 # name is NULL or empty.
 _HOOK_NAME = "COALESCE(NULLIF(hook_name, ''), hook_type)"
+
+
+def _total_average(sums: list[float | None], count: int) -> float | None:
+    """Return the average of all rows from the per-group sums and the row count.
+
+    ``math.fsum`` adds the group sums with no rounding error between them.
+
+    >>> _total_average([10.0, None, 0.5], 3)
+    3.5
+    """
+    return _average(math.fsum(part for part in sums if part is not None), count)
 
 
 def _average(total: float | None, count: int) -> float | None:
@@ -64,11 +79,6 @@ def agent_stats(db: Any, cutoff: str) -> dict:
     [{'agent': 'a', 'count': 2, 'avg_duration_ms': 10.0}]
     """
     with db._reader() as conn:
-        total, timed, duration_sum = conn.execute(
-            "SELECT COUNT(*), COUNT(duration_ms), SUM(duration_ms) "
-            "FROM agent_invocations WHERE timestamp >= ?",
-            (cutoff,),
-        ).fetchone()
         groups = conn.execute(
             "SELECT agent_name, COUNT(*), COUNT(duration_ms), SUM(duration_ms) "
             "FROM agent_invocations WHERE timestamp >= ? GROUP BY agent_name "
@@ -82,10 +92,10 @@ def agent_stats(db: Any, cutoff: str) -> dict:
             entry["avg_duration_ms"] = _average(group_sum, group_timed)
         breakdown.append(entry)
     return {
-        "total_spawns": total,
+        "total_spawns": sum(row[1] for row in groups),
         "unique_agents": len(groups),
         "agent_breakdown": breakdown,
-        "avg_duration_ms": _average(duration_sum, timed),
+        "avg_duration_ms": _total_average([row[3] for row in groups], sum(row[2] for row in groups)),
     }
 
 
@@ -101,11 +111,6 @@ def hook_stats(db: Any, cutoff: str) -> dict:
     (50.0, [{'hook': 'Stop', 'count': 2, 'success_rate': 50.0}])
     """
     with db._reader() as conn:
-        total, successes, timed, duration_sum = conn.execute(
-            f"SELECT COUNT(*), COALESCE(SUM({_SUCCESS}), 0), COUNT(duration_ms), "
-            "SUM(duration_ms) FROM hook_executions WHERE timestamp >= ?",
-            (cutoff,),
-        ).fetchone()
         groups = conn.execute(
             f"SELECT {_HOOK_NAME} AS hook, COUNT(*), SUM({_SUCCESS}), "
             "COUNT(duration_ms), SUM(duration_ms) "
@@ -123,12 +128,14 @@ def hook_stats(db: Any, cutoff: str) -> dict:
         if group_timed:
             entry["avg_duration_ms"] = _average(group_sum, group_timed)
         breakdown.append(entry)
+    total = sum(row[1] for row in groups)
+    successes = sum(row[2] for row in groups)
     rate = (successes / total * 100) if total > 0 else 0.0
     return {
         "total_executions": total,
         "success_rate": round(rate, 1),
         "hook_breakdown": breakdown,
-        "avg_duration_ms": _average(duration_sum, timed),
+        "avg_duration_ms": _total_average([row[4] for row in groups], sum(row[3] for row in groups)),
     }
 
 

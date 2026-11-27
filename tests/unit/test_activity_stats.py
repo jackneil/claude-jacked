@@ -13,6 +13,7 @@ requires the SQL result to equal the reference exactly.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -257,6 +258,41 @@ def test_lesson_stats_count_every_lesson(db):
     assert activity_stats.lesson_stats(db) == expected
     assert expected["top_tags"][0]["tag"] == "é-common"
     assert len(expected["top_tags"]) == 10
+
+
+class _CountingConnection:
+    """A read connection that records each SQL text it runs."""
+
+    def __init__(self, conn, queries):
+        self._conn, self._queries = conn, queries
+
+    def execute(self, sql, *args):
+        self._queries.append(sql)
+        return self._conn.execute(sql, *args)
+
+
+def test_the_totals_are_the_sums_of_the_breakdown_from_one_query(db, monkeypatch):
+    """One SELECT for each stat: the totals and the breakdown share one snapshot."""
+    _seed_agents(db)
+    _seed_hooks(db)
+    queries: list[str] = []
+    real_reader = db._reader
+
+    @contextlib.contextmanager
+    def counting_reader():
+        with real_reader() as conn:
+            yield _CountingConnection(conn, queries)
+
+    monkeypatch.setattr(db, "_reader", counting_reader)
+    cutoff = _cutoff(DAYS)
+
+    agents = activity_stats.agent_stats(db, cutoff)
+    assert len(queries) == 1
+    hooks = activity_stats.hook_stats(db, cutoff)
+    assert len(queries) == 2
+
+    assert agents["total_spawns"] == sum(e["count"] for e in agents["agent_breakdown"]) == INSIDE
+    assert hooks["total_executions"] == sum(e["count"] for e in hooks["hook_breakdown"]) == INSIDE
 
 
 def test_the_stats_of_an_empty_window_are_the_empty_models(db):
