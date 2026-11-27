@@ -566,14 +566,41 @@ def _is_generator(fn: ast.FunctionDef, parents: dict) -> bool:
     return False
 
 
+# Calls that run their arguments in a worker thread, not on the loop.
+_THREAD_HOPS = frozenset({"to_thread", "run_in_executor"})
+
+
+def _only_makes_the_generator(call: ast.Call, parents: dict) -> bool:
+    """True when a call to a generator function runs none of its body here.
+
+    Only two forms make the generator object and stop: the value of an
+    assignment (``lock = locked(path)``), and an argument of a thread hop
+    (``asyncio.to_thread(list, records(path))``). Every other form runs the
+    body on the loop: ``with``, ``for``, a comprehension, ``list(...)``,
+    ``next(...)``, ``[*...]``, or a ``return`` that gives the generator to a
+    caller that runs it.
+    """
+    parent = parents.get(call)
+    if isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is call:
+        return True
+    if isinstance(parent, ast.keyword):
+        parent = parents.get(parent)
+    if isinstance(parent, ast.Call) and parent.func is not call:
+        func = parent.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        return name in _THREAD_HOPS
+    return False
+
+
 def _reads_on_the_loop() -> list[str]:
     """Coroutines that read a file, directly or through sync functions.
 
     It uses the jacked.db guard's machinery, like ``_writes_on_the_loop``. It
     also sees a sync ``def`` nested in the coroutine that the coroutine calls
-    by name. A call to a generator function (a ``@contextmanager``) runs its
-    body only as the expression of a ``with``, so only that form counts. Like
-    the writer guard, it does not follow a method called on an object.
+    by name. A call to a generator function (a ``@contextmanager``, or a
+    reader that yields) counts unless it only makes the generator
+    (``_only_makes_the_generator``). Like the writer guard, it does not
+    follow a method called on an object.
     """
     modules = db_guard._modules()
     parents = {module: db_guard._parents(tree) for module, tree in modules.items()}
@@ -589,7 +616,7 @@ def _reads_on_the_loop() -> list[str]:
         target = _canonical(db_guard._resolve(call, module))
         if target not in reading:
             return None
-        if target in generators and not isinstance(parents[module].get(call), ast.withitem):
+        if target in generators and _only_makes_the_generator(call, parents[module]):
             return None
         return target
 
@@ -669,6 +696,11 @@ def test_the_read_guard_sees_every_call_form(monkeypatch):
         "async def held(path):\n    with locked(path) as ok:\n        return ok\n"
         "async def made(path):\n    lock = locked(path)\n"
         "    return await asyncio.to_thread(lock.__enter__)\n"
+        "async def loops(path):\n    for ok in locked(path):\n        return ok\n"
+        "async def listed(path):\n    return list(locked(path))\n"
+        "async def nexted(path):\n    return next(locked(path), None)\n"
+        "async def comp(path):\n    return [ok for ok in locked(path)]\n"
+        "async def hop(path):\n    return await asyncio.to_thread(list, locked(path))\n"
     )
     module = "jacked._read_guard_probe"
     _clear_guard_caches()
@@ -689,4 +721,8 @@ def test_the_read_guard_sees_every_call_form(monkeypatch):
         f"{module}:18 deep() calls {module}.outer",
         f"{module}:22 local() calls work",
         f"{module}:34 held() calls {module}.locked",
+        f"{module}:40 loops() calls {module}.locked",
+        f"{module}:43 listed() calls {module}.locked",
+        f"{module}:45 nexted() calls {module}.locked",
+        f"{module}:47 comp() calls {module}.locked",
     ])
