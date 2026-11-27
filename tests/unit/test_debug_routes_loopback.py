@@ -143,6 +143,29 @@ def test_a_forwarded_localhost_from_a_remote_peer_is_not_trusted(service_app, fo
     assert response.status_code == 403
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        {"X-Forwarded-For": "::1"},
+        {"X-Forwarded-For": "127.0.0.2"},
+        {"X-Forwarded-For": "127.0.0.1"},
+        {"Forwarded": "for=127.0.0.1"},
+    ],
+)
+def test_a_loopback_address_relayed_by_the_proxy_is_refused(service_app, header):
+    """uvicorn makes the relayed value the client, and here it is loopback.
+
+    A proxy on this host can forward the value that its own client sent,
+    so a request that came through a proxy is refused by its header alone.
+    """
+    proxied = _behind_the_proxy(service_app, LOOPBACK_PEER)
+
+    response = proxied.get(f"{DEBUG_PREFIX}/tasks", headers=header)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": LOOPBACK_ONLY_TEXT}
+
+
 def test_a_name_relayed_by_the_trusted_proxy_is_not_loopback(service_app):
     """uvicorn copies a forwarded name into request.client as it is.
 

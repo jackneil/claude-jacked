@@ -186,7 +186,10 @@ def is_loopback_address(host: str | None) -> bool:
     uvicorn copies the forwarded value of a trusted loopback peer into the
     client address with no check, so any proxy on loopback can make it a
     name. A name does not prove where the client is. :data:`LOOPBACK_HOSTS`
-    accepts names: do not use it for a loopback-only gate.
+    accepts names: do not use it for a loopback-only gate. A forwarded
+    loopback ADDRESS is no proof either, and this function cannot see that it
+    was forwarded: ``jacked.api.routes.debug`` also refuses each request that
+    carries a forwarding header.
 
     >>> is_loopback_address('127.0.0.1')
     True

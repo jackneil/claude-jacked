@@ -11,6 +11,8 @@ access on, ``tailscale serve`` connects from 127.0.0.1 and sends the tailnet
 address of its client in ``X-Forwarded-For``, and uvicorn trusts that header
 from 127.0.0.1 only (``jacked.api.serving``). So a tailnet client is not
 loopback here, and the remote access setting does not open these routes.
+The gate also refuses each request that came through a proxy, because a
+proxy can forward a loopback address that it got from its client.
 
 The answers hold sizes, counts, type names, loop names and file:line
 locations. They never hold a value.
@@ -31,15 +33,26 @@ logger = logging.getLogger(__name__)
 
 LOOPBACK_ONLY_TEXT = "This diagnostic route answers only on the host machine."
 
+# A request with one of these headers came through a proxy.
+FORWARDING_HEADERS = ("x-forwarded-for", "forwarded")
+
 
 async def require_loopback_client(conn: HTTPConnection) -> None:
     """Refuse a client that is not a loopback address, with a 403.
 
     A name such as ``localhost`` is refused: see
     ``jacked.api.remote_access.is_loopback_address``.
+
+    A request that carries a forwarding header is refused too, also when the
+    forwarded value is a loopback address. Its client is behind a proxy, and
+    uvicorn copies the value that a loopback proxy forwards with no check, so
+    the value does not prove that the client is on this host. A caller on the
+    host connects direct and sends no forwarding header. The gate only looks
+    for the header. It does not parse it.
     """
     client = conn.client
-    if not is_loopback_address(client.host if client else None):
+    relayed = any(name in conn.headers for name in FORWARDING_HEADERS)
+    if relayed or not is_loopback_address(client.host if client else None):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=LOOPBACK_ONLY_TEXT,
