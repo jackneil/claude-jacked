@@ -261,10 +261,6 @@ CLIENT_READERS = {
         "config, not a client. It finds a forward that makes tailnet clients "
         "look local, so it refuses more, never less."
     ),
-    ("jacked/service/serve_config.py", "target_reach"): (
-        "Drops loopback from the relay sources of a forward target: a loopback "
-        "client is relayed anyway. It reads a forward target, not a client."
-    ),
     ("jacked/api/mutation_gate.py", "mutation_decision"): (
         "The host decides the scope and goes into the audit line. Locality "
         "comes from request_is_local."
@@ -774,17 +770,23 @@ def test_a_direct_tailnet_peer_under_a_forward_keeps_its_scope_answer(
 
 
 def test_a_forward_to_this_machines_tailnet_address_refuses_a_client_at_that_address(
-    db, settings_writes, caplog, tailscale_serve_config
+    db, settings_writes, caplog, tailscale_serve_config, monkeypatch
 ):
     """I1 (c): a raw forward to the bound tailnet address on the service port
     makes every relayed client look like that address, which scope tailscale
     allows. While it exists, a client at that address is refused."""
-    from jacked.service.serve_config import LocalAddresses
+    import dataclasses
+
+    from jacked.service import bind, serve_forward
 
     tailscale_serve_config(
-        {"TCP": {"443": {"TCPForward": f"{OWN_TAILNET}:8321"}}},
-        local=lambda: LocalAddresses(frozenset({"127.0.0.1", OWN_TAILNET})),
+        {"TCP": {"443": {"TCPForward": f"{OWN_TAILNET}:8321"}}}, local=serve_forward.plan_addresses
     )
+    # The server bound loopback and its tailnet address (scope tailscale).
+    plan = dataclasses.replace(
+        bind._loopback_plan(8321), mode="tailscale", addresses=("127.0.0.1", OWN_TAILNET), tailscale_ip=OWN_TAILNET
+    )
+    monkeypatch.setattr(bind, "_active_plan", plan)
     _remote_access(db, True, "tailscale")
     caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
 
@@ -882,3 +884,25 @@ def test_no_route_indexes_a_denial_table_directly():
     assert lookups == [], "use mutation_gate.denial_message(reason, table): " + ", ".join(lookups)
     for relative, line, keys in tables:
         assert {"REASON_REMOTE_ACCESS_OFF", "REASON_OUTSIDE_SCOPE"} <= keys, (relative, line)
+
+
+def test_under_a_forward_by_name_a_client_at_any_address_of_this_machine_is_relayed(
+    db, settings_writes, tailscale_serve_config, monkeypatch
+):
+    """Ruling V2: a name is not resolved, so jacked cannot list the address a
+    relayed connection comes from. tailscaled dials from this machine, so a
+    client at any address of this machine is relayed (a bind test)."""
+    from jacked.service import serve_config
+
+    lan = "192.0.2.44"
+    tailscale_serve_config({"TCP": {"443": {"TCPForward": "studio.tailnet-example.ts.net:8321"}}})
+    monkeypatch.setattr(serve_config, "can_bind", lambda ip: ip == lan)
+    _remote_access(db, True, "all")
+
+    relayed = _client((lan, 50000), {}).put("/api/claude-settings/raw", json=HOOK)
+    direct = _client((TAILNET_IP, 50000), {}).put("/api/claude-settings/raw", json=HOOK)
+
+    assert relayed.status_code == 403, relayed.text
+    assert relayed.json()["error"]["code"] == "RAW_TCP_FORWARD"
+    assert direct.status_code == 200, direct.text
+    assert len(settings_writes) == 1

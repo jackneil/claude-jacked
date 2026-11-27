@@ -79,7 +79,6 @@ def _probe(run, clock=None, store=None):
         watch_spawn=lambda loop: None,
         port=lambda: PORT,
         local=LocalAddresses,
-        resolver=lambda name, port: None,
         store=store,
     )
 
@@ -116,13 +115,67 @@ def test_a_forward_to_another_port_is_not_kept(caplog):
 # --- Review M4: good answers, the kept flag, the store --------------------------------
 
 
-@pytest.mark.parametrize("good", [_no_cli, _daemon_down], ids=["no CLI", "tailscaled not running"])
-def test_no_cli_or_no_daemon_clears_a_kept_forward(good):
-    """Nothing can relay, so the forward is gone."""
+def test_no_cli_clears_a_kept_forward_and_the_store(store, tmp_path, caplog):
+    """Ruling V1: no tailscale CLI at all (Tailscale is not installed) is the
+    one answer that clears the store without a read. It is logged once."""
+    caplog.set_level(logging.INFO, logger=LOGGER)
     clock = _Clock()
-    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _timeout, good), clock)
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _timeout, _no_cli, _no_cli), clock, store)
+
+    assert _reads(probe, clock, 4) == [FORWARDED, FORWARDED, NOT_FORWARDED, NOT_FORWARDED]
+    assert not (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
+    no_cli = [r for r in caplog.records if r.name == LOGGER and "No tailscale CLI" in r.getMessage()]
+    assert len(no_cli) == 1 and no_cli[0].levelno == logging.INFO
+
+
+def test_tailscaled_not_running_keeps_a_seen_forward(store, tmp_path):
+    """Ruling V1: tailscaled keeps its serve config, so a seen forward comes
+    back when it starts. "Not running" changes nothing until a check reads."""
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _daemon_down, _daemon_down), clock, store)
+
+    assert _reads(probe, clock, 3) == [FORWARDED, FORWARDED, FORWARDED]
+    assert probe.kept() == (True, "tailscaled is not running")
+    assert (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
+
+
+def test_tailscaled_not_running_with_no_forward_seen_is_local():
+    clock = _Clock()
+
+    assert _reads(_probe(_daemon_down, clock), clock, 2) == [NOT_FORWARDED, NOT_FORWARDED]
+
+
+def test_a_stored_forward_and_a_good_read_with_no_forward_is_local(store, tmp_path):
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _daemon_down, _answer({})), clock, store)
 
     assert _reads(probe, clock, 3) == [FORWARDED, FORWARDED, NOT_FORWARDED]
+    assert not (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
+
+
+def test_a_restart_while_tailscaled_is_stopped_stays_refused(store):
+    """Stored and daemon down: refused at once, with no window."""
+    _probe(_answer(TOP_LEVEL_TCP), _Clock(), store).state(PORT)
+    clock = _Clock()
+    restarted = _probe(_daemon_down, clock, store)
+
+    assert _reads(restarted, clock, 3) == [FORWARDED, FORWARDED, FORWARDED]
+    assert restarted.kept() == (True, "tailscaled is not running")
+
+
+def test_the_card_fix_says_when_tailscale_is_not_running(monkeypatch):
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _daemon_down), clock)
+    monkeypatch.setattr(serve_forward, "PROBE", probe)
+    monkeypatch.setattr(serve_forward, "service_port", lambda: PORT)
+
+    serve_forward.raw_tcp_forward_fix()
+    clock.now += serve_forward.WINDOW_SECONDS
+    fix = serve_forward.raw_tcp_forward_fix()
+
+    assert (fix["kept"], fix["daemon_down"]) == (True, True)
+    assert fix["kept_reason"] == "Tailscale is not running"
+    assert fix["off"] == [f"tailscale serve --tcp={PORT} off"]
 
 
 def test_no_cli_logs_once_that_no_forward_can_exist(caplog):
@@ -144,8 +197,8 @@ def test_the_kept_flag_and_its_reason_reach_the_fix(monkeypatch):
     clock.now += serve_forward.WINDOW_SECONDS
     kept = serve_forward.raw_tcp_forward_fix()
 
-    assert (first["kept"], first["kept_reason"]) == (False, None)
-    assert kept["kept"] is True
+    assert (first["kept"], first["kept_reason"], first["daemon_down"]) == (False, None, False)
+    assert (kept["kept"], kept["daemon_down"]) == (True, False)
     assert kept["kept_reason"] == "the tailscale command did not answer in time"
     assert kept["off"] == [f"tailscale serve --tcp={PORT} off"]
 
@@ -158,7 +211,7 @@ def test_a_seen_forward_is_stored_and_a_good_read_removes_it(store, tmp_path):
     probe.state(PORT)
     assert json.loads(path.read_text()) == {
         "version": 1,
-        "ports": {str(PORT): {"off": [f"tailscale serve --tcp={PORT} off"], "foreground": False}},
+        "ports": {str(PORT): {"off": [f"tailscale serve --tcp={PORT} off"], "foreground": False, "by_name": False}},
     }
     clock.now += serve_forward.WINDOW_SECONDS
     probe.state(PORT)
@@ -305,54 +358,3 @@ def test_the_app_lifespan_starts_and_stops_the_watch(monkeypatch):
 
 async def _record(calls, name):
     calls.append(name)
-
-
-# --- Security review of fd1c8962: no daemon clears the lock, not the store ---------
-
-
-def test_no_daemon_after_a_forward_clears_the_lock_but_keeps_the_store(store, tmp_path):
-    """tailscaled keeps its serve config: the forward comes back when it starts."""
-    path = tmp_path / ".claude" / "jacked-serve-forward.json"
-    clock = _Clock()
-    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _daemon_down, _answer(TOP_LEVEL_TCP)), clock, store)
-
-    assert probe.state(PORT) == FORWARDED
-    clock.now += serve_forward.WINDOW_SECONDS
-    assert probe.state(PORT) == NOT_FORWARDED
-    assert path.exists()
-    assert probe.next_wait() == serve_forward.SHORT_WINDOW_SECONDS
-    clock.now += serve_forward.SHORT_WINDOW_SECONDS
-    assert probe.state(PORT) == FORWARDED
-
-
-def test_a_read_with_no_forward_ends_the_short_window(store, tmp_path):
-    clock = _Clock()
-    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _no_cli, _answer({})), clock, store)
-
-    probe.state(PORT)  # a forward
-    clock.now += serve_forward.WINDOW_SECONDS
-    probe.state(PORT)  # no CLI
-    assert probe.next_wait() == serve_forward.SHORT_WINDOW_SECONDS
-    clock.now += serve_forward.SHORT_WINDOW_SECONDS
-    probe.state(PORT)
-
-    assert probe.next_wait() == serve_forward.WINDOW_SECONDS
-    assert not (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
-
-
-def test_with_no_stored_forward_no_daemon_keeps_the_normal_window():
-    probe = _probe(_daemon_down)
-    probe.state(PORT)
-
-    assert probe.next_wait() == serve_forward.WINDOW_SECONDS
-
-
-def test_a_restart_while_tailscaled_is_stopped_watches_closely(store):
-    _probe(_answer(TOP_LEVEL_TCP), _Clock(), store).state(PORT)
-    clock = _Clock()
-    restarted = _probe(_sequence(_daemon_down, _answer(TOP_LEVEL_TCP)), clock, store)
-
-    assert restarted.state(PORT) == NOT_FORWARDED
-    assert restarted.next_wait() == serve_forward.SHORT_WINDOW_SECONDS
-    clock.now += serve_forward.SHORT_WINDOW_SECONDS
-    assert restarted.state(PORT) == FORWARDED

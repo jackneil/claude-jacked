@@ -20,9 +20,15 @@ The parser walks the whole JSON tree and reads every ``TCPForward`` value,
 so a handler at any depth counts. It reads no ``Web`` proxy target: an
 HTTP-mode proxy to the same port adds headers, so it is not a raw forward.
 
-No CLI installed and no tailscaled running are good answers: nothing can
-relay, so there is no forward. A time-out, an error exit and JSON that does
-not read are no answer.
+A host-name target counts as a forward to this machine, without a lookup:
+tailscaled resolves the name itself, and split DNS or a name that changes its
+answer can give tailscaled another address than jacked would see.
+
+No CLI installed is a good answer: nothing can relay. "tailscaled is not
+running" is a good answer only when no forward was seen: tailscaled keeps its
+serve config, so a seen forward comes back when it starts
+(``serve_forward``). A time-out, an error exit and JSON that does not read
+are no answer.
 """
 
 from __future__ import annotations
@@ -48,23 +54,24 @@ _DAEMON_UP = ("appears to be running as", "permission denied", "access is denied
 
 
 def can_bind(ip: str) -> bool:
-    """Whether ``ip`` is an address of this machine: a socket can bind to it."""
-    family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+    """Whether ``ip`` is an address of this machine: a socket can bind to it.
+
+    An IPv4-mapped IPv6 address is tested as its IPv4 form. Anything that is
+    not an IP address is not.
+    """
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    address = mapped or address
+    family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
     try:
         with socket.socket(family, socket.SOCK_STREAM) as sock:
-            sock.bind((ip, 0))
+            sock.bind((str(address), 0))
     except OSError:
         return False
     return True
-
-
-def resolve(name: str, port: int) -> list[str] | None:
-    """The addresses of the host name ``name``, or None when it does not resolve."""
-    try:
-        answers = socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)
-    except (OSError, UnicodeError):
-        return None
-    return sorted({str(answer[4][0]).split("%", 1)[0] for answer in answers}) or None
 
 
 @dataclass(frozen=True)
@@ -82,16 +89,14 @@ class LocalAddresses:
 
 @dataclass(frozen=True)
 class ServeAnswer:
-    """What one check that reads found.
+    """What one check found.
 
     ``ports``: the fix of each port that a raw TCP forward reaches (see
-    :func:`forwarded_ports`). ``sources``: the addresses of this machine,
-    other than loopback, that a relayed connection comes from. ``note``: why
-    no forward can exist (:data:`NO_CLI`, :data:`NO_DAEMON`), else None.
+    :func:`forwarded_ports`). ``note``: why no config was read
+    (:data:`NO_CLI`, :data:`NO_DAEMON`), else None.
     """
 
     ports: dict[int, dict] = field(default_factory=dict)
-    sources: frozenset[str] = frozenset()
     note: str | None = None
 
 
@@ -158,82 +163,60 @@ def _reaches_this_machine(ip_text: str, local: LocalAddresses) -> bool:
     return local.any_address and local.is_local(str(address))
 
 
-def target_reach(
-    target: str, local: LocalAddresses = LocalAddresses(), resolver: Callable = resolve
-) -> tuple[int, frozenset[str]] | None:
-    """``(port, relay sources)`` when ``target`` reaches this machine, else None.
+def target_reach(target: str, local: LocalAddresses = LocalAddresses()) -> tuple[int, bool] | None:
+    """``(port, by name)`` when ``target`` reaches this machine, else None.
 
-    An empty host dials this machine. A host name counts when one of its
-    addresses reaches this machine, or when it does not resolve (fail
-    closed). A name that resolves elsewhere is no forward to this machine.
-    The relay sources are the reached addresses other than loopback and
-    unspecified: a relayed connection comes from them.
+    An empty host dials this machine. A host name (anything that is not an
+    IP literal, such as ``localhost``, ``127.1`` or ``2130706433``) counts,
+    with no lookup, and ``by name`` is True. An IP literal counts when it
+    reaches a listener of this dashboard (:func:`_reaches_this_machine`).
 
     >>> [target_reach(t) for t in ("127.0.0.1:8321", "[::1]:8321", ":8321", "0.0.0.0:8321")]
-    [(8321, frozenset()), (8321, frozenset()), (8321, frozenset()), (8321, frozenset())]
+    [(8321, False), (8321, False), (8321, False), (8321, False)]
+    >>> [target_reach(t) for t in ("localhost:8321", "127.1:8321", "db.example:8321")]
+    [(8321, True), (8321, True), (8321, True)]
     >>> [target_reach(t) for t in ("unix:/run/x.sock", "100.64.0.9:8321", "127.0.0.1", "h:port")]
     [None, None, None, None]
-    >>> own = LocalAddresses(frozenset({"127.0.0.1", "100.64.12.7"}))
-    >>> target_reach("100.64.12.7:8321", own)
-    (8321, frozenset({'100.64.12.7'}))
-    >>> target_reach("db.example:8321", resolver=lambda name, port: ["192.0.2.10"])
-    >>> target_reach("db.example:8321", resolver=lambda name, port: None)
-    (8321, frozenset())
+    >>> target_reach("100.64.12.7:8321", LocalAddresses(frozenset({"127.0.0.1", "100.64.12.7"})))
+    (8321, False)
     """
     split = _split(target)
     if split is None:
         return None
     host, port = split
     if not host:
-        return port, frozenset()
+        return port, False
     try:
-        candidates = [str(ipaddress.ip_address(host.split("%", 1)[0]))]
+        address = str(ipaddress.ip_address(host.split("%", 1)[0]))
     except ValueError:
-        candidates = resolver(host, port)
-        if not candidates:
-            return port, frozenset()
-    reached = []
-    for candidate in candidates:
-        try:
-            if _reaches_this_machine(candidate, local):
-                reached.append(candidate)
-        except ValueError:
-            continue
-    if not reached:
-        return None
-    sources = frozenset(
-        ip for ip in reached if not (ipaddress.ip_address(ip).is_loopback or ipaddress.ip_address(ip).is_unspecified)
-    )
-    return port, sources
+        return port, True
+    return (port, False) if _reaches_this_machine(address, local) else None
 
 
-def forwarded_ports(
-    config, local: LocalAddresses = LocalAddresses(), resolver: Callable = resolve
-) -> tuple[dict[int, dict], frozenset[str]]:
-    """The fix of each port that a raw TCP forward reaches, and the relay sources.
+def forwarded_ports(config, local: LocalAddresses = LocalAddresses()) -> dict[int, dict]:
+    """The fix of each port that a raw TCP forward reaches.
 
     ``off`` holds the commands that turn off each background forward, sorted.
     A forward of a service names the service as ``<service>``. ``foreground``
     is True when a foreground ``tailscale serve`` session has such a forward:
-    it ends when that command stops, and it has no off command.
+    it ends when that command stops, and it has no off command. ``by_name``
+    is True when a forward names a host instead of an address.
 
     >>> forwarded_ports({"TCP": {"443": {"TCPForward": "localhost:8321", "TerminateTLS": "h"},
-    ...                          "8321": {"TCPForward": "127.0.0.1:8321"}}},
-    ...                 resolver=lambda name, port: ["127.0.0.1"])[0]
-    {8321: {'off': ('tailscale serve --tcp=8321 off', 'tailscale serve --tls-terminated-tcp=443 off'), 'foreground': False}}
+    ...                          "8321": {"TCPForward": "127.0.0.1:8321"}}})
+    {8321: {'off': ('tailscale serve --tcp=8321 off', 'tailscale serve --tls-terminated-tcp=443 off'), 'foreground': False, 'by_name': True}}
     >>> forwarded_ports({"Services": {"svc:a": {"TCP": {"443": {"TCPForward": "[::1]:8321"}}}},
-    ...                  "Foreground": {"s": {"TCP": {"9": {"TCPForward": "127.0.0.1:8321"}}}}})[0]
-    {8321: {'off': ('tailscale serve --service=<service> --tcp=443 off',), 'foreground': True}}
+    ...                  "Foreground": {"s": {"TCP": {"9": {"TCPForward": "127.0.0.1:8321"}}}}})
+    {8321: {'off': ('tailscale serve --service=<service> --tcp=443 off',), 'foreground': True, 'by_name': False}}
     """
     found: dict[int, dict] = {}
-    sources: set[str] = set()
     for scope, serve_port, target, terminates_tls in _forwards(config):
-        reach = target_reach(target, local, resolver)
+        reach = target_reach(target, local)
         if reach is None:
             continue
-        port, relay_sources = reach
-        sources |= relay_sources
-        entry = found.setdefault(port, {"off": set(), "foreground": False})
+        port, by_name = reach
+        entry = found.setdefault(port, {"off": set(), "foreground": False, "by_name": False})
+        entry["by_name"] = entry["by_name"] or by_name
         if scope == "foreground":
             entry["foreground"] = True
             continue
@@ -241,11 +224,10 @@ def forwarded_ports(
         where = serve_port if serve_port and serve_port.isdigit() else "<port>"
         service = "--service=<service> " if scope == "service" else ""
         entry["off"].add(f"tailscale serve {service}{flag}={where} off")
-    ports = {
-        port: {"off": tuple(sorted(entry["off"])), "foreground": entry["foreground"]}
+    return {
+        port: {"off": tuple(sorted(entry["off"])), "foreground": entry["foreground"], "by_name": entry["by_name"]}
         for port, entry in found.items()
     }
-    return ports, frozenset(sources)
 
 
 def _daemon_not_running(stderr: str | None) -> bool:
@@ -254,9 +236,7 @@ def _daemon_not_running(stderr: str | None) -> bool:
     return _DAEMON_DOWN in text and not any(sign in text for sign in _DAEMON_UP)
 
 
-def read_serve_config(
-    run: Callable, local: LocalAddresses = LocalAddresses(), resolver: Callable = resolve
-) -> tuple[ServeAnswer | None, str | None]:
+def read_serve_config(run: Callable, local: LocalAddresses = LocalAddresses()) -> tuple[ServeAnswer | None, str | None]:
     """``(answer, None)``, or ``(None, cause)`` when the check has no answer.
 
     The cause is values-free: an exception type name, the exit code, or
@@ -281,5 +261,4 @@ def read_serve_config(
         config = {}
     if not isinstance(config, dict):
         return None, "not a JSON object"
-    ports, sources = forwarded_ports(config, local, resolver)
-    return ServeAnswer(ports, sources), None
+    return ServeAnswer(forwarded_ports(config, local)), None

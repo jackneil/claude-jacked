@@ -20,19 +20,17 @@ before the server serves, then a watch thread checks once per
 The three answers for the service port:
 
 - ``forwarded``: a raw TCP forward reaches it. A WARNING line names the fix.
-- ``not_forwarded``: no such forward. No CLI and no tailscaled are this
-  answer too: nothing can relay.
+- ``not_forwarded``: no such forward. No CLI is this answer too (nothing
+  can relay), and so is no tailscaled when no forward was seen.
 - ``unknown``: no answer yet, or a time-out, an error exit, or JSON that does
   not read. The old rule applies, and an INFO line names the cause type.
 
 After a check found a forward to the service port, a check with no answer
-keeps it (fail closed), and one WARNING says so. The forward is also stored
-on disk (:class:`SeenStore`), so a restart keeps it. Only a check that reads
-the config clears the store. No CLI or no tailscaled clears the lock (nothing
-can relay), but not the store: tailscaled keeps its serve config, so a
-forward comes back when tailscaled starts. While a forward is stored and
-nothing can relay, the watch checks every :data:`SHORT_WINDOW_SECONDS`, so a
-forward that comes back is seen within that time.
+keeps it (fail closed), and one WARNING says so. "tailscaled is not running"
+keeps it too: tailscaled keeps its serve config, so the forward comes back
+when it starts. The forward is also stored on disk (:class:`SeenStore`), so a
+restart keeps it. Only a check that reads the config clears it, or no
+tailscale CLI at all (Tailscale is not installed), which is logged once.
 """
 
 from __future__ import annotations
@@ -49,7 +47,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from jacked.service import serve_config
-from jacked.service.serve_config import CLI_TIMEOUT_SECONDS, LocalAddresses, ServeAnswer
+from jacked.service.serve_config import CLI_TIMEOUT_SECONDS, NO_CLI, NO_DAEMON, LocalAddresses, ServeAnswer
 
 logger = logging.getLogger(__name__)
 
@@ -58,8 +56,6 @@ NOT_FORWARDED = "not_forwarded"
 UNKNOWN = "unknown"
 
 WINDOW_SECONDS = 30.0
-# The watch window while a forward is stored and tailscaled does not run.
-SHORT_WINDOW_SECONDS = CLI_TIMEOUT_SECONDS
 # A check that runs longer than this is stuck: one WARNING says so.
 STUCK_SECONDS = 2 * CLI_TIMEOUT_SECONDS
 # The cause while no check has ended yet. It is not logged.
@@ -73,6 +69,7 @@ _CAUSE_TEXT = {
     "JSONDecodeError": "the tailscale command gave an answer that jacked cannot read",
     "not a JSON object": "the tailscale command gave an answer that jacked cannot read",
     KEPT_AFTER_RESTART: "jacked started again and could not read the config yet",
+    NO_DAEMON: "Tailscale is not running",
 }
 
 
@@ -145,6 +142,7 @@ class SeenStore:
         return {
             "off": tuple(str(command) for command in off) if isinstance(off, list) else (),
             "foreground": bool(entry.get("foreground")),
+            "by_name": bool(entry.get("by_name")),
         }
 
     def save(self, port: int, fix: dict | None) -> None:
@@ -157,7 +155,7 @@ class SeenStore:
                 path.unlink(missing_ok=True)
                 return
             path.parent.mkdir(parents=True, exist_ok=True)
-            entry = {"off": list(fix["off"]), "foreground": bool(fix["foreground"])}
+            entry = {"off": list(fix["off"]), "foreground": bool(fix["foreground"]), "by_name": bool(fix["by_name"])}
             atomic_write_text(path, json.dumps({"version": 1, "ports": {str(port): entry}}, indent=2) + "\n")
         except OSError as exc:
             logger.warning("Could not store the tailscale serve state (%s).", type(exc).__name__)
@@ -172,8 +170,8 @@ class ServeForwardProbe:
 
     Every argument is for tests: ``run`` (a fake CLI), ``clock`` (monotonic),
     ``spawn`` (a read-started check), ``watch_spawn`` (the watch loop),
-    ``port`` (the service port), ``local`` (the bind-plan addresses),
-    ``resolver`` (host names) and ``store`` (a :class:`SeenStore`, or None).
+    ``port`` (the service port), ``local`` (the bind-plan addresses) and
+    ``store`` (a :class:`SeenStore`, or None).
     """
 
     def __init__(
@@ -185,13 +183,12 @@ class ServeForwardProbe:
         watch_spawn: Callable[[Callable[[], None]], None] = _spawn_daemon,
         port: Callable[[], int] | None = None,
         local: Callable[[], LocalAddresses] = plan_addresses,
-        resolver: Callable = serve_config.resolve,
         store: SeenStore | None = None,
     ) -> None:
         self._run, self._clock, self._window = run, clock, window
         self._spawn, self._watch_spawn = spawn, watch_spawn
         self._port = port or (lambda: service_port())
-        self._local, self._resolver, self._store = local, resolver, store
+        self._local, self._store = local, store
         self._lock = threading.Lock()
         self._answer: ServeAnswer | None = None
         self._cause: str | None = PENDING
@@ -227,28 +224,33 @@ class ServeForwardProbe:
     def refresh(self) -> None:
         """Run one check and keep its answer. This call blocks.
 
-        A check with no answer after one that found a forward to the service
-        port keeps that forward (fail closed): only a check that reads clears it.
+        After a check found a forward to the service port, a check with no
+        answer, or "tailscaled is not running", keeps that forward (fail
+        closed). Only a check that reads the config, or no CLI at all,
+        clears it.
         """
         port = self._port()
         self._load(port)
         try:
-            answer, cause = serve_config.read_serve_config(self._run or _run_cli, self._local(), self._resolver)
+            answer, cause = serve_config.read_serve_config(self._run or _run_cli, self._local())
         except Exception as exc:  # noqa: BLE001 - a check must never stay "running"
             answer, cause = None, type(exc).__name__
         save = new_note = False
         with self._lock:
             previous = self._answer
-            keep = answer is None and previous is not None and port in previous.ports
+            seen = previous is not None and port in previous.ports
+            if seen and answer is not None and answer.note == NO_DAEMON:
+                answer, cause = None, NO_DAEMON
+            keep = answer is None and seen
             start_keeping = keep and not self._keeping
             self._keeping = keep
             if keep:
-                self._answer, self._cause = ServeAnswer({port: previous.ports[port]}, previous.sources), cause
+                self._answer, self._cause = ServeAnswer({port: previous.ports[port]}), cause
             else:
                 self._answer, self._cause = answer, cause
             if answer is not None:
-                # Only a check that read the config changes the store.
-                if answer.note is None and answer.ports.get(port) != self._saved:
+                # A read of the config, or no CLI at all, changes the store.
+                if answer.note in (None, NO_CLI) and answer.ports.get(port) != self._saved:
                     self._saved, save = answer.ports.get(port), True
                 new_note = answer.note is not None and answer.note != self._note
                 self._note = answer.note
@@ -278,7 +280,7 @@ class ServeForwardProbe:
                 if now - self._claimed_at > STUCK_SECONDS and not self._stuck_logged:
                     self._stuck_logged, stuck_for = True, now - self._claimed_at
                 claimed = False
-            elif only_when_old and self._checked_at is not None and now - self._checked_at < self._fresh_for():
+            elif only_when_old and self._checked_at is not None and now - self._checked_at < self._window:
                 claimed = False
             else:
                 self._checking, self._claimed_at, self._stuck_logged, claimed = True, now, False, True
@@ -290,11 +292,6 @@ class ServeForwardProbe:
                 int(CLI_TIMEOUT_SECONDS),
             )
         return claimed
-
-    def _fresh_for(self) -> float:
-        """How long an answer is new. Called with the lock held."""
-        dormant = self._saved is not None and self._note is not None
-        return min(self._window, SHORT_WINDOW_SECONDS) if dormant else self._window
 
     def first_check(self) -> None:
         """Run a check now, in this thread, unless one runs. This call blocks."""
@@ -320,16 +317,11 @@ class ServeForwardProbe:
         if stop is not None:
             stop.set()
 
-    def next_wait(self) -> float:
-        """The watch wait: short while a forward is stored and nothing can relay."""
-        with self._lock:
-            return self._fresh_for()
-
     def _watch_loop(self, stop: threading.Event) -> None:
         while not stop.is_set():
             if self._claim(only_when_old=True):
                 self.refresh()
-            if stop.wait(self.next_wait()):
+            if stop.wait(self._window):
                 return
 
     def state(self, port: int) -> str:
@@ -352,17 +344,12 @@ class ServeForwardProbe:
         """The fix for the raw TCP forwards to ``port`` (last answer)."""
         with self._lock:
             ports = self._answer.ports if self._answer else {}
-        return ports.get(port, {"off": (), "foreground": False})
+        return ports.get(port, {"off": (), "foreground": False, "by_name": False})
 
     def kept(self) -> tuple[bool, str | None]:
         """Whether the answer is a kept one, and the cause of the last failed check."""
         with self._lock:
             return self._keeping, (self._cause if self._keeping else None)
-
-    def sources(self) -> frozenset[str]:
-        """The addresses of this machine (not loopback) that a relayed connection comes from."""
-        with self._lock:
-            return self._answer.sources if self._answer else frozenset()
 
     def _fix_text(self, port: int) -> str:
         fix = self.fix_for(port)
@@ -450,14 +437,14 @@ def raw_tcp_forward_found() -> bool:
     return PROBE.state(service_port()) == FORWARDED
 
 
-def relay_addresses() -> frozenset[str]:
-    """The addresses that a connection relayed by this machine can come from.
+def is_this_machine(ip: str) -> bool:
+    """Whether ``ip`` is an address of this machine (a bind-plan address, or one a socket can bind).
 
-    The relay sources of the last answer, plus each bind-plan address. A
-    loopback client and a request with a forwarding header are relayed too
-    (``remote_access.came_through_this_machine``).
+    tailscaled dials a raw TCP forward from this machine, so a relayed
+    connection comes from an address of this machine. A host-name target is
+    not resolved (``serve_config``), so the test is on the client address.
     """
-    return PROBE.sources() | plan_addresses().addresses
+    return ip in plan_addresses().addresses or serve_config.can_bind(ip)
 
 
 def raw_tcp_forward_fix() -> dict | None:
@@ -468,7 +455,9 @@ def raw_tcp_forward_fix() -> dict | None:
     one, which ends when that command stops. ``http_mode`` serves the
     dashboard in HTTP mode instead. ``kept`` says that the last check could
     not read the config, so jacked keeps the last answer, and ``kept_reason``
-    says why in the card's words.
+    says why in the card's words. ``daemon_down`` says that the reason is
+    "Tailscale is not running". ``by_name`` says that a forward names a host:
+    jacked cannot see how Tailscale resolves it, so it counts the forward.
     """
     port = service_port()
     if PROBE.state(port) != FORWARDED:
@@ -479,6 +468,8 @@ def raw_tcp_forward_fix() -> dict | None:
         "off": list(fix["off"]),
         "foreground": fix["foreground"],
         "http_mode": f"tailscale serve --bg {port}",
+        "by_name": fix["by_name"],
         "kept": keeping,
         "kept_reason": describe_cause(cause) if keeping else None,
+        "daemon_down": keeping and cause == NO_DAEMON,
     }

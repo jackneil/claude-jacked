@@ -15,6 +15,7 @@ from jacked.service.serve_config import (
     NO_DAEMON,
     LocalAddresses,
     ServeAnswer,
+    can_bind,
     forwarded_ports,
     read_serve_config,
     target_reach,
@@ -25,90 +26,67 @@ OWN_TAILNET = "100.64.12.7"
 OTHER_TAILNET = "100.64.99.1"
 
 
-def _names(table):
-    def resolver(name, port):
-        return table.get(name)
-
-    return resolver
-
-
-# --- Host names (review M5) ----------------------------------------------------
+# --- Host names (ruling V2) ------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("addresses", "counts"),
-    [
-        (["127.0.0.1"], True),
-        (["::1"], True),
-        (["0.0.0.0"], True),
-        (["192.0.2.10", "127.0.0.1"], True),
-        (None, True),  # does not resolve: fail closed
-        (["192.0.2.10"], False),  # another machine
-        ([OTHER_TAILNET], False),
-    ],
-    ids=["loopback", "IPv6 loopback", "unspecified", "one of several", "no answer", "remote", "other tailnet"],
+    "name",
+    ["localhost", "db.example", "localhost.", "127.1", "2130706433", "0", "studio.tailnet-example.ts.net"],
 )
-def test_a_host_name_counts_by_what_it_resolves_to(addresses, counts):
-    reach = target_reach(f"db.example:{PORT}", resolver=_names({"db.example": addresses}))
+def test_a_host_name_on_the_service_port_counts_with_no_lookup(monkeypatch, name):
+    """tailscaled resolves the name itself; split DNS or a name that changes
+    its answer can differ from a lookup here. So every name counts."""
 
-    assert (reach is not None) is counts
+    def no_lookup(*args, **kwargs):
+        raise AssertionError("serve_config must not resolve a forward target")
+
+    monkeypatch.setattr("socket.getaddrinfo", no_lookup)
+
+    assert target_reach(f"{name}:{PORT}") == (PORT, True)
+    ports = forwarded_ports({"TCP": {"443": {"TCPForward": f"{name}:{PORT}"}}})
+    assert ports[PORT]["by_name"] is True
 
 
-def test_a_forward_by_name_to_another_machine_is_no_forward():
-    config = {"TCP": {"5432": {"TCPForward": f"db.example:{PORT}"}}}
+def test_a_name_on_another_port_is_no_forward_to_the_service_port():
+    ports = forwarded_ports({"TCP": {"5432": {"TCPForward": "db.example:5432"}}})
 
-    ports, _ = forwarded_ports(config, resolver=_names({"db.example": ["192.0.2.10"]}))
-
-    assert ports == {}
+    assert PORT not in ports
 
 
-@pytest.mark.parametrize("name", ["127.1", "2130706433", "localhost.", "0"])
-def test_forms_that_ipaddress_rejects_go_through_the_resolver(name):
-    """A C resolver maps these to this machine; ipaddress does not parse them."""
-    seen = []
-
-    def resolver(host, port):
-        seen.append(host)
-        return ["127.0.0.1"]
-
-    assert target_reach(f"{name}:{PORT}", resolver=resolver) == (PORT, frozenset())
-    assert seen == [name]
+def test_an_address_target_is_not_marked_by_name():
+    assert forwarded_ports({"TCP": {"8321": {"TCPForward": f"127.0.0.1:{PORT}"}}})[PORT]["by_name"] is False
 
 
 # --- The addresses of this dashboard (review I1, variant c) ---------------------
 
 
-def test_a_forward_to_a_bind_plan_address_counts_and_names_its_source():
+def test_a_forward_to_a_bind_plan_address_counts():
     own = LocalAddresses(frozenset({"127.0.0.1", OWN_TAILNET}))
     config = {"TCP": {"443": {"TCPForward": f"{OWN_TAILNET}:{PORT}"}}}
 
-    ports, sources = forwarded_ports(config, own)
-
-    assert PORT in ports
-    assert sources == frozenset({OWN_TAILNET})
+    assert PORT in forwarded_ports(config, own)
 
 
 def test_a_forward_to_another_tailnet_address_is_no_forward():
     own = LocalAddresses(frozenset({"127.0.0.1", OWN_TAILNET}))
     config = {"TCP": {"443": {"TCPForward": f"{OTHER_TAILNET}:{PORT}"}}}
 
-    assert forwarded_ports(config, own) == ({}, frozenset())
+    assert forwarded_ports(config, own) == {}
 
 
 def test_a_plan_on_every_interface_counts_any_address_of_this_machine():
     lan = "192.0.2.44"
     own = LocalAddresses(frozenset({"0.0.0.0"}), any_address=True, is_local=lambda ip: ip == lan)
 
-    assert target_reach(f"{lan}:{PORT}", own) == (PORT, frozenset({lan}))
+    assert target_reach(f"{lan}:{PORT}", own) == (PORT, False)
     assert target_reach(f"192.0.2.45:{PORT}", own) is None
 
 
-def test_a_name_that_resolves_to_a_plan_address_counts():
-    own = LocalAddresses(frozenset({OWN_TAILNET}))
-
-    reach = target_reach(f"me.example:{PORT}", own, _names({"me.example": [OWN_TAILNET]}))
-
-    assert reach == (PORT, frozenset({OWN_TAILNET}))
+def test_can_bind_knows_loopback_and_refuses_a_foreign_address():
+    assert can_bind("127.0.0.1") is True
+    assert can_bind("::ffff:127.0.0.1") is True
+    assert can_bind("192.0.2.123") is False  # TEST-NET-1: never assigned here
+    assert can_bind("not an address") is False
 
 
 # --- No CLI and no tailscaled are good answers (review M4) ----------------------
@@ -169,13 +147,12 @@ def test_a_permission_error_on_the_cli_is_no_answer():
     assert read_serve_config(_run(raises=PermissionError(13, "denied"))) == (None, "PermissionError")
 
 
-def test_a_good_read_carries_the_ports_and_sources():
+def test_a_good_read_carries_the_ports():
     own = LocalAddresses(frozenset({OWN_TAILNET}))
     config = {"TCP": {"443": {"TCPForward": f"{OWN_TAILNET}:{PORT}"}}}
 
     answer, cause = read_serve_config(_run(stdout=json.dumps(config)), own)
 
     assert cause is None
-    assert answer.ports == {PORT: {"off": ("tailscale serve --tcp=443 off",), "foreground": False}}
-    assert answer.sources == frozenset({OWN_TAILNET})
+    assert answer.ports == {PORT: {"off": ("tailscale serve --tcp=443 off",), "foreground": False, "by_name": False}}
     assert answer.note is None

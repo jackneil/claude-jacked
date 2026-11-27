@@ -62,12 +62,8 @@ def _cli(config, calls=None):
     return run
 
 
-def _resolver(name, port):
-    return {"localhost": ["127.0.0.1"]}.get(name)
-
-
 def _probe(run, clock=None, **options):
-    options = {"local": LocalAddresses, "resolver": _resolver, **options}
+    options = {"local": LocalAddresses, **options}
     return ServeForwardProbe(
         run=run, clock=clock or _Clock(), spawn=lambda check: check(), watch_spawn=lambda loop: None,
         **options,
@@ -138,6 +134,7 @@ def test_each_background_forward_gets_its_own_off_command():
             "tailscale serve --tls-terminated-tcp=443 off",
         ),
         "foreground": False,
+        "by_name": True,
     }
 
 
@@ -147,7 +144,7 @@ def test_a_foreground_forward_has_no_off_command():
     probe = _probe(_cli(FOREGROUND_TLS))
 
     assert probe.state(PORT) == FORWARDED
-    assert probe.fix_for(PORT) == {"off": (), "foreground": True}
+    assert probe.fix_for(PORT) == {"off": (), "foreground": True, "by_name": True}
 
 
 # --- No answer: the old rule stays --------------------------------------------
@@ -495,8 +492,10 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
         "off": [f"tailscale serve --tcp={PORT} off"],
         "foreground": False,
         "http_mode": f"tailscale serve --bg {PORT}",
+        "by_name": False,
         "kept": False,
         "kept_reason": None,
+        "daemon_down": False,
     }
 
     tailscale_serve_config(OTHER_PORT)

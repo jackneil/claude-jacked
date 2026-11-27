@@ -448,20 +448,10 @@ def _fake_tailscale_serve_status(request, monkeypatch):
             spawn=lambda check: check(),
             watch_spawn=lambda loop: None,
             local=LocalAddresses,
-            resolver=test_resolver,
         ),
     )
     yield
     assert not real_calls, f"a test ran the real tailscale CLI: {real_calls}"
-
-
-# The host names that a test resolves: no test reaches real DNS. A name that
-# is not here does not resolve, which counts as a forward (fail closed).
-TEST_HOSTS = {"localhost": ["127.0.0.1", "::1"]}
-
-
-def test_resolver(name, port):
-    return TEST_HOSTS.get(name)
 
 
 @pytest.fixture
@@ -470,7 +460,7 @@ def tailscale_serve_config(monkeypatch):
 
     Call it with the config (a dict, dumped as JSON) or with a callable that
     stands in for the CLI. Keyword arguments go to the probe (``local``,
-    ``store``, ``resolver``). The service port is 8321 and no bind plan is
+    ``store``). The service port is 8321 and no bind plan is
     active, so ``serve_forward.service_port()`` is 8321. Returns the probe.
     """
     import json
@@ -490,7 +480,7 @@ def tailscale_serve_config(monkeypatch):
             def run(args, timeout):
                 return subprocess.CompletedProcess(["tailscale", *args], 0, text, "")
 
-        options = {"local": LocalAddresses, "resolver": test_resolver, **options}
+        options = {"local": LocalAddresses, **options}
         probe = serve_forward.ServeForwardProbe(
             run=run, spawn=lambda check: check(), watch_spawn=lambda loop: None, **options
         )

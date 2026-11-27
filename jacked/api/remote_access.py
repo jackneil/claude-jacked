@@ -314,26 +314,27 @@ def forwarding_header_names(conn) -> list[str]:
     return [name for name in FORWARDING_HEADERS if name in conn.headers]
 
 
-def came_through_this_machine(conn, relay_addresses: frozenset[str]) -> bool:
+def came_through_this_machine(conn, is_this_machine: Callable[[str], bool]) -> bool:
     """Whether the request on ``conn`` came in through this machine.
 
     True when it carries a forwarding header (uvicorn then replaced the
     socket peer with a value that the relayed client chose), when its client
-    is a loopback address, or when its client is one of ``relay_addresses``
-    (``serve_forward.relay_addresses``: the addresses that a raw TCP forward
-    to this machine relays from). While a raw TCP forward exists, such a
+    is a loopback address, or when ``is_this_machine(client)`` is True
+    (``serve_forward.is_this_machine``: tailscaled dials a raw TCP forward
+    from an address of this machine). While a raw TCP forward exists, such a
     request gets no remote authorization from its address.
 
     >>> from types import SimpleNamespace as Conn
     >>> def conn(host, **headers):
     ...     return Conn(client=Conn(host=host) if host else None, headers=headers)
-    >>> came_through_this_machine(conn('127.0.0.1'), frozenset())
+    >>> own = {'100.64.12.7'}.__contains__
+    >>> came_through_this_machine(conn('127.0.0.1'), own)
     True
-    >>> came_through_this_machine(conn('100.64.0.9', **{'x-forwarded-for': '100.64.0.9'}), frozenset())
+    >>> came_through_this_machine(conn('100.64.0.9', **{'x-forwarded-for': '100.64.0.9'}), own)
     True
-    >>> came_through_this_machine(conn('100.64.12.7'), frozenset({'100.64.12.7'}))
+    >>> came_through_this_machine(conn('100.64.12.7'), own)
     True
-    >>> came_through_this_machine(conn('100.64.0.9'), frozenset({'100.64.12.7'})), came_through_this_machine(conn(None), frozenset())
+    >>> came_through_this_machine(conn('100.64.0.9'), own), came_through_this_machine(conn(None), own)
     (False, False)
     """
     if forwarding_header_names(conn):
@@ -347,7 +348,7 @@ def came_through_this_machine(conn, relay_addresses: frozenset[str]) -> bool:
     except ValueError:
         return False
     mapped = getattr(address, "ipv4_mapped", None)
-    return str(address) in relay_addresses or (mapped is not None and str(mapped) in relay_addresses)
+    return is_this_machine(str(mapped or address))
 
 
 def credential_mutation_decision(

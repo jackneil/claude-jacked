@@ -127,10 +127,10 @@ def raw_tcp_forward_relay(conn) -> bool:
     connection with no header comes from this machine
     (``remote_access.came_through_this_machine``).
     """
-    from jacked.service.serve_forward import raw_tcp_forward_found, relay_addresses
+    from jacked.service.serve_forward import is_this_machine, raw_tcp_forward_found
 
-    # The forward check first: it also starts a check, which fills the relay addresses.
-    return raw_tcp_forward_found() and came_through_this_machine(conn, relay_addresses())
+    # The forward check first: it starts a check, and the address test runs only under a forward.
+    return raw_tcp_forward_found() and came_through_this_machine(conn, is_this_machine)
 
 
 def denial_message(reason: str, messages: Mapping[str, str]) -> str:

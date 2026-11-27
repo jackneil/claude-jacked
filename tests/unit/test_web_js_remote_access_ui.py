@@ -253,6 +253,39 @@ class TestRawTcpForward:
                 "config, then run <code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>.") in html
         assert EM_DASH not in html
 
+    def test_tailscale_not_running_says_start_it_and_remove_the_forward(self, tmp_path):
+        """Ruling V1: the saved config of tailscaled holds the forward."""
+        html = self._render(tmp_path, {
+            "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
+            "raw_tcp_forward": True, "raw_tcp_forward_kept": True,
+            "raw_tcp_forward_fix": {
+                "off": ["tailscale serve --tcp=8321 off"], "foreground": False, "by_name": False,
+                "http_mode": "tailscale serve --bg 8321", "kept": True,
+                "kept_reason": "Tailscale is not running", "daemon_down": True,
+            },
+        })["html"]
+
+        assert "Tailscale is not running, and its saved config holds a raw TCP forward to this port." in html
+        assert ("To fix this, start Tailscale on this machine and remove the forward: run "
+                "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>. "
+                "jacked clears the lock at the next check.") in html
+        assert "could not read the tailscale serve config again" not in html
+        assert EM_DASH not in html
+
+    def test_a_forward_by_name_says_why_it_counts(self, tmp_path):
+        """Ruling V2: jacked cannot see how Tailscale resolves the name."""
+        html = self._render(tmp_path, {
+            "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
+            "raw_tcp_forward": True,
+            "raw_tcp_forward_fix": {"off": ["tailscale serve --tcp=443 off"], "foreground": False,
+                                    "by_name": True, "http_mode": "tailscale serve --bg 8321"},
+        })["html"]
+
+        assert ("The forward uses a host name. jacked cannot see how Tailscale resolves that name, "
+                "so it counts the forward as one to this machine.") in html
+        assert "tailscale serve --tcp=443 off" in html
+        assert EM_DASH not in html
+
     def test_a_kept_reason_is_escaped(self, tmp_path):
         html = self._render(tmp_path, {
             "enabled": False, "scope": "tailscale", "editable": False, "effective": None,

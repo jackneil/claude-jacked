@@ -247,17 +247,24 @@ function _remoteAccessTcpForwardHTML(fix) {
     if (fix && fix.foreground) {
         steps.push(`stop the ${code('tailscale serve')} command that runs in the foreground`);
     }
-    let fixText = steps.length ? ` To fix this, ${steps.join(', and ')} on this machine.` : '';
+    const stepText = steps.join(', and ');
+    let fixText = steps.length ? ` To fix this, ${stepText} on this machine.` : '';
     let keptText = '';
-    if (fix && fix.kept) {
+    if (fix && fix.kept && fix.daemon_down) {
+        keptText = ' Tailscale is not running, and its saved config holds a raw TCP forward to this port.';
+        fixText = ` To fix this, start Tailscale on this machine and remove the forward${steps.length ? `: ${stepText}` : ''}. jacked clears the lock at the next check.`;
+    } else if (fix && fix.kept) {
         const reason = fix.kept_reason ? ` (${escapeHtml(fix.kept_reason)})` : '';
         keptText = ` jacked could not read the tailscale serve config again${reason}, so it keeps the last answer.`;
-        fixText = ` To fix this, start Tailscale on this machine so that jacked can read the config${steps.length ? `, then ${steps.join(', and ')}` : ''}.`;
+        fixText = ` To fix this, start Tailscale on this machine so that jacked can read the config${steps.length ? `, then ${stepText}` : ''}.`;
     }
+    const byName = fix && fix.by_name
+        ? ' The forward uses a host name. jacked cannot see how Tailscale resolves that name, so it counts the forward as one to this machine.'
+        : '';
     const httpMode = fix && fix.http_mode
         ? ` To keep remote access, use HTTP mode: ${code(fix.http_mode)}.`
         : '';
-    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine, so it refuses every change that comes in through this machine, from the browser on this machine too.${keptText}${fixText}${httpMode}</p>`;
+    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine, so it refuses every change that comes in through this machine, from the browser on this machine too.${byName}${keptText}${fixText}${httpMode}</p>`;
 }
 
 function renderRemoteAccessCardHTML(state) {
