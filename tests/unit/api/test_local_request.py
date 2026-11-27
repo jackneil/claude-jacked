@@ -207,6 +207,97 @@ def test_each_exception_still_exists():
         assert function in {name for name, _ in found}, (relative, function)
 
 
+# --- No authorization site reads the client address on its own ---------------
+
+# (module, function) -> why it may read the client address or test loopback.
+CLIENT_READERS = {
+    ("jacked/api/remote_access.py", "request_is_local"): "The rule itself.",
+    ("jacked/api/remote_access.py", "is_loopback_address"): (
+        "The address test that request_is_local calls. Only request_is_local calls it."
+    ),
+    ("jacked/api/mutation_gate.py", "mutation_decision"): (
+        "The host decides the scope and goes into the audit line. Locality "
+        "comes from request_is_local."
+    ),
+    ("jacked/api/routes/debug.py", "require_loopback_client"): (
+        "The host goes into the audit line, after request_is_local refused the request."
+    ),
+}
+
+
+def _client_reads(path: Path) -> list[tuple[str, int, str]]:
+    """``(function, line, form)`` of each read of a client address or loopback test."""
+    found = []
+
+    def visit(node, function):
+        for child in ast.iter_child_nodes(node):
+            inner = (
+                child.name
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                else function
+            )
+            form = None
+            if isinstance(child, ast.Attribute) and child.attr == "client":
+                # http.client is the standard library module, not a connection.
+                if not (isinstance(child.value, ast.Name) and child.value.id == "http"):
+                    form = ".client"
+            elif isinstance(child, ast.Attribute) and child.attr == "is_loopback":
+                form = ".is_loopback"
+            elif isinstance(child, ast.Subscript) and _names_in(child.slice) == {"client"}:
+                form = '["client"]'
+            elif isinstance(child, ast.Call):
+                callee = child.func
+                name = callee.attr if isinstance(callee, ast.Attribute) else getattr(callee, "id", "")
+                if name.lstrip("_") == "is_loopback_address":
+                    form = "is_loopback_address()"
+                elif name == "get" and child.args and _names_in(child.args[0]) == {"client"}:
+                    form = '.get("client")'
+            if form:
+                found.append((inner, child.lineno, form))
+            visit(child, inner)
+
+    visit(ast.parse(path.read_text(encoding="utf-8")), "<module>")
+    return found
+
+
+def test_only_the_named_functions_read_a_client_address():
+    """A site that decides on request.client.host, on is_loopback_address or
+    on ip_address(...).is_loopback skips the forwarding-header rule. That is
+    the class of defect that 183359c8 fixed: decide with request_is_local."""
+    offenders = []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        relative = path.relative_to(PACKAGE.parent).as_posix()
+        for function, line, form in _client_reads(path):
+            if (relative, function) not in CLIENT_READERS:
+                offenders.append(f"{relative}:{line} {form} in {function}")
+    assert not offenders, (
+        "decide locality with jacked.api.remote_access.request_is_local(conn): "
+        + ", ".join(offenders)
+    )
+
+
+def test_the_client_read_guard_sees_each_form(tmp_path):
+    sample = tmp_path / "sample.py"
+    sample.write_text(
+        "import ipaddress, http.client\n"
+        "def a(request):\n    return is_loopback_address(request.client.host)\n"
+        "def b(host):\n    return ipaddress.ip_address(host).is_loopback\n"
+        "def c(scope):\n    return scope['client']\n"
+        "def d(scope):\n    return scope.get('client')\n"
+        "def e(conn):\n    return conn.client\n"
+        "def f():\n    return http.client.HTTPConnection\n",
+        encoding="utf-8",
+    )
+    assert sorted({name for name, _, _ in _client_reads(sample)}) == ["a", "b", "c", "d", "e"]
+
+
+def test_each_client_reader_still_reads():
+    """A stale entry would hide a new read in a renamed function."""
+    for relative, function in CLIENT_READERS:
+        found = _client_reads(PACKAGE.parent / relative)
+        assert function in {name for name, _, _ in found}, (relative, function)
+
+
 # --- The write gate and its audit (mutation_gate) ----------------------------
 
 HOOK = {
