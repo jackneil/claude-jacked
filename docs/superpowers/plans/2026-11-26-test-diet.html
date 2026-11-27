@@ -737,6 +737,8 @@ rules apply to delete and consolidate rows by their kind.</p>
     <tr><td>27</td><td>5</td><td>The live proof runs in a separate scratch clone, so its records never enter this clone's store.</td></tr>
     <tr><td>28</td><td>4</td><td>The skill says: when a batch deletes every test file of a folder, also delete its <code>__init__.py</code> and <code>conftest.py</code> if they hold nothing else, and name them in the batch.</td></tr>
     <tr><td>29</td><td>2</td><td>The control leaves the run folder out of the shared changes.</td></tr>
+    <tr><td>30</td><td>4</td><td>A proof whose keeper is in a file that the row's batch changes (for example the keeper sits in the same file as the cut test) runs on that batch's after commit, because <code>verify</code> compares the keeper blob with the after tree of the batch. The skill's proof step says so. (Added 2026-11-27 from the Task 1 report.)</td></tr>
+    <tr><td>31</td><td>2</td><td>The ledger refuses an unknown field at the ledger, row and proof level. A task that adds a field (for example a restore reason) adds it to <code>ROW_FIELDS</code> or the matching exported list in the same commit. (Added 2026-11-27 from the Task 1 report.)</td></tr>
   </tbody>
 </table>
 
