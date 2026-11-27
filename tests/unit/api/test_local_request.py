@@ -45,6 +45,11 @@ NOT_LOCAL = {
     "relayed localhost": (("127.0.0.1", 50000), {"X-Forwarded-For": "localhost"}),
     "relayed 127.0.0.2": (("127.0.0.1", 50000), {"X-Forwarded-For": "127.0.0.2"}),
     "Forwarded header": (("127.0.0.1", 50000), {"Forwarded": "for=127.0.0.1"}),
+    # tailscale serve sets X-Forwarded-Host on every proxied request, and
+    # X-Forwarded-For only when it has its serve context (serve.go,
+    # addProxyForwardedHeaders). Either header alone is enough to refuse.
+    "X-Forwarded-Host only": (("127.0.0.1", 50000), {"X-Forwarded-Host": "studio.tailnet-example.ts.net"}),
+    "X-Forwarded-Proto only": (("127.0.0.1", 50000), {"X-Forwarded-Proto": "https"}),
 }
 LOCAL = (("127.0.0.1", 50000), {})
 

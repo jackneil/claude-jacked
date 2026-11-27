@@ -1393,6 +1393,30 @@ def test_a_forwarded_header_is_not_a_local_switch(app, db):
     app.state.credential_switcher.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "header", [{"X-Forwarded-Host": "studio.tailnet-example.ts.net"}, {"X-Forwarded-Proto": "https"}]
+)
+def test_a_tailscale_serve_header_alone_is_not_a_local_switch(app, db, header):
+    """tailscale serve sets X-Forwarded-Host on every proxied request, and
+    X-Forwarded-For only with its serve context (serve.go,
+    addProxyForwardedHeaders). With no X-Forwarded-For, uvicorn keeps the
+    127.0.0.1 peer as the client, so the header alone must refuse."""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    _set_remote_access(db, False, "tailscale")
+    proxied = TestClient(
+        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        client=("127.0.0.1", 1),
+        headers={**_PAGE_SESSION_HEADERS, **header},
+    )
+
+    resp = proxied.post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "CREDENTIAL_MUTATION_LOCAL_ONLY"
+    app.state.credential_switcher.assert_not_called()
+
+
 def test_a_relayed_loopback_switch_is_metered_and_attributed(app, db):
     """With the "all" scope a relayed client may switch, as a remote client:
     the rate limit meters it and the broadcast names its address."""

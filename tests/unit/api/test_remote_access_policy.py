@@ -211,6 +211,8 @@ def test_a_name_or_a_remote_address_is_not_local(host):
         {"x-forwarded-for": "127.0.0.1"},
         {"x-forwarded-for": ""},
         {"forwarded": "for=127.0.0.1"},
+        {"x-forwarded-host": "studio.tailnet-example.ts.net"},
+        {"x-forwarded-proto": "https"},
     ],
 )
 def test_a_forwarded_request_is_never_local(header):

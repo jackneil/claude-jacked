@@ -6,13 +6,12 @@ no debug route can skip the gate. ``tests/unit/test_debug_routes_loopback.py``
 walks the route table of the service app and fails on a debug route that
 does not run the gate.
 
-The gate reads ``request.client`` after uvicorn's proxy step. With remote
-access on, ``tailscale serve`` connects from 127.0.0.1 and sends the tailnet
-address of its client in ``X-Forwarded-For``, and uvicorn trusts that header
-from 127.0.0.1 only (``jacked.api.serving``). So a tailnet client is not
-loopback here, and the remote access setting does not open these routes.
-The gate also refuses each request that came through a proxy, because a
-proxy can forward a loopback address that it got from its client.
+The gate is ``jacked.api.remote_access.request_is_local``. With remote
+access on, ``tailscale serve`` connects from 127.0.0.1 and always sets
+``X-Forwarded-Host``, and ``X-Forwarded-For`` when it has its serve context.
+A request with any forwarding header came through a proxy, so it is
+refused, also when the forwarded address is a loopback address. The remote
+access setting does not open these routes.
 
 The answers hold sizes, counts, type names, loop names and file:line
 locations. They never hold a value.

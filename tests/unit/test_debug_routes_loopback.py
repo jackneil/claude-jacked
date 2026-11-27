@@ -151,6 +151,10 @@ def test_a_forwarded_localhost_from_a_remote_peer_is_not_trusted(service_app, fo
         {"X-Forwarded-For": "127.0.0.2"},
         {"X-Forwarded-For": "127.0.0.1"},
         {"Forwarded": "for=127.0.0.1"},
+        # tailscale serve: X-Forwarded-Host on every request, X-Forwarded-For
+        # only with its serve context (serve.go, addProxyForwardedHeaders).
+        {"X-Forwarded-Host": "studio.tailnet-example.ts.net"},
+        {"X-Forwarded-Proto": "https"},
     ],
 )
 def test_a_loopback_address_relayed_by_the_proxy_is_refused(service_app, header):

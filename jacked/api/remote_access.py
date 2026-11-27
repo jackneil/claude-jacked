@@ -40,7 +40,11 @@ TAILSCALE_ULA = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
 # A request with one of these headers came through a proxy. Its client is
 # behind the proxy, so the request is never local (see request_is_local).
-FORWARDING_HEADERS = ("x-forwarded-for", "forwarded")
+# tailscale serve sets X-Forwarded-Host (and X-Forwarded-Proto) on every
+# proxied request, but X-Forwarded-For only when it has its serve context:
+# tailscale's ipn/ipnlocal/serve.go, function addProxyForwardedHeaders. So
+# X-Forwarded-For alone is not enough to see the proxy.
+FORWARDING_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded")
 
 # The two scope values the settings UI can persist. Anything else (a corrupted
 # row, a hand-edited DB, an older build) is read as the narrow one.
@@ -198,11 +202,17 @@ def request_is_local(conn) -> bool:
     ``WebSocket``), after uvicorn's proxy step. The request is local only
     when both are true:
 
-    - It carries no ``X-Forwarded-For`` and no ``Forwarded`` header. A
-      request with one came through a proxy, and its client is behind the
+    - It carries none of ``X-Forwarded-For``, ``X-Forwarded-Host``,
+      ``X-Forwarded-Proto`` and ``Forwarded`` (:data:`FORWARDING_HEADERS`).
+      A request with one came through a proxy, and its client is behind the
       proxy. uvicorn copies the value that a loopback proxy forwards into
       ``conn.client`` with no check, so that value does not prove where the
-      client is, even when it is a loopback address.
+      client is, even when it is a loopback address. ``tailscale serve``
+      sets ``X-Forwarded-Host`` on every proxied request but
+      ``X-Forwarded-For`` only when it has its serve context (tailscale's
+      ``ipn/ipnlocal/serve.go``, function ``addProxyForwardedHeaders``).
+      Without ``X-Forwarded-For``, uvicorn leaves the 127.0.0.1 peer as the
+      client, so only the other headers show the proxy.
     - ``conn.client.host`` is a loopback IP address (:func:`is_loopback_address`).
       A name, such as ``localhost`` or Starlette's ``testclient``, is never
       local.
@@ -217,6 +227,8 @@ def request_is_local(conn) -> bool:
     >>> request_is_local(conn('127.0.0.1', **{'x-forwarded-for': '127.0.0.1'}))
     False
     >>> request_is_local(conn('127.0.0.1', forwarded='for=127.0.0.1'))
+    False
+    >>> request_is_local(conn('127.0.0.1', **{'x-forwarded-host': 'studio.example.ts.net'}))
     False
     >>> request_is_local(conn('localhost')), request_is_local(conn('testclient'))
     (False, False)
