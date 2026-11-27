@@ -574,6 +574,11 @@ def test_the_build_script_pins_the_cli_hash():
     assert '"${1:-}" = "--fetch-cli"' in text, "CI fetches the pinned CLI with --fetch-cli"
 
 
+def _in_ci():
+    """True on a CI runner. GitHub sets CI=true; "", "0" and "false" are not CI."""
+    return os.environ.get("CI", "").strip().lower() not in ("", "0", "false")
+
+
 def test_the_build_script_refuses_a_cli_it_does_not_pin(tmp_path):
     """The fake CLI never has to execute: the script must refuse it first.
 
@@ -583,7 +588,7 @@ def test_the_build_script_refuses_a_cli_it_does_not_pin(tmp_path):
     """
     bash = _bash()
     if bash is None:
-        if os.environ.get("CI"):
+        if _in_ci():
             pytest.fail("CI is set, but no bash (Git Bash on Windows) runs build_css.sh", pytrace=False)
         pytest.skip("no bash (Git Bash on Windows) to run build_css.sh")
     tree = _copy_of_the_tree(tmp_path)
@@ -631,3 +636,47 @@ def test_the_css_keeps_the_safari_text_decoration_prefixes():
     assert "-webkit-text-decoration-style: dotted" in rules[".decoration-dotted"]
     assert "-webkit-text-decoration-line: underline" in rules[".underline"]
     assert 'export BROWSERSLIST="defaults, safari >= 12"' in _read(SCRIPT)
+
+
+def _outcome(test, *args):
+    """("fail" | "skip" | "pass", message) of a test body.
+
+    A skip inside the body must not escape as a skip of the calling test:
+    that would hide the very defect these tests pin.
+    """
+    try:
+        test(*args)
+    except pytest.fail.Exception as exc:
+        return "fail", str(exc)
+    except pytest.skip.Exception as exc:
+        return "skip", str(exc)
+    return "pass", ""
+
+
+@pytest.mark.parametrize("value", ["true", "1", "TRUE"])
+def test_a_missing_bash_fails_the_refusal_test_in_ci(monkeypatch, tmp_path, value):
+    monkeypatch.setattr(sys.modules[__name__], "_bash", lambda: None)
+    monkeypatch.setenv("CI", value)
+    kind, message = _outcome(test_the_build_script_refuses_a_cli_it_does_not_pin, tmp_path)
+    assert (kind, "no bash" in message) == ("fail", True), (kind, message)
+
+
+@pytest.mark.parametrize("value", [None, "", "0", "false", "False"])
+def test_a_missing_bash_skips_the_refusal_test_outside_ci(monkeypatch, tmp_path, value):
+    monkeypatch.setattr(sys.modules[__name__], "_bash", lambda: None)
+    if value is None:
+        monkeypatch.delenv("CI", raising=False)
+    else:
+        monkeypatch.setenv("CI", value)
+    kind, message = _outcome(test_the_build_script_refuses_a_cli_it_does_not_pin, tmp_path)
+    assert (kind, "no bash" in message) == ("skip", True), (kind, message)
+
+
+def test_a_missing_bash_fails_the_required_rebuild(monkeypatch, tmp_path):
+    cli = tmp_path / "tailwindcss"
+    cli.write_bytes(b"not run")
+    monkeypatch.setattr(sys.modules[__name__], "_bash", lambda: None)
+    monkeypatch.setenv("TAILWIND_CLI", str(cli))
+    monkeypatch.setenv("JACKED_REQUIRE_TAILWIND_REBUILD", "1")
+    kind, message = _outcome(test_a_rebuild_with_the_pinned_cli_gives_the_committed_css, tmp_path)
+    assert (kind, "no bash" in message) == ("fail", True), (kind, message)
