@@ -16,6 +16,7 @@ from unittest import mock
 import pytest
 
 from jacked.service import bind, serve_forward
+from jacked.service.serve_config import LocalAddresses, ServeAnswer
 from jacked.service.serve_forward import (
     FORWARDED,
     NOT_FORWARDED,
@@ -61,9 +62,15 @@ def _cli(config, calls=None):
     return run
 
 
-def _probe(run, clock=None):
+def _resolver(name, port):
+    return {"localhost": ["127.0.0.1"]}.get(name)
+
+
+def _probe(run, clock=None, **options):
+    options = {"local": LocalAddresses, "resolver": _resolver, **options}
     return ServeForwardProbe(
-        run=run, clock=clock or _Clock(), spawn=lambda check: check(), watch_spawn=lambda loop: None
+        run=run, clock=clock or _Clock(), spawn=lambda check: check(), watch_spawn=lambda loop: None,
+        **options,
     )
 
 
@@ -161,13 +168,12 @@ def _exit_one(args, timeout):
 @pytest.mark.parametrize(
     ("run", "cause"),
     [
-        (_missing, "FileNotFoundError"),
         (_exit_one, "exit 1"),
         (_timeout, "TimeoutExpired"),
         (_cli("not json {"), "JSONDecodeError"),
         (_cli("[1, 2]"), "not a JSON object"),
     ],
-    ids=["no CLI", "non-zero exit", "time-out", "bad JSON", "not an object"],
+    ids=["non-zero exit", "time-out", "bad JSON", "not an object"],
 )
 def test_no_answer_is_unknown_and_logs_the_cause_once(caplog, run, cause):
     caplog.set_level(logging.INFO, logger="jacked.service.serve_forward")
@@ -343,8 +349,8 @@ def test_a_read_before_the_first_check_does_not_hide_its_info_line(caplog):
     then finds no CLI, the INFO line is still written."""
     caplog.set_level(logging.INFO, logger="jacked.service.serve_forward")
     started = []
-    probe = ServeForwardProbe(run=_missing, clock=_Clock(), spawn=started.append,
-                              watch_spawn=lambda loop: None)
+    probe = ServeForwardProbe(run=_timeout, clock=_Clock(), spawn=started.append,
+                              watch_spawn=lambda loop: None, local=LocalAddresses)
 
     assert probe.state(PORT) == UNKNOWN
     started[0]()
@@ -352,7 +358,7 @@ def test_a_read_before_the_first_check_does_not_hide_its_info_line(caplog):
 
     lines = [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_forward"]
     assert len(lines) == 1
-    assert "(FileNotFoundError)" in lines[0]
+    assert "(TimeoutExpired)" in lines[0]
 
 
 # --- The log lines ------------------------------------------------------------------
@@ -408,8 +414,8 @@ def _states(run, reads):
 
 
 @pytest.mark.parametrize(
-    "failure", [_timeout, _missing, _exit_one, _cli("not json {")],
-    ids=["time-out", "no CLI", "non-zero exit", "bad JSON"],
+    "failure", [_timeout, _exit_one, _cli("not json {")],
+    ids=["time-out", "non-zero exit", "bad JSON"],
 )
 def test_a_forward_stays_while_the_cli_gives_no_answer(caplog, failure):
     """Fail closed: a forward that was seen stays until a check reads the
@@ -461,7 +467,7 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
     monkeypatch.setattr(bind, "tailscale_program", lambda: "/opt/example/tailscale")
     result = subprocess.CompletedProcess([], 0, "{}", "")
     with mock.patch("jacked.service.bind.subprocess.run", return_value=result) as run:
-        assert serve_forward.read_serve_config() == ({}, None)
+        assert serve_forward.read_serve_config() == (ServeAnswer(), None)
 
     run.assert_called_once_with(
         ["/opt/example/tailscale", "serve", "status", "--json"],
@@ -470,18 +476,6 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
         timeout=serve_forward.CLI_TIMEOUT_SECONDS,
         creationflags=bind.NO_WINDOW,
     )
-
-
-def test_publishing_a_bind_plan_starts_the_watch_and_clearing_it_stops_it(monkeypatch):
-    calls = []
-    monkeypatch.setattr(serve_forward, "watch", lambda: calls.append("watch"))
-    monkeypatch.setattr(serve_forward, "stop_watch", lambda: calls.append("stop"))
-    monkeypatch.setattr(bind, "_active_plan", None)
-
-    bind.set_active_plan(bind._loopback_plan(PORT))
-    bind.set_active_plan(None)
-
-    assert calls == ["watch", "stop"]
 
 
 def test_the_service_port_is_the_bound_port_else_jacked_port(monkeypatch):
@@ -501,6 +495,8 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
         "off": [f"tailscale serve --tcp={PORT} off"],
         "foreground": False,
         "http_mode": f"tailscale serve --bg {PORT}",
+        "kept": False,
+        "kept_reason": None,
     }
 
     tailscale_serve_config(OTHER_PORT)

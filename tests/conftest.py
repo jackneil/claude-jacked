@@ -427,6 +427,7 @@ def _fake_tailscale_serve_status(request, monkeypatch):
     ``subprocess.run`` itself.
     """
     from jacked.service import serve_forward
+    from jacked.service.serve_config import LocalAddresses
 
     real_calls: list[list[str]] = []
 
@@ -443,11 +444,24 @@ def _fake_tailscale_serve_status(request, monkeypatch):
         serve_forward,
         "PROBE",
         serve_forward.ServeForwardProbe(
-            run=_no_serve_config, spawn=lambda check: check(), watch_spawn=lambda loop: None
+            run=_no_serve_config,
+            spawn=lambda check: check(),
+            watch_spawn=lambda loop: None,
+            local=LocalAddresses,
+            resolver=test_resolver,
         ),
     )
     yield
     assert not real_calls, f"a test ran the real tailscale CLI: {real_calls}"
+
+
+# The host names that a test resolves: no test reaches real DNS. A name that
+# is not here does not resolve, which counts as a forward (fail closed).
+TEST_HOSTS = {"localhost": ["127.0.0.1", "::1"]}
+
+
+def test_resolver(name, port):
+    return TEST_HOSTS.get(name)
 
 
 @pytest.fixture
@@ -455,17 +469,19 @@ def tailscale_serve_config(monkeypatch):
     """Install a fake ``tailscale serve status --json`` answer.
 
     Call it with the config (a dict, dumped as JSON) or with a callable that
-    stands in for the CLI. The service port is 8321 and no bind plan is
+    stands in for the CLI. Keyword arguments go to the probe (``local``,
+    ``store``, ``resolver``). The service port is 8321 and no bind plan is
     active, so ``serve_forward.service_port()`` is 8321. Returns the probe.
     """
     import json
 
     from jacked.service import bind, serve_forward
+    from jacked.service.serve_config import LocalAddresses
 
     monkeypatch.setattr(bind, "_active_plan", None)
     monkeypatch.setenv("JACKED_PORT", "8321")
 
-    def install(config):
+    def install(config, **options):
         if callable(config):
             run = config
         else:
@@ -474,8 +490,9 @@ def tailscale_serve_config(monkeypatch):
             def run(args, timeout):
                 return subprocess.CompletedProcess(["tailscale", *args], 0, text, "")
 
+        options = {"local": LocalAddresses, "resolver": test_resolver, **options}
         probe = serve_forward.ServeForwardProbe(
-            run=run, spawn=lambda check: check(), watch_spawn=lambda loop: None
+            run=run, spawn=lambda check: check(), watch_spawn=lambda loop: None, **options
         )
         monkeypatch.setattr(serve_forward, "PROBE", probe)
         return probe

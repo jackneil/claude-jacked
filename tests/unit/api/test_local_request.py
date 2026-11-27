@@ -251,10 +251,14 @@ CLIENT_READERS = {
     ("jacked/api/remote_access.py", "is_loopback_address"): (
         "The address test that why_not_local calls. Only why_not_local calls it."
     ),
-    ("jacked/service/serve_forward.py", "_local_target_port"): (
+    ("jacked/service/serve_config.py", "_reaches_this_machine"): (
         "Reads the target address of a raw TCP forward in the tailscale serve "
         "config, not a client. It finds a forward that makes tailnet clients "
         "look local, so it refuses more, never less."
+    ),
+    ("jacked/service/serve_config.py", "target_reach"): (
+        "Drops loopback from the relay sources of a forward target: a loopback "
+        "client is relayed anyway. It reads a forward target, not a client."
     ),
     ("jacked/api/mutation_gate.py", "mutation_decision"): (
         "The host decides the scope and goes into the audit line. Locality "
@@ -553,8 +557,15 @@ def _cli_bad_json(args, timeout):
     return subprocess.CompletedProcess(["tailscale", *args], 0, "{not json", "")
 
 
+def _cli_no_daemon(args, timeout):
+    return subprocess.CompletedProcess(
+        ["tailscale", *args], 1, "", "failed to connect to local tailscaled; it doesn't appear to be running\n"
+    )
+
+
+# No CLI and no tailscaled are good answers: nothing can relay.
+NO_RELAY = {"no CLI": _no_cli, "tailscaled not running": _cli_no_daemon}
 NO_ANSWER = {
-    "no CLI": _no_cli,
     "non-zero exit": _cli_exit_one,
     "time-out": _cli_time_out,
     "bad JSON": _cli_bad_json,
@@ -638,6 +649,14 @@ def test_a_serve_config_with_no_raw_forward_to_this_port_keeps_local_local(
     db, settings_writes, tailscale_serve_config, config
 ):
     tailscale_serve_config(STILL_LOCAL[config])
+    _remote_access(db, False)
+
+    _assert_local_and_says_no_forward(db, settings_writes, _client(*LOCAL))
+
+
+@pytest.mark.parametrize("answer", sorted(NO_RELAY))
+def test_no_cli_or_no_tailscaled_keeps_local_local(db, settings_writes, tailscale_serve_config, answer):
+    tailscale_serve_config(NO_RELAY[answer])
     _remote_access(db, False)
 
     _assert_local_and_says_no_forward(db, settings_writes, _client(*LOCAL))
