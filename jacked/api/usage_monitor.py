@@ -1268,7 +1268,7 @@ async def active_account_poll_loop(app):
                     )
 
             # -- Fetch usage (fresh token, bypasses cache) ---------------
-            effective_token = read_fresh_active_token(active_acct_id)
+            effective_token = await asyncio.to_thread(read_fresh_active_token, active_acct_id)
             active_read = None
             try:
                 active_read = await asyncio.wait_for(

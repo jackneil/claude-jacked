@@ -96,10 +96,12 @@ def _toggle_response(
 # --- GET /api/packs ---
 
 @router.get("/packs")
-async def list_packs():
+def list_packs():
     """Registry packs with per-pack install status and enable flags.
 
     Side-effect free: ``pack_status`` only reads disk (lockfile + skill dirs).
+    A plain ``def``: FastAPI runs it in a worker thread, so the reads do not
+    stop the event loop.
     Sorted by pack name so the dashboard order is stable.
     """
     home = _home()
@@ -147,7 +149,7 @@ async def toggle_pack(name: str, body: PackToggleRequest):
     can pause, and ``set_enabled`` serializes concurrent writers itself.
     """
     home = _home()
-    registry = packs.load_registry(DATA_ROOT)
+    registry = await asyncio.to_thread(packs.load_registry, DATA_ROOT)
     pack = registry.get(name)
     if pack is None:
         return JSONResponse(
@@ -162,4 +164,4 @@ async def toggle_pack(name: str, body: PackToggleRequest):
         await asyncio.to_thread(packs.set_enabled, home, name, False)
         result = await asyncio.to_thread(packs.remove_pack, pack, home)
 
-    return _toggle_response(result, pack, body.enabled, home)
+    return await asyncio.to_thread(_toggle_response, result, pack, body.enabled, home)

@@ -220,7 +220,7 @@ async def set_project_permissions(body: ProjectPermissionsRequest, request: Requ
                     )
 
     async with _project_settings_lock:
-        settings = _read_project_settings(str(resolved))
+        settings = await asyncio.to_thread(_read_project_settings, str(resolved))
         if "permissions" not in settings:
             settings["permissions"] = {}
         if body.allow is not None:
@@ -329,7 +329,7 @@ async def add_permission_rule(body: AddRuleRequest, request: Request):
         if link_error:
             return link_error
         async with _project_settings_lock:
-            settings = _read_project_settings(str(resolved))
+            settings = await asyncio.to_thread(_read_project_settings, str(resolved))
             if "permissions" not in settings:
                 settings["permissions"] = {}
             rules = settings["permissions"].get(body.list_name, [])
@@ -346,7 +346,7 @@ async def add_permission_rule(body: AddRuleRequest, request: Request):
     else:
         async with _features_mod._settings_lock:
             try:
-                settings = _read_settings_json()
+                settings = await asyncio.to_thread(_read_settings_json)
             except SettingsUnreadableError:
                 # A corrupt global settings.json: refuse to add the rule rather
                 # than clobber the user's real permissions with a fresh file.

@@ -6,9 +6,11 @@ replay, set the per-provider active account, signal restart) and the
 per-account CODEX_HOME slot/home + launch env.
 """
 
+import asyncio
 import base64
 import json
 import os
+import threading
 
 import pytest
 
@@ -116,6 +118,81 @@ def test_swap_lock_preserves_owner_when_liveness_is_unknown(tmp_path, monkeypatc
         assert acquired is False
 
     assert lock_dir.exists()
+
+
+def test_the_off_loop_swap_lock_takes_and_frees_the_lock_in_worker_threads(tmp_path, monkeypatch):
+    """A coroutine takes the lock with no file work on the event loop thread."""
+    base = tmp_path / ".codex"
+    lock_dir = base / ".jacked-codex-swap.lock"
+    threads: list[tuple[str, int]] = []
+    real_acquire, real_release = sw.pid_lockdir.try_acquire, sw.pid_lockdir.release
+    monkeypatch.setattr(
+        sw.pid_lockdir, "try_acquire",
+        lambda path: threads.append(("acquire", threading.get_ident())) or real_acquire(path),
+    )
+    monkeypatch.setattr(
+        sw.pid_lockdir, "release",
+        lambda path: threads.append(("release", threading.get_ident())) or real_release(path),
+    )
+
+    async def main():
+        async with sw._codex_swap_lock_off_loop(base, retries=1) as acquired:
+            held = lock_dir.exists()
+        return acquired, held, threading.get_ident()
+
+    acquired, held, loop_thread = asyncio.run(main())
+
+    assert acquired is True and held is True
+    assert not lock_dir.exists()
+    assert [name for name, _ in threads] == ["acquire", "release"]
+    assert loop_thread not in {thread for _, thread in threads}
+
+
+def test_the_off_loop_swap_lock_is_freed_when_the_task_is_cancelled_during_the_acquire(
+    tmp_path, monkeypatch
+):
+    """A cancel that lands while the acquire runs never leaves the lock taken."""
+    base = tmp_path / ".codex"
+    lock_dir = base / ".jacked-codex-swap.lock"
+    started, finish, taken = threading.Event(), threading.Event(), threading.Event()
+    real_acquire = sw.pid_lockdir.try_acquire
+
+    def slow_acquire(path):
+        started.set()
+        finish.wait(timeout=5)
+        result = real_acquire(path)
+        taken.set()
+        return result
+
+    monkeypatch.setattr(sw.pid_lockdir, "try_acquire", slow_acquire)
+    # Keep each lock object alive: a lock that only garbage collection closes
+    # is freed late, on whatever thread drops it. The wrapper must free it.
+    kept = []
+    real_lock = sw._codex_swap_lock
+    monkeypatch.setattr(
+        sw, "_codex_swap_lock", lambda *a, **k: kept.append(real_lock(*a, **k)) or kept[-1]
+    )
+
+    async def main():
+        async def take():
+            async with sw._codex_swap_lock_off_loop(base, retries=1):
+                pytest.fail("the body must not run after a cancel")
+
+        task = asyncio.create_task(take())
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        finish.set()
+        assert await asyncio.to_thread(taken.wait, 5)
+        # The late release runs in a worker thread after the acquire ends.
+        for _ in range(500):
+            if not lock_dir.exists():
+                return True
+            await asyncio.sleep(0.01)
+        return False
+
+    assert asyncio.run(main()) is True
 
 
 # --------------------------------------------------------------------------

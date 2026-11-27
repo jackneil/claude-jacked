@@ -312,14 +312,14 @@ def get_update_status():
 
 
 @router.get("/install/summary")
-async def get_install_summary():
+def get_install_summary():
     """Return the last-install change record + its mtime.
 
     Used by the dashboard "what changed" panel. The record is written by
     ``jacked install`` to ``.claude/jacked-last-install.json`` under jacked's
     home (``$JACKED_HOME``-aware, see ``last_install_path``). Never raises:
     a missing or corrupt file yields {"summary": None, "mtime_iso": None}.
-    """
+    A plain ``def``: FastAPI reads the file in a worker thread, not the loop."""
     p = last_install_path()
     try:
         if not p.exists():
@@ -899,7 +899,7 @@ async def _run_upgrade_steps(ws_registry) -> None:
         if refusal := await asyncio.to_thread(upgrade_guard.current_refusal):
             await _upgrade_broadcast(ws_registry, "upgrade_noop", {"message": refusal})
             return
-        uv_bin = find_bin("uv")
+        uv_bin = await asyncio.to_thread(find_bin, "uv")
         if not uv_bin:
             raise UpgradeStepError("uv not found on PATH. Cannot upgrade.")
         await _upgrade_broadcast(ws_registry, "upgrade_progress",
@@ -907,7 +907,7 @@ async def _run_upgrade_steps(ws_registry) -> None:
         await _upgrade_run_cmd([uv_bin, "tool", "upgrade", "claude-jacked"])
 
         stage = "reinstall"
-        jacked_bin = find_bin("jacked")
+        jacked_bin = await asyncio.to_thread(find_bin, "jacked")
         if not jacked_bin:
             raise UpgradeStepError("jacked not found on PATH. Cannot reinstall.")
         await _upgrade_broadcast(ws_registry, "upgrade_progress",
