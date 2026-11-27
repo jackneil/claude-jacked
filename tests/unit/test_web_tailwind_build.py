@@ -442,8 +442,20 @@ def test_every_safelisted_class_is_in_the_css():
     built = _built_classes()
     missing = [token for token, _ in entries if token not in built]
     assert not missing, missing
-    uncited = [token for token, comment in entries if not re.search(r"\S+\.(?:js|html):\d+", comment or "")]
-    assert not uncited, f"each safelist entry cites its source file:line: {uncited}"
+    stale = []
+    for token, comment in entries:
+        m = re.match(r"(\S+\.(?:js|html)) ([\w$.]+)(?:\(\))?: ", comment or "")
+        if not m:
+            stale.append(f"{token}: no '<file> <symbol>: ' citation")
+            continue
+        source = WEB / m.group(1)
+        text = _read(source) if source.is_file() else ""
+        symbol = m.group(2).split(".")[0]
+        if not re.search(r"(?<![\w$])" + re.escape(symbol) + r"(?![\w$])", text):
+            stale.append(f"{token}: {m.group(2)} is not in {m.group(1)}")
+        elif not re.search(r"(?<![\w:/\[-])" + re.escape(token) + r"(?![\w/\]-])", text):
+            stale.append(f"{token}: the class is not in {m.group(1)}")
+    assert not stale, "update the safelist citations:\n" + "\n".join(stale)
 
 
 def test_the_build_script_pins_the_cli_hash():
@@ -493,6 +505,11 @@ def test_no_house_keyframes_share_a_name_with_tailwind():
     house = set()
     for name in HOUSE_CSS:
         house |= keyframes(_read(WEB / "css" / name))
+    # The inline <style> of each page that loads tailwind.css shares its cascade.
+    linking = [page for page in _pages() if "/css/tailwind.css" in _read(page)]
+    assert linking, "no page links tailwind.css: the test reads the wrong pages"
+    for page in linking:
+        house |= keyframes("\n".join(_page_parts(page).css))
     assert tailwind, "the built CSS has no keyframes: the test reads the wrong file"
     assert not tailwind & house
 
