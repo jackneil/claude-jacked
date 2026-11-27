@@ -195,6 +195,49 @@ def test_the_off_loop_swap_lock_is_freed_when_the_task_is_cancelled_during_the_a
     assert asyncio.run(main()) is True
 
 
+def test_a_late_release_that_fails_is_logged(tmp_path, monkeypatch, caplog):
+    """A failed late release is not a silent "exception never retrieved"."""
+    base = tmp_path / ".codex"
+    started, finish, released = threading.Event(), threading.Event(), threading.Event()
+    real_acquire = sw.pid_lockdir.try_acquire
+
+    def slow_acquire(path):
+        started.set()
+        finish.wait(timeout=5)
+        return real_acquire(path)
+
+    def failing_release(path):
+        released.set()
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(sw.pid_lockdir, "try_acquire", slow_acquire)
+    monkeypatch.setattr(sw.pid_lockdir, "release", failing_release)
+
+    async def main():
+        async def take():
+            async with sw._codex_swap_lock_off_loop(base, retries=1):
+                pytest.fail("the body must not run after a cancel")
+
+        task = asyncio.create_task(take())
+        await asyncio.to_thread(started.wait, 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        finish.set()
+        assert await asyncio.to_thread(released.wait, 5)
+        # The done callback of the release runs on the loop after the thread ends.
+        for _ in range(500):
+            if "late release of the Codex swap lock failed" in caplog.text:
+                return True
+            await asyncio.sleep(0.01)
+        return False
+
+    with caplog.at_level("WARNING", logger=sw.logger.name):
+        assert asyncio.run(main()) is True
+    record = next(r for r in caplog.records if "late release" in r.getMessage())
+    assert record.levelname == "WARNING"
+
+
 # --------------------------------------------------------------------------
 # swap — the guardrails
 # --------------------------------------------------------------------------

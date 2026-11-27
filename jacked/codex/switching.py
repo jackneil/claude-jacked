@@ -168,6 +168,15 @@ def _codex_swap_lock(base: Path, retries: int = 340) -> Iterator[bool]:
             pid_lockdir.release(lock_dir)
 
 
+def _log_late_release_failure(release: asyncio.Future) -> None:
+    """Log a late release of the swap lock that failed.
+
+    The lock then stays until the stale-pid rule of ``pid_lockdir`` frees it.
+    """
+    if not release.cancelled() and (exc := release.exception()) is not None:
+        logger.warning("The late release of the Codex swap lock failed: %s", exc)
+
+
 @contextlib.asynccontextmanager
 async def _codex_swap_lock_off_loop(base: Path, retries: int = 340) -> AsyncIterator[bool]:
     """Take ``_codex_swap_lock`` from a coroutine, with its file work in a worker thread.
@@ -177,7 +186,9 @@ async def _codex_swap_lock_off_loop(base: Path, retries: int = 340) -> AsyncIter
     the release in worker threads and gives the same ``acquired`` flag.
 
     A task that is cancelled while the acquire runs does not leave the lock
-    taken: when the acquire ends, a worker thread releases it.
+    taken: when the acquire ends, a worker thread releases it. A late release
+    that fails, or that cannot start because the loop shuts down, goes to the
+    log; the stale-pid rule frees the lock after this process ends.
     """
     lock = _codex_swap_lock(base, retries=retries)
     loop = asyncio.get_running_loop()
@@ -186,8 +197,14 @@ async def _codex_swap_lock_off_loop(base: Path, retries: int = 340) -> AsyncIter
         acquired = await asyncio.shield(acquire)
     except asyncio.CancelledError:
         def release_late(done: asyncio.Future) -> None:
-            if not done.cancelled() and done.exception() is None:
-                loop.run_in_executor(None, lock.__exit__, None, None, None)
+            if done.cancelled() or done.exception() is not None:
+                return
+            try:
+                release = loop.run_in_executor(None, lock.__exit__, None, None, None)
+            except RuntimeError as exc:  # the loop's executor is shut down
+                logger.warning("The late release of the Codex swap lock did not start: %s", exc)
+                return
+            release.add_done_callback(_log_late_release_failure)
 
         acquire.add_done_callback(release_late)
         raise
