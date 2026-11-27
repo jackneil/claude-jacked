@@ -926,7 +926,7 @@ def test_a_ledger_in_tests_cannot_hide_a_test_edit_in_the_chain(repo):
     _write(repo.repo, {"tests/unit/ledger.json": b"{}\n", "tests/unit/test_x.py": b"def test_x():\n    pass\n"})
     _, before = commit_all(repo.repo, "ledger and a test in tests/unit")
     problems = ledger.verify_ledger(make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)}), place)
-    assert ("the before tree of batch 1 differs from base_tree outside the run folder: 2 paths, such as "
+    assert ("the before tree of batch 1 differs from base_tree outside the run files: 2 paths, such as "
             "tests/unit/ledger.json") in texts(problems, None)
     assert ledger.outside_run_folder(place, repo.base_tree, before) == ["tests/unit/ledger.json",
                                                                        "tests/unit/test_x.py"]
@@ -961,7 +961,7 @@ def test_a_batch_1_before_that_differs_outside_the_run_folder_is_refused(repo):
     _, after = commit_all(repo.repo, "batch 1")
     problems = ledger.verify_ledger(make_ledger(repo, [_tier(1)], batches={"1": _entry(before, after)}),
                                     repo.place)
-    assert ("the before tree of batch 1 differs from base_tree outside the run folder: 1 path, such as "
+    assert ("the before tree of batch 1 differs from base_tree outside the run files: 1 path, such as "
             "src/calc.py") in texts(problems, None)
 
 
@@ -985,7 +985,7 @@ def test_a_chain_link_that_differs_only_in_the_run_folder_passes(repo):
 def test_a_chain_link_that_differs_outside_the_run_folder_is_refused(repo):
     data = _two_batches(repo, {"src/calc.py": b"x = 3\n"})
     problems = ledger.verify_ledger(data, repo.place)
-    assert ("the before tree of batch 2 differs from the after tree of batch 1 outside the run folder: 1 path, "
+    assert ("the before tree of batch 2 differs from the after tree of batch 1 outside the run files: 1 path, "
             "such as src/calc.py") in texts(problems, None)
 
 
@@ -994,7 +994,7 @@ def test_a_chain_link_that_differs_by_another_file_of_the_run_folder_is_refused(
     _, before = commit_all(repo.repo, "ledger and an extra file")
     problems = ledger.verify_ledger(make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)}),
                                     repo.place)
-    assert ("the before tree of batch 1 differs from base_tree outside the run folder: 1 path, such as "
+    assert ("the before tree of batch 1 differs from base_tree outside the run files: 1 path, such as "
             f"{RUN_FOLDER}/extra.py") in texts(problems, None)
 
 
@@ -1203,7 +1203,8 @@ def test_the_signature_and_the_tests_of_a_failing_set_are_checked(item, fragment
 
 def test_one_verify_reads_the_store_one_time(store, capsys):
     runs = store.store / "runs"
-    (runs / "20261101T000000000000Z-0a0b0c0d.meta.json").write_bytes(b"{damaged")
+    # Newer than the baseline, so each read of the store (newest first) gets to it before the baseline.
+    (runs / "20261127T000000000000Z-0a0b0c0d.meta.json").write_bytes(b"{damaged")
     data = make_ledger(store, [covered_row(store), dead_row(store)])
     assert ledger.verify_ledger(data, store.place) == []
     warnings = [line for line in capsys.readouterr().err.splitlines() if "damaged record" in line]
@@ -1236,3 +1237,64 @@ def test_a_link_below_the_common_git_directory_is_refused(repo):
         ledger.run_folder(place)
     plain = ledger.LedgerPlace(store=repo.store, ledger_dir=common / "jacked-test-diet", top=repo.top)
     assert ledger.run_folder(plain) is None
+
+
+# --------------------------------------------------------------------------- fix round 3
+
+
+def test_a_line_that_says_the_ledger_cannot_be_read_is_redacted(repo, monkeypatch):
+    def refuse(cwd):
+        raise tree.GitRefused("git refuses this repository (fatal: detected dubious ownership in repository at "
+                              "'/home/zed9/repo')")
+
+    monkeypatch.chdir(repo.top)
+    monkeypatch.setattr(tree, "work_tree_top", refuse)
+    result = CliRunner().invoke(main, ["tests", "ledger", "verify", "ledger.json"], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [
+        "jacked tests: the ledger cannot be read: GitRefused: git refuses this repository (fatal: detected dubious "
+        "ownership in repository at '(private value)/repo')"]
+
+
+def test_a_missing_batch_tree_in_a_chain_proof_does_not_stop_the_other_checks(repo):
+    data, _, _, _, _ = _speed_chain(repo)
+    data["batches"]["1"]["after"] = "ab" * 20
+    data["rows"].append(covered_row(repo, key="R002"))
+    del data["rows"][1]["proof"]["blobs"]["keeper"]
+    problems = ledger.verify_ledger(data, repo.place)
+    assert "the after tree of batch 1 is not in the repository" in texts(problems, "R001")
+    assert "the proof needs the keeper blob" in texts(problems, "R002")
+    assert not any("a check of the ledger stopped" in t for t in texts(problems, None))
+
+
+def test_the_commits_and_the_blob_entries_of_every_proof_refuse_an_unknown_key(store):
+    retain = make_row("R001", SUBJECT, mark="retain", kind=None,
+                      proof={"method": "defect", "commits": {"scratch": store.base_commit},
+                             "blobs": {"subject": {"path": "tests/test_calc.py", "blob": "ab" * 20, "mode": "x"}}})
+    proposed = prove(store, make_row("R002", KEEPER, mark="consolidate", kind="shape", status="proposed",
+                                     renamed_to=["tests/test_keep.py::test_adds_all"]), subject="passed")
+    proposed["proof"]["commits"] = {"scratch": store.base_commit}
+    problems = ledger.verify_ledger(make_ledger(store, [retain, proposed]), store.place)
+    assert "the field scratch is not a field of the commits of a proof" in texts(problems, "R001")
+    assert "the field mode is not a field of a blob entry" in texts(problems, "R001")
+    assert texts(problems, "R002") == ["the field scratch is not a field of the commits of a proof"]
+
+
+def test_a_link_to_the_top_on_the_way_to_the_ledger_is_refused(repo):
+    _link_or_skip(repo.top / "a", repo.top)
+    place = ledger.LedgerPlace(store=repo.store, ledger_dir=repo.top / "a" / RUN_FOLDER, top=repo.top)
+    with pytest.raises(ledger.LinkError):
+        ledger.run_folder(place)
+
+
+def test_a_link_to_the_git_directory_inside_the_work_tree_is_refused(repo):
+    _link_or_skip(repo.top / "docs" / "test-diet" / "y", tree.common_dir(repo.top))
+    place = ledger.LedgerPlace(store=repo.store, ledger_dir=repo.top / "docs" / "test-diet" / "y", top=repo.top)
+    with pytest.raises(ledger.LinkError):
+        ledger.run_folder(place)
+
+
+def test_a_link_that_is_the_way_to_the_top_from_above_it_is_allowed(repo, tmp_path):
+    _link_or_skip(tmp_path / "clone-alias", repo.top)
+    place = ledger.LedgerPlace(store=repo.store, ledger_dir=tmp_path / "clone-alias" / RUN_FOLDER, top=repo.top)
+    assert ledger.run_folder(place) == RUN_FOLDER

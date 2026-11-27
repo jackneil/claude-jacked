@@ -122,20 +122,33 @@ def run_folder(place: LedgerPlace) -> str | None:
     current = Path(os.path.abspath(place.ledger_dir))
     parts: list[str] = []
     linked = False
+    # A part that is itself a link and reaches the top or the git directory does not end the walk: when an
+    # ancestor matches too, that link is below the anchor. When no ancestor matches, the link is the way to
+    # the top from above it (a linked clone folder), which is allowed.
+    reached: tuple[bool, str, bool] | None = None
     while True:
+        link = is_link(current)
         at_common, at_top = _same(current, common), _same(current, top)
-        if (at_common or at_top) and linked:
-            raise LinkError("a folder on the way from the top of the work tree or the git directory to the "
-                            "ledger is a link")
-        if at_common:
-            return None
-        if at_top:
-            return "/".join(reversed(parts)) or "."
-        linked = linked or is_link(current)
+        if (at_common or at_top) and not link:
+            if linked:
+                raise LinkError(_LINKED)
+            return None if at_common else "/".join(reversed(parts)) or "."
+        if (at_common or at_top) and reached is None:
+            reached = (at_common, "/".join(reversed(parts)) or ".", linked)
+        linked = linked or link
         if current.parent == current:
-            return None
+            break
         parts.append(current.name)
         current = current.parent
+    if reached is None:
+        return None
+    at_common, folder, linked_below = reached
+    if linked_below:
+        raise LinkError(_LINKED)
+    return None if at_common else folder
+
+
+_LINKED = "a folder on the way from the top of the work tree or the git directory to the ledger is a link"
 
 
 def _same(a: Path, b: Path) -> bool:
@@ -243,7 +256,7 @@ def _links(check: Check, base: str) -> None:
             return
         if diff:
             count = f"{len(diff)} path" + ("" if len(diff) == 1 else "s")
-            check.add(None, f"the before tree of batch {number} differs from {name} outside the run folder: "
+            check.add(None, f"the before tree of batch {number} differs from {name} outside the run files: "
                             f"{count}, such as {one_line(diff[0])}")
         previous, name = check.batches[number]["after"], f"the after tree of batch {number}"
         number += 1
@@ -274,7 +287,8 @@ def verify_command(path: Path) -> int:
         # The file read is the file in the checked folder, never a path that the OS resolves another way.
         ledger = load_ledger(place.ledger_dir / given.name)
     except (LedgerError, tree.TreeError, OSError) as exc:
-        emit(f"the ledger cannot be read: {error_text(exc)}")
+        # git's error line can hold the home path: the line goes through the redaction of print_problems.
+        print_problems([Problem(None, f"the ledger cannot be read: {error_text(exc)}")])
         return 1
     problems = verify_ledger(ledger, place)
     if problems:

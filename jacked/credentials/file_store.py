@@ -10,13 +10,13 @@ import tempfile
 from pathlib import Path
 
 from jacked.atomic_io import replace_with_retry
+from jacked.regular_file import is_reparse_point
 
 from .canonical import CredentialFormatError, CredentialPayload
 from .models import InteractionMode, StoreReadResult, StoreStatus, StoreWriteResult
 
 logger = logging.getLogger(__name__)
 
-_REPARSE_POINT = 0x400
 # Stand-in stamp for "this adapter read the file and it was not there".
 _SEEN_MISSING = ("missing",)
 
@@ -33,18 +33,13 @@ def _secure_stage_on_windows(stage_path: Path) -> None:
         secure_windows_path(stage_path)
 
 
-def _is_reparse_point(path_stat: os.stat_result) -> bool:
-    attributes = getattr(path_stat, "st_file_attributes", 0)
-    return bool(attributes & _REPARSE_POINT)
-
-
 def _validate_existing(path: Path) -> None:
     if path.is_symlink():
         raise OSError("refusing credential symlink")
     if not path.exists():
         return
     path_stat = path.stat(follow_symlinks=False)
-    if not stat.S_ISREG(path_stat.st_mode) or _is_reparse_point(path_stat):
+    if not stat.S_ISREG(path_stat.st_mode) or is_reparse_point(path_stat):
         raise OSError("credential path is not a regular file")
     if path_stat.st_nlink != 1:
         raise OSError("refusing hard-linked credential file")

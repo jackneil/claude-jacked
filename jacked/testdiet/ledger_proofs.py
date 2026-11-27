@@ -25,10 +25,8 @@ from pathlib import Path
 
 from jacked.testdiet import ids, privacy, tree
 from jacked.testdiet.ledger_model import (
-    BLOB_FIELDS,
     BLOB_NAMES,
     CHAIN_PROOF_MARKS,
-    COMMITS_FIELDS,
     CUTS,
     KEY_RE,
     LEDGER_WORDS,
@@ -39,7 +37,6 @@ from jacked.testdiet.ledger_model import (
     open_no_link,
     outside_paths,
     row_digest,
-    unknown_fields,
 )
 from jacked.regular_file import NotRegularFileError
 from jacked.testdiet.model import error_text, one_line
@@ -133,17 +130,29 @@ def _commits(check: Check, label: str, row: Mapping) -> None:
         if not (isinstance(commits, Mapping) and "subject" in commits and "after" in commits):
             check.add(label, "the proof needs commits with a subject and an after commit")
             return
-        unknown_fields(check, label, commits, COMMITS_FIELDS)
         entry = check.batches.get(row.get("batch"))
         for name, side in (("subject", "before"), ("after", "after")):
             if not _is_commit(top, commits[name]):
                 check.add(label, f"the proof commit {name} is not a commit of the repository")
-            elif entry is not None and outside_paths(top, check.folder, entry[side],
-                                                     tree.rev(top, f"{commits[name]}^{{tree}}")):
-                check.add(label, f"the proof commit {name} is not a commit of the chain: its tree differs from "
-                                 f"the {side} tree of batch {row['batch']} outside the run files")
+            elif entry is not None:
+                _chain_commit(check, label, row, (name, side))
     elif not _is_commit(top, proof.get("commit")):
         check.add(label, "the proof commit is not a commit of the repository")
+
+
+def _chain_commit(check: Check, label: str, row: Mapping, names: tuple[str, str]) -> None:
+    """The tree of the proof commit ``names[0]`` matches the ``names[1]`` tree of the row's batch, modulo the run files."""
+    name, side = names
+    top, batch = check.place.top, row["batch"]
+    try:
+        diff = outside_paths(top, check.folder, check.batches[batch][side],
+                             tree.rev(top, f"{row['proof']['commits'][name]}^{{tree}}"))
+    except tree.TreeError:
+        check.add(label, f"the {side} tree of batch {batch} is not in the repository")
+        return
+    if diff:
+        check.add(label, f"the proof commit {name} is not a commit of the chain: its tree differs from the {side} "
+                         f"tree of batch {batch} outside the run files")
 
 
 def _is_commit(top: Path, value) -> bool:
@@ -168,8 +177,6 @@ def _blobs(check: Check, label: str, row: Mapping, needed: list[str]) -> None:
 def _one_blob(check: Check, label: str, row: Mapping, name: str) -> None:
     entry = row["proof"]["blobs"][name]
     top = check.place.top
-    if isinstance(entry, Mapping):
-        unknown_fields(check, label, entry, BLOB_FIELDS)
     if not (isinstance(entry, Mapping) and isinstance(entry.get("path"), str) and is_hex(entry.get("blob"))
             and ids.relative_path(entry["path"], root=top) == entry["path"]):
         check.add(label, f"the {name} blob is not a relative path and a blob ID")

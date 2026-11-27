@@ -29,6 +29,8 @@ from jacked.testdiet.ledger_model import (
     ROW_FIELDS,
     SET_VERDICTS,
     AREA_FIELDS,
+    BLOB_FIELDS,
+    COMMITS_FIELDS,
     FAILING_SET_FIELDS,
     SHA256_RE,
     STATUSES,
@@ -132,6 +134,12 @@ def _proof_shape(check: Check, label: str, proof) -> None:
         check.add(label, "the field proof is not an object")
         return
     unknown_fields(check, label, proof, PROOF_FIELDS)
+    if isinstance(proof.get("commits"), Mapping):
+        unknown_fields(check, label, proof["commits"], COMMITS_FIELDS)
+    if isinstance(proof.get("blobs"), Mapping):
+        for entry in proof["blobs"].values():
+            if isinstance(entry, Mapping):
+                unknown_fields(check, label, entry, BLOB_FIELDS)
     method = proof.get("method")
     if method not in METHODS or not isinstance(method, str):
         check.add(label, f"the proof method {one_line(method)} is not known")

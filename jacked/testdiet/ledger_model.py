@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from jacked.regular_file import NotRegularFileError
+from jacked.regular_file import NotRegularFileError, is_reparse_point
 from jacked.testdiet import model, privacy, tree
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.record import LOCAL
@@ -64,7 +64,7 @@ KEY_RE = re.compile(r"R[0-9]{3,}")
 RUN_FOLDER_PARENT = ("docs", "test-diet")
 #: The files of a run folder that a link of the chain may change. Each other path counts as outside.
 RUN_FILES = ("ledger.json", "report.html")
-PROOF_FILE_RE = re.compile(r"proofs/R[0-9]{3,}\.patch")
+PROOF_FILE_RE = re.compile(rf"proofs/{KEY_RE.pattern}\.patch")
 BATCH_KEY_RE = re.compile(r"[1-9][0-9]*")
 HEX_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -239,11 +239,6 @@ def private_fields(value, machine: privacy.Machine) -> bool:
     return False
 
 
-#: FILE_ATTRIBUTE_REPARSE_POINT: a Windows junction or another reparse point (the in-house check of
-#: jacked/credentials/file_store.py and jacked/service/instance_storage.py). It works on Python 3.11 too.
-_REPARSE_POINT = 0x400
-
-
 def is_link(path) -> bool:
     """True when ``path`` itself is a symbolic link, a Windows junction or another reparse point.
 
@@ -253,7 +248,7 @@ def is_link(path) -> bool:
         info = os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
         return False
-    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
+    return stat.S_ISLNK(info.st_mode) or is_reparse_point(info)
 
 
 def refuse_links(base: Path, parts: tuple[str, ...]) -> Path:
