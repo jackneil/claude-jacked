@@ -469,6 +469,25 @@ def test_the_utility_roots_cover_the_built_css():
         assert root in roots, root
 
 
+def _symbol_scope(text, name, is_function):
+    """The source text that a cited symbol holds, or None when it is gone.
+
+    A function: its body, up to the next top-level function. A constant, a
+    variable or a map: its definition, up to the next blank line.
+    """
+    if is_function:
+        m = re.search(r"(?:^|\n)\s*(?:async\s+)?function\s+" + re.escape(name) + r"\s*\(", text)
+        if not m:
+            return None
+        end = re.search(r"\n(?:async\s+)?function\s", text[m.end():])
+        return text[m.start(): m.end() + end.start()] if end else text[m.start():]
+    m = re.search(r"\b(?:const|let|var)\s+" + re.escape(name) + r"\b", text)
+    if not m:
+        return None
+    end = text.find("\n\n", m.end())
+    return text[m.start(): end if end >= 0 else len(text)]
+
+
 def test_every_safelisted_class_is_in_the_css():
     entries = _safelist()
     assert entries, "the safelist is empty"
@@ -477,17 +496,17 @@ def test_every_safelisted_class_is_in_the_css():
     assert not missing, missing
     stale = []
     for token, comment in entries:
-        m = re.match(r"(\S+\.(?:js|html)) ([\w$.]+)(?:\(\))?: ", comment or "")
+        m = re.match(r"(\S+\.(?:js|html)) ([\w$.]+)(\(\))?(?::\s|$)", comment or "")
         if not m:
-            stale.append(f"{token}: no '<file> <symbol>: ' citation")
+            stale.append(f"{token}: no '<file> <symbol>' citation")
             continue
         source = WEB / m.group(1)
         text = _read(source) if source.is_file() else ""
-        symbol = m.group(2).split(".")[0]
-        if not re.search(r"(?<![\w$])" + re.escape(symbol) + r"(?![\w$])", text):
+        scope = _symbol_scope(text, m.group(2).split(".")[0], bool(m.group(3)))
+        if scope is None:
             stale.append(f"{token}: {m.group(2)} is not in {m.group(1)}")
-        elif not re.search(r"(?<![\w:/\[-])" + re.escape(token) + r"(?![\w/\]-])", text):
-            stale.append(f"{token}: the class is not in {m.group(1)}")
+        elif not re.search(r"(?<![\w:/\[-])" + re.escape(token) + r"(?![\w/\]-])", scope):
+            stale.append(f"{token}: the class is not in {m.group(2)} of {m.group(1)}")
     assert not stale, "update the safelist citations:\n" + "\n".join(stale)
 
 
