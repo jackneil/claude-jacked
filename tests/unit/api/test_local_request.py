@@ -366,6 +366,44 @@ def test_the_write_gate_refuses_each_request_that_is_not_local(
         assert "forwarded" not in denied[0]
 
 
+SERVE_ONLY = (("127.0.0.1", 50000), {"X-Forwarded-Host": "studio.tailnet-example.ts.net"})
+
+
+def test_a_serve_only_write_is_outside_the_tailnet_scope(db, settings_writes, caplog):
+    """Remote access on, scope tailscale: the request is remote, and its
+    client 127.0.0.1 is not a tailnet address, so the answer is to widen the
+    scope, and nothing is written."""
+    _remote_access(db, True, "tailscale")
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+
+    response = _client(*SERVE_ONLY).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 403, response.text
+    assert response.json()["error"]["code"] == "OUTSIDE_SCOPE"
+    assert settings_writes == []
+    denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
+    assert len(denied) == 1
+    assert "for client 127.0.0.1: outside_scope" in denied[0]
+    assert "forwarded: x-forwarded-host" in denied[0]
+
+
+def test_a_serve_only_write_under_scope_all_is_allowed_as_remote(db, settings_writes, caplog):
+    """Scope all allows every address, so the write goes through, and the
+    audit records it as a remote action by 127.0.0.1."""
+    _remote_access(db, True, "all")
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+
+    response = _client(*SERVE_ONLY).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 200, response.text
+    assert len(settings_writes) == 1
+    allowed = [r.getMessage() for r in caplog.records if "ALLOWED" in r.getMessage()]
+    assert allowed == [
+        "Remote credential mutation ALLOWED (PUT /api/claude-settings/raw) for client "
+        "127.0.0.1 (remote access on, scope=all)"
+    ]
+
+
 def test_the_write_gate_allows_a_plain_local_request(db, settings_writes, caplog):
     _remote_access(db, False)
     caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")

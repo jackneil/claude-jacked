@@ -40,8 +40,8 @@ TAILSCALE_ULA = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
 # A request with one of these headers came through a proxy. Its client is
 # behind the proxy, so the request is never local (see request_is_local).
-# tailscale serve sets X-Forwarded-Host (and X-Forwarded-Proto) on every
-# proxied request, but X-Forwarded-For only when it has its serve context:
+# tailscale serve sets X-Forwarded-Host on every proxied request,
+# X-Forwarded-Proto over TLS, and X-Forwarded-For only with its serve context:
 # tailscale's ipn/ipnlocal/serve.go, function addProxyForwardedHeaders. So
 # X-Forwarded-For alone is not enough to see the proxy.
 FORWARDING_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded")

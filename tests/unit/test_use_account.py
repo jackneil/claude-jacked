@@ -1424,6 +1424,63 @@ def test_a_tailscale_serve_header_alone_is_not_a_local_switch(app, db, header, c
     assert header[name] not in denied[0]
 
 
+def _serve_only_client(app):
+    """A 127.0.0.1 peer with only X-Forwarded-Host, through the proxy step."""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    return TestClient(
+        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        client=("127.0.0.1", 1),
+        headers={**_PAGE_SESSION_HEADERS, "X-Forwarded-Host": "studio.tailnet-example.ts.net"},
+    )
+
+
+def test_a_serve_only_switch_is_outside_the_tailnet_scope(app, db):
+    from jacked.api.routes.auth import _SWITCH_DENIED_MESSAGES
+
+    _set_remote_access(db, True, "tailscale")
+
+    resp = _serve_only_client(app).post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 403
+    error = resp.json()["error"]
+    assert error["code"] == "CREDENTIAL_MUTATION_LOCAL_ONLY"
+    assert error["message"] == _SWITCH_DENIED_MESSAGES["outside_scope"]
+    app.state.credential_switcher.assert_not_called()
+
+
+def test_a_serve_only_switch_under_scope_all_is_allowed_as_remote(app, db, caplog):
+    """Scope all allows it, as a remote switch: the audit and the swap
+    broadcast name 127.0.0.1."""
+    _set_remote_access(db, True, "all")
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+    broadcasts = []
+
+    class _Registry:
+        async def broadcast(self, event, payload):
+            broadcasts.append((event, payload))
+
+    app.state.ws_registry = _Registry()
+
+    with (
+        mock.patch("jacked.api.credential_helpers.reconcile_credentials_from_live_store"),
+        mock.patch(
+            "jacked.api.usage_monitor._read_active_account_id", return_value=None
+        ),
+        mock.patch("jacked.api.usage_monitor.note_external_swap"),
+    ):
+        resp = _serve_only_client(app).post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 200
+    allowed = [r.getMessage() for r in caplog.records if "ALLOWED (switch)" in r.getMessage()]
+    assert allowed == [
+        "Remote credential mutation ALLOWED (switch) for client 127.0.0.1 "
+        "(remote access on, scope=all)"
+    ]
+    reasons = [p["reason"] for e, p in broadcasts if e == "auto_swap_triggered"]
+    assert reasons and reasons[0].endswith(" from 127.0.0.1")
+
+
 def test_a_relayed_loopback_switch_is_metered_and_attributed(app, db):
     """With the "all" scope a relayed client may switch, as a remote client:
     the rate limit meters it and the broadcast names its address."""
