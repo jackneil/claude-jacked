@@ -30,6 +30,9 @@ class IdSet:
     ``folder`` is the folder of the command, relative to the top of the
     work tree, so a file can be found in the tree (``side_files``).
     ``runner`` is the runner of the list command or of the run.
+    ``source_files`` holds the files of the in-source tests of the side
+    (``ids.in_source``), as the runner names them: production files that a
+    batch never deletes (ruling 39).
     """
 
     ids: Counter[str]
@@ -39,6 +42,7 @@ class IdSet:
     files: frozenset[str]
     folder: str = "."
     runner: str = "unknown"
+    source_files: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -79,8 +83,10 @@ def id_set(store_path: Path, ref: str) -> IdSet:
         if not found.tree.clean:
             raise RefError("its collection has a tree with changes that are not committed")
         files = {file_of(found.runner, test_id) for test_id in found.ids} - {None}
+        source = {file_of(found.runner, test_id) for test_id in found.ids if ids.in_source(found.runner, test_id)}
         return IdSet(ids=Counter(found.ids), tree=found.tree, command_sha=found.command_sha, states=None,
-                     files=frozenset(files), folder=found.folder, runner=found.runner)
+                     files=frozenset(files), folder=found.folder, runner=found.runner,
+                     source_files=frozenset(source - {None}))
     if meta is None:
         raise RefError("it is not a collection or a run in the history of this clone")
     reason = record.ran_clean(meta)
@@ -97,13 +103,17 @@ def id_set(store_path: Path, ref: str) -> IdSet:
     states: dict[str, tuple[str, ...]] = {}
     counts: Counter[str] = Counter()
     files: set[str] = set()
+    source: set[str] = set()
     for case in data.tests:
         states[case.id] = (*states.get(case.id, ()), case.state)
         counts[case.id] += case.count
-        files |= {case.file, file_of(runner, case.id)} - {None}
+        named = {case.file, file_of(runner, case.id)} - {None}
+        files |= named
+        if ids.in_source(runner, case.id):
+            source |= named
     return IdSet(ids=counts, tree=meta.tree, command_sha=meta.command_sha,
                  states={test_id: baseline.state_of(found_states) for test_id, found_states in states.items()},
-                 files=frozenset(files), folder=meta.folder or ".", runner=runner)
+                 files=frozenset(files), folder=meta.folder or ".", runner=runner, source_files=frozenset(source))
 
 
 def deleted_paths(top: Path, before: TreeId, after: TreeId) -> list[str]:
@@ -120,6 +130,10 @@ def deleted_paths(top: Path, before: TreeId, after: TreeId) -> list[str]:
     return sorted(git_name(name) for name in out.split(b"\0") if name)
 
 
-def side_files(top: Path, side: IdSet) -> set[str]:
-    """The files that hold a test of ``side``, as paths from the top of the work tree, in its own tree."""
-    return set(resolve_files(top, side.tree.tree, side.folder, side.files).values())
+def side_files(top: Path, side: IdSet, *, in_source: bool = False) -> set[str]:
+    """The files that hold a test of ``side``, as paths from the top of the work tree, in its own tree.
+
+    With ``in_source``, only the files of its in-source tests (``IdSet.source_files``).
+    """
+    names = side.source_files if in_source else side.files
+    return set(resolve_files(top, side.tree.tree, side.folder, names).values())

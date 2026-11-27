@@ -597,6 +597,78 @@ def test_a_deleted_test_file_that_only_the_baseline_names_holds_a_test(repo):
     assert has(problems, None, "batch 1 deletes tests/test_shape.py, a file that holds no test")
 
 
+IN_SOURCE = ("a file whose tests are in-source unit tests: it holds production code, so a batch edits it and never "
+             "deletes it")
+
+
+def _deletion(world: World, files: dict[str, bytes], cases, gone: str, runner: str):
+    """Commit ``files``, record a run of ``cases`` (the baseline too), delete ``gone``, and reconcile the batch.
+
+    Each test of the deleted file has an applied delete row of kind the-past.
+    """
+    for name, data in files.items():
+        (world.top / name).parent.mkdir(parents=True, exist_ok=True)
+        (world.top / name).write_bytes(data)
+    commit, tree_hash = commit_all(world.repo, "the files of the batch")
+    before = store_run(world.store, "20261127T100000", exit_code=0, tests=list(cases), tree=tree_hash, commit=commit,
+                       command_sha=GATE, runner=runner)
+    after_tree = commit_without(world, gone)
+    kept = [case for case in cases if case.file != gone]
+    after = store_run(world.store, "20261127T110000", exit_code=0, tests=kept, tree=after_tree.tree,
+                      commit=after_tree.commit, command_sha=GATE, runner=runner)
+    rows = [applied(f"R{n:03d}", case.id, kind="the-past", keeper=None)
+            for n, case in enumerate((c for c in cases if c.file == gone), 1)]
+    ledger = make_ledger(world, rows, base_tree=tree_hash, baseline_run=before)
+    return reconcile(Sides(id_set(world.store, before), id_set(world.store, after)), ledger, 1, world.place)
+
+
+def _crate_cases():
+    """The passing cases of the captured nextest run: unit tests of the lib in src/lib.rs, and one integration test."""
+    project = fixture_project("nextest")
+    data = read_junit(fixture_reports("nextest"), root=project, report_root=REPORT_ROOT)
+    cases = [case for case in data.tests if case.state == "passed"]
+    files = {name: (project / name).read_bytes() for name in ("Cargo.toml", "src/lib.rs", "tests/integration.rs")}
+    assert {case.id: case.file for case in cases}["sample tests::passes"] == "src/lib.rs"
+    assert {case.id: case.file for case in cases}["sample::integration passes_in_an_integration_test"] == (
+        "tests/integration.rs")
+    return files, cases
+
+
+def test_a_batch_that_deletes_a_rust_file_of_unit_tests_is_a_problem(repo):
+    # Ruling 39 (quality F3), on the captured nextest report: src/lib.rs holds the lib and its unit tests.
+    files, cases = _crate_cases()
+    assert texts(_deletion(repo, files, cases, "src/lib.rs", "nextest")) == [f"batch 1 deletes src/lib.rs, {IN_SOURCE}"]
+
+
+def test_a_batch_that_deletes_a_rust_integration_test_file_passes(repo):
+    files, cases = _crate_cases()
+    assert _deletion(repo, files, cases, "tests/integration.rs", "nextest") == []
+
+
+def test_a_batch_that_deletes_a_module_whose_only_test_is_a_doctest_is_a_problem(repo):
+    # Spec M2: a doctest of src/calc.py makes the module "a file that holds a test".
+    doc = "src/calc.py::calc.add"
+    first = TreeId(commit=repo.base_commit, tree=repo.base_tree, clean=True)
+    after = commit_without(repo, "src/calc.py")
+    sides = Sides(id_set(repo.store, _collection(repo, first, [*BASE_IDS, doc], "pytest")),
+                  id_set(repo.store, _collection(repo, after, BASE_IDS, "pytest")))
+    row = applied("R001", doc, kind="the-past", keeper=None)
+    assert texts(reconcile(sides, make_ledger(repo, [row]), 1, repo.place)) == [
+        f"batch 1 deletes src/calc.py, {IN_SOURCE}"]
+
+
+VITEST_IN_SOURCE = (b"export const sum = (a, b) => a + b;\n\nif (import.meta.vitest) {\n"
+                    b"  const { test, expect } = import.meta.vitest;\n  test('adds', () => expect(sum(1, 2)).toBe(3));\n}\n")
+
+
+@pytest.mark.parametrize("gone,problem", [("src/sum.js", True), ("src/b.test.js", False)])
+def test_a_batch_that_deletes_a_vitest_in_source_file_is_a_problem(repo, gone, problem):
+    files = {"src/sum.js": VITEST_IN_SOURCE, "src/b.test.js": b"test('b', () => {});\n"}
+    cases = [make_case("src/sum.js > adds", "src/sum.js", 0.1), make_case("src/b.test.js > b", "src/b.test.js", 0.1)]
+    found = texts(_deletion(repo, files, cases, gone, "vitest"))
+    assert found == ([f"batch 1 deletes {gone}, {IN_SOURCE}"] if problem else [])
+
+
 def test_resolve_files_finds_a_file_of_a_subfolder_gate_in_the_tree(repo):
     (repo.top / "sub" / "tests").mkdir(parents=True)
     (repo.top / "sub" / "tests" / "test_x.py").write_bytes(b"def test_a():\n    pass\n")
@@ -977,10 +1049,16 @@ def test_a_gate_in_a_subfolder_matches_its_deleted_test_file_from_the_top(repo, 
     (repo.top / "sub" / "tests").mkdir(parents=True)
     (repo.top / "sub" / "tests" / "test_x.py").write_bytes(b"def test_a():\n    pass\n\n\ndef test_b():\n    pass\n")
     (repo.top / "sub" / "tests" / "test_y.py").write_bytes(b"def test_c():\n    pass\n")
-    _, base_tree = commit_all(repo.repo, "a subfolder gate")
+    base_commit, base_tree = commit_all(repo.repo, "a subfolder gate")
+    # The baseline: a run of the gate in sub, which names its files from sub.
+    cases = [make_case("tests/test_x.py::test_a", "tests/test_x.py", 0.1),
+             make_case("tests/test_x.py::test_b", "tests/test_x.py", 0.1),
+             make_case("tests/test_y.py::test_c", "tests/test_y.py", 0.1)]
+    baseline_run = store_run(repo.store, "20261127T080000", exit_code=0, tests=cases, tree=base_tree,
+                             commit=base_commit, command_sha=GATE, folder="sub")
     rows = [make_row("R001", "tests/test_x.py::test_a", kind="shape", batch=1),
             make_row("R002", "tests/test_x.py::test_b", kind="shape", batch=1)]
-    write_ledger(repo, make_ledger(repo, rows, base_tree=base_tree, baseline_run=None))
+    write_ledger(repo, make_ledger(repo, rows, base_tree=base_tree, baseline_run=baseline_run))
     commit_all(repo.repo, "the ledger")
     monkeypatch.chdir(repo.top / "sub")
     before = collect_id()

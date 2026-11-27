@@ -26,7 +26,7 @@ from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 from jacked.testdiet import ids, tree
-from jacked.testdiet.ledger_model import Check, is_hex, resolve_files
+from jacked.testdiet.ledger_model import Check, baseline_files, is_hex
 from jacked.testdiet.model import git_name, one_line
 
 #: The name of a ``path::name`` form: one word of ASCII letters, digits and underscores.
@@ -63,13 +63,13 @@ def check_dead_targets(check: Check) -> None:
     base_tree = check.ledger["base_tree"]
     # Ruling 36: the file of a test is a path from the top, in the base tree (a gate in a folder names it
     # from that folder).
-    paths = resolve_files(top, base_tree, base.meta.folder or ".", base.files.values())
-    dead_files = {paths.get(base.files.get(test_id)) for test_id in dead_target_ids(check.rows)} - {None}
+    paths = baseline_files(top, base_tree, base)
+    dead_files = {paths.get(test_id) for test_id in dead_target_ids(check.rows)} - {None}
     for label, row in rows:
         form = parse_form(row.get("dead_target"), top)
         if form is None or form[0] == "skip":
             continue
-        test_file = paths.get(base.files.get(row["id"]))
+        test_file = paths.get(row["id"])
         if test_file is None:
             check.add(label, "the baseline has no file for the test, so the dead target cannot be linked to it")
             continue

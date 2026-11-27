@@ -42,7 +42,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import baseline, deadtarget, ledger_rows, store, tree
+from jacked.testdiet import baseline, deadtarget, ids, ledger_rows, store, tree
 from jacked.testdiet.idset import IdSet, Sides, deleted_paths, side_files
 from jacked.testdiet.ledger import run_folder
 from jacked.testdiet.ledger_model import (
@@ -53,10 +53,10 @@ from jacked.testdiet.ledger_model import (
     Problem,
     has_text,
     is_hex,
+    baseline_files,
     is_run_file,
-    resolve_files,
 )
-from jacked.testdiet.model import error_text, one_line
+from jacked.testdiet.model import SCRIPT_FILE_RE, error_text, git_name, one_line
 
 logger = logging.getLogger(__name__)
 
@@ -337,7 +337,14 @@ def _dead_target_problems(sides: Sides, check: Check, batch: int, base: _Baselin
 
 
 def _deleted_problems(sides: Sides, check: Check, batch: int, base: _Baseline) -> list[Problem]:
-    """A file that the batch deleted outside the run files must hold a test (ruling 34 has one exception)."""
+    """A file that the batch deleted outside the run files must be a test file (ruling 34 has one exception).
+
+    A test file holds a test of the before side or of the baseline, and no
+    in-source test (ruling 39): a file whose tests are in-source unit tests
+    (``ids.in_source``, or ``ids.VITEST_IN_SOURCE`` in its body) holds
+    production code. The baseline is read for each batch that deletes a
+    file: a nextest collection names no file, and the baseline does.
+    """
     top = Path(check.place.top)
     folder = run_folder(check.place)
     deleted = [path for path in deleted_paths(top, sides.before.tree, sides.after.tree)
@@ -345,15 +352,34 @@ def _deleted_problems(sides: Sides, check: Check, batch: int, base: _Baseline) -
     if not deleted:
         return []
     known = side_files(top, sides.before)
-    if any(path not in known for path in deleted):
-        value = base.get()
-        if value is not None:
-            known |= set(resolve_files(top, check.ledger["base_tree"], value.meta.folder or ".",
-                                       value.files.values()).values())
+    source = side_files(top, sides.before, in_source=True)
+    value = base.get()
+    if value is not None:
+        by_id = baseline_files(top, check.ledger["base_tree"], value)
+        known |= set(by_id.values())
+        source |= {path for test_id, path in by_id.items() if ids.in_source(value.meta.runner or "", test_id)}
+    source |= _vitest_in_source(top, sides.before.tree.tree, [path for path in deleted if path in known])
     others = [path for path in deleted if path not in known]
     emptied = _emptied_folder_files(top, sides.after.tree.tree, [path for path in deleted if path in known], others)
-    return [Problem(None, f"batch {batch} deletes {one_line(path)}, a file that holds no test: a run never "
-                          "deletes production code") for path in others if path not in emptied]
+    problems = [Problem(None, f"batch {batch} deletes {one_line(path)}, a file whose tests are in-source unit "
+                              "tests: it holds production code, so a batch edits it and never deletes it")
+                for path in deleted if path in known and path in source]
+    return problems + [Problem(None, f"batch {batch} deletes {one_line(path)}, a file that holds no test: a run "
+                                     "never deletes production code") for path in others if path not in emptied]
+
+
+def _vitest_in_source(top: Path, tree_hash: str, paths: Sequence[str]) -> set[str]:
+    """Each script file of ``paths`` whose body in ``tree_hash`` holds ``ids.VITEST_IN_SOURCE``: one git grep."""
+    scripts = [path for path in paths if SCRIPT_FILE_RE.search(path)]
+    if not scripts:
+        return set()
+    code, out = tree.git(top, "grep", "-z", "-l", "-F", "-e", ids.VITEST_IN_SOURCE, tree_hash, "--",
+                         *(f":(literal){path}" for path in scripts))
+    if code not in (0, 1):  # 1: no file holds the text
+        raise tree.TreeError(f"git grep exited with {code}")
+    prefix = f"{tree_hash}:"
+    return {name[len(prefix):] for name in (git_name(item) for item in out.split(b"\0") if item)
+            if name.startswith(prefix)}
 
 
 def _emptied_folder_files(top: Path, after_tree: str, tests: Sequence[str], others: Sequence[str]) -> set[str]:

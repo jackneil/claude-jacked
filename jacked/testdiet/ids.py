@@ -42,15 +42,47 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
+from jacked.testdiet.loss_scan import scan_kind
 from jacked.testdiet.model import SCRIPT_FILE_RE, ListingError
 from jacked.testdiet.treefiles import TreeView
 
 #: The runners whose listing omits each skipped test (``vitest list``, also with ``--no-staticParse``).
-#: A collection of such a runner cannot show a skipped test (ruling 35).
+#: A collection of such a runner cannot show the removal of a skipped test, so it has run refs only (ruling 37).
 LISTING_OMITS_SKIPPED = ("vitest",)
+#: The text that marks a vitest in-source test (``if (import.meta.vitest)``) in a file of production code.
+VITEST_IN_SOURCE = "import.meta.vitest"
 _SKIP_DIRS = {".git", "node_modules", "target", "vendor", "__pycache__"}
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:/")
 _PLAYWRIGHT_LOCATION = re.compile(r"^(?P<file>.+?):[0-9]+:[0-9]+(?P<rest> › .*)$")
+
+
+def in_source(runner: str, test_id: str) -> bool:
+    """True when the test ``test_id`` is an in-source test: its file holds production code (ruling 39).
+
+    nextest: a unit test of a lib, bin, example or bench target. Its binary
+    ID (the part before the first space) has no ``::``, or a target with a
+    ``/`` (``crate::bin/name``). Only an integration-test binary
+    (``crate::name``) is in a test file; the captured report has ``sample``
+    and ``sample::integration``. pytest: a doctest (the name after the file
+    holds a dot, or is the module name) of a file without a default
+    test-file name (``loss_scan.scan_kind``). A vitest in-source test has no
+    form of its own; ``reconcile`` reads ``VITEST_IN_SOURCE`` in the file.
+
+    >>> in_source("nextest", "sample tests::passes"), in_source("nextest", "sample::integration t")
+    (True, False)
+    >>> in_source("pytest", "src/calc.py::calc.add"), in_source("pytest", "tests/test_calc.py::test_calc")
+    (True, False)
+    """
+    if runner == "nextest":
+        _, _, target = test_id.split(" ", 1)[0].partition("::")
+        return not target or "/" in target
+    if runner == "pytest":
+        head, separator, rest = test_id.partition("::")
+        name = rest.split("[", 1)[0]
+        if not separator or not head.endswith(".py") or "::" in name or scan_kind(head):
+            return False
+        return "." in name or name == head.rsplit("/", 1)[-1][:-3]
+    return False
 
 
 def _read_tree_file(path: Path) -> bytes | None:

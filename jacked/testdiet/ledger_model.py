@@ -280,6 +280,17 @@ def resolve_files(top: Path, tree_hash: str, folder: str, files) -> dict[str, st
     return {name: path for name, path in found.items() if path is not None}
 
 
+def baseline_files(top: Path, base_tree: str, baseline) -> dict[str, str]:
+    """The file of each test of the baseline (``baseline.Baseline``), as a path from the top in ``base_tree``.
+
+    Rulings 17 and 36: the one answer to "the files that hold a test" of the
+    baseline, for the dead-target link check and the deleted-file rule. A
+    test whose file the tree does not hold is not in the map.
+    """
+    paths = resolve_files(top, base_tree, baseline.meta.folder or ".", baseline.files.values())
+    return {test_id: paths[name] for test_id, name in baseline.files.items() if name in paths}
+
+
 def private_fields(value, machine: privacy.Machine) -> bool:
     """True when a string in ``value`` (a dict key too) holds a private value of ``machine``.
 
