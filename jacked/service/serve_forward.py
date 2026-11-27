@@ -27,9 +27,11 @@ HTTP-mode proxy to the same port adds headers and is not a raw forward.
 
 The answer is cached for :data:`WINDOW_SECONDS`, and the CLI runs in a
 background thread, never in the caller. ``request_is_local`` runs on the
-event loop, and the CLI can take seconds. A read gives the last answer and
-starts a new check when the answer is old. ``jacked.service.bind`` starts
-the first check when the server publishes its bind plan.
+event loop, and the CLI can take seconds. While the server is bound
+(``jacked.service.bind.set_active_plan``), a watch thread checks once per
+window, so an answer is never older than one window and one CLI run. A read
+also starts a check when the answer is old, for a process with no bind plan
+(``webux --reload``). Until the first check ends, the answer is unknown.
 
 The three answers:
 
@@ -59,6 +61,8 @@ NOT_FORWARDED = "not_forwarded"
 UNKNOWN = "unknown"
 
 WINDOW_SECONDS = 30.0
+# The cause while no check has ended yet. It is not logged.
+PENDING = "no check yet"
 CLI_TIMEOUT_SECONDS = 3.0
 SERVE_STATUS_ARGS = ["serve", "status", "--json"]
 
@@ -69,16 +73,17 @@ def _run_cli(args: list[str], timeout: float) -> subprocess.CompletedProcess:
     return run_tailscale(args, timeout)
 
 
-def _forwards(node, key: str | None = None) -> list[tuple[str | None, str, bool]]:
-    """``(serve port, target, TLS ends here)`` for every ``TCPForward`` in the tree.
+def _forwards(node, scope: str = "top", key: str | None = None) -> list[tuple[str, str | None, str, bool]]:
+    """``(scope, serve port, target, TLS ends here)`` for every ``TCPForward`` in the tree.
 
-    It walks the whole JSON tree, so a handler at any depth counts (the top
-    level, ``Foreground`` sessions, ``Services``). The serve port is the key
-    under which the handler sits in its ``TCP`` map.
+    It walks the whole JSON tree, so a handler at any depth counts. The
+    scope is ``top``, ``foreground`` (under ``Foreground``) or ``service``
+    (under ``Services``). The serve port is the key under which the handler
+    sits in its ``TCP`` map.
 
     >>> _forwards({"TCP": {"8321": {"TCPForward": "127.0.0.1:8321"}},
     ...            "Foreground": {"s": {"TCP": {"443": {"TCPForward": "x:9", "TerminateTLS": "h"}}}}})
-    [('8321', '127.0.0.1:8321', False), ('443', 'x:9', True)]
+    [('top', '8321', '127.0.0.1:8321', False), ('foreground', '443', 'x:9', True)]
     >>> _forwards({"Web": {"h:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8321"}}}}})
     []
     """
@@ -86,24 +91,33 @@ def _forwards(node, key: str | None = None) -> list[tuple[str | None, str, bool]
     if isinstance(node, dict):
         target = node.get("TCPForward")
         if isinstance(target, str) and target:
-            found.append((key, target, bool(node.get("TerminateTLS"))))
+            found.append((scope, key, target, bool(node.get("TerminateTLS"))))
         for child_key, value in node.items():
-            found.extend(_forwards(value, str(child_key)))
+            child_scope = scope
+            if scope == "top" and child_key == "Foreground":
+                child_scope = "foreground"
+            elif scope == "top" and child_key == "Services":
+                child_scope = "service"
+            found.extend(_forwards(value, child_scope, str(child_key)))
     elif isinstance(node, list):
         for value in node:
-            found.extend(_forwards(value, key))
+            found.extend(_forwards(value, scope, key))
     return found
 
 
 def _local_target_port(target: str) -> int | None:
     """The port of a forward target that can reach a loopback listener, else None.
 
-    A loopback address and an empty host (Go dials the local system) count.
-    A host NAME counts too, fail-closed, because a name can resolve to
-    127.0.0.1 (``localhost`` does). A ``unix:`` socket and any other address
-    do not count: a connection from them does not come from loopback.
+    A loopback address, an unspecified address (``0.0.0.0``, ``::``) and an
+    empty host count: Go dials this machine for each, and the connection
+    comes from loopback. A host NAME counts too, fail-closed, because a name
+    can resolve to 127.0.0.1 (``localhost`` does). A ``unix:`` socket and any
+    other address do not count: a connection to another address of this
+    machine comes from that address, and request_is_local refuses it anyway.
 
     >>> [_local_target_port(t) for t in ("127.0.0.1:8321", "[::1]:8321", "localhost:8321", ":8321")]
+    [8321, 8321, 8321, 8321]
+    >>> [_local_target_port(t) for t in ("0.0.0.0:8321", "[::]:8321", "[::ffff:0.0.0.0]:8321", "[::ffff:127.0.0.1]:8321")]
     [8321, 8321, 8321, 8321]
     >>> [_local_target_port(t) for t in ("unix:/run/x.sock", "100.64.0.9:8321", "127.0.0.1", "h:port")]
     [None, None, None, None]
@@ -124,33 +138,51 @@ def _local_target_port(target: str) -> int | None:
         address = ipaddress.ip_address(host)
     except ValueError:
         return port
+    reaches_this_machine = [address]
     mapped = getattr(address, "ipv4_mapped", None)
-    return port if address.is_loopback or (mapped and mapped.is_loopback) else None
+    if mapped is not None:
+        reaches_this_machine.append(mapped)
+    if any(a.is_loopback or a.is_unspecified for a in reaches_this_machine):
+        return port
+    return None
 
 
-def forwarded_ports(config) -> dict[int, tuple[str, ...]]:
-    """For each port that a raw TCP forward sends to a loopback listener, the
-    commands that turn those forwards off, sorted.
+def forwarded_ports(config) -> dict[int, dict]:
+    """The fix for each port that a raw TCP forward sends to a loopback listener.
+
+    ``off`` holds the commands that turn off each background forward, sorted.
+    A forward of a service names the service as ``<service>``. ``foreground``
+    is True when a foreground ``tailscale serve`` session has such a forward:
+    it ends when that command stops, and it has no off command.
 
     >>> forwarded_ports({"TCP": {"443": {"TCPForward": "localhost:8321", "TerminateTLS": "h"},
     ...                          "8321": {"TCPForward": "127.0.0.1:8321"}}})
-    {8321: ('tailscale serve --tcp=8321 off', 'tailscale serve --tls-terminated-tcp=443 off')}
+    {8321: {'off': ('tailscale serve --tcp=8321 off', 'tailscale serve --tls-terminated-tcp=443 off'), 'foreground': False}}
+    >>> forwarded_ports({"Services": {"svc:a": {"TCP": {"443": {"TCPForward": "[::1]:8321"}}}},
+    ...                  "Foreground": {"s": {"TCP": {"9": {"TCPForward": "127.0.0.1:8321"}}}}})
+    {8321: {'off': ('tailscale serve --service=<service> --tcp=443 off',), 'foreground': True}}
     """
-    found: dict[int, set[str]] = {}
-    for serve_port, target, terminates_tls in _forwards(config):
+    found: dict[int, dict] = {}
+    for scope, serve_port, target, terminates_tls in _forwards(config):
         port = _local_target_port(target)
         if port is None:
             continue
+        entry = found.setdefault(port, {"off": set(), "foreground": False})
+        if scope == "foreground":
+            entry["foreground"] = True
+            continue
         flag = "--tls-terminated-tcp" if terminates_tls else "--tcp"
         where = serve_port if serve_port and serve_port.isdigit() else "<port>"
-        found.setdefault(port, set()).add(f"tailscale serve {flag}={where} off")
-    return {port: tuple(sorted(commands)) for port, commands in found.items()}
+        service = "--service=<service> " if scope == "service" else ""
+        entry["off"].add(f"tailscale serve {service}{flag}={where} off")
+    return {
+        port: {"off": tuple(sorted(entry["off"])), "foreground": entry["foreground"]}
+        for port, entry in found.items()
+    }
 
 
-def read_serve_config(
-    run: Callable | None = None,
-) -> tuple[dict[int, tuple[str, ...]] | None, str | None]:
-    """``(forwarded ports and their off commands, None)``, or ``(None, cause)``.
+def read_serve_config(run: Callable | None = None) -> tuple[dict[int, dict] | None, str | None]:
+    """``(the fix for each forwarded port, None)``, or ``(None, cause)``.
 
     The cause is values-free: an exception type name or the exit code. The
     CLI's own text is not kept, because it can hold host names.
@@ -180,8 +212,9 @@ def _spawn_daemon(function: Callable[[], None]) -> None:
 class ServeForwardProbe:
     """The cached answer of :func:`read_serve_config`, refreshed off the caller.
 
-    ``run``, ``clock`` and ``spawn`` are for tests: a fake CLI, a fake
-    monotonic clock, and a spawn that runs the check at once.
+    ``run``, ``clock``, ``spawn`` and ``watch_spawn`` are for tests: a fake
+    CLI, a fake monotonic clock, a spawn that runs a read-started check at
+    once, and a spawn for the watch loop.
     """
 
     def __init__(
@@ -190,16 +223,19 @@ class ServeForwardProbe:
         clock: Callable[[], float] = time.monotonic,
         window: float = WINDOW_SECONDS,
         spawn: Callable[[Callable[[], None]], None] = _spawn_daemon,
+        watch_spawn: Callable[[Callable[[], None]], None] = _spawn_daemon,
     ) -> None:
         self._run = run
         self._clock = clock
         self._window = window
         self._spawn = spawn
+        self._watch_spawn = watch_spawn
         self._lock = threading.Lock()
-        self._ports: dict[int, tuple[str, ...]] | None = None
-        self._cause: str | None = "no check yet"
+        self._ports: dict[int, dict] | None = None
+        self._cause: str | None = PENDING
         self._checked_at: float | None = None
         self._checking = False
+        self._watch_stop: threading.Event | None = None
         self._logged: dict[int, str] = {}
 
     def refresh(self) -> None:
@@ -213,15 +249,42 @@ class ServeForwardProbe:
             self._checked_at = self._clock()
             self._checking = False
 
+    def _claim(self, *, only_when_old: bool) -> bool:
+        """Mark a check as running, unless one runs (or the answer is new)."""
+        with self._lock:
+            if self._checking:
+                return False
+            if only_when_old and self._checked_at is not None:
+                if self._clock() - self._checked_at < self._window:
+                    return False
+            self._checking = True
+            return True
+
     def prime(self) -> None:
         """Start a check in the background when the answer is old or missing."""
-        with self._lock:
-            old = self._checked_at is None or self._clock() - self._checked_at >= self._window
-            start = old and not self._checking
-            if start:
-                self._checking = True
-        if start:
+        if self._claim(only_when_old=True):
             self._spawn(self.refresh)
+
+    def watch(self) -> None:
+        """Check now and then once per window, on a background thread, until :meth:`stop_watch`."""
+        with self._lock:
+            if self._watch_stop is not None:
+                return
+            stop = self._watch_stop = threading.Event()
+        self._watch_spawn(lambda: self._watch_loop(stop))
+
+    def stop_watch(self) -> None:
+        with self._lock:
+            stop, self._watch_stop = self._watch_stop, None
+        if stop is not None:
+            stop.set()
+
+    def _watch_loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            if self._claim(only_when_old=False):
+                self.refresh()
+            if stop.wait(self._window):
+                return
 
     def state(self, port: int) -> str:
         """:data:`FORWARDED`, :data:`NOT_FORWARDED` or :data:`UNKNOWN` for ``port``.
@@ -239,12 +302,24 @@ class ServeForwardProbe:
         self._log_change(port, state, cause)
         return state
 
-    def off_commands(self, port: int) -> tuple[str, ...]:
-        """The commands that turn off each raw TCP forward to ``port`` (last answer)."""
+    def fix_for(self, port: int) -> dict:
+        """The fix for the raw TCP forwards to ``port`` (last answer): see :func:`forwarded_ports`."""
         with self._lock:
-            return (self._ports or {}).get(port, ())
+            return (self._ports or {}).get(port, {"off": (), "foreground": False})
+
+    def _fix_text(self, port: int) -> str:
+        fix = self.fix_for(port)
+        steps = []
+        if fix["off"]:
+            steps.append("run " + " and ".join(f"`{command}`" for command in fix["off"]))
+        if fix["foreground"]:
+            steps.append("stop the `tailscale serve` command that runs in the foreground")
+        return ", and ".join(steps)
 
     def _log_change(self, port: int, state: str, cause: str | None) -> None:
+        if state == UNKNOWN and cause == PENDING:
+            # Nothing is known yet. The first check that ends is logged.
+            return
         with self._lock:
             before = self._logged.get(port)
             if before == state:
@@ -254,9 +329,9 @@ class ServeForwardProbe:
             logger.warning(
                 "tailscale serve forwards raw TCP to port %d. Tailnet devices then "
                 "connect as 127.0.0.1, so jacked refuses local-only actions from "
-                "every browser. Fix: run %s, or use HTTP mode: `tailscale serve --bg %d`.",
+                "every browser. Fix: %s, or use HTTP mode: `tailscale serve --bg %d`.",
                 port,
-                " and ".join(f"`{command}`" for command in self.off_commands(port)),
+                self._fix_text(port),
                 port,
             )
         elif state == NOT_FORWARDED and before == FORWARDED:
@@ -265,7 +340,7 @@ class ServeForwardProbe:
                 "Local actions from this machine are allowed again.",
                 port,
             )
-        elif state == UNKNOWN and cause != "no check yet":
+        elif state == UNKNOWN:
             logger.info(
                 "Could not read the tailscale serve config (%s). jacked cannot see "
                 "a raw TCP forward to port %d, and keeps its usual local rule.",
@@ -290,9 +365,14 @@ def service_port() -> int:
         return 8321
 
 
-def prime() -> None:
-    """Start the first check in the background. ``bind.set_active_plan`` calls it."""
-    PROBE.prime()
+def watch() -> None:
+    """Keep the answer fresh while the server is bound. ``bind.set_active_plan`` calls it."""
+    PROBE.watch()
+
+
+def stop_watch() -> None:
+    """Stop the watch thread. ``bind.set_active_plan(None)`` calls it."""
+    PROBE.stop_watch()
 
 
 def raw_tcp_forward_found() -> bool:
@@ -301,12 +381,20 @@ def raw_tcp_forward_found() -> bool:
 
 
 def raw_tcp_forward_fix() -> dict | None:
-    """The commands that fix a raw TCP forward to this port, or None when none is found.
+    """How to fix a raw TCP forward to this port, or None when none is found.
 
-    ``off`` turns each forward off. ``http_mode`` serves the dashboard in
-    HTTP mode instead, which keeps remote access and adds the headers.
+    ``off`` holds the commands that turn off each background forward.
+    ``foreground`` says that a foreground ``tailscale serve`` command has
+    one, which ends when that command stops. ``http_mode`` serves the
+    dashboard in HTTP mode instead, which keeps remote access and adds the
+    headers.
     """
     port = service_port()
     if PROBE.state(port) != FORWARDED:
         return None
-    return {"off": list(PROBE.off_commands(port)), "http_mode": f"tailscale serve --bg {port}"}
+    fix = PROBE.fix_for(port)
+    return {
+        "off": list(fix["off"]),
+        "foreground": fix["foreground"],
+        "http_mode": f"tailscale serve --bg {port}",
+    }

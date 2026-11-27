@@ -61,7 +61,9 @@ def _cli(config, calls=None):
 
 
 def _probe(run, clock=None):
-    return ServeForwardProbe(run=run, clock=clock or _Clock(), spawn=lambda check: check())
+    return ServeForwardProbe(
+        run=run, clock=clock or _Clock(), spawn=lambda check: check(), watch_spawn=lambda loop: None
+    )
 
 
 # --- The parser ---------------------------------------------------------------
@@ -80,8 +82,11 @@ def _probe(run, clock=None):
         (SERVICE_TCP, FORWARDED),
         # A Foreground session of HTTP mode next to a raw forward still counts.
         ({**HTTP_MODE, "Foreground": {"s": TOP_LEVEL_TCP}}, FORWARDED),
-        # Go dials the local system for an empty host.
+        # Go dials the local system for an empty host and an unspecified address.
         ({"TCP": {"9000": {"TCPForward": f":{PORT}"}}}, FORWARDED),
+        ({"TCP": {"9000": {"TCPForward": f"0.0.0.0:{PORT}"}}}, FORWARDED),
+        ({"TCP": {"9000": {"TCPForward": f"[::]:{PORT}"}}}, FORWARDED),
+        ({"TCP": {"9000": {"TCPForward": f"[::ffff:127.0.0.1]:{PORT}"}}}, FORWARDED),
     ],
     ids=[
         "no serve config",
@@ -94,6 +99,9 @@ def _probe(run, clock=None):
         "Services",
         "Foreground next to HTTP mode",
         "empty host",
+        "0.0.0.0",
+        "::",
+        "IPv4-mapped loopback",
     ],
 )
 def test_the_state_of_each_serve_config(config, expected):
@@ -104,18 +112,34 @@ def test_null_from_the_cli_is_no_serve_config():
     assert _probe(_cli("null\n")).state(PORT) == NOT_FORWARDED
 
 
-def test_each_forward_gets_its_own_off_command():
+def test_each_background_forward_gets_its_own_off_command():
     config = {
-        "TCP": {str(PORT): {"TCPForward": f"127.0.0.1:{PORT}"}},
-        **FOREGROUND_TLS,
+        "TCP": {
+            str(PORT): {"TCPForward": f"127.0.0.1:{PORT}"},
+            "443": {"TCPForward": f"localhost:{PORT}", "TerminateTLS": HOST},
+        },
+        **SERVICE_TCP,
     }
     probe = _probe(_cli(config))
 
     assert probe.state(PORT) == FORWARDED
-    assert probe.off_commands(PORT) == (
-        f"tailscale serve --tcp={PORT} off",
-        "tailscale serve --tls-terminated-tcp=443 off",
-    )
+    assert probe.fix_for(PORT) == {
+        "off": (
+            "tailscale serve --service=<service> --tcp=443 off",
+            f"tailscale serve --tcp={PORT} off",
+            "tailscale serve --tls-terminated-tcp=443 off",
+        ),
+        "foreground": False,
+    }
+
+
+def test_a_foreground_forward_has_no_off_command():
+    """A foreground session ends when its `tailscale serve` command stops:
+    `--tcp=<port> off` does not reach it."""
+    probe = _probe(_cli(FOREGROUND_TLS))
+
+    assert probe.state(PORT) == FORWARDED
+    assert probe.fix_for(PORT) == {"off": (), "foreground": True}
 
 
 # --- No answer: the old rule stays --------------------------------------------
@@ -232,6 +256,104 @@ def test_the_default_spawn_runs_the_check_on_a_daemon_thread():
     assert started[0][1:] == ("jacked-serve-forward", True)
 
 
+class _Stop:
+    """A stand-in for the watch loop's stop event: ``ticks`` waits time out, then it is set."""
+
+    def __init__(self, ticks, clock, window):
+        self.ticks, self.clock, self.window, self.waits = ticks, clock, window, 0
+
+    def is_set(self):
+        return False
+
+    def wait(self, timeout):
+        assert timeout == self.window
+        self.waits += 1
+        if self.waits > self.ticks:
+            return True  # stop_watch: the loop ends before the next check
+        self.clock.now += timeout
+        return False
+
+
+def test_the_watch_checks_at_once_then_once_per_window():
+    clock = _Clock()
+    calls = []
+    probe = _probe(_cli({}, calls), clock)
+
+    probe._watch_loop(_Stop(3, clock, serve_forward.WINDOW_SECONDS))
+
+    assert len(calls) == 4
+
+
+def test_the_watch_sees_a_new_forward_with_no_request_in_between():
+    """A forward made during a quiet hour: the next request must not get the
+    hour-old answer. The watch refreshes it, so the first read refuses."""
+    clock = _Clock()
+    answers = [{}, {}, TOP_LEVEL_TCP]
+    calls = []
+
+    def run(args, timeout):
+        calls.append(1)
+        return _cli(answers[min(len(calls), len(answers)) - 1])(args, timeout)
+
+    started_reads = []
+    probe = ServeForwardProbe(
+        run=run, clock=clock, spawn=started_reads.append, watch_spawn=lambda loop: None
+    )
+    probe._watch_loop(_Stop(2, clock, serve_forward.WINDOW_SECONDS))
+
+    assert probe.state(PORT) == FORWARDED
+    # The read found a new answer, so it started no check of its own.
+    assert started_reads == []
+
+
+def test_without_the_watch_a_read_after_a_quiet_hour_starts_a_check():
+    """With no bind plan (no watch), the stale answer is served once while
+    the read-started check runs. That is the backup path, not the service path."""
+    clock = _Clock()
+    started_reads = []
+    probe = ServeForwardProbe(
+        run=_cli(TOP_LEVEL_TCP), clock=clock, spawn=started_reads.append, watch_spawn=lambda loop: None
+    )
+    probe.refresh()
+    clock.now += 3600
+
+    probe.state(PORT)
+    assert len(started_reads) == 1
+
+
+def test_watch_starts_one_loop_and_stop_watch_ends_it():
+    loops = []
+    probe = ServeForwardProbe(run=_cli({}), clock=_Clock(), spawn=lambda check: check(),
+                              watch_spawn=loops.append)
+
+    probe.watch()
+    probe.watch()
+    assert len(loops) == 1
+
+    probe.stop_watch()
+    loops[0]()  # the stop event is set: the loop ends at once
+    probe.watch()
+    assert len(loops) == 2
+    probe.stop_watch()
+
+
+def test_a_read_before_the_first_check_does_not_hide_its_info_line(caplog):
+    """A request during the startup check reads "pending". When the check
+    then finds no CLI, the INFO line is still written."""
+    caplog.set_level(logging.INFO, logger="jacked.service.serve_forward")
+    started = []
+    probe = ServeForwardProbe(run=_missing, clock=_Clock(), spawn=started.append,
+                              watch_spawn=lambda loop: None)
+
+    assert probe.state(PORT) == UNKNOWN
+    started[0]()
+    assert probe.state(PORT) == UNKNOWN
+
+    lines = [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_forward"]
+    assert len(lines) == 1
+    assert "(FileNotFoundError)" in lines[0]
+
+
 # --- The log lines ------------------------------------------------------------------
 
 
@@ -254,7 +376,7 @@ def test_one_warning_per_state_change_that_names_the_fix(caplog):
     lines = [r for r in caplog.records if r.name == "jacked.service.serve_forward"]
     assert [r.levelno for r in lines] == [logging.WARNING] * 3
     first, gone, again = (r.getMessage() for r in lines)
-    assert "`tailscale serve --tls-terminated-tcp=443 off`" in first
+    assert "stop the `tailscale serve` command that runs in the foreground" in first
     assert f"`tailscale serve --bg {PORT}`" in first
     assert "is gone" in gone
     assert f"`tailscale serve --tcp={PORT} off`" in again
@@ -304,15 +426,16 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
     )
 
 
-def test_publishing_a_bind_plan_starts_the_first_check(monkeypatch):
-    primed = []
-    monkeypatch.setattr(serve_forward, "prime", lambda: primed.append(1))
+def test_publishing_a_bind_plan_starts_the_watch_and_clearing_it_stops_it(monkeypatch):
+    calls = []
+    monkeypatch.setattr(serve_forward, "watch", lambda: calls.append("watch"))
+    monkeypatch.setattr(serve_forward, "stop_watch", lambda: calls.append("stop"))
     monkeypatch.setattr(bind, "_active_plan", None)
 
     bind.set_active_plan(bind._loopback_plan(PORT))
     bind.set_active_plan(None)
 
-    assert primed == [1]
+    assert calls == ["watch", "stop"]
 
 
 def test_the_service_port_is_the_bound_port_else_jacked_port(monkeypatch):
@@ -330,6 +453,7 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
     assert serve_forward.raw_tcp_forward_found() is True
     assert serve_forward.raw_tcp_forward_fix() == {
         "off": [f"tailscale serve --tcp={PORT} off"],
+        "foreground": False,
         "http_mode": f"tailscale serve --bg {PORT}",
     }
 

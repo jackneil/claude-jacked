@@ -230,6 +230,18 @@ class TestRawTcpForward:
         assert 'disabled aria-disabled="true"' in html
         assert EM_DASH not in html
 
+    def test_a_foreground_forward_says_to_stop_its_command(self, tmp_path):
+        html = self._render(tmp_path, {
+            "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
+            "raw_tcp_forward": True,
+            "raw_tcp_forward_fix": {"off": [], "foreground": True,
+                                    "http_mode": "tailscale serve --bg 8321"},
+        })["html"]
+
+        assert ("To fix this, stop the <code class=\"font-mono break-all\">tailscale serve</code> "
+                "command that runs in the foreground on this machine.") in html
+        assert EM_DASH not in html
+
     def test_the_fix_commands_are_escaped(self, tmp_path):
         html = self._render(tmp_path, {
             "enabled": False, "scope": "tailscale", "editable": False,

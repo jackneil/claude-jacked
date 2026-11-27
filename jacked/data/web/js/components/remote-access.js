@@ -245,7 +245,12 @@ function _remoteAccessTcpForwardHTML(fix) {
     const httpMode = fix && fix.http_mode
         ? ` To keep remote access, use HTTP mode: <code class="font-mono break-all">${escapeHtml(fix.http_mode)}</code>.`
         : '';
-    const offText = off.length ? ` To fix this, run ${off.join(' and ')} on this machine.` : '';
+    const steps = [];
+    if (off.length) steps.push(`run ${off.join(' and ')}`);
+    if (fix && fix.foreground) {
+        steps.push('stop the <code class="font-mono break-all">tailscale serve</code> command that runs in the foreground');
+    }
+    const offText = steps.length ? ` To fix this, ${steps.join(', and ')} on this machine.` : '';
     return `<p class="text-xs text-yellow-300 mt-2 text-pretty">Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine, so it refuses changes from every browser.${offText}${httpMode}</p>`;
 }
 

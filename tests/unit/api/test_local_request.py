@@ -590,9 +590,12 @@ def test_a_raw_tcp_forward_refuses_the_remote_access_grant(db, tailscale_serve_c
     status = client.get("/api/settings/remote-access").json()
     assert status["editable"] is False
     assert status["raw_tcp_forward"] is True
-    assert status["raw_tcp_forward_fix"]["http_mode"] == "tailscale serve --bg 8321"
-    assert all(command.endswith(" off") for command in status["raw_tcp_forward_fix"]["off"])
-    assert status["raw_tcp_forward_fix"]["off"]
+    fix = status["raw_tcp_forward_fix"]
+    assert fix["http_mode"] == "tailscale serve --bg 8321"
+    assert all(command.endswith(" off") for command in fix["off"])
+    # A background forward has an off command; a foreground one says so.
+    assert fix["foreground"] is (forward == "Foreground session")
+    assert bool(fix["off"]) is (forward != "Foreground session")
 
     response = client.put(
         "/api/settings/remote-access", json={"enabled": False, "scope": "tailscale"}

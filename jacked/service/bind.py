@@ -117,17 +117,19 @@ _active_plan: BindPlan | None = None
 def set_active_plan(plan: BindPlan | None) -> None:
     """Publish the BindPlan the server actually bound (``None`` clears it).
 
-    A new plan also starts the first ``tailscale serve`` check in the
-    background (``jacked.service.serve_forward``), so the first request
-    after a start finds the answer ready.
+    While a plan is published, ``jacked.service.serve_forward`` checks the
+    ``tailscale serve`` config in the background once per window, so a raw
+    TCP forward is seen within one window.
     """
     global _active_plan
     _active_plan = plan
-    if plan is not None:
-        # A call-time import: serve_forward imports this module.
-        from jacked.service import serve_forward
+    # A call-time import: serve_forward imports this module.
+    from jacked.service import serve_forward
 
-        serve_forward.prime()
+    if plan is not None:
+        serve_forward.watch()
+    else:
+        serve_forward.stop_watch()
 
 
 def get_active_plan() -> BindPlan | None:

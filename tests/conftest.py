@@ -420,8 +420,8 @@ def _fake_tailscale_serve_status(request, monkeypatch):
     ``request_is_local`` asks ``jacked.service.serve_forward`` whether a raw
     TCP forward exists, so almost every route test reaches it. Each test
     gets a fresh probe (no cache leaks from one test to the next) whose fake
-    CLI reports no serve config, and which checks at once instead of in a
-    thread. A call of the real CLI (a probe built with no ``run``) fails the
+    CLI reports no serve config, which checks at once instead of in a
+    thread, and which starts no watch thread. A call of the real CLI (a probe built with no ``run``) fails the
     test. A test that needs a forward installs its own probe. A test marked
     ``real_tailscale_seam`` keeps the real ``_run_cli`` and must mock
     ``subprocess.run`` itself.
@@ -442,7 +442,9 @@ def _fake_tailscale_serve_status(request, monkeypatch):
     monkeypatch.setattr(
         serve_forward,
         "PROBE",
-        serve_forward.ServeForwardProbe(run=_no_serve_config, spawn=lambda check: check()),
+        serve_forward.ServeForwardProbe(
+            run=_no_serve_config, spawn=lambda check: check(), watch_spawn=lambda loop: None
+        ),
     )
     yield
     assert not real_calls, f"a test ran the real tailscale CLI: {real_calls}"
@@ -472,7 +474,9 @@ def tailscale_serve_config(monkeypatch):
             def run(args, timeout):
                 return subprocess.CompletedProcess(["tailscale", *args], 0, text, "")
 
-        probe = serve_forward.ServeForwardProbe(run=run, spawn=lambda check: check())
+        probe = serve_forward.ServeForwardProbe(
+            run=run, spawn=lambda check: check(), watch_spawn=lambda loop: None
+        )
         monkeypatch.setattr(serve_forward, "PROBE", probe)
         return probe
 
