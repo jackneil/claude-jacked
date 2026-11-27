@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import ntpath
 import os
 import socket
 import subprocess
@@ -369,26 +370,40 @@ def _tailscale_install_paths() -> list[str]:
         return ["/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
     if sys.platform == "win32":
         roots = [os.environ.get("ProgramFiles"), r"C:\Program Files"]
-        return [os.path.join(root, "Tailscale", "tailscale.exe") for root in roots if root]
+        return [ntpath.join(root, "Tailscale", "tailscale.exe") for root in roots if root]
     return []
 
 
 def tailscale_program() -> str:
-    """The tailscale CLI to run: PATH first, then the installer's folder.
+    """The tailscale CLI to run, in this order:
 
-    A folder that another user can change is refused
-    (``jacked.findbin.trusted_path_refusal``). With no CLI found, this gives
-    the bare name, and the run fails with ``OSError`` as before.
+    1. PATH (``jacked.findbin.find_on_path``). The service PATH is the fixed
+       ``_SAFE_PATHS``, with system folders only.
+    2. The installer folder (:func:`_tailscale_install_paths`).
+    3. The home folders of ``jacked.findbin.find_bin``. No Tailscale
+       installer uses them, so they come last.
+
+    With no CLI found, this gives the bare name, and the run fails with
+    ``OSError``. The trust claim for step 2 differs by OS:
+
+    - POSIX: ``jacked.findbin.trusted_path_refusal`` checks every folder of
+      the path, and refuses a path that another user can change.
+    - Windows: ``trusted_path_refusal`` checks nothing. The claim rests on
+      the Program Files ACL (only an administrator can write there) and on
+      the service launcher, which clears the environment
+      (``service.environment``) and does not pass ``ProgramFiles``, so the
+      service uses the literal ``C:\\Program Files``. ``jacked webux`` in a
+      shell reads the user's own ``ProgramFiles``: the same user.
     """
-    from jacked.findbin import find_bin, trusted_path_refusal
+    from jacked.findbin import find_bin, find_on_path, trusted_path_refusal
 
-    found = find_bin(TAILSCALE_CLI)
+    found = find_on_path(TAILSCALE_CLI)
     if found:
         return found
     for path in _tailscale_install_paths():
         if os.path.isfile(path) and trusted_path_refusal(path) is None:
             return path
-    return TAILSCALE_CLI
+    return find_bin(TAILSCALE_CLI) or TAILSCALE_CLI
 
 
 def run_tailscale(args: list[str], timeout: float) -> subprocess.CompletedProcess:

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import subprocess
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -511,21 +512,29 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
 # The service PATH has system folders only (service.environment._SAFE_PATHS).
 
 
+def _no_install(monkeypatch, *, on_path=None, home=None, installed=(), refusal=None):
+    monkeypatch.setattr("jacked.findbin.find_on_path", lambda name: on_path)
+    monkeypatch.setattr("jacked.findbin.find_bin", lambda name: home)
+    monkeypatch.setattr(bind, "_tailscale_install_paths", lambda: [str(path) for path in installed])
+    monkeypatch.setattr("jacked.findbin.trusted_path_refusal", lambda path: refusal)
+
+
 def test_the_cli_on_path_comes_first(monkeypatch, tmp_path):
     installed = tmp_path / "Tailscale"
     installed.write_text("")
-    monkeypatch.setattr("jacked.findbin.find_bin", lambda name: "/usr/local/bin/tailscale")
-    monkeypatch.setattr(bind, "_tailscale_install_paths", lambda: [str(installed)])
+    _no_install(monkeypatch, on_path="/usr/local/bin/tailscale", home="/home/u/.local/bin/tailscale",
+                installed=[installed])
 
     assert bind.tailscale_program() == "/usr/local/bin/tailscale"
 
 
-def test_the_installer_folder_is_next(monkeypatch, tmp_path):
+def test_the_installer_folder_comes_before_the_home_folders(monkeypatch, tmp_path):
+    """No Tailscale installer uses ~/.local/bin or ~/.cargo/bin, and on
+    Windows find_bin does not check them, so a stray copy there must not win."""
     installed = tmp_path / "Tailscale"
     installed.write_text("")
-    monkeypatch.setattr("jacked.findbin.find_bin", lambda name: None)
-    monkeypatch.setattr(bind, "_tailscale_install_paths", lambda: [str(tmp_path / "x"), str(installed)])
-    monkeypatch.setattr("jacked.findbin.trusted_path_refusal", lambda path: None)
+    _no_install(monkeypatch, home="/home/u/.local/bin/tailscale",
+                installed=[tmp_path / "missing", installed])
 
     assert bind.tailscale_program() == str(installed)
 
@@ -533,16 +542,19 @@ def test_the_installer_folder_is_next(monkeypatch, tmp_path):
 def test_an_installer_folder_that_others_can_change_is_refused(monkeypatch, tmp_path):
     installed = tmp_path / "Tailscale"
     installed.write_text("")
-    monkeypatch.setattr("jacked.findbin.find_bin", lambda name: None)
-    monkeypatch.setattr(bind, "_tailscale_install_paths", lambda: [str(installed)])
-    monkeypatch.setattr("jacked.findbin.trusted_path_refusal", lambda path: "writable by others")
+    _no_install(monkeypatch, installed=[installed], refusal="writable by others")
 
     assert bind.tailscale_program() == "tailscale"
 
 
+def test_the_home_folders_come_last(monkeypatch):
+    _no_install(monkeypatch, home="/home/u/.local/bin/tailscale")
+
+    assert bind.tailscale_program() == "/home/u/.local/bin/tailscale"
+
+
 def test_no_cli_anywhere_gives_the_bare_name(monkeypatch):
-    monkeypatch.setattr("jacked.findbin.find_bin", lambda name: None)
-    monkeypatch.setattr(bind, "_tailscale_install_paths", lambda: [])
+    _no_install(monkeypatch)
 
     assert bind.tailscale_program() == "tailscale"
 
@@ -551,16 +563,17 @@ def test_no_cli_anywhere_gives_the_bare_name(monkeypatch):
     ("platform", "program_files", "expected"),
     [
         ("darwin", None, ["/Applications/Tailscale.app/Contents/MacOS/Tailscale"]),
-        ("win32", r"D:\Apps", [r"D:\Apps/Tailscale/tailscale.exe", r"C:\Program Files/Tailscale/tailscale.exe"]),
+        ("win32", r"D:\Apps", [r"D:\Apps\Tailscale\tailscale.exe", r"C:\Program Files\Tailscale\tailscale.exe"]),
+        ("win32", None, [r"C:\Program Files\Tailscale\tailscale.exe"]),
         ("linux", None, []),
     ],
 )
 def test_the_installer_folders_of_each_platform(monkeypatch, platform, program_files, expected):
-    monkeypatch.setattr(bind.sys, "platform", platform)
+    # Patch the module under test only: bind.sys, not the process-wide sys.
+    monkeypatch.setattr(bind, "sys", SimpleNamespace(platform=platform))
     if program_files:
         monkeypatch.setenv("ProgramFiles", program_files)
     else:
         monkeypatch.delenv("ProgramFiles", raising=False)
-    monkeypatch.setattr(bind.os.path, "join", lambda *parts: "/".join(parts))
 
     assert bind._tailscale_install_paths() == expected

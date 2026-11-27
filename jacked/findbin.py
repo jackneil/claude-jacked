@@ -393,6 +393,22 @@ _VENDOR_HOME_BINS: dict[str, tuple[str, ...]] = {
 }
 
 
+def find_on_path(name: str) -> str | None:
+    """Find a binary by name on PATH only: the first step of :func:`find_bin`.
+
+    On Windows a hit that ``shutil.which`` found only in the current folder
+    is skipped (see ``_is_unlisted_cwd_hit``). A path-shaped name returns None.
+    """
+    if not _is_bare_name(name):
+        return None
+    found = shutil.which(name)
+    if found and _is_unlisted_cwd_hit(found):
+        # Values-free: the name is a fixed command name.
+        logger.debug("find_bin: skipped a %s in the current folder, which is not on PATH", name)
+        found = _which_on_path(name)
+    return found or None
+
+
 def find_bin(name: str, *, home: str | None = None) -> str | None:
     """Find a binary by name, searching PATH then known install locations.
 
@@ -402,11 +418,7 @@ def find_bin(name: str, *, home: str | None = None) -> str | None:
     """
     if not _is_bare_name(name):
         return None
-    found = shutil.which(name)
-    if found and _is_unlisted_cwd_hit(found):
-        # Values-free: the name is a fixed command name.
-        logger.debug("find_bin: skipped a %s in the current folder, which is not on PATH", name)
-        found = _which_on_path(name)
+    found = find_on_path(name)
     if found:
         return found
 
