@@ -8,7 +8,9 @@ The rules:
   row counts as no row, so its test must still be on the after side. A
   planned row of a later batch is not a problem.
 - Each test that the batch removed needs a counted delete or consolidate
-  row, or a counted row that renames it.
+  row, or a counted row that renames it. The newest counted row of its ID
+  decides, so a delete row of an earlier batch does not explain a removal
+  after a restore.
 - The sides are multisets (ruling 38): a removal or an addition is a change
   of the count of an ID.
 - Each test that the batch added is a new ID of a row of batch N, or the
@@ -124,13 +126,17 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
     counted = counted_rows(rows, batch)
     current = [(label, row) for label, row in counted if row["batch"] == batch]
     problems: list[Problem] = []
-    cut = {row["id"] for _, row in counted if row["mark"] in CUTS}
-    renamed = {row["id"] for _, row in counted if row.get("renamed_to")}
+    newest = _newest_rows(counted)
     for test_id in sorted(removed):
-        if test_id not in cut and test_id not in renamed:
+        rows_of = newest.get(test_id)
+        if rows_of is None:
             problems.append(Problem(None, f"{_gone(test_id, before[test_id], after[test_id])} after batch {batch}, "
                                           f"and no applied delete, consolidate or rename row of batch {batch} or "
                                           "before names it"))
+        elif not all(row["mark"] in CUTS or _renames_away(row) for row in rows_of):
+            problems.append(Problem(None, f"{_gone(test_id, before[test_id], after[test_id])} after batch {batch}, "
+                                          f"and its newest applied row (batch {rows_of[0]['batch']}) does not cut "
+                                          "it or give it a new ID"))
     targets = {new for _, row in current for new in row.get("renamed_to") or []}
     restored = {row["id"] for _, row in current if _restores(row)}
     for test_id in sorted(added):
@@ -138,8 +144,16 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
             problems.append(Problem(None, f"{_new(test_id, before[test_id], after[test_id])} after batch {batch}, "
                                           f"and no applied row of batch {batch} names it in renamed_to or restores "
                                           "it"))
+    renames = [row for _, row in current if row.get("renamed_to")]
     context = _Batch(number=batch, before=before, after=after, removed=removed,
-                     renamed_away=frozenset(row["id"] for _, row in current if row.get("renamed_to")))
+                     # A row renames its test away only when it names other IDs: X -> [X] renames nothing.
+                     departures=Counter(row["id"] for row in renames if _renames_away(row)))
+    arrivals = Counter(new for row in renames for new in row["renamed_to"])
+    for new, count in sorted(arrivals.items()):
+        if 0 < after[new] < count:
+            problems.append(Problem(None, f"{count} rows of batch {batch} give the new ID {one_line(new)}, and "
+                                          f"{after[new]} test{'' if after[new] == 1 else 's'} "
+                                          f"{'has' if after[new] == 1 else 'have'} it after the batch"))
     for label, row in current:
         problems += _row_of_the_batch(label, row, context)
     for label, row in counted:
@@ -163,7 +177,8 @@ class _Batch:
     before: Counter
     after: Counter
     removed: Counter
-    renamed_away: frozenset[str]
+    #: The tests of each ID that a row of the batch renames away to other IDs.
+    departures: Counter
 
 
 def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem]:
@@ -171,8 +186,9 @@ def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem
 
     The test of a cut or of a rename must be a test before the batch (spec
     M1). A new ID of ``renamed_to`` must be new: not a test before the
-    batch, unless a row of the batch renames that test away too (a chain of
-    renames, spec F2). A cut row whose test is still there, with no test of
+    batch, unless rows of the batch rename each test of that ID away too (a
+    chain of renames, spec F2). A row cannot name its own test in
+    ``renamed_to``. A cut row whose test is still there, with no test of
     its ID removed, is a problem; the rows of earlier batches are history
     (ruling 38: one test of two with one ID can stay).
     """
@@ -183,11 +199,16 @@ def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem
         verb = "cuts" if row["mark"] in CUTS else "renames"
         problems.append(Problem(label, f"the row {verb} the test {one_line(test_id)}, and it is not a test before "
                                        f"batch {batch}"))
+    if test_id in (row.get("renamed_to") or []):
+        problems.append(Problem(label, f"the row names its own test {one_line(test_id)} in renamed_to: a rename "
+                                       "gives a test a new ID"))
     for new in row.get("renamed_to") or []:
+        if new == test_id:
+            continue
         if new not in after:
             problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to is not in the tests after "
                                            f"batch {batch}"))
-        if new in before and new not in context.renamed_away:
+        if before[new] > context.departures[new]:
             problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to was already a test before "
                                            f"batch {batch}: a rename gives a test a new ID"))
     if _restores(row) and test_id not in after:
@@ -223,6 +244,30 @@ def _new(test_id: str, before: int, after: int) -> str:
     if before == 0:
         return f"the test {name} is new" if after == 1 else f"{after} tests with the ID {name} are new"
     return f"{more} more test{'' if more == 1 else 's'} {'has' if more == 1 else 'have'} the ID {name}"
+
+
+def _newest_rows(counted: Sequence[tuple[str, Mapping]]) -> dict[str, list[Mapping]]:
+    """The counted rows of each test ID that have its newest batch: they decide what a removal means.
+
+    A delete row of batch 1 does not explain a removal after a restore of
+    batch 2. A delete row of batch 1 does explain the removal of the second
+    test of two with one ID in batch 2 (ruling 38), because it is still the
+    newest row of that ID.
+    """
+    found: dict[str, list[Mapping]] = {}
+    for _, row in counted:
+        rows = found.setdefault(row["id"], [])
+        if rows and rows[0]["batch"] < row["batch"]:
+            rows.clear()
+        if not rows or rows[0]["batch"] == row["batch"]:
+            rows.append(row)
+    return found
+
+
+def _renames_away(row: Mapping) -> bool:
+    """True when the row gives its test other IDs: a row that names its own test renames nothing."""
+    renamed_to = row.get("renamed_to") or []
+    return bool(renamed_to) and row["id"] not in renamed_to
 
 
 def _restores(row: Mapping) -> bool:

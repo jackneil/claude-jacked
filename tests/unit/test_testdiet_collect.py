@@ -401,6 +401,43 @@ def test_a_chain_of_renames_in_one_batch_passes(world):
     assert check(world, BASE_IDS, BASE_IDS - {SUBTRACTS} | {NEW}, [first, second]) == []
 
 
+def test_a_row_that_renames_a_test_to_its_own_id_cannot_open_a_rename_onto_it(world):
+    # Security review of 2f9b5611: KEEPER -> [KEEPER] put KEEPER in the renamed-away set, so the rename
+    # SUBJECT -> [KEEPER] passed, and SUBJECT left with no cut.
+    onto = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[KEEPER])
+    itself = applied("R002", KEEPER, mark="retain", kind=None, renamed_to=[KEEPER])
+    problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [onto, itself])
+    assert texts(problems, "R002") == [
+        f"the row names its own test {KEEPER} in renamed_to: a rename gives a test a new ID"]
+    assert texts(problems, "R001") == [
+        f"the new ID {KEEPER} of renamed_to was already a test before batch 1: a rename gives a test a new ID"]
+
+
+def test_a_removal_after_a_restore_needs_a_new_row(world):
+    # The newest counted row of a test decides: the delete row of batch 1 does not explain a removal after
+    # the restore of batch 2.
+    r1 = applied("R001", SHAPE, kind="shape", batch=1, keeper=None)
+    r2 = make_row("R002", SHAPE, "retain", None, status="applied", batch=2, restore_reason="it guards a real bug")
+    assert texts(check(world, BASE_IDS, BASE_IDS - {SHAPE}, [r1, r2], batch=3)) == [
+        f"the test {SHAPE} is gone after batch 3, and its newest applied row (batch 2) does not cut it or give "
+        "it a new ID"]
+
+
+def test_a_self_rename_does_not_explain_a_removal(world):
+    itself = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[SUBJECT])
+    problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [itself])
+    assert any(text.startswith(f"the test {SUBJECT} is gone after batch 1") for text in texts(problems, None))
+
+
+def test_two_renames_onto_one_new_id_need_two_tests_with_it_after_the_batch(world):
+    first = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[NEW])
+    second = applied("R002", SUBTRACTS, mark="retain", kind=None, renamed_to=[NEW])
+    after = BASE_IDS - {SUBJECT, SUBTRACTS} | {NEW}
+    assert texts(check(world, BASE_IDS, after, [first, second]), None) == [
+        f"2 rows of batch 1 give the new ID {NEW}, and 1 test has it after the batch"]
+    assert check(world, BASE_IDS, [*after, NEW], [first, second]) == []
+
+
 def test_a_consolidate_row_whose_test_is_still_there_is_a_problem(world):
     # Spec M3: the ledger claims a consolidation that did not happen.
     row = applied("R001", SUBTRACTS, mark="consolidate", kind="covered")
