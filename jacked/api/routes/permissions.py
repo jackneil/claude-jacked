@@ -128,7 +128,9 @@ def list_recorded_projects(request: Request):
 
     The installations overview gives only the 20 most recent projects. This
     list has no limit. It reads only the database, never a project folder.
-    No database, or a read that fails, gives an empty list.
+    No database, or a read that fails, gives an empty list. An answer that
+    cannot be encoded is an error, not an empty list: the encoding is after
+    the ``try``.
     """
     from jacked.web.project_activity import list_recorded_projects as _recorded
 
@@ -136,10 +138,11 @@ def list_recorded_projects(request: Request):
     if db is None:
         return {"projects": []}
     try:
-        return threaded_json.json_response({"projects": _recorded(db)})
+        projects = _recorded(db)
     except Exception:
         logger.exception("Could not read the recorded projects")
         return {"projects": []}
+    return threaded_json.json_response({"projects": projects})
 
 
 @router.get("/claude-settings/project-permissions")
