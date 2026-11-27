@@ -124,13 +124,22 @@ async def debug_tasks(request: Request):
     # list so the caller can correlate "is the task object alive" with
     # "is the task body actually ticking".
     last_tick = getattr(request.app.state, "active_poll_last_tick_at", None)
+    # While the poll loop is paused, the watchdog keeps its heartbeat fresh
+    # so that it does not respawn it. The heartbeat then says nothing about
+    # the loop: active_poll_paused and paused_loops say that it is paused.
     heartbeat = {
         "active_poll_last_tick_at_monotonic": last_tick,
         "active_poll_heartbeat_age_seconds": (
             time.monotonic() - last_tick if last_tick is not None else None
         ),
+        "active_poll_paused": loop_switches.is_paused("active_account_poll"),
     }
-    return {"count": len(out), "tasks": out, "heartbeat": heartbeat}
+    return {
+        "count": len(out),
+        "tasks": out,
+        "heartbeat": heartbeat,
+        "paused_loops": loop_switches.paused(),
+    }
 
 
 @router.get("/memory")

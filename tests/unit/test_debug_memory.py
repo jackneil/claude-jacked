@@ -284,6 +284,7 @@ def test_a_paused_loop_runs_no_tick_until_resumed(debug_client, monkeypatch, cap
     monkeypatch.setattr(loop_switches, "PAUSE_POLL_SECONDS", 0.01)
 
     monkeypatch.setattr(loop_switches, "clock", lambda: T0)
+    monkeypatch.setattr(loop_switches, "wall_clock", lambda: T0)
 
     paused = debug_client.post("/api/admin/debug/loops/token_refresh/pause")
     assert paused.json()["paused"] is True
@@ -340,9 +341,94 @@ class _Clock:
 
 @pytest.fixture
 def fake_clock(monkeypatch):
+    """One fake for both clocks: the limit and the shown time move together."""
     clock = _Clock()
     monkeypatch.setattr(loop_switches, "clock", clock)
+    monkeypatch.setattr(loop_switches, "wall_clock", clock)
     return clock
+
+
+def test_a_step_of_the_wall_clock_does_not_change_a_pause(debug_client, monkeypatch):
+    """The limit counts on the monotonic clock; the wall clock only shows it."""
+    monotonic, wall = _Clock(500.0), _Clock(T0)
+    monkeypatch.setattr(loop_switches, "clock", monotonic)
+    monkeypatch.setattr(loop_switches, "wall_clock", wall)
+
+    answer = debug_client.post("/api/admin/debug/loops/logs_watch/pause?minutes=5").json()
+    assert answer["resumes_at"] == _iso(T0 + 300)
+
+    wall.now = T0 - 86400  # NTP or a manual change: one day back.
+    monotonic.now = 500.0 + 299
+    assert loop_switches.is_paused("logs_watch")
+    monotonic.now = 500.0 + 300
+    assert not loop_switches.is_paused("logs_watch")
+
+    loop_switches.pause("logs_watch", 5)
+    wall.now = T0 + 86400  # One day forward: the pause does not end early.
+    assert loop_switches.is_paused("logs_watch")
+
+
+def test_an_unknown_name_does_not_drop_the_line_of_an_ended_pause(fake_clock, caplog):
+    caplog.set_level(logging.INFO, logger="jacked.api.loop_switches")
+    loop_switches.pause("logs_watch", 1)
+    fake_clock.now = T0 + 60
+
+    with pytest.raises(KeyError):
+        loop_switches.pause("no_such_loop", 5)
+    with pytest.raises(KeyError):
+        loop_switches.resume("no_such_loop")
+    assert loop_switches.paused() == []
+
+    ends = [r for r in _pause_lines(caplog) if "by itself" in r.getMessage()]
+    assert len(ends) == 1
+    loop_switches.reset()
+
+
+def test_tasks_says_that_the_poll_loop_is_paused(debug_client, fake_clock):
+    """The watchdog keeps a paused poll loop's heartbeat fresh, so the
+    heartbeat alone would read as a healthy loop."""
+    debug_client.post("/api/admin/debug/loops/active_account_poll/pause")
+
+    body = debug_client.get("/api/admin/debug/tasks").json()
+
+    assert body["heartbeat"]["active_poll_paused"] is True
+    assert body["paused_loops"] == [
+        {"loop": "active_account_poll", "resumes_at": _iso(T0 + 1800)}
+    ]
+    debug_client.post("/api/admin/debug/loops/active_account_poll/resume")
+    body = debug_client.get("/api/admin/debug/tasks").json()
+    assert body["heartbeat"]["active_poll_paused"] is False
+    assert body["paused_loops"] == []
+
+
+def test_a_pause_lasts_across_the_trays_in_process_restart(fake_clock, monkeypatch):
+    """The tray restarts uvicorn on a new event loop in the same process. The
+    lifespan runs reset_locks on its modules and does not clear the pause, so
+    the loop stays paused on the new event loop until its limit."""
+    import importlib
+
+    from tests.unit.api.test_reset_locks import REGISTERED_MODULES
+
+    loop_switches.pause("logs_watch", 10)
+    for name in REGISTERED_MODULES:
+        importlib.import_module(name).reset_locks()
+    assert [p["loop"] for p in loop_switches.paused()] == ["logs_watch"]
+
+    monkeypatch.setattr(loop_switches, "PAUSE_POLL_SECONDS", 0)
+
+    async def _on_a_new_event_loop():
+        task = asyncio.create_task(loop_switches.next_tick("logs_watch"))
+        for _ in range(50):
+            await asyncio.sleep(0)
+        still_paused = not task.done()
+        fake_clock.now = T0 + 600
+        for _ in range(50):
+            if task.done():
+                break
+            await asyncio.sleep(0)
+        return still_paused, task.done()
+
+    assert asyncio.run(_on_a_new_event_loop()) == (True, True)
 
 
 def _pause_lines(caplog) -> list[logging.LogRecord]:

@@ -28,9 +28,15 @@ The state is a dict of names behind a ``threading.Lock``, not an asyncio
 primitive: the tray restarts the server on a new event loop in the same
 process, and an asyncio primitive is bound to one loop. For the same reason
 a pause stays in effect across that restart until the operator resumes the
-loop or the limit comes. :data:`clock` is the wall clock (``time.time``),
-so the limit also counts the time that the machine sleeps; a test replaces
-it. ``tests/unit/test_debug_memory.py`` walks the source: each loop that
+loop or the limit comes: nothing in the lifespan clears it, and
+``tests/unit/test_debug_memory.py`` pins that.
+
+The limit counts on :data:`clock`, a monotonic clock, so a step of the wall
+clock (NTP, a manual change) cannot make a pause longer or shorter. A
+monotonic clock does not count the time that the machine sleeps on every
+platform, and the loops do not run then either. The resume time in the
+answers and in the log is :data:`wall_clock` at the pause plus the limit.
+A test replaces both clocks. ``tests/unit/test_debug_memory.py`` walks the source: each loop that
 ``main.py`` starts has its name in :data:`LOOPS` and calls ``next_tick`` with
 that name, or it is in :data:`NOT_SWITCHABLE` with the reason.
 """
@@ -85,11 +91,14 @@ PAUSE_RISKS = {
     "token_refresh": "Tokens can expire while this loop is paused.",
 }
 
-# The wall clock, in seconds. A test replaces it.
-clock = time.time
+# The clock of the limit (monotonic) and the clock of the shown resume time
+# (wall). A test replaces them.
+clock = time.monotonic
+wall_clock = time.time
 
-# name -> the clock() value at which the loop resumes by itself.
-_paused: dict[str, float] = {}
+# name -> (the clock() value at which the loop resumes by itself, the wall
+# time that the answers show for it).
+_paused: dict[str, tuple[float, float]] = {}
 _lock = threading.Lock()
 
 
@@ -99,7 +108,7 @@ def _iso(epoch: float) -> str:
 
 def _expire_locked(now: float) -> list[str]:
     """Remove each pause whose limit has come. Return the names, sorted."""
-    ended = sorted(name for name, until in _paused.items() if until <= now)
+    ended = sorted(name for name, (until, _wall) in _paused.items() if until <= now)
     for name in ended:
         del _paused[name]
     return ended
@@ -139,19 +148,20 @@ def pause(name: str, minutes: int = PAUSE_MINUTES_DEFAULT) -> bool:
         raise ValueError(
             f"a pause is from {PAUSE_MINUTES_MIN} to {PAUSE_MINUTES_MAX} minutes"
         )
+    _known(name)
     now = clock()
-    until = now + minutes * 60
+    shown = wall_clock() + minutes * 60
     with _lock:
         ended = _expire_locked(now)
-        was_running = _known(name) not in _paused
-        _paused[name] = until
+        was_running = name not in _paused
+        _paused[name] = (now + minutes * 60, shown)
     _log_auto_resume(ended)
     risk = PAUSE_RISKS.get(name)
     logger.warning(
         "Background loop %s is paused by the debug switch for %d minutes, until %s%s",
         name,
         minutes,
-        _iso(until),
+        _iso(shown),
         f". {risk}" if risk else "",
     )
     return was_running
@@ -162,9 +172,10 @@ def resume(name: str) -> bool:
 
     A name that is not in :data:`LOOPS` raises ``KeyError``.
     """
+    _known(name)
     with _lock:
         ended = _expire_locked(clock())
-        resumed = _paused.pop(_known(name), None) is not None
+        resumed = _paused.pop(name, None) is not None
     _log_auto_resume(ended)
     if resumed:
         logger.info("Background loop %s is resumed by the debug switch", name)
@@ -183,7 +194,7 @@ def paused() -> list[dict]:
     _expire()
     with _lock:
         return [
-            {"loop": name, "resumes_at": _iso(until)} for name, until in sorted(_paused.items())
+            {"loop": name, "resumes_at": _iso(shown)} for name, (_until, shown) in sorted(_paused.items())
         ]
 
 
