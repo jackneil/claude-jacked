@@ -19,8 +19,12 @@ it is, so the event loop does no encoding.
 The bytes are the same as the bytes of FastAPI's default path:
 
 - ``json_response`` is for a route with no ``response_model``. It runs
-  ``jsonable_encoder``, then ``JSONResponse.render`` (``ensure_ascii=False``,
-  ``allow_nan=False``, separators ``(",", ":")``).
+  ``jsonable_encoder``, then writes the bytes of ``JSONResponse.render``
+  (``ensure_ascii=False``, ``allow_nan=False``, separators ``(",", ":")``).
+  It encodes a list one item at a time and joins the parts. One C
+  ``json.dumps`` call holds the GIL from start to end, so one call for a
+  large list stops the event loop for that full time, even from a worker
+  thread. A short call for each item lets the loop run between the items.
 - ``model_response`` is for a route with a ``response_model``, or with a
   return annotation, which FastAPI uses as the model. It validates the answer
   against the model and writes it with pydantic, the same as FastAPI does.
@@ -33,22 +37,58 @@ complete.
 
 from __future__ import annotations
 
+import json
 from functools import cache
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import ResponseValidationError
 from pydantic import TypeAdapter, ValidationError
-from starlette.responses import JSONResponse, Response
+from starlette.responses import Response
 
 
-def json_response(content: Any) -> JSONResponse:
+# The options of starlette's JSONResponse.render. One encoder is safe to share
+# between threads: each encode() call makes its own C encoder.
+_ENCODE = json.JSONEncoder(
+    ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")
+).encode
+
+
+def _encode_list(items: list) -> str:
+    return "[" + ",".join(_ENCODE(item) for item in items) + "]"
+
+
+def _encode_in_parts(value: Any) -> str:
+    """Return the text of ``_ENCODE(value)``, with each large list encoded in parts.
+
+    A list at the top, or a list that is a value of a dict at the top, is
+    encoded one item at a time. A dict with a key that is not a string goes
+    to ``_ENCODE`` whole, because ``json.dumps`` changes such a key to text.
+
+    >>> value = {"rows": [{"n": "é"}, [], None], "total": 1.5}
+    >>> _encode_in_parts(value) == _ENCODE(value)
+    True
+    >>> _encode_in_parts({1: [True]})
+    '{"1":[true]}'
+    """
+    if isinstance(value, list):
+        return _encode_list(value)
+    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        return "{" + ",".join(
+            _ENCODE(key) + ":" + (_encode_list(item) if isinstance(item, list) else _ENCODE(item))
+            for key, item in value.items()
+        ) + "}"
+    return _ENCODE(value)
+
+
+def json_response(content: Any) -> Response:
     """Encode ``content`` as FastAPI encodes a route that has no model.
 
     >>> json_response({"name": "café", "rows": [1, None]}).body.decode("utf-8")
     '{"name":"café","rows":[1,null]}'
     """
-    return JSONResponse(jsonable_encoder(content))
+    body = _encode_in_parts(jsonable_encoder(content)).encode("utf-8")
+    return Response(body, media_type="application/json")
 
 
 @cache

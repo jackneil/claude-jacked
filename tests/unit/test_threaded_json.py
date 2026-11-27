@@ -16,7 +16,10 @@ These tests prove four things:
 - A route with a ``response_model`` still validates and filters its answer.
 - No JSON encoding of a listed route runs on the event loop thread. The
   check reads the framework calls (``serialize_response``,
-  ``JSONResponse.render``, ``TypeAdapter.dump_json``), not the helper.
+  ``JSONResponse.render``, ``TypeAdapter.dump_json``) and the item encoder
+  of ``threaded_json``.
+- ``json_response`` encodes a list one item at a time, with the bytes of
+  ``JSONResponse.render``.
 - The answer holds every row: the change adds no limit and no page size.
 
 The apps are built in-process on temporary databases. No test starts a
@@ -36,6 +39,7 @@ from pathlib import Path
 import fastapi.routing
 import pytest
 from fastapi import FastAPI
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import ResponseValidationError
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, TypeAdapter, ValidationError
@@ -323,10 +327,13 @@ def _on_loop() -> bool:
 
 @pytest.mark.parametrize("url,path", CHANGED_ROUTES + ALREADY_OFF_LOOP)
 def test_the_encoding_runs_off_the_event_loop_thread(dashboard, monkeypatch, url, path):
+    from jacked.api import threaded_json
+
     seen: list[tuple[str, bool]] = []
     real_serialize = fastapi.routing.serialize_response
     real_render = JSONResponse.render
     real_dump = TypeAdapter.dump_json
+    real_encode = threaded_json._ENCODE
 
     async def spy_serialize(*args, **kwargs):
         seen.append(("serialize_response", _on_loop()))
@@ -340,7 +347,12 @@ def test_the_encoding_runs_off_the_event_loop_thread(dashboard, monkeypatch, url
         seen.append(("TypeAdapter.dump_json", _on_loop()))
         return real_dump(self, *args, **kwargs)
 
+    def spy_encode(value):
+        seen.append(("threaded_json._ENCODE", _on_loop()))
+        return real_encode(value)
+
     monkeypatch.setattr(fastapi.routing, "serialize_response", spy_serialize)
+    monkeypatch.setattr(threaded_json, "_ENCODE", spy_encode)
     monkeypatch.setattr(JSONResponse, "render", spy_render)
     monkeypatch.setattr(TypeAdapter, "dump_json", spy_dump)
 
@@ -351,6 +363,61 @@ def test_the_encoding_runs_off_the_event_loop_thread(dashboard, monkeypatch, url
     assert seen, f"{url}: no JSON encoding was seen"
     on_loop = [name for name, loop in seen if loop or name == "serialize_response"]
     assert on_loop == [], f"{url}: encoded on the event loop by {on_loop}"
+
+
+@pytest.mark.parametrize("content", [
+    # A list that is a value of a dict at the top: the {"messages": [...]} shape.
+    {"messages": [{"text": TEXT, "nested": {"a": [1, {"b": None}], "c": TINY}}, [], {}],
+     "empty": [], "count": 3, "label": TEXT},
+    # A list at the top.
+    [{"text": TEXT, "nested": {"d": {"e": []}}}, [], TINY, None, True, "\u2028"],
+    [],
+    {},
+    # A key that is not a string goes to json.dumps whole, which writes it as text.
+    {1: [TEXT], "x": []},
+    TEXT,
+])
+def test_a_chunked_answer_has_the_bytes_of_json_response_render(content):
+    from jacked.api import threaded_json
+
+    expected = JSONResponse(jsonable_encoder(content))
+    actual = threaded_json.json_response(content)
+    assert actual.body == expected.body
+    assert actual.status_code == expected.status_code
+    assert actual.headers.items() == expected.headers.items()
+
+
+def test_json_response_encodes_each_list_item_in_its_own_call(monkeypatch):
+    """No single C encoder call covers a whole list, so the loop can run between items."""
+    from jacked.api import threaded_json
+
+    sizes: list[int] = []
+    real_encode = threaded_json._ENCODE
+
+    def spy_encode(value):
+        text = real_encode(value)
+        sizes.append(len(text))
+        return text
+
+    monkeypatch.setattr(threaded_json, "_ENCODE", spy_encode)
+    rows = [{"id": i, "text": TEXT} for i in range(1_000)]
+    for content in ({"messages": rows, "total": 1_000}, rows):
+        sizes.clear()
+        body = threaded_json.json_response(content).body
+        assert body == JSONResponse(content).body
+        # One call for each row, plus the keys and the scalar of the dict shape.
+        assert len(sizes) >= len(rows)
+        assert max(sizes) < len(body) / 100
+
+
+def test_a_chunked_answer_still_refuses_a_value_that_is_not_json():
+    from jacked.api import threaded_json
+
+    for content in ({"rows": [1.0, float("nan")]}, [float("inf")]):
+        with pytest.raises(ValueError):
+            JSONResponse(content)
+        with pytest.raises(ValueError):
+            threaded_json.json_response(content)
 
 
 def test_a_listed_route_answer_holds_every_row(tmp_path):
