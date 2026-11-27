@@ -21,7 +21,7 @@ from click.testing import CliRunner
 from jacked.cli import main
 from jacked.testdiet import history, ids, ledger, privacy, store, tree
 from jacked.testdiet.junit import read_junit
-from jacked.testdiet.idset import IdSet, Sides, id_set
+from jacked.testdiet.idset import IdSet, RefError, Sides, id_set
 from jacked.testdiet.ledger_model import file_of, resolve_files
 from jacked.testdiet.model import ListingError, TreeId
 from jacked.testdiet.reconcile import reconcile
@@ -1197,6 +1197,91 @@ def test_a_gate_in_a_subfolder_matches_its_deleted_test_file_from_the_top(repo, 
     after = collect_id()
     result = check_ids(before, after, ledger_file(repo))
     assert result.exit_code == 0, result.stderr
+
+
+# --------------------------------------------------------------------------- the gaps of spec M6 and quality F8
+
+
+def test_ids_refuses_a_batch_2_before_that_differs_from_the_after_of_batch_1(repo, here):
+    _batch_1_done(repo)
+    keep = repo.top / "tests" / "test_keep.py"
+    keep.write_bytes(keep.read_bytes() + b"\n# a change between the batches\n")
+    commit_all(repo.repo, "a change between the batches")
+    moved = collect_id()
+    later = apply_batch(repo, 2, drop_subtracts(repo))
+    result = check_ids(moved, later, ledger_file(repo), batch=2)
+    assert result.exit_code == 1
+    assert has_line(result, "the tree of --before differs from the after tree of batch 1 outside the run files: "
+                            "1 path, such as tests/test_keep.py")
+
+
+def test_an_added_id_that_only_an_earlier_batch_names_is_a_problem(world):
+    # Ruling 3, its added-ID half: the renamed_to of a row of batch 1 is history at batch 2.
+    early = applied("R001", SUBTRACTS, mark="retain", kind=None, renamed_to=[NEW], batch=1)
+    assert has(check(world, BASE_IDS, BASE_IDS | {NEW}, [early], batch=2), None, f"the test {NEW} is new after batch 2")
+
+
+def test_a_batch_that_removes_the_keeper_of_an_earlier_row_is_a_problem(world):
+    # Quality F8 (b): the keeper of a covered cut of batch 1 must stay after batch 2. This also kills the
+    # mutant "counted_rows reads only batch N".
+    first = applied("R001", SUBTRACTS, kind="covered", keeper=KEEPER, batch=1)
+    second = applied("R002", KEEPER, kind="shape", keeper=None, batch=2)
+    problems = check(world, BASE_IDS - {SUBTRACTS}, BASE_IDS - {SUBTRACTS, KEEPER}, [first, second], batch=2)
+    assert texts(problems, "R001") == [f"the keeper {KEEPER} is not in the tests after batch 2"]
+
+
+@pytest.mark.parametrize("case", ["planned", "earlier", "not-retain"])
+def test_a_restore_needs_an_applied_retain_row_of_the_batch(world, case):
+    over = {"planned": {"status": "planned", "batch": 2}, "earlier": {"status": "applied", "batch": 1},
+            "not-retain": {"status": "applied", "batch": 2}}[case]
+    row = make_row("R001", SHAPE, "fix" if case == "not-retain" else "retain", None,
+                   restore_reason="it guards a real bug", **over)
+    assert has(check(world, BASE_IDS - {SHAPE}, BASE_IDS, [row], batch=2), None, f"the test {SHAPE} is new after batch 2")
+
+
+@pytest.mark.parametrize("case", ["failed", "no-data", "tree-changed"])
+def test_ids_refuses_an_after_run_ref_that_is_red_or_partial(repo, here, case):
+    # Quality F8 (a): the bad run is the after side, the realistic case (a red after gate).
+    first, second = _batch_with_run_refs(repo)
+    bad = {"failed": {"exit_code": 1}, "no-data": {"tests": None}, "tree-changed": {"tree_changed": True}}[case]
+    before = _run_ref(repo, "20261127T100000", first)
+    after = _run_ref(repo, "20261127T110000", second, gone={SHAPE}, **bad)
+    data = ledger_file(repo).read_bytes()
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    (line,) = result.stderr.splitlines()
+    assert line.startswith(f"jacked tests: --after {after}: the run proves no tree: ")
+    assert ledger_file(repo).read_bytes() == data
+
+
+def test_ids_refuses_a_batch_that_deletes_production_code(repo, here):
+    before = start(repo, [])
+    after = apply_batch(repo, 1, lambda: git(repo.repo, "rm", "-q", "src/calc.py"))
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    assert has_line(result, "batch 1 deletes src/calc.py, a file that holds no test: a run never deletes production code")
+
+
+def test_a_ref_that_names_a_collection_and_a_run_is_refused(repo):
+    run_id = store_run(repo.store, "20261127T100000", exit_code=0, tests=[make_case(SHAPE, "tests/test_shape.py", 1)],
+                       tree=repo.base_tree, commit=repo.base_commit, command_sha=GATE)
+    store.write_collection(repo.store, store.Collection(
+        id=run_id, created="2026-11-27T10:00:00+00:00", runner="pytest", folder=".", command_sha=GATE,
+        tree=TreeId(commit=repo.base_commit, tree=repo.base_tree, clean=True), ids=(SHAPE,)))
+    with pytest.raises(RefError, match="it names a collection and a run of the history"):
+        id_set(repo.store, run_id)
+
+
+def test_ids_refuses_an_after_ref_whose_tree_is_not_in_the_repository(repo, here):
+    before = start(repo, [shape_row()])
+    real = store.read_collection(repo.store, before)
+    ghost = store.Collection(id=history.new_run_id(), created=real.created, runner="pytest", folder=".",
+                             command_sha=real.command_sha, tree=TreeId(commit="ab" * 20, tree="cd" * 20, clean=True),
+                             ids=real.ids)
+    store.write_collection(repo.store, ghost)
+    result = check_ids(before, ghost.id, ledger_file(repo))
+    assert result.exit_code == 1
+    assert has_line(result, "the tree of --after is not in the repository")
 
 
 # --------------------------------------------------------------------------- prune reaches the collections
