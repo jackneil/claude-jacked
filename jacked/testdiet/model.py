@@ -172,6 +172,9 @@ class CaseResult:
     ``file`` is a repository-relative POSIX path inside the root, or None.
     ``seconds`` is None when the report holds no time. ``failure_type`` is
     the ``type`` attribute of the failure element, never its message.
+    ``count`` is the number of tests with this ID (ruling 38): two tests of
+    vitest or jest can have one title, so it can be more than 1 for them. A
+    record with no count reads as 1.
     """
 
     id: str
@@ -180,6 +183,7 @@ class CaseResult:
     state: str
     failure_type: str | None
     attempts: int
+    count: int = 1
 
 
 @dataclass(frozen=True)

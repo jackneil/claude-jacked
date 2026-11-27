@@ -1,0 +1,3 @@
+src/duplicate.test.js > group > reads a number
+src/duplicate.test.js > group > reads a number
+src/duplicate.test.js > passes

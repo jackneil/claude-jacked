@@ -4,6 +4,15 @@ Run it from the repository root:
 
     uv run python tests/fixtures/testdiet/capture.py
 
+To capture only some sample runs, give their names after ``--only``:
+
+    uv run python tests/fixtures/testdiet/capture.py --only vitest_duplicate jest_duplicate
+
+Then the script keeps each other report and each other run of
+``PROVENANCE.json`` as it is, and each new run gets its own ``date``. It
+stops when a tool version is not the version in ``PROVENANCE.json``: then
+make a full capture.
+
 For each sample project in ``projects/``, the script:
 
 1. copies the project to a new temporary folder;
@@ -240,6 +249,29 @@ def captures(python: Path) -> list[dict]:
               JEST_JUNIT_ENV),
              ("list", ["npx", "--no-install", "jest", "--listTests"], {}),
          ]},
+        # Two tests with one title: what each JUnit reporter and listing writes for them (ruling 38).
+        {"name": "vitest_duplicate", "project": "vitest_duplicate", "npm": ["vitest"],
+         "commands": [
+             ("run", ["npx", "--no-install", "vitest", "run", "--reporter=default", "--reporter=junit",
+                      "--outputFile.junit=junit.xml"], {}),
+             ("list", ["npx", "--no-install", "vitest", "list", "--no-staticParse"], {}),
+         ]},
+        {"name": "jest_duplicate", "project": "jest_duplicate", "npm": ["jest", "jest-junit"],
+         "commands": [
+             ("run", ["npx", "--no-install", "jest", "--ci", "--reporters=default", "--reporters=jest-junit"],
+              JEST_JUNIT_ENV),
+         ]},
+        # A test that fails one time and passes on its retry: one element or two (ruling 38).
+        {"name": "vitest_retry", "project": "vitest_retry", "npm": ["vitest"],
+         "commands": [
+             ("run", ["npx", "--no-install", "vitest", "run", "--reporter=default", "--reporter=junit",
+                      "--outputFile.junit=junit.xml"], {}),
+         ]},
+        {"name": "jest_retry", "project": "jest_retry", "npm": ["jest", "jest-junit"],
+         "commands": [
+             ("run", ["npx", "--no-install", "jest", "--ci", "--reporters=default", "--reporters=jest-junit"],
+              JEST_JUNIT_ENV),
+         ]},
         {"name": "playwright", "project": "playwright", "npm": ["@playwright/test"],
          "commands": [
              ("run", ["npx", "--no-install", "playwright", "test", "--reporter=list,junit", "--workers=1"],
@@ -355,7 +387,33 @@ def tool_versions(env: dict[str, str], python: Path, tmp: Path) -> dict:
     }
 
 
-def main() -> int:
+def _only(argv: list[str]) -> set[str] | None:
+    """The names after ``--only``, or None for a full capture."""
+    if not argv:
+        return None
+    if argv[0] != "--only" or len(argv) < 2:
+        raise CaptureError("usage: capture.py [--only NAME ...]")
+    return set(argv[1:])
+
+
+def _merge(only: set[str], tools: dict, runs: list[dict], written: dict[str, bytes]) -> dict:
+    """The provenance of a capture with ``--only``: the old runs and files, with the new runs in place."""
+    old = json.loads(PROVENANCE.read_bytes())
+    if old["tools"] != tools:
+        changed = sorted(name for name in set(old["tools"]) | set(tools) if old["tools"].get(name) != tools.get(name))
+        raise CaptureError(f"the tools differ from PROVENANCE.json ({', '.join(changed)}); make a full capture")
+    stale = {name for run in old["runs"] if run["name"] in only for name in run["files"]} - set(written)
+    for name in stale:
+        (REPORTS / name).unlink(missing_ok=True)
+    for run in runs:
+        run["date"] = datetime.date.today().isoformat()
+    order = [spec["name"] for spec in captures(Path("python"))]
+    merged = [run for run in old["runs"] if run["name"] not in only] + runs
+    return {**old, "runs": sorted(merged, key=lambda run: order.index(run["name"]))}
+
+
+def main(argv: list[str] | None = None) -> int:
+    only = _only(sys.argv[1:] if argv is None else argv)
     private = {"host": socket.gethostname(), "login": getpass.getuser(), "home": str(Path.home())}
     with tempfile.TemporaryDirectory(prefix="testdiet-capture-") as tmp_name:
         tmp = Path(tmp_name).resolve()
@@ -387,12 +445,24 @@ def main() -> int:
         tools.update(tool_versions(env, python, tmp))
         runs = []
         written: dict[str, bytes] = {}
-        for spec in captures(python):
+        specs = [spec for spec in captures(python) if only is None or spec["name"] in only]
+        if only is not None and only - {spec["name"] for spec in specs}:
+            raise CaptureError(f"no sample run is named {', '.join(sorted(only - {s['name'] for s in specs}))}")
+        for spec in specs:
             record, outputs = capture_one(spec, tmp, env, private)
             record["name"] = spec["name"]
             record["files"] = sorted(outputs)
             runs.append(record)
             written.update(outputs)
+    if only is not None:
+        provenance = _merge(only, tools, runs, written)
+        text = json.dumps(provenance, indent=2, sort_keys=False) + "\n"
+        _check_private("PROVENANCE.json", text.encode(), private)
+        for name, data in sorted(written.items()):
+            (REPORTS / name).write_bytes(data)
+        PROVENANCE.write_bytes(text.encode())
+        print(f"wrote {len(written)} files to {REPORTS.relative_to(REPO_ROOT)} and PROVENANCE.json")
+        return 0
     if REPORTS.exists():
         shutil.rmtree(REPORTS)
     REPORTS.mkdir()

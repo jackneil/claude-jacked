@@ -144,6 +144,32 @@ def test_the_pytest_rerun_report_shows_two_attempts_and_no_failure():
     assert cases["tests/test_rerun.py::test_passes"].attempts == 1
 
 
+def test_two_tests_with_one_title_count_two_and_a_rerun_or_a_retry_counts_one():
+    """Ruling 38, from real captures: the count of an ID is the number of tests with that ID.
+
+    vitest and jest write one element for each test, so two tests with one
+    title are two elements (vitest_duplicate, jest_duplicate). A retry of
+    vitest or jest stays one element (vitest_retry, jest_retry). For pytest
+    (pytest_rerun) and go (go_rerun), a second element with one ID is a
+    rerun, so their count stays 1.
+    """
+    from tests._testdiet import REPORTS
+
+    for project in ("vitest_duplicate", "jest_duplicate"):
+        data = read_junit(fixture_reports(project), root=fixture_project(project), report_root=REPORT_ROOT)
+        assert {case.id: case.count for case in data.tests} == {
+            "src/duplicate.test.js > group > reads a number": 2, "src/duplicate.test.js > passes": 1}, project
+    for path in sorted(REPORTS.glob("*.xml")):
+        if "duplicate" in path.stem:
+            continue
+        project = fixture_project(path.stem) if (PROJECTS / path.stem).is_dir() else Path("/nowhere")
+        data = read_junit([path], root=project, report_root=REPORT_ROOT)
+        assert {case.count for case in data.tests} == {1}, path.name
+    rerun = read_junit(fixture_reports("pytest_rerun"), root=fixture_project("pytest_rerun"), report_root=REPORT_ROOT)
+    assert {case.id: (case.attempts, case.count) for case in rerun.tests}[
+        "tests/test_rerun.py::test_fails_then_passes"] == (2, 1)
+
+
 def test_a_flaky_failure_element_counts_as_a_failed_attempt(tmp_path):
     report = _write(tmp_path, (
         '<testsuites name="nextest-run"><testsuite name="c">'
@@ -268,7 +294,8 @@ def test_provenance_names_the_two_rewrites_as_the_only_changes():
         "Each hostname attribute is replaced by gate.example.",
     ]
     names = {run["name"] for run in data["runs"]}
-    assert set(RUNNERS) | {"pytest_rerun", "pytest_import_error", "playwright_moved", "go_rerun"} == names
+    assert set(RUNNERS) | {"pytest_rerun", "pytest_import_error", "playwright_moved", "go_rerun", "vitest_duplicate",
+                           "jest_duplicate", "vitest_retry", "jest_retry"} == names
     listed = {name for run in data["runs"] for name in run["files"]}
     assert listed == {path.name for path in (FIXTURES / "reports").iterdir()}
 

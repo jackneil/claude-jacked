@@ -63,8 +63,9 @@ class Collection:
 
     ``folder`` is the folder that the command ran in, relative to the top of
     the work tree ("." at the top). ``command_sha`` is ``tree.command_sha``
-    of the command and that folder. ``ids`` are sorted and unique, in the
-    form of ``ids.ids_from_listing``.
+    of the command and that folder. ``ids`` are sorted, in the form of
+    ``ids.ids_from_listing``. An ID that the listing gives two times is in
+    ``ids`` two times: it names two tests (ruling 38).
     """
 
     id: str
@@ -80,7 +81,7 @@ def write_collection(store: Path, collection: Collection) -> None:
     """Write ``collection`` into ``store``: the IDs file first, then the meta file. Each write is atomic."""
     collection_id = history.check_id(collection.id)
     folder = Path(store) / COLLECTIONS
-    ids = sorted(set(collection.ids))
+    ids = sorted(collection.ids)
     # ASCII JSON: an ID that is not UTF-8 (a lone surrogate) is kept as an escape.
     raw = json.dumps({"runner": collection.runner, "ids": ids}, ensure_ascii=True,
                      separators=(",", ":")).encode("ascii")

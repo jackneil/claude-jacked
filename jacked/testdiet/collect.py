@@ -92,7 +92,8 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
         return 1, None
     code, text = _listing(list(argv), Path(cwd))
     try:
-        found = sorted(set(ids.ids_from_listing(runner, text, root=top)))
+        # No set: an ID that the listing gives two times names two tests (ruling 38).
+        found = sorted(ids.ids_from_listing(runner, text, root=top))
     except ListingError as exc:
         exited = "" if code == 0 else f" (the list command exited with {code})"
         emit(f"the {runner} listing holds an error at line {exc.line}{exited}, so collect stores nothing. Run the "

@@ -107,24 +107,30 @@ def counted_rows(rows: Sequence[tuple[str, Mapping]], batch: int) -> list[tuple[
 
 
 def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -> list[Problem]:
-    """The rules of the test IDs, on the valid rows ``rows`` (``Check.rows``). No git, no store."""
+    """The rules of the test IDs, on the valid rows ``rows`` (``Check.rows``). No git, no store.
+
+    The sides are multisets (ruling 38): a removal or an addition is a change
+    of the count of an ID, so one test of two with one title counts too.
+    """
     before, after = sides.before.ids, sides.after.ids
+    removed, added = before - after, after - before
     counted = counted_rows(rows, batch)
     current = [(label, row) for label, row in counted if row["batch"] == batch]
     problems: list[Problem] = []
     cut = {row["id"] for _, row in counted if row["mark"] in CUTS}
     renamed = {row["id"] for _, row in counted if row.get("renamed_to")}
-    for test_id in sorted(before - after):
+    for test_id in sorted(removed):
         if test_id not in cut and test_id not in renamed:
-            problems.append(Problem(None, f"the test {one_line(test_id)} is gone after batch {batch}, and no "
-                                          f"applied delete, consolidate or rename row of batch {batch} or "
+            problems.append(Problem(None, f"{_gone(test_id, before[test_id], after[test_id])} after batch {batch}, "
+                                          f"and no applied delete, consolidate or rename row of batch {batch} or "
                                           "before names it"))
     targets = {new for _, row in current for new in row.get("renamed_to") or []}
     restored = {row["id"] for _, row in current if _restores(row)}
-    for test_id in sorted(after - before):
+    for test_id in sorted(added):
         if test_id not in targets and test_id not in restored:
-            problems.append(Problem(None, f"the test {one_line(test_id)} is new after batch {batch}, and no "
-                                          f"applied row of batch {batch} names it in renamed_to or restores it"))
+            problems.append(Problem(None, f"{_new(test_id, before[test_id], after[test_id])} after batch {batch}, "
+                                          f"and no applied row of batch {batch} names it in renamed_to or restores "
+                                          "it"))
     for label, row in current:
         for new in row.get("renamed_to") or []:
             if new not in after:
@@ -133,16 +139,44 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
         if _restores(row) and row["id"] not in after:
             problems.append(Problem(label, f"the row restores the test {one_line(row['id'])}, and it is not in "
                                            f"the tests after batch {batch}"))
-    for label, row in counted:
-        if row["mark"] == "delete" and row["id"] in after:
+    for label, row in current:
+        # A row of an earlier batch is history: one test of two with its ID can stay (ruling 38).
+        if row["mark"] == "delete" and row["id"] in after and not removed[row["id"]]:
             problems.append(Problem(label, f"the row deletes the test {one_line(row['id'])}, and the test is "
                                            f"still in the tests after batch {batch}"))
+    for label, row in counted:
         problems += _keeper_problems(label, row, sides.after, batch)
     for label, row in rows:
         if row["status"] == "proposed" and row["id"] not in after:
             problems.append(Problem(label, f"the row is proposed, so its test {one_line(row['id'])} must stay, "
                                            f"and it is not in the tests after batch {batch}"))
     return problems
+
+
+def _gone(test_id: str, before: int, after: int) -> str:
+    """The start of the line of a removal: one test, every test of an ID, or some of them.
+
+    >>> _gone("a", 1, 0), _gone("a", 2, 1), _gone("a", 3, 0)
+    ('the test a is gone', '1 of the 2 tests with the ID a is gone', 'the 3 tests with the ID a are gone')
+    """
+    name, gone = one_line(test_id), before - after
+    if before == 1:
+        return f"the test {name} is gone"
+    if after == 0:
+        return f"the {before} tests with the ID {name} are gone"
+    return f"{gone} of the {before} tests with the ID {name} {'is' if gone == 1 else 'are'} gone"
+
+
+def _new(test_id: str, before: int, after: int) -> str:
+    """The start of the line of an addition: a new test, new tests of one ID, or more tests of an ID.
+
+    >>> _new("a", 0, 1), _new("a", 0, 2), _new("a", 1, 2)
+    ('the test a is new', '2 tests with the ID a are new', '1 more test has the ID a')
+    """
+    name, more = one_line(test_id), after - before
+    if before == 0:
+        return f"the test {name} is new" if after == 1 else f"{after} tests with the ID {name} are new"
+    return f"{more} more test{'' if more == 1 else 's'} {'has' if more == 1 else 'have'} the ID {name}"
 
 
 def _restores(row: Mapping) -> bool:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from click.testing import CliRunner
 from jacked.cli import main
 from jacked.testdiet import history, ids, ledger, privacy, store, tree
 from jacked.testdiet.junit import read_junit
-from jacked.testdiet.idset import IdSet, Sides
+from jacked.testdiet.idset import IdSet, Sides, id_set
 from jacked.testdiet.ledger_model import file_of, resolve_files
 from jacked.testdiet.model import ListingError, TreeId
 from jacked.testdiet.reconcile import reconcile
@@ -99,8 +100,9 @@ def collect_id(*argv: str) -> str:
 
 def side(world: World, test_ids, *, tree_hash: str | None = None, states=None, folder: str = ".",
          runner: str = "pytest") -> IdSet:
+    """One side with the tests ``test_ids``: an ID that is in it two times is two tests (ruling 38)."""
     files = {file_of("pytest", test_id) for test_id in test_ids} - {None}
-    return IdSet(ids=frozenset(test_ids), tree=TreeId(commit=world.base_commit, tree=tree_hash or world.base_tree,
+    return IdSet(ids=Counter(test_ids), tree=TreeId(commit=world.base_commit, tree=tree_hash or world.base_tree,
                                                       clean=True),
                  command_sha=LIST_SHA, states=states, files=frozenset(files), folder=folder, runner=runner)
 
@@ -276,7 +278,66 @@ def test_collect_refuses_a_listing_with_no_id_and_a_list_command_that_changes_th
     assert store.collection_ids(repo.store) == set()
 
 
+def test_collect_keeps_an_id_that_the_listing_gives_two_times(repo, here):
+    twice = [sys.executable, "-c", "print('tests/test_calc.py::test_adds'); print('tests/test_calc.py::test_adds')"]
+    result = invoke("collect", "--runner", "pytest", "--", *twice)
+    assert result.exit_code == 0, result.stderr
+    found = store.read_collection(repo.store, result.stdout.splitlines()[-1])
+    assert found.ids == ("tests/test_calc.py::test_adds", "tests/test_calc.py::test_adds")
+    assert "collected 2 test IDs" in result.stderr
+
+
 # --------------------------------------------------------------------------- reconcile: the test IDs
+
+
+DUPLICATE = "src/duplicate.test.js > group > reads a number"
+
+
+def _duplicate_sides(world: World, tmp_path) -> tuple[Sides, str]:
+    """Run refs from the captured vitest_duplicate report: before has two tests with one title, after has one.
+
+    Both sides go through the recorder's own reader and the store. The after
+    report is the captured report without its second element of that title.
+    """
+    report = fixture_reports("vitest_duplicate")[0]
+    text = report.read_text(encoding="utf-8")
+    start_tag = '<testcase classname="src/duplicate.test.js" name="group &gt; reads a number"'
+    second = text.index(start_tag, text.index(start_tag) + 1)
+    end = text.index("</testcase>", second) + len("</testcase>")
+    after_report = tmp_path / "after.xml"
+    after_report.write_text(text[:second] + text[end:], encoding="utf-8")
+    root = fixture_project("vitest_duplicate")
+    found = []
+    for when, path in (("20261127T100000", report), ("20261127T110000", after_report)):
+        data = read_junit([path], root=root, report_root=REPORT_ROOT)
+        found.append(store_run(world.store, when, exit_code=0, tests=list(data.tests), tree=world.base_tree,
+                               commit=world.base_commit, command_sha=GATE, runner="vitest"))
+    return Sides(id_set(world.store, found[0]), id_set(world.store, found[1])), found[0]
+
+
+def test_a_vitest_batch_that_removes_one_of_two_tests_with_one_title_needs_a_row(world, tmp_path):
+    # Spec F4, ruling 38: the two sides hold the same IDs, but one test of the two is gone.
+    sides, baseline_run = _duplicate_sides(world, tmp_path)
+    problems = reconcile(sides, make_ledger(world, [], baseline_run=baseline_run), 1, world.place)
+    assert texts(problems) == [f"1 of the 2 tests with the ID {DUPLICATE} is gone after batch 1, and no applied "
+                               "delete, consolidate or rename row of batch 1 or before names it"]
+    row = applied("R001", DUPLICATE, kind="duplicate", keeper="src/duplicate.test.js > passes")
+    assert reconcile(sides, make_ledger(world, [row], baseline_run=baseline_run), 1, world.place) == []
+
+
+def test_a_later_batch_can_restore_a_test_that_an_earlier_batch_deleted(world):
+    # The delete rule reads the rows of batch N: the delete row of batch 1 is history at batch 2.
+    r1 = applied("R001", SHAPE, kind="shape", batch=1, keeper=None)
+    r2 = make_row("R002", SHAPE, "retain", None, status="applied", batch=2, restore_reason="it guards a real bug")
+    assert check(world, BASE_IDS - {SHAPE}, BASE_IDS, [r1, r2], batch=2) == []
+
+
+def test_a_second_test_with_an_id_that_was_there_is_new_and_needs_a_row(world):
+    added = check(world, BASE_IDS, [*BASE_IDS, SHAPE], [])
+    assert texts(added) == [f"1 more test has the ID {SHAPE} after batch 1, and no applied row of batch 1 names it "
+                            "in renamed_to or restores it"]
+
+
 
 
 def test_a_removal_with_no_row_is_a_problem(world):

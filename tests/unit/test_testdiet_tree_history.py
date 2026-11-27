@@ -708,7 +708,25 @@ def test_the_tests_file_holds_no_failure_message(tmp_path):
     history.write_run(tmp_path, _meta(history.new_run_id()), _data())
     raw = gzip.decompress(next((tmp_path / "runs").glob("*.tests.json.gz")).read_bytes())
     case = json.loads(raw)["tests"][1]
-    assert set(case) == {"id", "file", "seconds", "state", "failure_type", "attempts"}
+    assert set(case) == {"id", "file", "seconds", "state", "failure_type", "attempts", "count"}
+
+
+def test_the_count_of_a_test_is_stored_and_a_record_with_no_count_reads_as_one(tmp_path, capsys):
+    meta = _meta(history.new_run_id())
+    two = CaseResult(id="a.test.js > b", file="a.test.js", seconds=1.0, state="passed", failure_type=None,
+                     attempts=2, count=2)
+    history.write_run(tmp_path, meta, RunData(runner="vitest", tests=(two,), seconds_reported=None))
+    assert history.load_tests(tmp_path, meta.id).tests == (two,)
+    path = tmp_path / "runs" / f"{meta.id}.tests.json.gz"
+    raw = json.loads(gzip.decompress(path.read_bytes()))
+    del raw["tests"][0]["count"]
+    path.write_bytes(gzip.compress(json.dumps(raw).encode("utf-8")))
+    assert history.load_tests(tmp_path, meta.id).tests[0].count == 1
+    for bad in (0, -1, True, "2", 1.5):
+        raw["tests"][0]["count"] = bad
+        path.write_bytes(gzip.compress(json.dumps(raw).encode("utf-8")))
+        assert history.load_tests(tmp_path, meta.id) is None, bad
+    assert meta.id in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------- verdicts and hashes

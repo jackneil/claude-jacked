@@ -8,6 +8,7 @@ form of a run ID, so ``id_set`` finds a ref by its folder in the store.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +22,9 @@ from jacked.testdiet.model import TreeId, error_text, git_name
 class IdSet:
     """The test IDs of one side of a batch: a collection or a run, with its tree and its command.
 
-    ``states`` holds the state of each ID for a run, and is None for a
+    ``ids`` is a multiset: the count of each test ID (ruling 38). Two tests
+    of vitest or jest can have one title, and the removal of one of them is
+    a removal. ``states`` holds the state of each ID for a run, and is None for a
     collection. ``files`` holds the file of each test as the runner names
     it: ``file_of`` of each ID, and for a run also the file of each case.
     ``folder`` is the folder of the command, relative to the top of the
@@ -29,7 +32,7 @@ class IdSet:
     ``runner`` is the runner of the list command or of the run.
     """
 
-    ids: frozenset[str]
+    ids: Counter[str]
     tree: TreeId
     command_sha: str
     states: Mapping[str, str] | None
@@ -76,7 +79,7 @@ def id_set(store_path: Path, ref: str) -> IdSet:
         if not found.tree.clean:
             raise RefError("its collection has a tree with changes that are not committed")
         files = {file_of(found.runner, test_id) for test_id in found.ids} - {None}
-        return IdSet(ids=frozenset(found.ids), tree=found.tree, command_sha=found.command_sha, states=None,
+        return IdSet(ids=Counter(found.ids), tree=found.tree, command_sha=found.command_sha, states=None,
                      files=frozenset(files), folder=found.folder, runner=found.runner)
     if meta is None:
         raise RefError("it is not a collection or a run in the history of this clone")
@@ -92,11 +95,13 @@ def id_set(store_path: Path, ref: str) -> IdSet:
         raise RefError(f"the run proves no tree: {reason}")
     runner = meta.runner or data.runner
     states: dict[str, tuple[str, ...]] = {}
+    counts: Counter[str] = Counter()
     files: set[str] = set()
     for case in data.tests:
         states[case.id] = (*states.get(case.id, ()), case.state)
+        counts[case.id] += case.count
         files |= {case.file, file_of(runner, case.id)} - {None}
-    return IdSet(ids=frozenset(states), tree=meta.tree, command_sha=meta.command_sha,
+    return IdSet(ids=counts, tree=meta.tree, command_sha=meta.command_sha,
                  states={test_id: baseline.state_of(found_states) for test_id, found_states in states.items()},
                  files=frozenset(files), folder=meta.folder or ".", runner=runner)
 

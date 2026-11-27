@@ -31,6 +31,11 @@ _MERGE_ORDER = ("error", "failed", "flaky", "passed", "skipped")
 #: The runners that write each attempt of a rerun as its own testcase element, in order.
 #: gotestsum --rerun-fails does; no other supported runner does.
 _RERUN_AS_ELEMENTS = frozenset({"go"})
+#: The runners whose titles can repeat: each element is one test, and a retry stays in its element. So
+#: the count of an ID is the number of its elements (captured: vitest_duplicate, jest_duplicate,
+#: vitest_retry, jest_retry). For each other runner the runner keeps its IDs unique, and a second element
+#: with one ID is a rerun (pytest_rerun, go_rerun): the count is 1.
+_COUNTS_ELEMENTS = frozenset({"vitest", "jest"})
 
 
 def _seconds(value: str | None) -> float | None:
@@ -214,7 +219,9 @@ def read_junit(paths: Sequence[Path], *, root: Path, report_root: str | None = N
     ``runner`` is found from the files when it is None.
 
     One ID that is in the files more than one time gives one ``CaseResult``:
-    ``attempts`` counts the attempts, and the seconds are the sum. The state
+    ``attempts`` counts the attempts, and the seconds are the sum. ``count``
+    is the number of its elements for vitest and jest, whose titles can
+    repeat, and 1 for each other runner (``_COUNTS_ELEMENTS``). The state
     follows the documented format of the runner (``_merged_state``): for go,
     the last element decides and a pass after a failure is ``flaky``; for
     the other runners, the ID is failing when one element failed, and
@@ -269,6 +276,7 @@ def read_cases(paths: Sequence[Path], lookup: TreeLookup, *, report_root: str | 
             state=_merged_state(entry["runner"], entry["elements"]),
             failure_type=failure_type,
             attempts=len(attempts),
+            count=len(entry["elements"]) if entry["runner"] in _COUNTS_ELEMENTS else 1,
         ))
     distinct = set(runners)
     return RunData(

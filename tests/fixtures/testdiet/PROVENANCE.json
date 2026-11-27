@@ -280,6 +280,149 @@
       ]
     },
     {
+      "project": "projects/vitest_duplicate",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "npx",
+            "--no-install",
+            "vitest",
+            "run",
+            "--reporter=default",
+            "--reporter=junit",
+            "--outputFile.junit=junit.xml"
+          ],
+          "env": {},
+          "exit_code": 0
+        },
+        {
+          "kind": "list",
+          "argv": [
+            "npx",
+            "--no-install",
+            "vitest",
+            "list",
+            "--no-staticParse"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --save-exact --before=2026-11-12",
+        "package.json: vitest@5.1.0"
+      ],
+      "name": "vitest_duplicate",
+      "files": [
+        "vitest_duplicate.list.txt",
+        "vitest_duplicate.total.txt",
+        "vitest_duplicate.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/jest_duplicate",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "npx",
+            "--no-install",
+            "jest",
+            "--ci",
+            "--reporters=default",
+            "--reporters=jest-junit"
+          ],
+          "env": {
+            "JEST_JUNIT_OUTPUT_DIR": ".",
+            "JEST_JUNIT_OUTPUT_NAME": "junit.xml",
+            "JEST_JUNIT_ADD_FILE_ATTRIBUTE": "true",
+            "JEST_JUNIT_CLASSNAME": "{classname}",
+            "JEST_JUNIT_TITLE": "{title}",
+            "JEST_JUNIT_ANCESTOR_SEPARATOR": " > ",
+            "JEST_JUNIT_REPORT_TEST_SUITE_ERRORS": "true"
+          },
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --save-exact --before=2026-11-12",
+        "package.json: jest@30.5.2, jest-junit@17.0.0"
+      ],
+      "name": "jest_duplicate",
+      "files": [
+        "jest_duplicate.total.txt",
+        "jest_duplicate.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/vitest_retry",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "npx",
+            "--no-install",
+            "vitest",
+            "run",
+            "--reporter=default",
+            "--reporter=junit",
+            "--outputFile.junit=junit.xml"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --save-exact --before=2026-11-12",
+        "package.json: vitest@5.1.0"
+      ],
+      "name": "vitest_retry",
+      "files": [
+        "vitest_retry.total.txt",
+        "vitest_retry.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/jest_retry",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "npx",
+            "--no-install",
+            "jest",
+            "--ci",
+            "--reporters=default",
+            "--reporters=jest-junit"
+          ],
+          "env": {
+            "JEST_JUNIT_OUTPUT_DIR": ".",
+            "JEST_JUNIT_OUTPUT_NAME": "junit.xml",
+            "JEST_JUNIT_ADD_FILE_ATTRIBUTE": "true",
+            "JEST_JUNIT_CLASSNAME": "{classname}",
+            "JEST_JUNIT_TITLE": "{title}",
+            "JEST_JUNIT_ANCESTOR_SEPARATOR": " > ",
+            "JEST_JUNIT_REPORT_TEST_SUITE_ERRORS": "true"
+          },
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --save-exact --before=2026-11-12",
+        "package.json: jest@30.5.2, jest-junit@17.0.0"
+      ],
+      "name": "jest_retry",
+      "files": [
+        "jest_retry.total.txt",
+        "jest_retry.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
       "project": "projects/playwright",
       "commands": [
         {

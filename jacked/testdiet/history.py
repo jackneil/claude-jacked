@@ -312,12 +312,15 @@ def _hash_value(name: str, value):
 def _case_from(case: dict) -> CaseResult:
     """One test of a tests file. A field of the wrong type makes the file damaged."""
     values = {k: case.get(k) for k in _CASE_FIELDS}
+    # A record of a version with no count holds one test for each ID (ruling 38).
+    values["count"] = case.get("count", 1)
     ok = (isinstance(values["id"], str)
           and (values["file"] is None or isinstance(values["file"], str))
           and (values["seconds"] is None or _is_number(values["seconds"]))
           and values["state"] in STATES
           and (values["failure_type"] is None or isinstance(values["failure_type"], str))
-          and isinstance(values["attempts"], int) and not isinstance(values["attempts"], bool))
+          and isinstance(values["attempts"], int) and not isinstance(values["attempts"], bool)
+          and isinstance(values["count"], int) and not isinstance(values["count"], bool) and values["count"] >= 1)
     if not ok:
         raise DamagedRecordError("a test has a field of the wrong type")
     return CaseResult(**values)
