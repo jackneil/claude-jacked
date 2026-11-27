@@ -498,6 +498,39 @@ def test_an_init_of_a_removed_folder_with_no_test_is_a_problem(repo):
         "batch 1 deletes tests/other/__init__.py, a file that holds no test: a run never deletes production code"]
 
 
+def test_an_init_of_a_folder_whose_module_stays_is_a_problem(repo):
+    # src/pkg keeps mod.py, so the folder stays and its __init__.py is production code.
+    before = _with_pkg(repo, {"src/pkg/__init__.py": b"", "src/pkg/mod.py": b"VALUE = 1\n",
+                              "src/pkg/test_x.py": b"def test_x():\n    pass\n"})
+    after = commit_without(repo, "src/pkg/__init__.py", "src/pkg/test_x.py")
+    gone = "src/pkg/test_x.py::test_x"
+    assert texts(_pkg_check(repo, before, after, BASE_IDS | {PKG, gone}, BASE_IDS | {PKG})) == [
+        "batch 1 deletes src/pkg/__init__.py, a file that holds no test: a run never deletes production code"]
+
+
+def test_the_real_vitest_listing_omits_its_skipped_test_and_ids_says_to_use_run_refs(world):
+    # The captured vitest report has the skipped test; the captured vitest listing does not.
+    report = read_junit(fixture_reports("vitest"), root=fixture_project("vitest"), report_root=REPORT_ROOT)
+    skipped = [case.id for case in report.tests if case.state == "skipped"]
+    assert skipped == ["src/sample.test.js > skipped"]
+    listed = frozenset(ids.ids_from_listing("vitest", fixture_listing("vitest"), root=Path(REPORT_ROOT)))
+    assert skipped[0] not in listed and listed
+    green = [case for case in report.tests if case.state not in ("failed", "error")]
+    run_id = store_run(world.store, "20261127T090000", exit_code=0, tests=green, tree=world.base_tree,
+                       commit=world.base_commit, command_sha=GATE)
+    row = make_row("R001", skipped[0], kind="dead-target", dead_target="skip", status="proposed",
+                   protected="security")
+    visible = listed - {"src/sample.test.js > fails"}
+    sides = Sides(side(world, listed, runner="vitest"), side(world, visible, runner="vitest"))
+    rows = [row, applied("R002", "src/sample.test.js > fails", kind="shape")]
+    problems = reconcile(sides, make_ledger(world, rows, baseline_run=run_id), 1, world.place)
+    assert texts(problems, "R001") == [
+        "the test src/sample.test.js > skipped is skipped in the baseline, and the vitest listing omits skipped "
+        "tests, so the ID check cannot see it: use the run IDs of the two gates as the refs (the JUnit report lists "
+        "skipped tests)"]
+    assert not any("must stay" in text for text in texts(problems))
+
+
 def test_a_vitest_collection_cannot_show_a_skipped_test_and_says_to_use_run_refs(world):
     skipped = "tests/test_keep.py::test_skipped_keeper"
     visible = BASE_IDS - {OLD, skipped}
