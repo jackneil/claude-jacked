@@ -228,6 +228,25 @@ def test_a_refused_debug_request_is_audited_as_denied_and_never_as_allowed(
     assert "localhost" not in denied[0]
 
 
+@pytest.mark.parametrize("header", ["X-Forwarded-Host", "X-Forwarded-Proto"])
+def test_a_tailscale_serve_header_alone_is_audited_by_name(service_app, caplog, header):
+    """tailscale serve sets X-Forwarded-Host on every proxied request and
+    X-Forwarded-For only with its serve context (serve.go,
+    addProxyForwardedHeaders): the header alone refuses, and the line says so."""
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+    proxied = _behind_the_proxy(service_app, LOOPBACK_PEER)
+
+    response = proxied.post(
+        f"{DEBUG_PREFIX}/loops/token_refresh/pause", headers={header: "https"}
+    )
+
+    assert response.status_code == 403
+    assert loop_switches.paused() == []
+    denied = [line for line in _audit_lines(caplog) if "DENIED" in line]
+    assert len(denied) == 1
+    assert f"for client 127.0.0.1: forwarded (forwarded: {header.lower()})" in denied[0]
+
+
 def test_a_direct_remote_peer_is_audited_as_not_loopback(service_app, caplog):
     caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
     direct = _behind_the_proxy(service_app, (TAILNET_CLIENT, 50000))

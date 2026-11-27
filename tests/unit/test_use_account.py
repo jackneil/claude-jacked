@@ -1396,13 +1396,15 @@ def test_a_forwarded_header_is_not_a_local_switch(app, db):
 @pytest.mark.parametrize(
     "header", [{"X-Forwarded-Host": "studio.tailnet-example.ts.net"}, {"X-Forwarded-Proto": "https"}]
 )
-def test_a_tailscale_serve_header_alone_is_not_a_local_switch(app, db, header):
+def test_a_tailscale_serve_header_alone_is_not_a_local_switch(app, db, header, caplog):
     """tailscale serve sets X-Forwarded-Host on every proxied request, and
     X-Forwarded-For only with its serve context (serve.go,
     addProxyForwardedHeaders). With no X-Forwarded-For, uvicorn keeps the
-    127.0.0.1 peer as the client, so the header alone must refuse."""
+    127.0.0.1 peer as the client, so the header alone must refuse, and the
+    audit line names the header."""
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
     _set_remote_access(db, False, "tailscale")
     proxied = TestClient(
         ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
@@ -1415,6 +1417,11 @@ def test_a_tailscale_serve_header_alone_is_not_a_local_switch(app, db, header):
     assert resp.status_code == 403
     assert resp.json()["error"]["code"] == "CREDENTIAL_MUTATION_LOCAL_ONLY"
     app.state.credential_switcher.assert_not_called()
+    denied = [r.getMessage() for r in caplog.records if "DENIED (switch)" in r.getMessage()]
+    assert len(denied) == 1
+    (name,) = header
+    assert f"forwarded: {name.lower()}" in denied[0]
+    assert header[name] not in denied[0]
 
 
 def test_a_relayed_loopback_switch_is_metered_and_attributed(app, db):
