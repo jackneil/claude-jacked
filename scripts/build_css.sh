@@ -13,7 +13,19 @@
 #
 # To use a CLI that you downloaded before, set TAILWIND_CLI to its path. The
 # script checks that file against the same hashes.
+#
+# scripts/build_css.sh --fetch-cli <path> only downloads the CLI, checks its
+# hash, writes it to <path> and stops. CI uses this to get the pinned CLI for
+# the rebuild test.
 set -euo pipefail
+
+FETCH_TO=""
+if [ "${1:-}" = "--fetch-cli" ]; then
+    FETCH_TO="${2:?build_css: --fetch-cli needs a path}"
+elif [ $# -gt 0 ]; then
+    echo "build_css: unknown argument: $1" >&2
+    exit 1
+fi
 
 VERSION="3.4.17"
 
@@ -98,6 +110,18 @@ if [ "$CLI" != "$TMP/$ASSET" ]; then
     fi
 fi
 chmod +x "$CLI"
+
+if [ -n "$FETCH_TO" ]; then
+    cp "$CLI" "$FETCH_TO"
+    chmod +x "$FETCH_TO"
+    if [ "$(sha256_of "$FETCH_TO")" != "$SHA" ]; then
+        rm -f "$FETCH_TO"
+        echo "build_css: the fetched CLI changed after its check" >&2
+        exit 1
+    fi
+    echo "build_css: wrote the checked CLI to $FETCH_TO"
+    exit 0
+fi
 
 # The browser targets for autoprefixer. Safari still needs the -webkit-
 # text-decoration longhands: it does not support an unprefixed

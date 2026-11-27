@@ -25,7 +25,6 @@ from pathlib import Path
 import pytest
 
 from tests._js_class_lexer import GLUED_PARTS, Lexer, glued_parts, is_utility_part, js_class_tokens
-from tests._platform import shebang_exec_supported
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "jacked" / "data" / "web"
@@ -258,6 +257,33 @@ def test_the_css_header_matches_the_inputs():
         pytest.fail("tailwind.css is stale: run scripts/build_css.sh and commit the CSS", pytrace=False)
 
 
+def _bash():
+    """The bash that runs build_css.sh, or None.
+
+    On Windows this is Git Bash, found from `git --exec-path`
+    (<Git>/mingw64/libexec/git-core). The bash on PATH there can be the
+    System32 WSL launcher, which runs a different system.
+    """
+    if sys.platform != "win32":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if not git:
+        return None
+    exec_path = subprocess.run([git, "--exec-path"], capture_output=True, text=True, check=False).stdout.strip()
+    if not exec_path:
+        return None
+    git_root = Path(exec_path).parents[2]
+    for candidate in (git_root / "bin" / "bash.exe", git_root / "usr" / "bin" / "bash.exe"):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def _posix(path):
+    """A path that bash reads on every OS (Git Bash takes C:/x/y)."""
+    return Path(path).as_posix()
+
+
 def _copy_of_the_tree(tmp_path):
     """A copy of the build inputs, so a test run never writes the real CSS."""
     tree = tmp_path / "repo"
@@ -268,20 +294,31 @@ def _copy_of_the_tree(tmp_path):
     return tree
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the build script needs bash")
 def test_a_rebuild_with_the_pinned_cli_gives_the_committed_css(tmp_path):
-    """Runs only when TAILWIND_CLI names a downloaded CLI; the suite downloads nothing."""
+    """The CSS body is what the pinned CLI makes from the inputs.
+
+    It runs where TAILWIND_CLI names the downloaded v3.4.17 CLI (the hosted
+    ubuntu job fetches it with build_css.sh --fetch-cli). The suite itself
+    downloads nothing. JACKED_REQUIRE_TAILWIND_REBUILD=1 turns the skip into a
+    failure, so the CI step cannot pass without the rebuild.
+    """
     cli = os.environ.get("TAILWIND_CLI")
     if not cli or not Path(cli).is_file():
+        if os.environ.get("JACKED_REQUIRE_TAILWIND_REBUILD") == "1":
+            pytest.fail("JACKED_REQUIRE_TAILWIND_REBUILD=1, but TAILWIND_CLI names no file", pytrace=False)
         pytest.skip("set TAILWIND_CLI to the downloaded v3.4.17 CLI to rebuild")
+    bash = _bash()
+    if bash is None:
+        pytest.skip("no bash to run build_css.sh")
     tree = _copy_of_the_tree(tmp_path)
     proc = subprocess.run(
-        ["bash", str(tree / "scripts" / "build_css.sh")],
-        capture_output=True, text=True, env={**os.environ, "TAILWIND_CLI": cli}, timeout=300,
+        [bash, _posix(tree / "scripts" / "build_css.sh")],
+        capture_output=True, text=True, env={**os.environ, "TAILWIND_CLI": _posix(cli)}, timeout=300,
     )
     assert proc.returncode == 0, proc.stderr
     rebuilt = (tree / "jacked" / "data" / "web" / "css" / "tailwind.css").read_bytes()
-    assert rebuilt.replace(b"\r\n", b"\n") == CSS.read_bytes().replace(b"\r\n", b"\n")
+    if rebuilt.replace(b"\r\n", b"\n") != CSS.read_bytes().replace(b"\r\n", b"\n"):
+        pytest.fail("tailwind.css is not what the pinned CLI builds: run scripts/build_css.sh", pytrace=False)
 
 
 # Classes with no rule on purpose, each with the reason.
@@ -419,21 +456,24 @@ def test_the_build_script_pins_the_cli_hash():
         assert f'{var.group(1)}="{digest}"' in text, asset
     assert "npx" not in re.sub(r"#.*", "", text), "the build must not use npx"
     assert 'if [ "$ACTUAL" != "$SHA" ]; then' in text
+    assert '"${1:-}" = "--fetch-cli"' in text, "CI fetches the pinned CLI with --fetch-cli"
 
 
-@pytest.mark.skipif(not shebang_exec_supported(), reason="the fake CLI is a shell script")
-@pytest.mark.skipif(shutil.which("bash") is None, reason="no bash")
 def test_the_build_script_refuses_a_cli_it_does_not_pin(tmp_path):
+    """The fake CLI never has to execute: the script must refuse it first."""
+    bash = _bash()
+    if bash is None:
+        pytest.skip("no bash (Git Bash on Windows) to run build_css.sh")
     tree = _copy_of_the_tree(tmp_path)
     out = tree / "jacked" / "data" / "web" / "css" / "tailwind.css"
     before = out.read_bytes()
     fake = tmp_path / "tailwindcss"
     marker = tmp_path / "ran"
-    fake.write_bytes(f"#!/bin/sh\ntouch '{marker}'\n".encode())
+    fake.write_bytes(f"#!/bin/sh\ntouch '{_posix(marker)}'\n".encode())
     fake.chmod(0o755)
     proc = subprocess.run(
-        ["bash", str(tree / "scripts" / "build_css.sh")],
-        capture_output=True, text=True, env={**os.environ, "TAILWIND_CLI": str(fake)}, timeout=60,
+        [bash, _posix(tree / "scripts" / "build_css.sh")],
+        capture_output=True, text=True, env={**os.environ, "TAILWIND_CLI": _posix(fake)}, timeout=60,
     )
     assert proc.returncode != 0
     assert "refused" in proc.stderr
