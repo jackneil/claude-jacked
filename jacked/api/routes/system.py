@@ -315,11 +315,11 @@ def get_update_status():
 def get_install_summary():
     """Return the last-install change record + its mtime.
 
-    Used by the dashboard "what changed" panel. The record is written by
-    ``jacked install`` to ``.claude/jacked-last-install.json`` under jacked's
-    home (``$JACKED_HOME``-aware, see ``last_install_path``). Never raises:
-    a missing or corrupt file yields {"summary": None, "mtime_iso": None}.
-    A plain ``def``: FastAPI reads the file in a worker thread, not the loop."""
+    Used by the dashboard "what changed" panel. ``jacked install`` writes the record to
+    ``.claude/jacked-last-install.json`` under jacked's home (``$JACKED_HOME``-aware, see
+    ``last_install_path``). Never raises: a missing or corrupt file yields {"summary": None,
+    "mtime_iso": None}. A plain ``def``: FastAPI reads the file in a worker thread.
+    """
     p = last_install_path()
     try:
         if not p.exists():
