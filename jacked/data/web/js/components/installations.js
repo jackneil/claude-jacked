@@ -433,9 +433,6 @@ async function _toggleLessonsPanel(repoPath) {
 }
 
 /**
- * Render the inline lessons editor inside a panel element.
- */
-/**
  * Set a lesson textarea to the height of its text.
  * scrollHeight does not include the border. Under box-sizing: border-box the
  * height includes the border, so add it, or the box is 2px short and can
@@ -446,6 +443,9 @@ function fitLessonTextarea(ta) {
     ta.style.height = (ta.scrollHeight + ta.offsetHeight - ta.clientHeight) + 'px';
 }
 
+/**
+ * Render the inline lessons editor inside a panel element.
+ */
 function _renderLessonsEditor(panel, repoPath, lessons) {
     let html = '<div class="border-t border-slate-700 pt-2 space-y-1.5">';
     html += '<div class="flex items-center justify-between mb-1"><span class="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">Lessons</span></div>';
