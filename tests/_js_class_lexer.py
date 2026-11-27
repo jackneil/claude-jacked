@@ -408,64 +408,84 @@ def _set_attr_value(level, start):
 
 
 # The first word of a Tailwind utility ("text" in text-red-400, "max" in
-# max-w-sm). A literal that ends in one of these words and a "-", joined to a
-# run-time value, builds a utility from parts: the CLI sees only whole words
-# in the source, so that utility gets no CSS.
+# max-w-sm). The tests add every first word that the built CSS uses, so a root
+# in use today is never missing from this list.
 UTILITY_ROOTS = frozenset("""
-    accent align animate aspect backdrop basis bg blur border bottom break brightness caret col
-    columns content contrast cursor decoration delay divide drop duration ease end fill flex font
-    from gap grayscale grid grow h hue indent inset invert items justify leading left line list m
-    max mb me min ml mr ms mt mx my object opacity order origin outline overflow overscroll p pb pe
-    pl place placeholder pr ps pt px py right ring rotate rounded row saturate scale scroll self
-    sepia shadow shrink size skew space start stroke text to top touch tracking transition
+    accent align animate appearance aspect auto backdrop basis bg blur border bottom box break
+    brightness caret clear col columns content contrast cursor decoration delay divide drop
+    duration ease end fill flex float font from gap grayscale grid grow h hue indent inset invert
+    isolation items justify leading left line list m max mb me min mix ml mr ms mt mx my object
+    opacity order origin outline overflow overscroll p pb pe pl place placeholder pointer pr ps pt
+    px py resize right ring rotate rounded row saturate scale scroll select self sepia shadow
+    shrink size skew snap space start stroke table text to top touch tracking transition
     translate underline via w whitespace will z
 """.split())
 
+# A word of a literal: split where markup, a list or a call could split a class.
 _PIECE = re.compile(r"""[^\s"'`<>=;,(){}]+""")
 
+# A utility tail that a value completes on its left: ${color}-500, ${c}/30,
+# ${x}-[3px].
+_TAIL = re.compile(r"^(?:-\d|/\d|-\[)")
 
-def _pieces_of(text):
-    """The words of a literal, split where markup or a list could split a class."""
-    return _PIECE.findall(text)
+
+def bare_utility(word):
+    """The utility of a word: no "!", no variants (bracketed too), no leading "-"."""
+    word = word.lstrip("!")
+    depth, cut = 0, 0
+    for i, ch in enumerate(word):
+        if ch == "[":
+            depth += 1
+        elif ch == "]":
+            depth -= 1
+        elif ch == ":" and depth == 0:
+            cut = i + 1
+    return word[cut:].lstrip("!").lstrip("-")
 
 
-def glued_parts(text):
-    """Every word in every literal of text that a run-time value joins.
+def _ends_in_a_root(word, roots):
+    """True when the word ends in <root>-... with a dash or a "-[" open at the end."""
+    bare = bare_utility(word)
+    if not (bare.endswith("-") or bare.endswith("-[")):
+        return False
+    return bare.split("-", 1)[0] in roots
 
-    A template expression joins the words on each side of it with no space
-    between them: `text-${c}-400` gives "text-*-400". A string literal joins
-    the value of a "+" on its side: "bg-" + c gives "bg-*".
+
+def _literal_texts(text):
+    """(text, joined_left) for every string literal and template chunk.
+
+    joined_left is True when a run-time value sits right before the text: a
+    "+" before a string, or a ${...} before a template chunk.
     """
-    found = []
+    out = []
     stack = [Lexer(text).items()]
     while stack:
         level = stack.pop()
         for n, (kind, value) in enumerate(level):
             if kind == "tpl":
                 stack.extend(value.exprs)
-                joined = GLUE.join(value.chunks)
-                found += [w.replace(GLUE, "*") for w in _pieces_of(joined) if GLUE in w and w.strip(GLUE)]
-                continue
-            if kind != "str" or not value:
-                continue
-            before = level[n - 1][1] if n and level[n - 1][0] == "code" else ""
-            after = level[n + 1][1] if n + 1 < len(level) and level[n + 1][0] == "code" else ""
-            words = _pieces_of(value)
-            if not words:
-                continue
-            if re.search(r"\+\s*$", before) and not value[:1].isspace():
-                found.append("*" + words[0])
-            if re.match(r"\s*\+", after) and not value[-1:].isspace():
-                found.append(words[-1] + "*")
+                for k, chunk in enumerate(value.chunks):
+                    out.append((chunk, k > 0))
+            elif kind == "str":
+                before = level[n - 1][1] if n and level[n - 1][0] == "code" else ""
+                out.append((value, bool(re.search(r"\+\s*$", before))))
+    return out
+
+
+def utility_parts(text, roots=UTILITY_ROOTS):
+    """Every literal word that only a run-time value can make into a utility.
+
+    One rule, whatever joins the value (a template, "+", concat, join, +=): a
+    word that ends in a utility root and "-" or "-[" ("bg-", "w-[",
+    "hover:bg-", "-mt-", "data-[open]:bg-"), and a word that starts a literal
+    after a joint with a utility tail ("-500", "/30", "-[3px]").
+    """
+    found = []
+    for literal, joined_left in _literal_texts(text):
+        words = _PIECE.findall(literal)
+        for i, word in enumerate(words):
+            if _ends_in_a_root(word, roots):
+                found.append(word)
+            elif i == 0 and joined_left and not literal[:1].isspace() and _TAIL.match(word):
+                found.append(word)
     return found
-
-
-def is_utility_part(part):
-    """True when part (with "*" for the value) is a piece of a Tailwind utility."""
-    bare = re.sub(r"^(?:[\w-]+:)+", "", part.lstrip("!"))  # hover:, md:, dark: ...
-    if re.match(r"^\*-?\[|^\*-\d|^\*/\d", bare):
-        return True  # ${color}-500, ${c}/30, ${x}-[3px]: the tail of a utility
-    head = bare.split("*", 1)[0]
-    if not head.endswith("-"):
-        return False
-    return head[:-1].split("-", 1)[0] in UTILITY_ROOTS

@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._js_class_lexer import GLUED_PARTS, Lexer, glued_parts, is_utility_part, js_class_tokens
+from tests._js_class_lexer import GLUED_PARTS, UTILITY_ROOTS, Lexer, bare_utility, js_class_tokens, utility_parts
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "jacked" / "data" / "web"
@@ -377,8 +377,25 @@ FRAGMENTS = {
 
 
 # House class prefixes that a run-time value completes. Each has house rules
-# for its values; none is a Tailwind utility.
+# for its values. A house prefix whose first word were a utility root (none
+# is today) would be listed here.
 HOUSE_PREFIXES = ("provider-", "usage-", "status-", "section-", "key-", "env-", "data-")
+
+
+def _utility_roots():
+    """The hand list of utility roots, plus the first word of every utility in
+    the built CSS: a root in use today is never missing."""
+    derived = set()
+    for name in _built_classes():
+        bare = re.sub(r"^.*:", "", name).lstrip("!").lstrip("-")
+        derived.add(bare.split("-", 1)[0])
+    return UTILITY_ROOTS | derived
+
+
+def _built_from_parts(text, roots):
+    # The house check reads the utility itself, after its variants: a variant
+    # such as data-[open]: must not hide a utility that it carries.
+    return [w for w in utility_parts(text, roots) if not bare_utility(w).startswith(HOUSE_PREFIXES)]
 
 
 def _all_sources():
@@ -394,31 +411,39 @@ def test_no_tailwind_class_is_built_from_parts():
 
     Two checks. Inside class contexts, the parts that a value completes must
     be the known house parts. In every string and template literal of every
-    script (a class string is often built in a variable first), no Tailwind
-    utility root may be joined to a run-time value.
+    script (a class string is often built in a variable first), no word may
+    end in a utility root and "-" or "-[", and no word after a joint may
+    start with a utility tail, whatever joins the value.
     """
     GLUED_PARTS.clear()
     _class_contexts()
     assert set(GLUED_PARTS) == set(FRAGMENTS)
-    built = sorted(
-        f"{name}: {part}"
-        for name, text in _all_sources()
-        for part in glued_parts(text)
-        if is_utility_part(part) and not part.lstrip("*").startswith(HOUSE_PREFIXES)
-    )
+    roots = _utility_roots()
+    built = sorted(f"{name}: {word}" for name, text in _all_sources() for word in _built_from_parts(text, roots))
     assert not built, "a Tailwind utility is built from parts (write each class whole):\n" + "\n".join(built)
 
 
-@pytest.mark.parametrize("source, part", [
-    ("const tone = `text-${c}-400`; a.innerHTML = `<b class=\"${tone}\">`;", "text-*-400"),
-    ('const tone = "bg-" + c + "-900"; el.className = tone;', "bg-*"),
-    ('const M = {ok: "bg-" + c}; el.classList.add(M.ok);', "bg-*"),
-    ("const c = `${tone}-500`;", "*-500"),
-    ("el.className = 'hover:border-' + edge;", "hover:border-*"),
+@pytest.mark.parametrize("source", [
+    "const v = `text-${c}-400`; el.className = v;",
+    'const v = "bg-" + c + "-900"; el.className = v;',
+    'const M = {ok: "bg-" + c}; el.classList.add(M.ok);',
+    "const v = `${tone}-500`;",
+    "const v = `px-2 bg-` + c; el.className = v;",
+    "const v = `w-[${n}%]`;",
+    "const v = 'w-[' + n + 'px]';",
+    "const v = `bg-[${hex}]`;",
+    "const v = `-mt-${n}`;",
+    "const v = `-translate-x-${n}`;",
+    "const v = `data-[open]:bg-${c}`;",
+    "const v = `group-[.is-open]:text-${c}`;",
+    "el.className = 'hover:border-' + edge;",
+    "const v = 'pointer-events-' + p;",
+    "const v = ['select-', s].join('');",
+    "const v = 'px-2 '.concat('bg-', c);",
+    "let v = 'p-2 '; v += 'text-'; v += c;",
 ])
-def test_the_parts_scan_sees_each_built_utility_shape(source, part):
-    parts = [p for p in glued_parts(source) if is_utility_part(p)]
-    assert part in parts
+def test_the_parts_scan_sees_each_built_utility_shape(source):
+    assert _built_from_parts(source, _utility_roots())
 
 
 @pytest.mark.parametrize("source", [
@@ -426,10 +451,18 @@ def test_the_parts_scan_sees_each_built_utility_shape(source, part):
     "a.innerHTML = `<b class=\"provider-${p} usage-bar\" data-${k}=\"1\">`;",
     "fetch('/api/auth/accounts/' + id);",
     "const t = `${n} min ago`;",
+    "const s = 'resets ' + when;",
+    "const label = `${count} of ${total}`;",
 ])
 def test_the_parts_scan_passes_house_and_non_class_text(source):
-    flagged = [p for p in glued_parts(source) if is_utility_part(p) and not p.lstrip("*").startswith(HOUSE_PREFIXES)]
-    assert not flagged
+    assert not _built_from_parts(source, _utility_roots())
+
+
+def test_the_utility_roots_cover_the_built_css():
+    """The scan knows every root that the built CSS uses (pointer, select ...)."""
+    roots = _utility_roots()
+    for root in ("pointer", "select", "bg", "text", "w", "mt", "translate", "tabular"):
+        assert root in roots, root
 
 
 def test_every_safelisted_class_is_in_the_css():
