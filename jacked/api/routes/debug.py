@@ -152,28 +152,63 @@ def stop_memory_trace() -> Response:
     return threaded_json.json_response({"stopped": memory_report.stop_trace()})
 
 
-def _switch(name: str, paused: bool) -> Response:
-    if name not in loop_switches.LOOPS:
-        return JSONResponse(
-            status_code=status.HTTP_404_NOT_FOUND,
-            content={
-                "error": {"message": "No background loop has this name.", "code": "UNKNOWN_LOOP"},
-                "loops": list(loop_switches.LOOPS),
-            },
-        )
-    changed = loop_switches.pause(name) if paused else loop_switches.resume(name)
-    return threaded_json.json_response(
-        {"loop": name, "paused": paused, "changed": changed, "paused_loops": loop_switches.paused()}
+def _unknown_loop() -> Response:
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content={
+            "error": {"message": "No background loop has this name.", "code": "UNKNOWN_LOOP"},
+            "loops": list(loop_switches.LOOPS),
+        },
     )
 
 
+def _switched(name: str, changed: bool) -> Response:
+    paused_loops = loop_switches.paused()
+    resumes_at = next((p["resumes_at"] for p in paused_loops if p["loop"] == name), None)
+    return threaded_json.json_response({
+        "loop": name,
+        "paused": resumes_at is not None,
+        "changed": changed,
+        "resumes_at": resumes_at,
+        "paused_loops": paused_loops,
+    })
+
+
+PAUSE_RANGE_TEXT = (
+    f"Give a pause from {loop_switches.PAUSE_MINUTES_MIN} to "
+    f"{loop_switches.PAUSE_MINUTES_MAX} minutes."
+)
+
+
 @router.post("/loops/{name}/pause")
-def pause_loop(name: str) -> Response:
-    """Pause one background loop before its next tick."""
-    return _switch(name, paused=True)
+def pause_loop(
+    name: str,
+    minutes: int = Query(
+        loop_switches.PAUSE_MINUTES_DEFAULT,
+        description=(
+            f"The pause time limit, from {loop_switches.PAUSE_MINUTES_MIN} to "
+            f"{loop_switches.PAUSE_MINUTES_MAX} minutes. The loop resumes by itself at the limit."
+        ),
+    ),
+) -> Response:
+    """Pause one background loop before its next tick, for ``minutes``.
+
+    A value outside the range is a 422 that names the range. The value is
+    never changed to fit. A pause of a paused loop sets a new limit.
+    """
+    if name not in loop_switches.LOOPS:
+        return _unknown_loop()
+    if not loop_switches.PAUSE_MINUTES_MIN <= minutes <= loop_switches.PAUSE_MINUTES_MAX:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"error": {"message": PAUSE_RANGE_TEXT, "code": "PAUSE_MINUTES_OUT_OF_RANGE"}},
+        )
+    return _switched(name, loop_switches.pause(name, minutes))
 
 
 @router.post("/loops/{name}/resume")
 def resume_loop(name: str) -> Response:
     """Resume one paused background loop."""
-    return _switch(name, paused=False)
+    if name not in loop_switches.LOOPS:
+        return _unknown_loop()
+    return _switched(name, loop_switches.resume(name))

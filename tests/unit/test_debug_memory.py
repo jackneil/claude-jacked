@@ -16,6 +16,7 @@ import time
 import tracemalloc
 import uuid
 from contextlib import suppress
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -208,9 +209,13 @@ def test_a_paused_loop_runs_no_tick_until_resumed(debug_client, monkeypatch, cap
     monkeypatch.setattr(main, "TOKEN_REFRESH_INTERVAL", 0.01)
     monkeypatch.setattr(loop_switches, "PAUSE_POLL_SECONDS", 0.01)
 
+    monkeypatch.setattr(loop_switches, "clock", lambda: T0)
+
     paused = debug_client.post("/api/admin/debug/loops/token_refresh/pause")
     assert paused.json()["paused"] is True
-    assert debug_client.get(MEMORY).json()["paused_loops"] == ["token_refresh"]
+    assert debug_client.get(MEMORY).json()["paused_loops"] == [
+        {"loop": "token_refresh", "resumes_at": _iso(T0 + 30 * 60)}
+    ]
 
     async def _scenario():
         task = asyncio.create_task(main._token_refresh_loop())
@@ -234,19 +239,158 @@ def test_a_paused_loop_runs_no_tick_until_resumed(debug_client, monkeypatch, cap
 
     lines = [r.getMessage() for r in caplog.records if r.name == "jacked.api.loop_switches"]
     assert lines == [
-        "Background loop token_refresh is paused by the debug switch",
+        "Background loop token_refresh is paused by the debug switch for 30 minutes, "
+        f"until {_iso(T0 + 30 * 60)}. Tokens can expire while this loop is paused.",
         "Background loop token_refresh is resumed by the debug switch",
     ]
     assert debug_client.get(MEMORY).json()["paused_loops"] == []
 
 
-def test_a_second_pause_changes_nothing_and_logs_nothing(debug_client, caplog):
+# A fixed wall clock for the pause limits: 2027-01-15T08:00:00Z.
+T0 = 1_800_000_000.0
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds")
+
+
+class _Clock:
+    """The injected wall clock of loop_switches. A test moves it."""
+
+    def __init__(self, now: float = T0):
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def fake_clock(monkeypatch):
+    clock = _Clock()
+    monkeypatch.setattr(loop_switches, "clock", clock)
+    return clock
+
+
+def _pause_lines(caplog) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "jacked.api.loop_switches"]
+
+
+def test_a_second_pause_sets_a_new_limit(debug_client, fake_clock, caplog):
     caplog.set_level(logging.INFO, logger="jacked.api.loop_switches")
-    first = debug_client.post("/api/admin/debug/loops/logs_watch/pause").json()
-    second = debug_client.post("/api/admin/debug/loops/logs_watch/pause").json()
+    first = debug_client.post("/api/admin/debug/loops/logs_watch/pause?minutes=5").json()
+    fake_clock.now += 60
+    second = debug_client.post("/api/admin/debug/loops/logs_watch/pause?minutes=60").json()
 
     assert (first["changed"], second["changed"]) == (True, False)
-    assert len([r for r in caplog.records if r.name == "jacked.api.loop_switches"]) == 1
+    assert first["resumes_at"] == _iso(T0 + 5 * 60)
+    assert second["resumes_at"] == _iso(T0 + 60 + 60 * 60)
+    assert [r.levelno for r in _pause_lines(caplog)] == [logging.WARNING, logging.WARNING]
+
+
+def test_the_default_pause_is_30_minutes(debug_client, fake_clock):
+    answer = debug_client.post("/api/admin/debug/loops/heal_sweep/pause").json()
+
+    assert answer["resumes_at"] == _iso(T0 + 30 * 60)
+    assert answer["paused_loops"] == [{"loop": "heal_sweep", "resumes_at": _iso(T0 + 1800)}]
+
+
+@pytest.mark.parametrize("minutes", ["0", "-5", "1441", "100000"])
+def test_pause_minutes_outside_the_range_is_a_422_that_names_it(debug_client, minutes):
+    response = debug_client.post(f"/api/admin/debug/loops/heal_sweep/pause?minutes={minutes}")
+
+    assert response.status_code == 422
+    error = response.json()["error"]
+    assert error["code"] == "PAUSE_MINUTES_OUT_OF_RANGE"
+    assert error["message"] == "Give a pause from 1 to 1440 minutes."
+    assert loop_switches.paused() == []
+
+
+def test_pause_minutes_that_is_not_a_number_is_a_422(debug_client):
+    response = debug_client.post("/api/admin/debug/loops/heal_sweep/pause?minutes=soon")
+
+    assert response.status_code == 422
+    assert loop_switches.paused() == []
+
+
+@pytest.mark.parametrize("minutes", [1, 1440])
+def test_pause_minutes_at_each_end_of_the_range_is_accepted(debug_client, fake_clock, minutes):
+    answer = debug_client.post(f"/api/admin/debug/loops/heal_sweep/pause?minutes={minutes}")
+
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["resumes_at"] == _iso(T0 + minutes * 60)
+
+
+def test_a_pause_ends_by_itself_at_its_limit(debug_client, fake_clock, caplog):
+    caplog.set_level(logging.INFO, logger="jacked.api.loop_switches")
+    debug_client.post("/api/admin/debug/loops/logs_watch/pause?minutes=5")
+
+    fake_clock.now = T0 + 5 * 60 - 1
+    assert loop_switches.is_paused("logs_watch")
+    assert debug_client.get(MEMORY).json()["paused_loops"] == [
+        {"loop": "logs_watch", "resumes_at": _iso(T0 + 300)}
+    ]
+
+    fake_clock.now = T0 + 5 * 60
+    assert not loop_switches.is_paused("logs_watch")
+    assert not loop_switches.is_paused("logs_watch")
+    assert debug_client.get(MEMORY).json()["paused_loops"] == []
+
+    ends = [r for r in _pause_lines(caplog) if "by itself" in r.getMessage()]
+    assert [r.getMessage() for r in ends] == [
+        "Background loop logs_watch is resumed by itself at the end of its pause"
+    ]
+    # The resume route finds nothing to resume.
+    assert debug_client.post("/api/admin/debug/loops/logs_watch/resume").json()["changed"] is False
+
+
+def test_a_paused_loop_ticks_again_at_its_limit(debug_client, fake_clock, monkeypatch):
+    """The limit comes from the injected clock, not from a wait."""
+    from jacked.api import main
+
+    ticks: list[float] = []
+
+    async def _sync_provider_slots():
+        ticks.append(fake_clock.now)
+
+    async def _refresh(buffer_seconds):
+        return {"checked": 0, "refreshed": 0, "skipped": 0, "failed": 0}
+
+    monkeypatch.setattr(main, "sync_provider_slots", _sync_provider_slots)
+    monkeypatch.setattr("jacked.web.auth.refresh_all_expiring_tokens", _refresh)
+    monkeypatch.setattr(main, "TOKEN_REFRESH_INTERVAL", 0)
+    monkeypatch.setattr(loop_switches, "PAUSE_POLL_SECONDS", 0)
+    loop_switches.pause("token_refresh", 1)
+
+    async def _scenario():
+        task = asyncio.create_task(main._token_refresh_loop())
+        try:
+            for _ in range(200):
+                await asyncio.sleep(0)
+            assert ticks == [], "a paused loop ran a tick"
+            fake_clock.now = T0 + 60
+            for _ in range(200):
+                if ticks:
+                    break
+                await asyncio.sleep(0)
+            assert ticks, "the loop did not tick at the end of its pause"
+            assert set(ticks) == {T0 + 60}
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    asyncio.run(_scenario())
+
+
+def test_only_a_pause_with_a_risk_says_so(debug_client, fake_clock, caplog):
+    caplog.set_level(logging.INFO, logger="jacked.api.loop_switches")
+    debug_client.post("/api/admin/debug/loops/token_refresh/pause")
+    debug_client.post("/api/admin/debug/loops/logs_watch/pause")
+
+    token, logs = _pause_lines(caplog)
+    assert token.levelno == logging.WARNING
+    assert "Tokens can expire while this loop is paused." in token.getMessage()
+    assert "Tokens" not in logs.getMessage()
 
 
 def test_an_unknown_loop_name_is_a_404_that_lists_the_names(debug_client):
