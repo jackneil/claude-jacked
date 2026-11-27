@@ -28,7 +28,11 @@ The three answers for the service port:
 After a check found a forward to the service port, a check with no answer
 keeps it (fail closed), and one WARNING says so. The forward is also stored
 on disk (:class:`SeenStore`), so a restart keeps it. Only a check that reads
-clears it.
+the config clears the store. No CLI or no tailscaled clears the lock (nothing
+can relay), but not the store: tailscaled keeps its serve config, so a
+forward comes back when tailscaled starts. While a forward is stored and
+nothing can relay, the watch checks every :data:`SHORT_WINDOW_SECONDS`, so a
+forward that comes back is seen within that time.
 """
 
 from __future__ import annotations
@@ -54,6 +58,8 @@ NOT_FORWARDED = "not_forwarded"
 UNKNOWN = "unknown"
 
 WINDOW_SECONDS = 30.0
+# The watch window while a forward is stored and tailscaled does not run.
+SHORT_WINDOW_SECONDS = CLI_TIMEOUT_SECONDS
 # A check that runs longer than this is stuck: one WARNING says so.
 STUCK_SECONDS = 2 * CLI_TIMEOUT_SECONDS
 # The cause while no check has ended yet. It is not logged.
@@ -241,7 +247,8 @@ class ServeForwardProbe:
             else:
                 self._answer, self._cause = answer, cause
             if answer is not None:
-                if answer.ports.get(port) != self._saved:
+                # Only a check that read the config changes the store.
+                if answer.note is None and answer.ports.get(port) != self._saved:
                     self._saved, save = answer.ports.get(port), True
                 new_note = answer.note is not None and answer.note != self._note
                 self._note = answer.note
@@ -271,7 +278,7 @@ class ServeForwardProbe:
                 if now - self._claimed_at > STUCK_SECONDS and not self._stuck_logged:
                     self._stuck_logged, stuck_for = True, now - self._claimed_at
                 claimed = False
-            elif only_when_old and self._checked_at is not None and now - self._checked_at < self._window:
+            elif only_when_old and self._checked_at is not None and now - self._checked_at < self._fresh_for():
                 claimed = False
             else:
                 self._checking, self._claimed_at, self._stuck_logged, claimed = True, now, False, True
@@ -283,6 +290,11 @@ class ServeForwardProbe:
                 int(CLI_TIMEOUT_SECONDS),
             )
         return claimed
+
+    def _fresh_for(self) -> float:
+        """How long an answer is new. Called with the lock held."""
+        dormant = self._saved is not None and self._note is not None
+        return min(self._window, SHORT_WINDOW_SECONDS) if dormant else self._window
 
     def first_check(self) -> None:
         """Run a check now, in this thread, unless one runs. This call blocks."""
@@ -308,11 +320,16 @@ class ServeForwardProbe:
         if stop is not None:
             stop.set()
 
+    def next_wait(self) -> float:
+        """The watch wait: short while a forward is stored and nothing can relay."""
+        with self._lock:
+            return self._fresh_for()
+
     def _watch_loop(self, stop: threading.Event) -> None:
         while not stop.is_set():
             if self._claim(only_when_old=True):
                 self.refresh()
-            if stop.wait(self._window):
+            if stop.wait(self.next_wait()):
                 return
 
     def state(self, port: int) -> str:

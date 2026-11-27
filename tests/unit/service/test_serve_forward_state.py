@@ -305,3 +305,54 @@ def test_the_app_lifespan_starts_and_stops_the_watch(monkeypatch):
 
 async def _record(calls, name):
     calls.append(name)
+
+
+# --- Security review of fd1c8962: no daemon clears the lock, not the store ---------
+
+
+def test_no_daemon_after_a_forward_clears_the_lock_but_keeps_the_store(store, tmp_path):
+    """tailscaled keeps its serve config: the forward comes back when it starts."""
+    path = tmp_path / ".claude" / "jacked-serve-forward.json"
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _daemon_down, _answer(TOP_LEVEL_TCP)), clock, store)
+
+    assert probe.state(PORT) == FORWARDED
+    clock.now += serve_forward.WINDOW_SECONDS
+    assert probe.state(PORT) == NOT_FORWARDED
+    assert path.exists()
+    assert probe.next_wait() == serve_forward.SHORT_WINDOW_SECONDS
+    clock.now += serve_forward.SHORT_WINDOW_SECONDS
+    assert probe.state(PORT) == FORWARDED
+
+
+def test_a_read_with_no_forward_ends_the_short_window(store, tmp_path):
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _no_cli, _answer({})), clock, store)
+
+    probe.state(PORT)  # a forward
+    clock.now += serve_forward.WINDOW_SECONDS
+    probe.state(PORT)  # no CLI
+    assert probe.next_wait() == serve_forward.SHORT_WINDOW_SECONDS
+    clock.now += serve_forward.SHORT_WINDOW_SECONDS
+    probe.state(PORT)
+
+    assert probe.next_wait() == serve_forward.WINDOW_SECONDS
+    assert not (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
+
+
+def test_with_no_stored_forward_no_daemon_keeps_the_normal_window():
+    probe = _probe(_daemon_down)
+    probe.state(PORT)
+
+    assert probe.next_wait() == serve_forward.WINDOW_SECONDS
+
+
+def test_a_restart_while_tailscaled_is_stopped_watches_closely(store):
+    _probe(_answer(TOP_LEVEL_TCP), _Clock(), store).state(PORT)
+    clock = _Clock()
+    restarted = _probe(_sequence(_daemon_down, _answer(TOP_LEVEL_TCP)), clock, store)
+
+    assert restarted.state(PORT) == NOT_FORWARDED
+    assert restarted.next_wait() == serve_forward.SHORT_WINDOW_SECONDS
+    clock.now += serve_forward.SHORT_WINDOW_SECONDS
+    assert restarted.state(PORT) == FORWARDED
