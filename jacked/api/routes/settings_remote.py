@@ -19,7 +19,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from jacked.api.remote_access import credential_policy_editable, read_enabled_scope
+from jacked.api.remote_access import read_enabled_scope, request_is_local
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +65,12 @@ _SETTINGS_LOCAL_ONLY_MESSAGE = (
 
 
 def _is_loopback_client(request: Request) -> bool:
-    """Whether this request came from the machine running jacked."""
-    client = request.client
-    return credential_policy_editable(client.host if client else None)
+    """Whether this request came from the machine running jacked.
+
+    See ``jacked.api.remote_access.request_is_local``: a forwarded request
+    or a client name is never local.
+    """
+    return request_is_local(request)
 
 
 def _settings_local_only() -> JSONResponse:

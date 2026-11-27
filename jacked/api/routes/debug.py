@@ -27,32 +27,23 @@ from fastapi.responses import JSONResponse, Response
 from starlette.requests import HTTPConnection
 
 from jacked.api import loop_switches, memory_report, threaded_json
-from jacked.api.remote_access import is_loopback_address
+from jacked.api.remote_access import request_is_local
 
 logger = logging.getLogger(__name__)
 
 LOOPBACK_ONLY_TEXT = "This diagnostic route answers only on the host machine."
 
-# A request with one of these headers came through a proxy.
-FORWARDING_HEADERS = ("x-forwarded-for", "forwarded")
-
 
 async def require_loopback_client(conn: HTTPConnection) -> None:
-    """Refuse a client that is not a loopback address, with a 403.
+    """Refuse a request that is not local, with a 403.
 
-    A name such as ``localhost`` is refused: see
-    ``jacked.api.remote_access.is_loopback_address``.
-
-    A request that carries a forwarding header is refused too, also when the
-    forwarded value is a loopback address. Its client is behind a proxy, and
-    uvicorn copies the value that a loopback proxy forwards with no check, so
-    the value does not prove that the client is on this host. A caller on the
-    host connects direct and sends no forwarding header. The gate only looks
-    for the header. It does not parse it.
+    The rule is ``jacked.api.remote_access.request_is_local``, the same rule
+    as every other authorization site. A name such as ``localhost`` is
+    refused. A request that carries a forwarding header is refused, also when
+    the forwarded value is a loopback address: its client is behind a proxy.
+    A caller on the host connects direct and sends no forwarding header.
     """
-    client = conn.client
-    relayed = any(name in conn.headers for name in FORWARDING_HEADERS)
-    if relayed or not is_loopback_address(client.host if client else None):
+    if not request_is_local(conn):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=LOOPBACK_ONLY_TEXT,

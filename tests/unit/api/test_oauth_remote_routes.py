@@ -5,7 +5,8 @@ on the three flow-starting routes, the flow-status payload, and the new
 POST /flow/{id}/code paste endpoint.
 
 Routes are driven through the real FastAPI app with a plain ``TestClient(app)``
-that never enters the context manager, so the lifespan (background sweeps,
+(tests/conftest.py makes it connect from 127.0.0.1) that never enters the
+context manager, so the lifespan (background sweeps,
 real home dir) never runs. The only app.state a request path needs — ``db`` —
 is set by the fixture and cleaned up. No test starts a real OAuth flow: the
 OAuthFlow class is stubbed so nothing binds a port or calls Anthropic.
@@ -54,24 +55,29 @@ def client(db):
 # ---------------------------------------------------------------------------
 
 
-def _request(host, db=None):
-    """Minimal stand-in — _manual_oauth reads request.client.host, and
-    _credential_mutation_allowed also reads request.app.state.db to find the
-    remote-access setting. ``db=None`` is the no-DB case: loopback only."""
+def _request(host, db=None, **headers):
+    """Minimal stand-in: _manual_oauth reads request.client.host and the
+    headers (request_is_local), and _credential_mutation_allowed also reads
+    request.app.state.db to find the remote-access setting. ``db=None`` is
+    the no-DB case: local only."""
     client = SimpleNamespace(host=host) if host is not None else None
     return SimpleNamespace(
-        client=client, app=SimpleNamespace(state=SimpleNamespace(db=db))
+        client=client,
+        headers=headers,
+        app=SimpleNamespace(state=SimpleNamespace(db=db)),
     )
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost", "testclient"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
 def test_manual_oauth_false_for_loopback_clients(host):
     """A local dashboard can use the localhost callback and the local
     browser, so it keeps the automatic flow."""
     assert routes_auth._manual_oauth(_request(host), remote=False) is False
 
 
-@pytest.mark.parametrize("host", ["10.0.0.5", "192.168.1.20", "100.64.0.3"])
+@pytest.mark.parametrize(
+    "host", ["10.0.0.5", "192.168.1.20", "100.64.0.3", "localhost", "testclient"]
+)
 def test_manual_oauth_true_for_non_loopback_clients(host):
     """The server's browser and its localhost:451xx callback are both
     useless to a user sitting on another machine."""
@@ -84,13 +90,21 @@ def test_manual_oauth_remote_flag_overrides_a_loopback_client():
     assert routes_auth._manual_oauth(_request("127.0.0.1"), remote=True) is True
 
 
+@pytest.mark.parametrize(
+    "header", [{"x-forwarded-for": "127.0.0.1"}, {"forwarded": "for=127.0.0.1"}]
+)
+def test_manual_oauth_true_for_a_request_that_came_through_a_proxy(header):
+    """A client behind a proxy cannot use this host's browser or callback."""
+    assert routes_auth._manual_oauth(_request("127.0.0.1", **header), remote=False) is True
+
+
 def test_manual_oauth_defaults_to_manual_without_a_client():
     """No client address (ASGI scope without ``client``) fails safe toward
     the flow that works from anywhere."""
     assert routes_auth._manual_oauth(_request(None), remote=False) is True
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost", "testclient"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
 def test_credential_activation_allowed_only_for_loopback(host):
     """With no DB there is no remote-access setting to read, so the gate is
     loopback-only. The scope-gated remote paths live in
@@ -98,7 +112,9 @@ def test_credential_activation_allowed_only_for_loopback(host):
     assert routes_auth._credential_mutation_allowed(_request(host)) is True
 
 
-@pytest.mark.parametrize("host", ["10.0.0.5", "192.168.1.20", "100.64.0.3", None])
+@pytest.mark.parametrize(
+    "host", ["10.0.0.5", "192.168.1.20", "100.64.0.3", "localhost", "testclient", None]
+)
 def test_credential_activation_denied_for_remote_or_unknown_client(host):
     assert routes_auth._credential_mutation_allowed(_request(host)) is False
 
@@ -165,8 +181,8 @@ def test_add_account_with_remote_flag_starts_a_manual_flow(client, started_flows
 
 
 def test_add_account_from_the_test_client_stays_automatic(client, started_flows):
-    """Without the flag, a loopback caller (TestClient reports host
-    "testclient") keeps the browser flow."""
+    """Without the flag, a loopback caller (127.0.0.1, the conftest default)
+    keeps the browser flow."""
     resp = client.post("/api/auth/accounts/add")
 
     assert resp.status_code == 200

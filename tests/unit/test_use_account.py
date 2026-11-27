@@ -1364,6 +1364,65 @@ def _switch_headers(n):
     }
 
 
+@pytest.mark.parametrize("forwarded", ["127.0.0.1", "::1", "localhost", "127.0.0.2"])
+def test_a_loopback_value_relayed_by_the_proxy_is_not_a_local_switch(app, db, forwarded):
+    """uvicorn makes the relayed value the client. It is not proof that the
+    client is on the host (remote_access.request_is_local), so the switch
+    gets the remote rule: remote access is off, so it is refused."""
+    _set_remote_access(db, False, "tailscale")
+
+    resp = _proxied_client(app, "127.0.0.1", forwarded).post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "CREDENTIAL_MUTATION_LOCAL_ONLY"
+    app.state.credential_switcher.assert_not_called()
+
+
+def test_a_forwarded_header_is_not_a_local_switch(app, db):
+    _set_remote_access(db, False, "tailscale")
+    proxied = TestClient(
+        app,
+        client=("127.0.0.1", 1),
+        headers={**_PAGE_SESSION_HEADERS, "Forwarded": "for=127.0.0.1"},
+    )
+
+    resp = proxied.post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "CREDENTIAL_MUTATION_LOCAL_ONLY"
+    app.state.credential_switcher.assert_not_called()
+
+
+def test_a_relayed_loopback_switch_is_metered_and_attributed(app, db):
+    """With the "all" scope a relayed client may switch, as a remote client:
+    the rate limit meters it and the broadcast names its address."""
+    _set_remote_access(db, True, "all")
+    broadcasts = []
+
+    class _Registry:
+        async def broadcast(self, event, payload):
+            broadcasts.append((event, payload))
+
+    app.state.ws_registry = _Registry()
+    relayed = _proxied_client(app, "127.0.0.1", "127.0.0.1")
+
+    with (
+        mock.patch("jacked.api.credential_helpers.reconcile_credentials_from_live_store"),
+        mock.patch(
+            "jacked.api.usage_monitor._read_active_account_id", return_value=None
+        ),
+        mock.patch("jacked.api.usage_monitor.note_external_swap"),
+    ):
+        codes = [
+            relayed.post("/api/auth/accounts/1/use", headers=_switch_headers(i)).status_code
+            for i in range(7)
+        ]
+
+    assert codes == [200] * 6 + [429]
+    reasons = [p["reason"] for e, p in broadcasts if e == "auto_swap_triggered"]
+    assert reasons and reasons[0].endswith(" from 127.0.0.1")
+
+
 def test_remote_switches_are_rate_limited(app, db):
     """Each accepted switch drives a Keychain write on the host, and a fresh
     action id per attempt defeats the idempotency replay, so an in-scope peer

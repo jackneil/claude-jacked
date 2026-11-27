@@ -24,11 +24,10 @@ from jacked.providers import is_claude, provider_of
 from jacked.api.mutation_gate import mutation_decision
 from jacked.api.write_gate import mutation_refusal
 from jacked.api.remote_access import (
-    LOOPBACK_HOSTS,
     REASON_OUTSIDE_SCOPE,
     REASON_REMOTE_ACCESS_OFF,
     SwitchRateLimiter,
-    credential_policy_editable,
+    request_is_local,
 )
 from jacked.web.auth import (
     fetch_usage,
@@ -392,23 +391,16 @@ class SubmitCodeRequest(BaseModel):
     code: str
 
 
-# Single definition, shared with the credential-mutation policy.
-_LOOPBACK_HOSTS = LOOPBACK_HOSTS
-
-
 def _manual_oauth(request: Request, remote: bool) -> bool:
     """Whether an OAuth flow must use manual code entry.
 
     Manual mode applies when the client asked for it (``remote=true``) or
     when the request comes from a non-loopback address: for a remote user,
-    the server's own browser and localhost callback are useless.
-    ("testclient" is Starlette's TestClient — local by definition.)
+    the server's own browser and localhost callback are useless. A forwarded
+    request is not local (``remote_access.request_is_local``), so a client
+    behind a proxy gets manual mode.
     """
-    if remote:
-        return True
-    client = request.client
-    host = client.host if client else ""
-    return host not in _LOOPBACK_HOSTS
+    return remote or not request_is_local(request)
 
 
 # Reason-keyed denial copy. The two denials have different fixes, so they get
@@ -1770,7 +1762,7 @@ async def use_account(account_id: int, request: Request):
     # switch drives a Keychain write plus settings writes on the host, and a
     # fresh action id per attempt defeats the idempotency replay, so without a
     # cap one reachable peer can thrash the live credential store.
-    if not credential_policy_editable(client_host):
+    if not request_is_local(request):
         ok, retry_after = _switch_rate_limiter(request).check(client_host or "")
         if not ok:
             logger.warning(
@@ -2037,7 +2029,7 @@ async def use_account(account_id: int, request: Request):
         # Attribute a remote switch so Swap History can tell it apart from one
         # made at the machine. (This route writes no swap_log row itself; the
         # reason travels on the broadcast that drives the history view.)
-        if not credential_policy_editable(client_host):
+        if not request_is_local(request):
             reason = f"{reason} from {client_host}"
         ws_registry = getattr(request.app.state, "ws_registry", None)
         if ws_registry:

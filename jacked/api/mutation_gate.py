@@ -19,8 +19,8 @@ from fastapi.responses import JSONResponse
 
 from jacked.api.remote_access import (
     credential_mutation_decision,
-    credential_policy_editable,
     read_enabled_scope,
+    request_is_local,
 )
 
 logger = logging.getLogger(__name__)
@@ -104,11 +104,12 @@ def mutation_decision(
     silent, since the local dashboard acts all day. Only addresses and setting
     values are logged, never tokens or account secrets.
     """
+    local = request_is_local(request)
     client = request.client
     host = client.host if client and client.host else None
     enabled, scope = read_enabled_scope(getattr(request.app.state, "db", None))
-    allowed, reason = credential_mutation_decision(host, enabled, scope)
-    if audit and not credential_policy_editable(host):
+    allowed, reason = credential_mutation_decision(local, host, enabled, scope)
+    if audit and not local:
         if allowed:
             logger.info(
                 "Remote credential mutation ALLOWED (%s) for client %s "

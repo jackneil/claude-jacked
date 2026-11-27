@@ -177,5 +177,7 @@ def test_a_name_relayed_by_the_trusted_proxy_is_not_loopback(service_app):
         response = proxied.get(f"{DEBUG_PREFIX}/tasks", headers={"X-Forwarded-For": name})
         assert response.status_code == 403, name
 
-    default_client = TestClient(service_app)
-    assert default_client.get(f"{DEBUG_PREFIX}/tasks").status_code == 403
+    # Starlette's own default host. tests/conftest.py changes the default to
+    # 127.0.0.1, so this test names "testclient" on purpose.
+    named_client = TestClient(service_app, client=("testclient", 50000))
+    assert named_client.get(f"{DEBUG_PREFIX}/tasks").status_code == 403

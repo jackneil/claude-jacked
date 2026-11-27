@@ -3,19 +3,21 @@
 The dashboard has no login, so "which client is talking to us?" is the only
 authentication the credential-switching routes get. This module holds that
 decision and nothing else: pure functions over a client address plus the
-persisted remote-access setting, with no ``Request``, no DB handle inside the
-policy itself, and no I/O. The routes in ``jacked/api/routes/auth.py`` only
-have to prove they wire the right three values in.
+persisted remote-access setting, with no DB handle inside the policy itself
+and no I/O. :func:`request_is_local` is the one function that reads a
+connection, and it is the only answer to "is this client on the host?".
+Every authorization site calls it with the connection, never with a host
+string.
 
-The policy, in one sentence: loopback may always switch accounts, and a remote
-client may switch accounts exactly when remote access is turned on AND its
-address falls inside the scope that was turned on. That makes the Settings
+The policy, in one sentence: a local request may always switch accounts, and
+a remote client may switch accounts exactly when remote access is turned on
+AND its address falls inside the scope that was turned on. That makes the Settings
 toggle the single, visible switch that grants credential control, which is
 what both remote-access confirmation dialogs already promise ("anyone on your
 tailnet ... will have full control, including switching accounts").
 
 Everything fails closed: an address that will not parse, a missing client, an
-absent DB, or a scope string nobody recognizes all land on loopback-only.
+absent DB, or a scope string nobody recognizes all land on local-only.
 """
 
 import ipaddress
@@ -36,10 +38,9 @@ logger = logging.getLogger(__name__)
 # actively serve.
 TAILSCALE_ULA = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
-# Hosts that mean "this machine". "testclient" is Starlette's TestClient
-# default, local by definition. Kept as literals rather than IP objects
-# because "localhost"/"testclient" are names, not addresses.
-LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost", "testclient")
+# A request with one of these headers came through a proxy. Its client is
+# behind the proxy, so the request is never local (see request_is_local).
+FORWARDING_HEADERS = ("x-forwarded-for", "forwarded")
 
 # The two scope values the settings UI can persist. Anything else (a corrupted
 # row, a hand-edited DB, an older build) is read as the narrow one.
@@ -154,29 +155,6 @@ def client_in_scope(host: str | None, scope: str) -> bool:
     return address in TAILSCALE_CGNAT or address in TAILSCALE_ULA
 
 
-def credential_policy_editable(host: str | None) -> bool:
-    """Whether a client at ``host`` may CHANGE the remote-access setting.
-
-    Loopback only, always, regardless of what the setting currently says.
-    The setting is a live authorization bit: it decides who may switch
-    credentials on the very next request. If a remote peer could flip it,
-    reaching the port once would be enough to grant itself credential
-    control, and "turn remote access off" would not be a revocation (the
-    socket stays bound wide until the service restarts). So the switch that
-    grants remote credential control is only ever flipped at the host.
-
-    >>> credential_policy_editable('127.0.0.1')
-    True
-    >>> credential_policy_editable('localhost')
-    True
-    >>> credential_policy_editable('100.116.47.72')
-    False
-    >>> credential_policy_editable(None)
-    False
-    """
-    return (host.strip().lower() if host else "") in LOOPBACK_HOSTS
-
-
 def is_loopback_address(host: str | None) -> bool:
     """Whether ``host`` is a loopback IP address, written as an address.
 
@@ -185,11 +163,10 @@ def is_loopback_address(host: str | None) -> bool:
     an address, so a name can only come from an ``X-Forwarded-For`` header.
     uvicorn copies the forwarded value of a trusted loopback peer into the
     client address with no check, so any proxy on loopback can make it a
-    name. A name does not prove where the client is. :data:`LOOPBACK_HOSTS`
-    accepts names: do not use it for a loopback-only gate. A forwarded
-    loopback ADDRESS is no proof either, and this function cannot see that it
-    was forwarded: ``jacked.api.routes.debug`` also refuses each request that
-    carries a forwarding header.
+    name. A name does not prove where the client is. A forwarded loopback
+    ADDRESS is no proof either, and this function cannot see that it was
+    forwarded. Do not call it for an authorization decision: call
+    :func:`request_is_local`, which also refuses a forwarded request.
 
     >>> is_loopback_address('127.0.0.1')
     True
@@ -214,15 +191,56 @@ def is_loopback_address(host: str | None) -> bool:
     return address.is_loopback or bool(mapped and mapped.is_loopback)
 
 
+def request_is_local(conn) -> bool:
+    """Whether the request on ``conn`` came direct from this machine.
+
+    ``conn`` is a Starlette ``HTTPConnection`` (a ``Request`` or a
+    ``WebSocket``), after uvicorn's proxy step. The request is local only
+    when both are true:
+
+    - It carries no ``X-Forwarded-For`` and no ``Forwarded`` header. A
+      request with one came through a proxy, and its client is behind the
+      proxy. uvicorn copies the value that a loopback proxy forwards into
+      ``conn.client`` with no check, so that value does not prove where the
+      client is, even when it is a loopback address.
+    - ``conn.client.host`` is a loopback IP address (:func:`is_loopback_address`).
+      A name, such as ``localhost`` or Starlette's ``testclient``, is never
+      local.
+
+    A caller on the host connects direct and sends no forwarding header.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> def conn(host, **headers):
+    ...     return Conn(client=Conn(host=host) if host else None, headers=headers)
+    >>> request_is_local(conn('127.0.0.1')), request_is_local(conn('::1'))
+    (True, True)
+    >>> request_is_local(conn('127.0.0.1', **{'x-forwarded-for': '127.0.0.1'}))
+    False
+    >>> request_is_local(conn('127.0.0.1', forwarded='for=127.0.0.1'))
+    False
+    >>> request_is_local(conn('localhost')), request_is_local(conn('testclient'))
+    (False, False)
+    >>> request_is_local(conn('100.116.47.72')), request_is_local(conn(None))
+    (False, False)
+    """
+    if any(name in conn.headers for name in FORWARDING_HEADERS):
+        return False
+    client = conn.client
+    return is_loopback_address(client.host if client else None)
+
+
 def credential_mutation_decision(
-    host: str | None, enabled: bool, scope: str
+    local: bool, host: str | None, enabled: bool, scope: str
 ) -> tuple[bool, str | None]:
     """``(allowed, reason)`` for a credential mutation by a client at ``host``.
 
-    ``enabled``/``scope`` are the persisted remote-access setting (see
-    :func:`read_enabled_scope`). Loopback is always allowed, since that is
-    someone sitting at the machine. Everyone else needs remote access turned
-    on *and* an address inside the enabled scope.
+    ``local`` is :func:`request_is_local` for the request. ``enabled`` and
+    ``scope`` are the persisted remote-access setting (see
+    :func:`read_enabled_scope`). A local request is always allowed, since
+    that is someone sitting at the machine. Everyone else needs remote
+    access turned on *and* an address inside the enabled scope. ``host``
+    decides the scope only, never locality: a remote request whose host is
+    a loopback address or a name is outside every scope but ``'all'``.
 
     ``reason`` is ``None`` when allowed, otherwise the machine-readable
     ``'remote_access_off'`` (the feature is off entirely) or
@@ -230,54 +248,57 @@ def credential_mutation_decision(
     turns those two into different sentences, because the fix differs: one is
     a toggle, the other is a scope.
 
-    >>> credential_mutation_decision('127.0.0.1', False, 'tailscale')
+    >>> credential_mutation_decision(True, '127.0.0.1', False, 'tailscale')
     (True, None)
-    >>> credential_mutation_decision('100.116.47.72', False, 'tailscale')
+    >>> credential_mutation_decision(False, '127.0.0.1', False, 'tailscale')
     (False, 'remote_access_off')
-    >>> credential_mutation_decision('100.116.47.72', True, 'tailscale')
-    (True, None)
-    >>> credential_mutation_decision('192.168.42.5', True, 'tailscale')
+    >>> credential_mutation_decision(False, 'localhost', True, 'tailscale')
     (False, 'outside_scope')
-    >>> credential_mutation_decision('192.168.42.5', True, 'all')
+    >>> credential_mutation_decision(False, '100.116.47.72', False, 'tailscale')
+    (False, 'remote_access_off')
+    >>> credential_mutation_decision(False, '100.116.47.72', True, 'tailscale')
     (True, None)
-    >>> credential_mutation_decision(None, True, 'all')
+    >>> credential_mutation_decision(False, '192.168.42.5', True, 'tailscale')
+    (False, 'outside_scope')
+    >>> credential_mutation_decision(False, '192.168.42.5', True, 'all')
+    (True, None)
+    >>> credential_mutation_decision(False, None, True, 'all')
     (False, 'outside_scope')
     """
-    normalized = host.strip().lower() if host else ""
-    if normalized in LOOPBACK_HOSTS:
+    if local:
         return True, None
     if not enabled:
         return False, REASON_REMOTE_ACCESS_OFF
-    if client_in_scope(normalized, scope):
+    if client_in_scope(host, scope):
         return True, None
     return False, REASON_OUTSIDE_SCOPE
 
 
 def credential_mutation_allowed(
-    host: str | None, enabled: bool, scope: str
+    local: bool, host: str | None, enabled: bool, scope: str
 ) -> bool:
     """Boolean half of :func:`credential_mutation_decision`.
 
-    >>> credential_mutation_allowed('127.0.0.1', False, 'tailscale')
+    >>> credential_mutation_allowed(True, '127.0.0.1', False, 'tailscale')
     True
-    >>> credential_mutation_allowed('100.116.47.72', False, 'tailscale')
+    >>> credential_mutation_allowed(False, '127.0.0.1', False, 'tailscale')
     False
-    >>> credential_mutation_allowed('100.116.47.72', True, 'tailscale')
+    >>> credential_mutation_allowed(False, '100.116.47.72', True, 'tailscale')
     True
-    >>> credential_mutation_allowed('192.168.42.5', True, 'tailscale')
+    >>> credential_mutation_allowed(False, '192.168.42.5', True, 'tailscale')
     False
-    >>> credential_mutation_allowed('192.168.42.5', True, 'all')
+    >>> credential_mutation_allowed(False, '192.168.42.5', True, 'all')
     True
-    >>> credential_mutation_allowed(None, True, 'all')
+    >>> credential_mutation_allowed(False, None, True, 'all')
     False
     """
-    return credential_mutation_decision(host, enabled, scope)[0]
+    return credential_mutation_decision(local, host, enabled, scope)[0]
 
 
 class SwitchRateLimiter:
     """Per-client-host rolling-window cap on credential switches.
 
-    Only non-loopback peers are metered (the route decides that); someone at
+    Only requests that are not local are metered (the route decides that); someone at
     the machine is not a threat model. An in-scope remote peer is, though:
     every accepted switch drives a Keychain write plus settings writes on the
     host, and a fresh action id per attempt defeats the idempotency replay, so

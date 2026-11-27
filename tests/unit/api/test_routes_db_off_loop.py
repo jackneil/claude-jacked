@@ -65,6 +65,8 @@ def _request(db, host="127.0.0.1"):
     return SimpleNamespace(
         app=SimpleNamespace(state=SimpleNamespace(db=db, ws_registry=None)),
         client=SimpleNamespace(host=host),
+        # remote_access.request_is_local reads the forwarding headers.
+        headers={},
     )
 
 

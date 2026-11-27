@@ -91,6 +91,30 @@ assert (
     is _REAL_SUBPROCESS_RUN
 ), "the Keychain backend default bound to a patched subprocess.run"
 
+# Starlette's TestClient connects as the host NAME "testclient" by default.
+# jacked.api.remote_access.request_is_local accepts only a loopback ADDRESS,
+# so a test that passes no ``client`` connects as LOCAL_TEST_PEER, which is
+# what a browser on the host sends. A test that passes ``client`` keeps it,
+# so a test can still connect as a tailnet peer or as "testclient". This runs
+# at import, before a test module builds a client at module level.
+# tests/unit/api/test_local_request.py pins it.
+from starlette.testclient import TestClient as _TestClient  # noqa: E402
+
+LOCAL_TEST_PEER = ("127.0.0.1", 50000)
+# The index of "client" in the signature, self included. The positional
+# arguments after self reach "client" only when there are this many.
+_CLIENT_POSITION = list(inspect.signature(_TestClient.__init__).parameters).index("client")
+_TESTCLIENT_INIT = _TestClient.__init__
+
+
+def _testclient_init_as_local_peer(self, *args, **kwargs):
+    if "client" not in kwargs and len(args) < _CLIENT_POSITION:
+        kwargs["client"] = LOCAL_TEST_PEER
+    _TESTCLIENT_INIT(self, *args, **kwargs)
+
+
+_TestClient.__init__ = _testclient_init_as_local_peer
+
 
 # --------------------------------------------------------------------------- #
 # Tripwire: nothing may replace the pytest process.
