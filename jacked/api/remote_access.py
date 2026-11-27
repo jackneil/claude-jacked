@@ -133,7 +133,7 @@ def client_in_scope(host: str | None, scope: str) -> bool:
     pinning in cli.py/tray.py), so a name here means an exotic proxy or a
     stub, and guessing is not a thing a credential gate should do.
 
-    >>> client_in_scope('100.116.47.72', 'tailscale')
+    >>> client_in_scope('100.101.102.103', 'tailscale')
     True
     >>> client_in_scope('192.168.42.5', 'tailscale')
     False
@@ -232,7 +232,7 @@ def request_is_local(conn) -> bool:
     False
     >>> request_is_local(conn('localhost')), request_is_local(conn('testclient'))
     (False, False)
-    >>> request_is_local(conn('100.116.47.72')), request_is_local(conn(None))
+    >>> request_is_local(conn('100.101.102.103')), request_is_local(conn(None))
     (False, False)
     """
     if forwarding_header_names(conn):
@@ -280,9 +280,9 @@ def credential_mutation_decision(
     (False, 'remote_access_off')
     >>> credential_mutation_decision(False, 'localhost', True, 'tailscale')
     (False, 'outside_scope')
-    >>> credential_mutation_decision(False, '100.116.47.72', False, 'tailscale')
+    >>> credential_mutation_decision(False, '100.101.102.103', False, 'tailscale')
     (False, 'remote_access_off')
-    >>> credential_mutation_decision(False, '100.116.47.72', True, 'tailscale')
+    >>> credential_mutation_decision(False, '100.101.102.103', True, 'tailscale')
     (True, None)
     >>> credential_mutation_decision(False, '192.168.42.5', True, 'tailscale')
     (False, 'outside_scope')
@@ -309,7 +309,7 @@ def credential_mutation_allowed(
     True
     >>> credential_mutation_allowed(False, '127.0.0.1', False, 'tailscale')
     False
-    >>> credential_mutation_allowed(False, '100.116.47.72', True, 'tailscale')
+    >>> credential_mutation_allowed(False, '100.101.102.103', True, 'tailscale')
     True
     >>> credential_mutation_allowed(False, '192.168.42.5', True, 'tailscale')
     False
