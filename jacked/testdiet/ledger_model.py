@@ -220,10 +220,6 @@ def is_hex(value) -> bool:
     return isinstance(value, str) and HEX_RE.fullmatch(value) is not None
 
 
-#: The separator after the file in the ID of each runner whose ID starts with its file (``ids.normalize``).
-_FILE_SEPARATORS = {"pytest": "::", "vitest": " > ", "jest": " > ", "playwright": " \u203a "}
-
-
 def file_of(runner: str, test_id: str) -> str | None:
     """The file that holds the test ``test_id`` of ``runner``, as the recorder names it, or None.
 
@@ -245,7 +241,7 @@ def file_of(runner: str, test_id: str) -> str | None:
     >>> file_of("pytest", "tests.test_a.TestX::test_y") is None, file_of("go", "example.com/m.TestA") is None
     (True, True)
     """
-    separator = _FILE_SEPARATORS.get(runner)
+    separator = ids.FILE_SEPARATORS.get(runner)
     if separator is None or not isinstance(test_id, str):
         return None
     head = test_id.split(separator, 1)[0]

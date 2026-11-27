@@ -934,6 +934,60 @@ def test_the_after_ref_of_the_last_batch_is_a_valid_before(repo, here):
     assert {p.row for p in problems} <= {"R001", "R002"}
 
 
+def _batch_1_done(world: World, rows=None) -> str:
+    """Batch 1 passes ids, and the ledger with its entry is committed. Return the after ref of batch 1."""
+    before = start(world, rows or [shape_row(), make_row("R002", SUBTRACTS, kind="shape", batch=2)])
+    after = apply_batch(world, 1, drop_shape(world))
+    result = check_ids(before, after, ledger_file(world))
+    assert result.exit_code == 0, result.stderr
+    commit_all(world.repo, "the ledger of batch 1")
+    return after
+
+
+def drop_subtracts(world: World):
+    def edit():
+        path = world.top / "tests" / "test_calc.py"
+        path.write_bytes(path.read_bytes().replace(b"def test_subtracts():\n    assert sub(3, 2) == 1\n", b""))
+    return edit
+
+
+@pytest.mark.parametrize("damage", ["no-ref", "extra-key", "int-ref", "bad-key"])
+def test_ids_refuses_a_batch_entry_with_the_line_of_ledger_verify(repo, here, damage):
+    # Quality F2: ids and ledger verify read the field batches with one parser.
+    after = _batch_1_done(repo)
+    value = read_ledger(repo)
+    entry = value["batches"]["1"]
+    if damage == "no-ref":
+        del entry["before_ref"]
+    elif damage == "extra-key":
+        entry["note"] = "x"
+    elif damage == "int-ref":
+        entry["before_ref"] = 7
+    else:
+        value["batches"]["one"] = dict(entry)
+    write_ledger(repo, value)
+    commit_all(repo.repo, "a damaged entry of batch 1")
+    later = apply_batch(repo, 2, drop_subtracts(repo))
+    data = ledger_file(repo).read_bytes()
+    result = check_ids(after, later, ledger_file(repo), batch=2)
+    assert result.exit_code == 1
+    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
+    assert verify and all(has_line(result, line) for line in verify if "gap" not in line), (verify, result.stderr)
+    assert ledger_file(repo).read_bytes() == data
+
+
+def test_ids_refuses_a_ledger_whose_batch_numbers_have_a_gap(repo, here):
+    after = _batch_1_done(repo)
+    value = read_ledger(repo)
+    value["batches"]["3"] = dict(value["batches"]["1"])
+    write_ledger(repo, value)
+    commit_all(repo.repo, "a gap")
+    later = apply_batch(repo, 2, drop_subtracts(repo))
+    result = check_ids(after, later, ledger_file(repo), batch=2)
+    assert result.exit_code == 1
+    assert has_line(result, "the batch numbers have a gap: a ledger has batch 1 to N with no number left out")
+
+
 def test_ids_writes_only_the_next_batch(repo, here):
     before = start(repo, [shape_row(batch=2)])
     after = apply_batch(repo, 2, drop_shape(repo))

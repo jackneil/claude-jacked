@@ -49,6 +49,9 @@ from jacked.testdiet.treefiles import TreeView
 #: The runners whose listing omits each skipped test (``vitest list``, also with ``--no-staticParse``).
 #: A collection of such a runner cannot show the removal of a skipped test, so it has run refs only (ruling 37).
 LISTING_OMITS_SKIPPED = ("vitest",)
+#: The separator after the file in the ID of each runner whose ID starts with its file: ``normalize``
+#: writes it, and ``ledger_model.file_of`` reads it (quality F12: one source).
+FILE_SEPARATORS = {"pytest": "::", "vitest": " > ", "jest": " > ", "playwright": " \u203a "}
 #: The text that marks a vitest in-source test (``if (import.meta.vitest)``) in a file of production code.
 VITEST_IN_SOURCE = "import.meta.vitest"
 _SKIP_DIRS = {".git", "node_modules", "target", "vendor", "__pycache__"}
@@ -328,16 +331,16 @@ def _normalize(runner: str, classname: str, name: str, file: str | None, root: P
             return (f"{classname}::{name}" if classname else name), None
         path, rest = found
         if not classname:
-            return "::".join([path, *rest]), path
-        return "::".join([path, *rest, name]), path
+            return FILE_SEPARATORS["pytest"].join([path, *rest]), path
+        return FILE_SEPARATORS["pytest"].join([path, *rest, name]), path
     if runner in ("vitest", "playwright"):
         rel = relative_path(classname, root=root, report_root=report_root) if classname else None
-        separator = " > " if runner == "vitest" else " › "
+        separator = FILE_SEPARATORS[runner]
         head = rel or classname
         return (f"{head}{separator}{name}" if head else name), rel
     if runner == "jest":
         rel = relative_path(file, root=root, report_root=report_root) if file else None
-        return " > ".join(p for p in (rel or file, classname, name) if p), rel
+        return FILE_SEPARATORS["jest"].join(p for p in (rel or file, classname, name) if p), rel
     if runner == "go":
         return f"{classname}.{name}", lookup.go_file(classname, name.split("/", 1)[0])
     if runner == "nextest":

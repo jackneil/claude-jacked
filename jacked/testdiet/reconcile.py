@@ -46,15 +46,13 @@ from pathlib import Path, PurePosixPath
 
 from jacked.testdiet import baseline, deadtarget, ids, ledger_rows, store, tree
 from jacked.testdiet.idset import IdSet, Sides, deleted_paths, side_files
-from jacked.testdiet.ledger import run_folder
+from jacked.testdiet.ledger import parse_batches, run_folder
 from jacked.testdiet.ledger_model import (
-    BATCH_KEY_RE,
     CUTS,
     Check,
     LedgerPlace,
     Problem,
     has_text,
-    is_hex,
     baseline_files,
     is_run_file,
 )
@@ -328,16 +326,6 @@ def _unread_rows(ledger: Mapping, valid: Sequence[tuple[str, Mapping]]) -> list[
     return problems
 
 
-def batch_entries(ledger: Mapping) -> dict[int, Mapping]:
-    """The valid entries of the field batches, by batch number. Each other entry is left out."""
-    raw = ledger.get("batches")
-    if not isinstance(raw, Mapping):
-        return {}
-    return {int(key): entry for key, entry in raw.items()
-            if isinstance(key, str) and BATCH_KEY_RE.fullmatch(key) and isinstance(entry, Mapping)
-            and is_hex(entry.get("before")) and is_hex(entry.get("after"))}
-
-
 def _dead_target_problems(sides: Sides, check: Check, batch: int, base: _Baseline) -> list[Problem]:
     """The checks of ``ledger verify`` for each counted dead-target row, with batch N at its sides.
 
@@ -352,7 +340,8 @@ def _dead_target_problems(sides: Sides, check: Check, batch: int, base: _Baselin
     deep = Check(ledger=check.ledger, place=check.place, rows=list(check.rows))
     baseline.check_baseline(deep)
     base.take(deep.baseline)
-    deep.batches = {**batch_entries(check.ledger),
+    raw = check.ledger.get("batches")
+    deep.batches = {**parse_batches(raw if isinstance(raw, Mapping) else {})[0],
                     batch: {"before": sides.before.tree.tree, "after": sides.after.tree.tree}}
     if deep.baseline is not None:
         deadtarget.check_dead_targets(deep)

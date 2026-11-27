@@ -25,20 +25,26 @@ from pathlib import Path
 import click
 
 from jacked.testdiet import history, ids, process, record, store, tree
-from jacked.testdiet.ledger import load_ledger, parse_ledger, print_problems, run_folder, save_ledger
+from jacked.testdiet.ledger import (
+    link_problem,
+    load_ledger,
+    parse_batches,
+    parse_ledger,
+    print_problems,
+    run_folder,
+    save_ledger,
+)
 from jacked.testdiet.ledger_model import (
     LedgerError,
     LedgerPlace,
-    MissingObject,
     Problem,
     is_hex,
     is_run_folder,
-    outside_paths,
     row_digest,
 )
 from jacked.testdiet.model import ListingError, emit, error_text, git_name, one_line
 from jacked.testdiet.idset import RefError, Sides, id_set
-from jacked.testdiet.reconcile import batch_entries, reconcile
+from jacked.testdiet.reconcile import reconcile
 
 #: The runners whose list command names no ID for each test. Their refs are runs of the full gate.
 NO_LISTING = ("jest", "go")
@@ -217,15 +223,14 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
 def _check_refs(request: IdsRequest, led: _Ledger) -> tuple[list[Problem], Sides | None]:
     """The checks before ``reconcile``: the batch number, the two refs, their command and the chain link."""
     problems: list[Problem] = []
-    entries = batch_entries(led.value)
     raw = led.value.get("batches")
     if not is_hex(led.value.get("base_tree")):
         problems.append(Problem(None, "the field base_tree is not a tree hash"))
-    if raw is not None and (not isinstance(raw, Mapping) or len(entries) != len(raw)):
-        problems.append(Problem(None, "the field batches holds an entry that is not valid; jacked tests ledger "
-                                      "verify names it"))
-    elif entries and sorted(entries) != list(range(1, max(entries) + 1)):
-        problems.append(Problem(None, "the batch numbers have a gap, so no next batch can be checked"))
+    if raw is not None and not isinstance(raw, Mapping):
+        problems.append(Problem(None, "the field batches is not an object of batch entries"))
+    # The parser of ledger verify, so the two commands agree on each ledger (quality F2).
+    entries, texts = parse_batches(raw if isinstance(raw, Mapping) else {})
+    problems += [Problem(None, text) for text in texts]
     following = max(entries, default=0) + 1
     if request.batch != following:
         problems.append(Problem(None, f"batch {request.batch} is not the next batch: ids checks only batch "
@@ -296,17 +301,11 @@ def _chain_link(batch: int, led: _Ledger, sides: Sides) -> list[Problem]:
     if batch == 1:
         expected, name = led.value["base_tree"], "base_tree"
     else:
-        expected, name = batch_entries(led.value)[batch - 1]["after"], f"the after tree of batch {batch - 1}"
+        entries, _ = parse_batches(led.value["batches"])
+        expected, name = entries[batch - 1]["after"], f"the after tree of batch {batch - 1}"
     top = Path(led.place.top)
-    try:
-        diff = outside_paths(top, led.folder, expected, sides.before.tree.tree)
-    except MissingObject:
-        return [Problem(None, f"a tree of the chain is not in the repository ({name} or the tree of --before)")]
-    problems = []
-    if diff:
-        count = f"{len(diff)} path" + ("" if len(diff) == 1 else "s")
-        problems.append(Problem(None, f"the tree of --before differs from {name} outside the run files: {count}, "
-                                      f"such as {one_line(diff[0])}"))
-    if tree.rev(top, f"{sides.after.tree.tree}^{{tree}}") is None:
+    text, read = link_problem(top, led.folder, (expected, sides.before.tree.tree), (name, "the tree of --before"))
+    problems = [] if text is None else [Problem(None, text)]
+    if read and tree.rev(top, f"{sides.after.tree.tree}^{{tree}}") is None:
         problems.append(Problem(None, "the tree of --after is not in the repository"))
     return problems

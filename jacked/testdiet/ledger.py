@@ -241,20 +241,40 @@ def _chain(check: Check) -> None:
 
 
 def _entries(check: Check, raw: Mapping) -> dict[int, dict]:
+    entries, problems = parse_batches(raw)
+    for text in problems:
+        check.add(None, text)
+    return entries
+
+
+def parse_batches(raw: Mapping) -> tuple[dict[int, dict], list[str]]:
+    """The entries of the field batches by batch number, and the text of each problem of the field.
+
+    The one parser of the field: ``ledger verify`` and ``jacked tests ids``
+    call it. An entry holds exactly the tree before, the tree after and
+    their refs. A key that is not a batch number, an entry of another shape
+    and a gap in the numbers each give one text, and the entry is left out.
+
+    >>> parse_batches({"1": {"before": "ab" * 20, "after": "cd" * 20, "before_ref": "r", "after_ref": "s"}})[1]
+    []
+    >>> parse_batches({"2": {"before": "x"}})[1]
+    ['batch 2 is not an entry with the tree before, the tree after and their refs']
+    """
     entries: dict[int, dict] = {}
+    problems: list[str] = []
     for key, entry in raw.items():
         if not (isinstance(key, str) and BATCH_KEY_RE.fullmatch(key)):
-            check.add(None, f"the batch key {one_line(key)} is not a batch number")
+            problems.append(f"the batch key {one_line(key)} is not a batch number")
             continue
         if not (isinstance(entry, Mapping) and set(entry) == set(BATCH_FIELDS) and is_hex(entry["before"])
                 and is_hex(entry["after"]) and isinstance(entry["before_ref"], str)
                 and isinstance(entry["after_ref"], str)):
-            check.add(None, f"batch {key} is not an entry with the tree before, the tree after and their refs")
+            problems.append(f"batch {key} is not an entry with the tree before, the tree after and their refs")
             continue
         entries[int(key)] = dict(entry)
     if entries and sorted(entries) != list(range(1, max(entries) + 1)):
-        check.add(None, "the batch numbers have a gap: a ledger has batch 1 to N with no number left out")
-    return entries
+        problems.append("the batch numbers have a gap: a ledger has batch 1 to N with no number left out")
+    return entries, problems
 
 
 def _links(check: Check, base: str) -> None:
@@ -263,17 +283,33 @@ def _links(check: Check, base: str) -> None:
     number = 1
     while number in check.batches:
         before = check.batches[number]["before"]
-        try:
-            diff = outside_paths(Path(check.place.top), check.folder, previous, before)
-        except MissingObject:
-            check.add(None, f"a tree of the chain is not in the repository (batch {number} or the tree before it)")
+        text, read = link_problem(Path(check.place.top), check.folder, (previous, before),
+                                  (name, f"the before tree of batch {number}"))
+        if text is not None:
+            check.add(None, text)
+        if not read:
             return
-        if diff:
-            count = f"{len(diff)} path" + ("" if len(diff) == 1 else "s")
-            check.add(None, f"the before tree of batch {number} differs from {name} outside the run files: "
-                            f"{count}, such as {one_line(diff[0])}")
         previous, name = check.batches[number]["after"], f"the after tree of batch {number}"
         number += 1
+
+
+def link_problem(top: Path, folder: str, trees: tuple[str, str], names: tuple[str, str]) -> tuple[str | None, bool]:
+    """One link of the chain: the tree ``trees[1]`` against the tree ``trees[0]``, modulo the run files of ``folder``.
+
+    ``names`` are the names of the two trees in the line: ``ledger verify``
+    and ``jacked tests ids`` call this one function. Return the problem
+    (None when the two trees agree) and True when git read both trees.
+    """
+    expected, found = trees
+    expected_name, subject = names
+    try:
+        diff = outside_paths(top, folder, expected, found)
+    except MissingObject:
+        return f"a tree of the chain is not in the repository ({subject} or {expected_name})", False
+    if not diff:
+        return None, True
+    count = f"{len(diff)} path" + ("" if len(diff) == 1 else "s")
+    return f"{subject} differs from {expected_name} outside the run files: {count}, such as {one_line(diff[0])}", True
 
 
 def print_problems(problems: Sequence[Problem]) -> None:
