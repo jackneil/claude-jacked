@@ -16,6 +16,7 @@ from pathlib import Path
 from jacked.testdiet import baseline, history, ids, record, store, tree
 from jacked.testdiet.ledger_model import file_of, resolve_files
 from jacked.testdiet.model import RunMeta, TreeId, error_text, git_name
+from jacked.testdiet.treefiles import file_folder
 
 
 @dataclass(frozen=True)
@@ -144,4 +145,4 @@ def side_files(top: Path, side: IdSet, *, in_source: bool = False) -> set[str]:
     With ``in_source``, only the files of its in-source tests (``IdSet.source_files``).
     """
     names = side.source_files if in_source else side.files
-    return set(resolve_files(top, side.tree.tree, side.folder, names).values())
+    return set(resolve_files(top, side.tree.tree, file_folder(side.runner, side.folder), names).values())

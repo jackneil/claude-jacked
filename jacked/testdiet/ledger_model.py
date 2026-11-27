@@ -261,8 +261,10 @@ def resolve_files(top: Path, tree_hash: str, folder: str, files) -> dict[str, st
     file from its own root, which is often the folder of the gate. In a
     folder that is not the top, a file ``f`` maps to ``folder/f`` when the
     tree ``tree_hash`` holds that path, else to ``f`` when the tree holds
-    it; a file that the tree does not hold is not in the map. At the top,
-    each file maps to itself, and no git call runs. A git failure raises
+    it; a file that the tree does not hold is not in the map. Give
+    ``folder`` as ``treefiles.file_folder(runner, gate folder)``: it is "."
+    for a runner whose files are named from the top (go, nextest). At the
+    top, each file maps to itself, and no git call runs. A git failure raises
     ``TreeError``.
 
     >>> resolve_files(Path("."), "ab" * 20, ".", ["tests/test_a.py", None])
@@ -280,10 +282,13 @@ def baseline_files(top: Path, base_tree: str, baseline) -> dict[str, str]:
     """The file of each test of the baseline (``baseline.Baseline``), as a path from the top in ``base_tree``.
 
     Rulings 17 and 36: the one answer to "the files that hold a test" of the
-    baseline, for the dead-target link check and the deleted-file rule. A
-    test whose file the tree does not hold is not in the map.
+    baseline, for the dead-target link check and the deleted-file rule. The
+    root of each file comes from the runner of the baseline
+    (``treefiles.FILE_ROOTS``). A test whose file the tree does not hold is
+    not in the map.
     """
-    paths = resolve_files(top, base_tree, baseline.meta.folder or ".", baseline.files.values())
+    paths = resolve_files(top, base_tree, treefiles.file_folder(baseline.meta.runner, baseline.meta.folder),
+                          baseline.files.values())
     return {test_id: paths[name] for test_id, name in baseline.files.items() if name in paths}
 
 

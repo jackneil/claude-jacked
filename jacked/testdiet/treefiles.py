@@ -3,7 +3,8 @@
 A runner names a file from its own root, and that root is often the folder of
 the gate, not the top of the work tree. Ruling 36: a file ``f`` of a gate in
 the folder ``F`` is ``F/f`` when the tree holds that path, else ``f`` when the
-tree holds it. ``tree_path`` is that rule. The ledger resolver
+tree holds it. ``tree_path`` is that rule, for a runner that names its files
+from the gate folder; ``FILE_ROOTS`` says which runners do. The ledger resolver
 (``ledger_model.resolve_files``) and the pytest lookup of the JUnit reader
 (``ids.TreeLookup`` with a ``TreeView``) call it, so the lookup proves a
 file with the same rule that maps it to the top later. Each read of a tree
@@ -33,6 +34,26 @@ def tree_paths(top: Path, tree_hash: str, env: Mapping[str, str] | None = None) 
     if code != 0:
         raise tree.TreeError(f"git ls-tree exited with {code}; a tree object can be missing")
     return frozenset(git_name(item) for item in out.split(b"\0") if item)
+
+
+#: The root that each runner names the file of a case from. "folder": the folder of its gate (pytest from
+#: its rootdir, vitest and playwright from their root, jest-junit from its rootDir). "top": the top of the work
+#: tree, because the recorder finds the file of a go or nextest test with a lookup in the tree at the top
+#: (``ids.TreeLookup``). The resolver reads a "top" file as it is, never from the gate folder first, so a tree
+#: that holds F/F/x and F/x gives the right file. A runner that is not in the table names it from the folder.
+FILE_ROOTS = {"pytest": "folder", "vitest": "folder", "jest": "folder", "playwright": "folder",
+              "go": "top", "nextest": "top"}
+
+
+def file_folder(runner: str | None, folder: str | None) -> str:
+    """The folder that the case files of ``runner`` are named from: the gate folder, or "." for a "top" runner.
+
+    >>> file_folder("pytest", "app"), file_folder("go", "app"), file_folder("unknown", "app"), file_folder("go", None)
+    ('app', '.', 'app', '.')
+    """
+    if FILE_ROOTS.get(runner or "", "folder") == "top" or not folder:
+        return "."
+    return folder
 
 
 def tree_path(paths: Container[str], folder: str | None, name: str) -> str | None:

@@ -19,10 +19,10 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import history, ids, ledger, privacy, store, tree
+from jacked.testdiet import baseline, history, ids, ledger, privacy, store, tree
 from jacked.testdiet.junit import read_junit
-from jacked.testdiet.idset import IdSet, RefError, Sides, id_set
-from jacked.testdiet.ledger_model import file_of, resolve_files
+from jacked.testdiet.idset import IdSet, RefError, Sides, id_set, side_files
+from jacked.testdiet.ledger_model import baseline_files, file_of, resolve_files
 from jacked.testdiet.model import ListingError, TreeId
 from jacked.testdiet.reconcile import reconcile
 from tests._testdiet import (
@@ -677,6 +677,33 @@ def test_a_batch_that_deletes_a_vitest_in_source_file_is_a_problem(repo, gone, p
     cases = [make_case("src/sum.js > adds", "src/sum.js", 0.1), make_case("src/b.test.js > b", "src/b.test.js", 0.1)]
     found = texts(_deletion(repo, files, cases, gone, "vitest"))
     assert found == ([f"batch 1 deletes {gone}, {IN_SOURCE}"] if problem else [])
+
+
+#: For each runner: the file as it names it for a gate in the folder app, and the file that it is in the tree.
+#: The tree holds app/app/<f> and app/<f>, so a top-relative file that the resolver reads from the gate
+#: folder first gives the wrong file.
+_NAMED = {"pytest": ("app/test_x.py", "app/app/test_x.py"), "vitest": ("app/a.test.js", "app/app/a.test.js"),
+          "jest": ("app/a.test.js", "app/app/a.test.js"), "playwright": ("app/a.spec.js", "app/app/a.spec.js"),
+          "go": ("app/x_test.go", "app/x_test.go"), "nextest": ("app/src/lib.rs", "app/src/lib.rs")}
+
+
+@pytest.mark.parametrize("runner", sorted(_NAMED))
+def test_each_runner_resolves_its_files_from_its_own_root_in_an_f_f_tree(repo, runner):
+    for _, path in sorted(set(_NAMED.values())):
+        for name in (path, path.replace("app/app/", "app/") if path.startswith("app/app/") else "app/" + path):
+            (repo.top / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo.top / name).write_bytes(b"x\n")
+    commit, tree_hash = commit_all(repo.repo, "an F/F/x and F/x tree")
+    named, real = _NAMED[runner]
+    at = TreeId(commit=commit, tree=tree_hash, clean=True)
+    one = IdSet(ids=Counter({"t": 1}), tree=at, command_sha=GATE, states=None, files=frozenset({named}),
+                folder="app", runner=runner)
+    assert side_files(repo.top, one) == {real}
+    run_id = store_run(repo.store, "20261127T100000", exit_code=0, tests=[make_case("t", named, 0.1)], tree=tree_hash,
+                       commit=commit, command_sha=GATE, folder="app", runner=runner)
+    value, _ = baseline.load_baseline(repo.store, make_ledger(repo, [], base_tree=tree_hash, baseline_run=run_id),
+                                      store.read_runs(repo.store))
+    assert baseline_files(repo.top, tree_hash, value) == {"t": real}
 
 
 def test_resolve_files_finds_a_file_of_a_subfolder_gate_in_the_tree(repo):
