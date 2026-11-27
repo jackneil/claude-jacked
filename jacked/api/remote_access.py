@@ -21,11 +21,11 @@ absent DB, or a scope string nobody recognizes all land on local-only.
 """
 
 import ipaddress
-from typing import Callable
 import logging
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 
 from jacked.service.bind import TAILSCALE_CGNAT
 
@@ -144,7 +144,7 @@ def client_in_scope(host: str | None, scope: str) -> bool:
     True
     >>> client_in_scope('2001:db8::1', 'tailscale')
     False
-    >>> client_in_scope('hank-llm', 'all')
+    >>> client_in_scope('gpu-box', 'all')
     False
     >>> client_in_scope(None, 'all')
     False

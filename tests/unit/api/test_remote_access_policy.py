@@ -113,7 +113,7 @@ def test_client_in_scope_tailscale_rejects_other_ipv6():
     assert client_in_scope("fd00::1", "tailscale") is False
 
 
-@pytest.mark.parametrize("host", ["hank-llm", "", None, "not an ip", "100.64.0.9/10"])
+@pytest.mark.parametrize("host", ["gpu-box", "", None, "not an ip", "100.64.0.9/10"])
 @pytest.mark.parametrize("scope", ["tailscale", "all"])
 def test_client_in_scope_rejects_unparsable_hosts(host, scope):
     assert client_in_scope(host, scope) is False
@@ -170,7 +170,7 @@ def test_scope_tailscale_allows_only_tailnet_clients():
     assert credential_mutation_allowed(False, "2001:db8::1", True, "tailscale") is False
 
 
-@pytest.mark.parametrize("host", ["hank-llm", "", None])
+@pytest.mark.parametrize("host", ["gpu-box", "", None])
 @pytest.mark.parametrize("enabled,scope", SETTINGS)
 def test_unparsable_or_missing_host_is_denied(host, enabled, scope):
     assert credential_mutation_allowed(False, host, enabled, scope) is False
@@ -329,7 +329,7 @@ def test_decision_reports_outside_scope():
         "outside_scope",
     )
     # An unparsable host is outside every scope, not "remote access off".
-    assert credential_mutation_decision(False, "hank-llm", True, "all") == (
+    assert credential_mutation_decision(False, "gpu-box", True, "all") == (
         False,
         "outside_scope",
     )
@@ -346,7 +346,7 @@ def test_decision_allows_in_scope_remote_with_no_reason():
 
 def test_decision_and_boolean_helper_never_disagree():
     for local in (True, False):
-        for host in [TAILNET_IP, LAN_IP, TAILNET_IPV6, "127.0.0.1", "hank-llm", None]:
+        for host in [TAILNET_IP, LAN_IP, TAILNET_IPV6, "127.0.0.1", "gpu-box", None]:
             for enabled in (True, False):
                 for scope in ("tailscale", "all"):
                     allowed, reason = credential_mutation_decision(local, host, enabled, scope)
