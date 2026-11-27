@@ -379,6 +379,46 @@ def test_a_split_of_one_test_into_two_passes_with_a_list_of_new_ids(world):
     assert has(check(world, BASE_IDS, BASE_IDS - {SUBTRACTS} | {new[0]}, [row]), "R001", new[1])
 
 
+@pytest.mark.parametrize("protected", [None, "security"])
+def test_a_rename_onto_a_test_that_already_exists_is_a_problem(world, protected):
+    # Spec F2: a retain "rename" onto a test that is there removes the subject past every gate of a cut.
+    row = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[KEEPER], protected=protected)
+    assert texts(check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [row]), "R001") == [
+        f"the new ID {KEEPER} of renamed_to was already a test before batch 1: a rename gives a test a new ID"]
+
+
+@pytest.mark.parametrize("mark", ["fix", "speed", "consolidate"])
+def test_a_rename_of_any_mark_onto_a_test_that_already_exists_is_a_problem(world, mark):
+    row = applied("R001", SUBTRACTS, mark=mark, kind="shape" if mark == "consolidate" else None,
+                  renamed_to=[SHAPE])
+    assert has(check(world, BASE_IDS, BASE_IDS - {SUBTRACTS}, [row]), "R001", "was already a test before batch 1")
+
+
+def test_a_chain_of_renames_in_one_batch_passes(world):
+    # SUBTRACTS takes the ID of SHAPE, and SHAPE gets a new ID: SHAPE is renamed away in the same batch.
+    first = applied("R001", SUBTRACTS, mark="retain", kind=None, renamed_to=[SHAPE])
+    second = applied("R002", SHAPE, mark="retain", kind=None, renamed_to=[NEW])
+    assert check(world, BASE_IDS, BASE_IDS - {SUBTRACTS} | {NEW}, [first, second]) == []
+
+
+def test_a_consolidate_row_whose_test_is_still_there_is_a_problem(world):
+    # Spec M3: the ledger claims a consolidation that did not happen.
+    row = applied("R001", SUBTRACTS, mark="consolidate", kind="covered")
+    assert texts(check(world, BASE_IDS, BASE_IDS, [row]), "R001") == [
+        f"the row consolidates the test {SUBTRACTS}, and the test is still in the tests after batch 1"]
+
+
+@pytest.mark.parametrize("mark,verb", [("delete", "cuts"), ("consolidate", "cuts"), ("retain", "renames")])
+def test_a_row_of_the_batch_for_a_test_that_was_not_there_before_is_a_problem(world, mark, verb):
+    # Spec M1 (its row half): the test of a cut or of a rename of batch N must be a test before batch N.
+    ghost = "tests/test_calc.py::test_never_there"
+    over = {"renamed_to": [NEW]} if mark == "retain" else {}
+    row = applied("R001", ghost, mark=mark, kind=None if mark == "retain" else "covered", **over)
+    after = BASE_IDS | {NEW} if mark == "retain" else BASE_IDS
+    assert has(check(world, BASE_IDS, after, [row]), "R001",
+               f"the row {verb} the test {ghost}, and it is not a test before batch 1")
+
+
 def test_an_added_id_that_no_row_names_is_a_problem(world):
     problems = check(world, BASE_IDS, BASE_IDS | {NEW}, [])
     assert texts(problems) == [f"the test {NEW} is new after batch 1, and no applied row of batch 1 names it in "

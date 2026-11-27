@@ -9,13 +9,18 @@ The rules:
   planned row of a later batch is not a problem.
 - Each test that the batch removed needs a counted delete or consolidate
   row, or a counted row that renames it.
+- The sides are multisets (ruling 38): a removal or an addition is a change
+  of the count of an ID.
 - Each test that the batch added is a new ID of a row of batch N, or the
   test of a retain row of batch N that restores it (``restore_reason``).
-  Each new ID of a row of batch N is on the after side. The rows of earlier
-  batches are history: a later batch can cut a test that they renamed.
-- A counted delete row whose test is on the after side, and a keeper that is
-  not on the after side (or did not pass, when the after side is a run),
-  are problems.
+  Each new ID of a row of batch N is on the after side, and it is new: not
+  a test before the batch, unless a row of the batch renames that test away
+  too. The rows of earlier batches are history: a later batch can cut a
+  test that they renamed, or restore a test that they deleted.
+- The test of a cut or of a rename of batch N is a test before the batch.
+  A cut row of batch N whose test is on the after side, with no test of its
+  ID removed, is a problem. So is a keeper that is not on the after side
+  (or did not pass, when the after side is a run).
 - A runner whose listing omits skipped tests (``ids.LISTING_OMITS_SKIPPED``)
   has run refs only, from batch 1 on: ``idset.id_set`` refuses its
   collections (ruling 37).
@@ -30,7 +35,9 @@ The rules:
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from jacked.testdiet import baseline, deadtarget, ledger_rows, store, tree
@@ -131,25 +138,64 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
             problems.append(Problem(None, f"{_new(test_id, before[test_id], after[test_id])} after batch {batch}, "
                                           f"and no applied row of batch {batch} names it in renamed_to or restores "
                                           "it"))
+    context = _Batch(number=batch, before=before, after=after, removed=removed,
+                     renamed_away=frozenset(row["id"] for _, row in current if row.get("renamed_to")))
     for label, row in current:
-        for new in row.get("renamed_to") or []:
-            if new not in after:
-                problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to is not in the tests "
-                                               f"after batch {batch}"))
-        if _restores(row) and row["id"] not in after:
-            problems.append(Problem(label, f"the row restores the test {one_line(row['id'])}, and it is not in "
-                                           f"the tests after batch {batch}"))
-    for label, row in current:
-        # A row of an earlier batch is history: one test of two with its ID can stay (ruling 38).
-        if row["mark"] == "delete" and row["id"] in after and not removed[row["id"]]:
-            problems.append(Problem(label, f"the row deletes the test {one_line(row['id'])}, and the test is "
-                                           f"still in the tests after batch {batch}"))
+        problems += _row_of_the_batch(label, row, context)
     for label, row in counted:
         problems += _keeper_problems(label, row, sides.after, batch)
     for label, row in rows:
         if row["status"] == "proposed" and row["id"] not in after:
             problems.append(Problem(label, f"the row is proposed, so its test {one_line(row['id'])} must stay, "
                                            f"and it is not in the tests after batch {batch}"))
+    return problems
+
+
+#: The verb of a cut row in its problem line.
+_CUT_VERBS = {"delete": "deletes", "consolidate": "consolidates"}
+
+
+@dataclass(frozen=True)
+class _Batch:
+    """The sides of batch ``number`` as counts, read one time for the rules of each of its rows."""
+
+    number: int
+    before: Counter
+    after: Counter
+    removed: Counter
+    renamed_away: frozenset[str]
+
+
+def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem]:
+    """The rules of one counted row of batch N: its own test, its new IDs, its restore and its cut.
+
+    The test of a cut or of a rename must be a test before the batch (spec
+    M1). A new ID of ``renamed_to`` must be new: not a test before the
+    batch, unless a row of the batch renames that test away too (a chain of
+    renames, spec F2). A cut row whose test is still there, with no test of
+    its ID removed, is a problem; the rows of earlier batches are history
+    (ruling 38: one test of two with one ID can stay).
+    """
+    before, after, batch = context.before, context.after, context.number
+    test_id, problems = row["id"], []
+    renames = bool(row.get("renamed_to"))
+    if (row["mark"] in CUTS or renames) and test_id not in before:
+        verb = "cuts" if row["mark"] in CUTS else "renames"
+        problems.append(Problem(label, f"the row {verb} the test {one_line(test_id)}, and it is not a test before "
+                                       f"batch {batch}"))
+    for new in row.get("renamed_to") or []:
+        if new not in after:
+            problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to is not in the tests after "
+                                           f"batch {batch}"))
+        if new in before and new not in context.renamed_away:
+            problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to was already a test before "
+                                           f"batch {batch}: a rename gives a test a new ID"))
+    if _restores(row) and test_id not in after:
+        problems.append(Problem(label, f"the row restores the test {one_line(test_id)}, and it is not in the tests "
+                                       f"after batch {batch}"))
+    if row["mark"] in CUTS and test_id in after and not context.removed[test_id]:
+        problems.append(Problem(label, f"the row {_CUT_VERBS[row['mark']]} the test {one_line(test_id)}, and the "
+                                       f"test is still in the tests after batch {batch}"))
     return problems
 
 
