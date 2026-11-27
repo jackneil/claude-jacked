@@ -1045,6 +1045,77 @@ def test_ids_refuses_a_ledger_that_is_not_the_ledger_file_of_a_run_folder(repo, 
         assert result.exit_code == 1 and "the ledger must be the file ledger.json of a run folder" in result.stderr
 
 
+def test_ids_checks_the_name_of_the_ledger_before_it_reads_the_file(repo, here):
+    # Quality F10: a file with another name is refused for its place, and its bytes are never read.
+    before = start(repo, [shape_row()])
+    odd = repo.ledger_dir / "notes.json"
+    odd.write_bytes(b"this is not JSON")
+    result = check_ids(before, before, odd)
+    assert result.exit_code == 1
+    assert "the ledger must be the file ledger.json of a run folder" in result.stderr
+    assert "cannot be read" not in result.stderr
+
+
+def test_a_batch_1_collection_of_one_file_lacks_the_baseline_ids(world):
+    # Ruling 40 (spec M1, quality F11): a narrower selection hides each removal outside it.
+    narrow = {SHAPE, KEEPER}
+    problems = check(world, narrow, narrow, [])
+    assert texts(problems) == [
+        f"the before side of batch 1 lacks {len(BASE_IDS - narrow)} test IDs of the baseline run, such as "
+        f"{sorted(BASE_IDS - narrow)[0]}: use the selection of the full gate, because a narrower selection hides "
+        "a removal"]
+    assert check(world, narrow, narrow, [], batch=2) == []
+
+
+def test_ids_refuses_a_narrow_list_command_at_batch_1(repo, here):
+    narrow = [sys.executable, "-c", "print('tests/test_shape.py::test_shape_one')"]
+    write_ledger(repo, make_ledger(repo, []))
+    commit_all(repo.repo, "the ledger")
+    before = collect_id(*narrow)
+    result = check_ids(before, before, ledger_file(repo))
+    assert result.exit_code == 1
+    assert has_line(result, f"the before side of batch 1 lacks {len(BASE_IDS) - 1} test IDs of the baseline run")
+
+
+@pytest.mark.parametrize("edit", ["new-row", "batch", "status"])
+def test_ids_refuses_rows_that_are_not_the_rows_of_the_after_commit(repo, here, edit):
+    # Ruling 40 (quality F10, spec M5): ids checks the rows of the committed batch, never an edit after it.
+    rows = [shape_row(), make_row("R002", SUBTRACTS, kind="shape", batch=2)]
+    before = start(repo, rows)
+    after = apply_batch(repo, 1, drop_shape(repo))
+    value = read_ledger(repo)
+    if edit == "new-row":
+        value["rows"].append(make_row("R009", OLD, kind="shape", batch=1, status="applied"))
+    elif edit == "batch":
+        value["rows"][1]["batch"] = 1
+    else:
+        value["rows"][1]["status"] = "applied"
+    write_ledger(repo, value)
+    data = ledger_file(repo).read_bytes()
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    assert has_line(result, "the rows of the ledger are not the rows of the ledger in the tree of --after")
+    assert ledger_file(repo).read_bytes() == data
+
+
+def test_ids_refuses_an_after_tree_with_no_ledger(repo, here):
+    before = start(repo, [shape_row()])
+    name = ledger_file(repo).relative_to(repo.top).as_posix()
+    exclude = repo.repo / ".git" / "info" / "exclude"
+    kept = exclude.read_bytes() if exclude.exists() else b""
+    git(repo.repo, "rm", "-q", "--cached", name)
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_bytes(kept + f"/{name}\n".encode())
+    drop_shape(repo)()
+    git(repo.repo, "commit", "-q", "-m", "batch 1 with no ledger")
+    after = collect_id()
+    exclude.write_bytes(kept)
+    commit_all(repo.repo, "the ledger again")
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    assert has_line(result, "the tree of --after holds no ledger.json in the run folder")
+
+
 def test_a_gate_in_a_subfolder_matches_its_deleted_test_file_from_the_top(repo, here, monkeypatch):
     (repo.top / "sub" / "tests").mkdir(parents=True)
     (repo.top / "sub" / "tests" / "test_x.py").write_bytes(b"def test_a():\n    pass\n\n\ndef test_b():\n    pass\n")

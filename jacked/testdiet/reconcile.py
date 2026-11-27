@@ -4,6 +4,8 @@
 ``reconcile`` with the two sides of a batch (``jacked.testdiet.idset``).
 The rules:
 
+- The before side of batch 1 holds each test ID of the baseline run
+  (ruling 40): a narrower selection hides a removal.
 - Only a row with the status applied and a batch up to N counts. A proposed
   row counts as no row, so its test must still be on the after side. A
   planned row of a later batch is not a problem.
@@ -74,7 +76,7 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
     base = _Baseline(place, ledger)
     try:
         ledger_rows.check_static(check, Path(place.top))
-        found += _unread_rows(ledger, check.rows)
+        found += _unread_rows(ledger, check.rows) + _baseline_coverage(sides, batch, base)
         dead = _dead_target_problems(sides, check, batch, base)
         found += id_problems(sides, check.rows, batch)
         found += dead + _deleted_problems(sides, check, batch, base)
@@ -107,6 +109,27 @@ class _Baseline:
     def take(self, value: baseline.Baseline | None) -> None:
         """Keep a baseline that ``baseline.check_baseline`` read; its own line says why when it is None."""
         self.read, self.value = True, value
+
+
+def _baseline_coverage(sides: Sides, batch: int, base: _Baseline) -> list[Problem]:
+    """Ruling 40: the before side of batch 1 holds each test ID of the baseline run.
+
+    A narrower selection hides each removal outside it, and batch 1 pins its
+    command for each later batch (``id_command_sha``). The baseline is read
+    at batch 1; when it cannot be read, its own line fails the batch.
+    """
+    if batch != 1:
+        return []
+    value = base.get()
+    if value is None:
+        return []
+    missing = sorted(test_id for test_id in value.states if test_id not in sides.before.ids)
+    if not missing:
+        return []
+    count = f"{len(missing)} test ID" + ("" if len(missing) == 1 else "s")
+    return [Problem(None, f"the before side of batch 1 lacks {count} of the baseline run, such as "
+                          f"{one_line(missing[0])}: use the selection of the full gate, because a narrower selection "
+                          "hides a removal")]
 
 
 def counted_rows(rows: Sequence[tuple[str, Mapping]], batch: int) -> list[tuple[str, Mapping]]:

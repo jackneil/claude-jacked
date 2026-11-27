@@ -15,6 +15,7 @@ of batch N can be the before ref of batch N+1.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -24,7 +25,7 @@ from pathlib import Path
 import click
 
 from jacked.testdiet import history, ids, process, record, store, tree
-from jacked.testdiet.ledger import load_ledger, print_problems, run_folder, save_ledger
+from jacked.testdiet.ledger import load_ledger, parse_ledger, print_problems, run_folder, save_ledger
 from jacked.testdiet.ledger_model import (
     LedgerError,
     LedgerPlace,
@@ -33,6 +34,7 @@ from jacked.testdiet.ledger_model import (
     is_hex,
     is_run_folder,
     outside_paths,
+    row_digest,
 )
 from jacked.testdiet.model import ListingError, emit, error_text, git_name, one_line
 from jacked.testdiet.idset import RefError, Sides, id_set
@@ -177,14 +179,15 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
         top = tree.work_tree_top(Path(os.getcwd()))
         given = Path(os.path.abspath(request.ledger_path))
         place = LedgerPlace(store=tree.store_dir(top), ledger_dir=given.parent, top=top)
-        value = load_ledger(place.ledger_dir / given.name)
         folder = run_folder(place)
+        # The place first: a file with another name is never read (quality F10).
+        if folder is None or not is_run_folder(folder) or given.name != LEDGER_NAME:
+            print_problems([Problem(None, "ids writes the entry of a batch, so the ledger must be the file "
+                                          "ledger.json of a run folder docs/test-diet/<name> of the work tree")])
+            return 1
+        value = load_ledger(place.ledger_dir / given.name)
     except (LedgerError, tree.TreeError, OSError) as exc:
         print_problems([Problem(None, f"the ledger cannot be read: {error_text(exc)}")])
-        return 1
-    if folder is None or not is_run_folder(folder) or given.name != LEDGER_NAME:
-        print_problems([Problem(None, "ids writes the entry of a batch, so the ledger must be the file ledger.json "
-                                      "of a run folder docs/test-diet/<name> of the work tree")])
         return 1
     led = _Ledger(value=value, place=place, folder=folder)
     try:
@@ -244,7 +247,48 @@ def _check_refs(request: IdsRequest, led: _Ledger) -> tuple[list[Problem], Sides
         problems.append(Problem(None, "the command of the refs is not the id_command_sha of the ledger: each batch "
                                       "uses the command of the first batch"))
     problems += _chain_link(request.batch, led, sides)
+    if not problems:
+        problems += _committed_rows(led, sides)
     return problems, sides
+
+
+def _committed_rows(led: _Ledger, sides: Sides) -> list[Problem]:
+    """Ruling 40: the rows of the ledger file are the rows of the ledger in the tree of --after.
+
+    ids checks the committed batch, so an edit of a row after the commit of
+    the batch (a new row, another batch or status) is a problem. Each row
+    compares by ``row_digest`` and by the three fields that the ID rules
+    read and the digest leaves out: status, batch and restore_reason.
+    """
+    spec = f"{sides.after.tree.tree}:{led.folder}/{LEDGER_NAME}"
+    code, out = tree.git(Path(led.place.top), "cat-file", "blob", spec)
+    if code != 0:
+        return [Problem(None, "the tree of --after holds no ledger.json in the run folder: commit the ledger with "
+                              "the edits of the batch, then collect the after side")]
+    try:
+        committed = parse_ledger(out)
+    except LedgerError as exc:
+        return [Problem(None, f"the ledger in the tree of --after cannot be read ({error_text(exc)})")]
+    if _row_claims(committed) != _row_claims(led.value):
+        return [Problem(None, "the rows of the ledger are not the rows of the ledger in the tree of --after: ids "
+                              "checks the committed batch, so commit the rows with the edits of the batch and "
+                              "collect the after side again")]
+    return []
+
+
+def _row_claims(ledger: Mapping) -> list[tuple[str, str]]:
+    """Each row as (``row_digest``, its status, batch and restore_reason), sorted: a ledger that differs differs here."""
+    rows = ledger.get("rows")
+    if not isinstance(rows, list):
+        return [("", json.dumps(rows, sort_keys=True))]
+    claims = []
+    for row in rows:
+        if isinstance(row, Mapping):
+            rest = [row.get("status"), row.get("batch"), row.get("restore_reason")]
+            claims.append((row_digest(row), json.dumps(rest, sort_keys=True)))
+        else:
+            claims.append(("", json.dumps(row, sort_keys=True)))
+    return sorted(claims)
 
 
 def _chain_link(batch: int, led: _Ledger, sides: Sides) -> list[Problem]:

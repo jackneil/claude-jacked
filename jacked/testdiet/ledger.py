@@ -69,6 +69,17 @@ def load_ledger(path: Path) -> dict:
     fd = open_no_link(path.parent, (path.name,))
     with os.fdopen(fd, "rb") as handle:
         data = handle.read()
+    return parse_ledger(data)
+
+
+def parse_ledger(data: bytes) -> dict:
+    """The ledger in ``data``, with the rules of ``load_ledger``: ``LedgerError`` for bytes that are not a ledger.
+
+    ``jacked tests ids`` reads the ledger of the after tree of a batch with it.
+
+    >>> parse_ledger(b'{"rows": []}')
+    {'rows': []}
+    """
     try:
         value = json.loads(data.decode("utf-8"), object_pairs_hook=_no_twin_keys, parse_constant=_no_constant)
     except (UnicodeDecodeError, ValueError) as exc:
