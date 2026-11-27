@@ -421,16 +421,53 @@ UTILITY_ROOTS = frozenset("""
     translate underline via w whitespace will z
 """.split())
 
-# A word of a literal: split where markup, a list or a call could split a class.
-_PIECE = re.compile(r"""[^\s"'`<>=;,(){}]+""")
+# The colour names of the Tailwind palette, and the keywords that take a
+# colour's place. A tail such as "-red-500" completes a root that a value
+# supplies (${ok ? "bg" : "text"}-red-500).
+PALETTE = frozenset("""
+    slate gray zinc neutral stone red orange amber yellow lime green emerald teal cyan sky blue
+    indigo violet purple fuchsia pink rose black white transparent current inherit
+""".split())
 
-# A utility tail that a value completes on its left: ${color}-500, ${c}/30,
-# ${x}-[3px].
-_TAIL = re.compile(r"^(?:-\d|/\d|-\[)")
+# Variants that a class can carry (md:, hover:). The tests add every variant
+# that the built CSS uses.
+VARIANTS = frozenset("""
+    sm md lg xl 2xl max-sm max-md max-lg max-xl max-2xl dark hover focus focus-within
+    focus-visible active visited disabled enabled checked indeterminate required invalid
+    placeholder-shown read-only open empty first last only odd even first-of-type last-of-type
+    group-hover group-focus group-active peer-hover peer-focus peer-checked before after
+    placeholder file marker selection backdrop motion-safe motion-reduce print rtl ltr
+    portrait landscape
+""".split())
+
+# The characters that end a word of a literal: white space, quotes, markup,
+# and the punctuation of a call or a list. Inside an open "[" only white
+# space, quotes and markup end a word, so w-[calc(100%-${n}px)] stays whole.
+_ALWAYS_SPLIT = set(" \t\r\n\"'`<>=;{}")
+_CALL_SPLIT = set("(),")
+
+
+def _words(literal):
+    words, cur, depth = [], "", 0
+    for ch in literal:
+        if ch in _ALWAYS_SPLIT or (depth == 0 and ch in _CALL_SPLIT):
+            if cur:
+                words.append(cur)
+            cur, depth = "", 0
+            continue
+        cur += ch
+        if ch == "[":
+            depth += 1
+        elif ch == "]" and depth:
+            depth -= 1
+    if cur:
+        words.append(cur)
+    return words
 
 
 def bare_utility(word):
-    """The utility of a word: no "!", no variants (bracketed too), no leading "-"."""
+    """The utility of a word: no "!", no variants (bracketed too), and no
+    leading "-" (one only: "--x" is a CSS custom property, not a utility)."""
     word = word.lstrip("!")
     depth, cut = 0, 0
     for i, ch in enumerate(word):
@@ -440,15 +477,60 @@ def bare_utility(word):
             depth -= 1
         elif ch == ":" and depth == 0:
             cut = i + 1
-    return word[cut:].lstrip("!").lstrip("-")
+    word = word[cut:].lstrip("!")
+    if word.startswith("--"):
+        return word
+    return word.removeprefix("-")
 
 
-def _ends_in_a_root(word, roots):
-    """True when the word ends in <root>-... with a dash or a "-[" open at the end."""
+def _root(bare):
+    return bare.split("-", 1)[0]
+
+
+def _open_utility(word, roots):
+    """True when the word is a utility that a value must finish.
+
+    It ends in <root>- or <root>-[ (bg-, w-[), it ends in an opacity slash
+    (bg-red-900/), or an arbitrary value is still open (w-[calc(100%-).
+    """
     bare = bare_utility(word)
-    if not (bare.endswith("-") or bare.endswith("-[")):
+    if bare.startswith("--") or _root(bare) not in roots or "-" not in bare:
         return False
-    return bare.split("-", 1)[0] in roots
+    if bare.endswith("-") or bare.endswith("-["):
+        return True
+    if bare.endswith("/") and "/" not in bare[:-1]:
+        return True
+    return bare.count("[") > bare.count("]")
+
+
+_BRACKET_VARIANT = re.compile(r"(?:^|:)(?:[\w-]+-\[[^\]]*\]|\[&[^\]]*\]):$")
+
+
+def _open_variant(word, variants):
+    """True when the word ends in a variant and ":" (md:, hover:, data-[open]:),
+    so that a value supplies the utility. A word such as "Error:" is not a
+    variant."""
+    if not word.endswith(":"):
+        return False
+    if _BRACKET_VARIANT.search(word):
+        return True
+    return word[:-1].rsplit(":", 1)[-1].lstrip("!") in variants
+
+
+def _tail_pattern(palette):
+    colours = "|".join(sorted(palette))
+    return re.compile(
+        r"^(?:-\d+(?:\.\d+)?(?:/\d+)?"            # -500, -0.5, -500/30
+        r"|/\d+"                                  # /30
+        r"|-\[[^\]]*\](?:/\d+)?"                  # -[3px]
+        r"|-(?:" + colours + r")(?:-\d+)?(?:/\d+)?"  # -red-500, -white/10
+        r")$"
+    )
+
+
+def _class_like(word, roots, classes):
+    bare = bare_utility(word)
+    return word in classes or bare in classes or _root(bare) in roots
 
 
 def _literal_texts(text):
@@ -472,20 +554,43 @@ def _literal_texts(text):
     return out
 
 
-def utility_parts(text, roots=UTILITY_ROOTS):
+def utility_parts(text, roots=UTILITY_ROOTS, variants=VARIANTS, palette=PALETTE, classes=frozenset()):
     """Every literal word that only a run-time value can make into a utility.
 
-    One rule, whatever joins the value (a template, "+", concat, join, +=): a
-    word that ends in a utility root and "-" or "-[" ("bg-", "w-[",
-    "hover:bg-", "-mt-", "data-[open]:bg-"), and a word that starts a literal
-    after a joint with a utility tail ("-500", "/30", "-[3px]").
+    The rule reads each word of each string literal and template chunk alone,
+    so a template, "+", concat, join(""), and += all give the same words. It
+    flags a word that:
+
+    - ends in a utility root and "-" or "-[" ("bg-", "w-[", "hover:bg-",
+      "-mt-", "data-[open]:bg-"),
+    - ends in an opacity slash ("bg-red-900/"),
+    - leaves an arbitrary value open ("w-[calc(100%-"),
+    - ends in a variant and ":" ("md:", "hover:", "data-[open]:") at the
+      very end of its literal, where a value must follow,
+    - starts a literal right after a value with a whole utility tail ("-500",
+      "/30", "-[3px]", "-red-500"), when every other word of that literal
+      looks like a class. So "${h}-24h" and "${used}/5 checks" pass.
+
+    A word that starts with "--" is a CSS custom property and is not read.
+
+    Known limits of a per-word rule. It does not see:
+
+    - parts joined by a separator that is not in any literal word:
+      ['text', c, '400'].join('-');
+    - a "-" that a value adds before a whole class: `${neg ? '-' : ''}mt-4`;
+    - a root and its tail that both come from values: `${root}-${tail}`.
     """
+    tail = _tail_pattern(palette)
     found = []
     for literal, joined_left in _literal_texts(text):
-        words = _PIECE.findall(literal)
+        words = _words(literal)
         for i, word in enumerate(words):
-            if _ends_in_a_root(word, roots):
+            # A built variant ends its literal: the value follows it at once
+            # (md:${cls}). Prose such as "made active: " goes on after it.
+            ends_literal = i == len(words) - 1 and literal.endswith(word)
+            if _open_utility(word, roots) or (ends_literal and _open_variant(word, variants)):
                 found.append(word)
-            elif i == 0 and joined_left and not literal[:1].isspace() and _TAIL.match(word):
+            elif (i == 0 and joined_left and not literal[:1].isspace() and tail.match(word)
+                  and all(_class_like(w, roots, classes) for w in words[1:])):
                 found.append(word)
     return found

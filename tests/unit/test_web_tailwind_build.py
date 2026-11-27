@@ -13,6 +13,7 @@ the standalone CLI that its hash pins. These tests prove four things:
 - The build script refuses a CLI whose SHA-256 it does not list.
 """
 
+import functools
 import importlib.util
 import os
 import re
@@ -24,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._js_class_lexer import GLUED_PARTS, UTILITY_ROOTS, Lexer, bare_utility, js_class_tokens, utility_parts
+from tests._js_class_lexer import GLUED_PARTS, UTILITY_ROOTS, VARIANTS, Lexer, bare_utility, js_class_tokens, utility_parts
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / "jacked" / "data" / "web"
@@ -388,18 +389,38 @@ HOUSE_PREFIXES = ("provider-", "usage-", "status-", "section-", "key-", "env-", 
 
 def _utility_roots():
     """The hand list of utility roots, plus the first word of every utility in
-    the built CSS: a root in use today is never missing."""
+    the built CSS that has more words (bg in bg-red-500, inline in
+    inline-flex): a root in use today is never missing. A one-word utility
+    (group, block, hidden) takes no suffix, so it adds no root."""
     derived = set()
     for name in _built_classes():
-        bare = re.sub(r"^.*:", "", name).lstrip("!").lstrip("-")
-        derived.add(bare.split("-", 1)[0])
+        bare = bare_utility(re.sub(r"^.*:", "", name))
+        root, _, rest = bare.partition("-")
+        if rest and not bare.startswith("-"):
+            derived.add(root)
     return UTILITY_ROOTS | derived
 
 
-def _built_from_parts(text, roots):
+def _variants():
+    """The hand list of variants, plus every variant in the built CSS."""
+    found = set()
+    for name in _built_classes():
+        found.update(part for part in name.split(":")[:-1] if "[" not in part)
+    return VARIANTS | found
+
+
+@functools.lru_cache(maxsize=4)
+def _scan_vocabulary(css_text):
+    """(roots, variants, classes) for one text of the built CSS."""
+    return _utility_roots(), _variants(), frozenset(_built_classes())
+
+
+def _built_from_parts(text, roots=None):
     # The house check reads the utility itself, after its variants: a variant
     # such as data-[open]: must not hide a utility that it carries.
-    return [w for w in utility_parts(text, roots) if not bare_utility(w).startswith(HOUSE_PREFIXES)]
+    known_roots, variants, classes = _scan_vocabulary(_read(CSS))
+    words = utility_parts(text, known_roots if roots is None else roots, variants, classes=classes)
+    return [w for w in words if not bare_utility(w).startswith(HOUSE_PREFIXES)]
 
 
 def _all_sources():
@@ -424,7 +445,11 @@ def test_no_tailwind_class_is_built_from_parts():
     assert set(GLUED_PARTS) == set(FRAGMENTS)
     roots = _utility_roots()
     built = sorted(f"{name}: {word}" for name, text in _all_sources() for word in _built_from_parts(text, roots))
-    assert not built, "a Tailwind utility is built from parts (write each class whole):\n" + "\n".join(built)
+    assert not built, (
+        "a Tailwind utility is built from parts (write each class whole):\n" + "\n".join(built)
+        + "\nIf a word is an element id or a house class, not a utility, add its prefix to"
+        " HOUSE_PREFIXES in this file. Do not rename a working id."
+    )
 
 
 @pytest.mark.parametrize("source", [
@@ -445,6 +470,17 @@ def test_no_tailwind_class_is_built_from_parts():
     "const v = ['select-', s].join('');",
     "const v = 'px-2 '.concat('bg-', c);",
     "let v = 'p-2 '; v += 'text-'; v += c;",
+    "const v = `bg-red-900/${a}`;",
+    "const v = 'bg-red-900/' + a;",
+    "const v = `${ok ? \"bg\" : \"text\"}-red-500`;",
+    "const v = `${prop}-red-500`;",
+    "const v = `${prop}-white/10`;",
+    "const v = `w-[calc(100%-${n}px)]`;",
+    "const v = `bg-[url(${src})]`;",
+    "const v = `md:${cls}`;",
+    "el.className = 'hover:' + cls;",
+    "const v = `md:hover:${cls}`;",
+    "const v = `data-[open]:${cls}`;",
 ])
 def test_the_parts_scan_sees_each_built_utility_shape(source):
     assert _built_from_parts(source, _utility_roots())
@@ -457,6 +493,19 @@ def test_the_parts_scan_sees_each_built_utility_shape(source):
     "const t = `${n} min ago`;",
     "const s = 'resets ' + when;",
     "const label = `${count} of ${total}`;",
+    "el.style.setProperty('--bg-' + k, v);",
+    "const v = `var(--text-${k})`;",
+    "const v = '--accent-' + n;",
+    "const v = `${used}/5 checks`;",
+    "const v = `${h}-24h`;",
+    "const v = n + '/30 days';",
+    "const v = 'Error: ' + msg;",
+    "const v = `Note: ${text}`;",
+    "const v = 'The account was saved, but it was not made active: ' + why;",
+    "const v = `The list is empty: ${hint}`;",
+    "fetch('/api/text/' + id);",
+    "const v = 'group-' + id;",
+    "const v = 'container-' + id;",
 ])
 def test_the_parts_scan_passes_house_and_non_class_text(source):
     assert not _built_from_parts(source, _utility_roots())
@@ -467,6 +516,8 @@ def test_the_utility_roots_cover_the_built_css():
     roots = _utility_roots()
     for root in ("pointer", "select", "bg", "text", "w", "mt", "translate", "tabular"):
         assert root in roots, root
+    for one_word in ("group", "container", "block", "hidden", "fixed", "static"):
+        assert one_word not in roots, one_word
 
 
 def _symbol_scope(text, name, is_function):
