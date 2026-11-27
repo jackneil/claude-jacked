@@ -435,6 +435,17 @@ async function _toggleLessonsPanel(repoPath) {
 /**
  * Render the inline lessons editor inside a panel element.
  */
+/**
+ * Set a lesson textarea to the height of its text.
+ * scrollHeight does not include the border. Under box-sizing: border-box the
+ * height includes the border, so add it, or the box is 2px short and can
+ * show a scrollbar.
+ */
+function fitLessonTextarea(ta) {
+    ta.style.height = 'auto';
+    ta.style.height = (ta.scrollHeight + ta.offsetHeight - ta.clientHeight) + 'px';
+}
+
 function _renderLessonsEditor(panel, repoPath, lessons) {
     let html = '<div class="border-t border-slate-700 pt-2 space-y-1.5">';
     html += '<div class="flex items-center justify-between mb-1"><span class="text-[10px] text-slate-400 uppercase tracking-wider font-semibold">Lessons</span></div>';
@@ -469,12 +480,10 @@ function _renderLessonsEditor(panel, repoPath, lessons) {
 
     // Auto-resize textareas and prevent newlines
     panel.querySelectorAll('.lesson-text').forEach(ta => {
-        ta.style.height = 'auto';
-        ta.style.height = ta.scrollHeight + 'px';
+        fitLessonTextarea(ta);
         ta.addEventListener('input', () => {
             ta.value = ta.value.replace(/\n/g, ' ');
-            ta.style.height = 'auto';
-            ta.style.height = ta.scrollHeight + 'px';
+            fitLessonTextarea(ta);
         });
         ta.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') e.preventDefault();
