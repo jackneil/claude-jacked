@@ -939,6 +939,8 @@ the plan is three documents:
     <tr><td>The lanes</td><td>The Tests section and the gate lines are the last batch, checked by <code>ids</code>.</td><td>The spec's Lanes, inside the tree chain (MEDIUM 26)</td></tr>
     <tr><td>The Cobertura reader</td><td>A DOCTYPE with a system ID and no internal subset is read and never loaded.</td><td>The sources of the writers, read on 2026-11-26 (LOW 24)</td></tr>
     <tr><td>Private values</td><td>The login matches only in a path or before <code>@</code>.</td><td>LOW 15</td></tr>
+    <tr><td>A Shape proof</td><td>Each shape row has its own planted-defect proof (the subject passes), not one proof for one member of the group.</td><td>The builder's call (pre-flight, 2026-11-27): the spec asks for "one member"; one proof per row lets each cut stand alone in the ledger.</td></tr>
+    <tr><td>The proof of a speed or fix row</td><td>A planted defect, and both the subject and the after form fail on it. The proof runs after the batch commit, with <code>commits: {subject, after}</code> from the chain.</td><td>The builder's call (pre-flight, 2026-11-27): the spec's "Proof for each batch" names no result; this states one.</td></tr>
   </tbody>
 </table>
 <h3 id="gate-plan-changes">Changes in the gate machine plan review (the builder's calls)</h3>
