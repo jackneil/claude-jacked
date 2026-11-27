@@ -12,7 +12,7 @@ The rules:
 - Each test that the batch removed needs a counted delete or consolidate
   row, or a counted row that renames it. The newest counted row of its ID
   decides, so a delete row of an earlier batch does not explain a removal
-  after a restore.
+  after a restore, or after a later row gave the ID to another test.
 - The sides are multisets (ruling 38): a removal or an addition is a change
   of the count of an ID.
 - Each test that the batch added is a new ID of a row of batch N, or the
@@ -122,12 +122,26 @@ def _baseline_coverage(sides: Sides, batch: int, base: _Baseline) -> list[Proble
     if value is None:
         return []
     missing = sorted(test_id for test_id in value.states if test_id not in sides.before.ids)
-    if not missing:
-        return []
-    count = f"{len(missing)} test ID" + ("" if len(missing) == 1 else "s")
-    return [Problem(None, f"the before side of batch 1 lacks {count} of the baseline run, such as "
-                          f"{one_line(missing[0])}: use the selection of the full gate, because a narrower selection "
-                          "hides a removal")]
+    # A skipped test can be missing from a listing (a module that pytest skips at import has a JUnit test
+    # and no listing line): a run ref shows it, so that line names run refs (rulings 37 and 40).
+    skipped = [test_id for test_id in missing if baseline.state_of(value.states[test_id]) == "skipped"]
+    narrow = [test_id for test_id in missing if test_id not in skipped]
+    problems = []
+    if narrow:
+        problems.append(Problem(None, f"the before side of batch 1 lacks {_ids_count(narrow)} of the baseline run, "
+                                      f"such as {one_line(narrow[0])}: use the selection of the full gate, because a "
+                                      "narrower selection hides a removal"))
+    if skipped:
+        problems.append(Problem(None, f"the before side of batch 1 lacks {_ids_count(skipped)} "
+                                      f"{'that is' if len(skipped) == 1 else 'that are'} skipped in the baseline run, "
+                                      f"such as {one_line(skipped[0])}: a listing can omit a skipped test (a module "
+                                      "that pytest skips at import, for example), so use the run IDs of the two gates "
+                                      "as the refs"))
+    return problems
+
+
+def _ids_count(test_ids: Sequence[str]) -> str:
+    return f"{len(test_ids)} test ID" + ("" if len(test_ids) == 1 else "s")
 
 
 def counted_rows(rows: Sequence[tuple[str, Mapping]], batch: int) -> list[tuple[str, Mapping]]:
@@ -148,9 +162,16 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
     current = [(label, row) for label, row in counted if row["batch"] == batch]
     problems: list[Problem] = []
     newest = _newest_rows(counted)
+    arrived = _newest_arrivals(counted)
     for test_id in sorted(removed):
         rows_of = newest.get(test_id)
-        if rows_of is None:
+        came = arrived.get(test_id)
+        if rows_of is not None and came is not None and came >= rows_of[0]["batch"]:
+            problems.append(Problem(None, f"{_gone(test_id, before[test_id], after[test_id])} after batch {batch}, "
+                                          f"and a row of batch {came} gave it as a new ID after its newest applied "
+                                          f"row (batch {rows_of[0]['batch']}): it needs a new delete, consolidate or "
+                                          "rename row"))
+        elif rows_of is None:
             problems.append(Problem(None, f"{_gone(test_id, before[test_id], after[test_id])} after batch {batch}, "
                                           f"and no applied delete, consolidate or rename row of batch {batch} or "
                                           "before names it"))
@@ -282,6 +303,20 @@ def _newest_rows(counted: Sequence[tuple[str, Mapping]]) -> dict[str, list[Mappi
             rows.clear()
         if not rows or rows[0]["batch"] == row["batch"]:
             rows.append(row)
+    return found
+
+
+def _newest_arrivals(counted: Sequence[tuple[str, Mapping]]) -> dict[str, int]:
+    """The newest batch in which a counted row gave each ID as a new ID (``renamed_to``, a self-rename left out).
+
+    An ID that came back that way is a new test: the older rows of the ID
+    do not explain its removal.
+    """
+    found: dict[str, int] = {}
+    for _, row in counted:
+        if _renames_away(row):
+            for new in row["renamed_to"]:
+                found[new] = max(found.get(new, 0), row["batch"])
     return found
 
 

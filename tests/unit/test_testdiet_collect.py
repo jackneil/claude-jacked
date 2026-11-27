@@ -423,6 +423,16 @@ def test_a_removal_after_a_restore_needs_a_new_row(world):
         "it a new ID"]
 
 
+def test_a_removal_after_a_rename_gave_the_id_to_another_test_needs_a_new_row(world):
+    # The ID went away in batch 1 (R001) and came back in batch 2 as the new ID of SUBTRACTS (R002):
+    # the rename row of batch 1 does not explain its removal in batch 3.
+    first = applied("R001", SHAPE, mark="retain", kind=None, renamed_to=[NEW], batch=1)
+    second = applied("R002", SUBTRACTS, mark="retain", kind=None, renamed_to=[SHAPE], batch=2)
+    assert texts(check(world, BASE_IDS, BASE_IDS - {SHAPE}, [first, second], batch=3)) == [
+        f"the test {SHAPE} is gone after batch 3, and a row of batch 2 gave it as a new ID after its newest "
+        "applied row (batch 1): it needs a new delete, consolidate or rename row"]
+
+
 def test_a_self_rename_does_not_explain_a_removal(world):
     itself = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[SUBJECT])
     problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [itself])
@@ -770,6 +780,35 @@ def _collection(world: World, at: TreeId, test_ids, runner: str) -> str:
     return found.id
 
 
+def test_vitest_run_refs_pass_batch_1_and_then_a_batch_2_with_a_row_of_a_skipped_test(repo, here):
+    # Quality F1, its way forward: with run refs from batch 1, the id_command_sha pin (the gate) holds at
+    # batch 2, and a dead-target skip row of a test that is skipped in the baseline passes.
+    rows = [shape_row(), make_row("R002", OLD, kind="dead-target", dead_target="skip", batch=2)]
+    write_ledger(repo, make_ledger(repo, rows))
+    commit, tree_hash = commit_all(repo.repo, "the ledger")
+    first = _run_ref(repo, "20261127T100000", TreeId(commit=commit, tree=tree_hash, clean=True), runner="vitest")
+
+    def run_after(number: int, when: str, gone: set[str], edit) -> str:
+        edit()
+        value = read_ledger(repo)
+        for row in value["rows"]:
+            if row["batch"] == number:
+                row["status"] = "applied"
+        write_ledger(repo, value)
+        commit, tree_hash = commit_all(repo.repo, f"batch {number}")
+        return _run_ref(repo, when, TreeId(commit=commit, tree=tree_hash, clean=True), gone=gone, runner="vitest")
+
+    second = run_after(1, "20261127T110000", {SHAPE}, drop_shape(repo))
+    result = check_ids(first, second, ledger_file(repo))
+    assert result.exit_code == 0, result.stderr
+    assert read_ledger(repo)["id_command_sha"] == "9a" * 32
+    commit_all(repo.repo, "the ledger of batch 1")
+    third = run_after(2, "20261127T120000", {SHAPE, OLD}, lambda: git(repo.repo, "rm", "-q", "tests/test_old.py"))
+    result = check_ids(second, third, ledger_file(repo), batch=2)
+    assert result.exit_code == 0, result.stderr
+    assert set(read_ledger(repo)["batches"]) == {"1", "2"}
+
+
 def test_ids_refuses_a_collection_of_vitest_from_batch_1(repo, here):
     # Spec F3: the batch deletes a test that is skipped in the baseline and adds no row. vitest list omits
     # the skipped test on both sides, so two collections show no removal, and the batch passed.
@@ -1112,13 +1151,33 @@ def test_ids_checks_the_name_of_the_ledger_before_it_reads_the_file(repo, here):
 
 def test_a_batch_1_collection_of_one_file_lacks_the_baseline_ids(world):
     # Ruling 40 (spec M1, quality F11): a narrower selection hides each removal outside it.
-    narrow = {SHAPE, KEEPER}
-    problems = check(world, narrow, narrow, [])
-    assert texts(problems) == [
-        f"the before side of batch 1 lacks {len(BASE_IDS - narrow)} test IDs of the baseline run, such as "
-        f"{sorted(BASE_IDS - narrow)[0]}: use the selection of the full gate, because a narrower selection hides "
-        "a removal"]
+    skipped = {OLD, "tests/test_keep.py::test_skipped_keeper"}
+    narrow = BASE_IDS - {SUBJECT, SUBTRACTS}
+    assert texts(check(world, narrow, narrow, [])) == [
+        f"the before side of batch 1 lacks 2 test IDs of the baseline run, such as {SUBJECT}: use the selection of "
+        "the full gate, because a narrower selection hides a removal"]
     assert check(world, narrow, narrow, [], batch=2) == []
+    # The skipped tests of the baseline get their own line: a listing can omit them, so run refs see them.
+    assert texts(check(world, BASE_IDS - skipped, BASE_IDS - skipped, [])) == [
+        f"the before side of batch 1 lacks 2 test IDs that are skipped in the baseline run, such as {sorted(skipped)[0]}: a "
+        "listing can omit a skipped test (a module that pytest skips at import, for example), so use the run IDs of "
+        "the two gates as the refs"]
+
+
+def test_a_module_that_pytest_skips_at_import_needs_run_refs(world):
+    # The real pytest shape (pytest 9, checked in a scratch run): a module-level skip is a JUnit test with the
+    # ID of the file, skipped, and the --collect-only -q listing has no line for it.
+    module = "tests/test_mod.py"
+    tests = [make_case(test_id, file, 1.0, state) for test_id, file, state in BASE_TESTS]
+    run_id = store_run(world.store, "20261127T090000", exit_code=0, tests=[*tests, make_case(module, module, 0.0,
+                       "skipped")], tree=world.base_tree, commit=world.base_commit, command_sha=GATE)
+    problems = check(world, BASE_IDS, BASE_IDS, [], baseline_run=run_id)
+    assert texts(problems) == [
+        f"the before side of batch 1 lacks 1 test ID that is skipped in the baseline run, such as {module}: a "
+        "listing can omit a skipped test (a module that pytest skips at import, for example), so use the run IDs of "
+        "the two gates as the refs"]
+    with_runs = Sides(side(world, [*BASE_IDS, module], states={}), side(world, [*BASE_IDS, module], states={}))
+    assert reconcile(with_runs, make_ledger(world, [], baseline_run=run_id), 1, world.place) == []
 
 
 def test_ids_refuses_a_narrow_list_command_at_batch_1(repo, here):
@@ -1128,7 +1187,9 @@ def test_ids_refuses_a_narrow_list_command_at_batch_1(repo, here):
     before = collect_id(*narrow)
     result = check_ids(before, before, ledger_file(repo))
     assert result.exit_code == 1
-    assert has_line(result, f"the before side of batch 1 lacks {len(BASE_IDS) - 1} test IDs of the baseline run")
+    shown = [test_id for test_id, _, state in BASE_TESTS if state != "skipped" and test_id != SHAPE]
+    assert has_line(result, f"the before side of batch 1 lacks {len(shown)} test IDs of the baseline run")
+    assert has_line(result, "the before side of batch 1 lacks 2 test IDs that are skipped in the baseline run")
 
 
 @pytest.mark.parametrize("edit", ["new-row", "batch", "status"])
