@@ -374,12 +374,14 @@ function renderAccountMenu(acct) {
 
 // Why this browser may not switch accounts, in the user's words. One sentence
 // per server reason, used twice each: as the disabled button's tooltip and as
-// the single muted hint on the accounts view. The two denials have different
-// fixes (flip a toggle vs widen a scope), so they must not share a sentence.
+// the single muted hint on the accounts view. The three denials have different
+// fixes (flip a toggle, widen a scope, turn off a raw TCP forward of tailscale
+// serve), so they must not share a sentence.
 // No em-dashes: this is user-facing copy.
 const CREDENTIAL_SWITCH_HINTS = {
     remote_access_off: "Account switching from this browser is off. Turn on remote access under Settings > Advanced on the host machine.",
     outside_scope: "This browser's address is outside the remote access scope. Widen the scope under Settings > Advanced on the host machine.",
+    raw_tcp_forward: "Account switching is off while Tailscale serve sends raw TCP to this dashboard. Turn off the raw TCP forward, or use HTTP mode. Settings > Advanced shows the commands.",
 };
 
 // An older server sends no reason with the denial; the toggle is the likelier

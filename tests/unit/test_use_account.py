@@ -1682,6 +1682,90 @@ def test_a_raw_tcp_forward_refuses_a_plain_local_switch(app, db, caplog, tailsca
     assert "raw tcp forward from tailscale serve" in denied[0]
 
 
+_RAW_TCP_FORWARD = {"TCP": {"8321": {"TCPForward": "127.0.0.1:8321"}}}
+_RELAYED = {"no header": {}, "tailnet X-Forwarded-For": {"X-Forwarded-For": TAILNET_IP}}
+
+
+def _relayed_client(app, headers):
+    """A 127.0.0.1 peer through the proxy step, as a raw TCP forward relays it."""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    return TestClient(
+        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        client=("127.0.0.1", 1),
+        headers={**_PAGE_SESSION_HEADERS, **headers},
+    )
+
+
+@pytest.mark.parametrize("relayed", sorted(_RELAYED))
+@pytest.mark.parametrize("scope", ["tailscale", "all"])
+def test_a_relayed_switch_under_a_forward_is_refused_whatever_the_scope(
+    app, db, caplog, tailscale_serve_config, scope, relayed
+):
+    """Review I1: under a raw TCP forward, the relayed client chose its own
+    X-Forwarded-For, and a plain relayed request comes from 127.0.0.1. Before
+    the fix, scope tailscale allowed the tailnet value and scope all allowed
+    both."""
+    from jacked.api.remote_access import RAW_TCP_FORWARD_MESSAGE
+
+    tailscale_serve_config(_RAW_TCP_FORWARD)
+    _set_remote_access(db, True, scope)
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+
+    resp = _relayed_client(app, _RELAYED[relayed]).post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "CREDENTIAL_MUTATION_LOCAL_ONLY"
+    assert resp.json()["error"]["message"] == RAW_TCP_FORWARD_MESSAGE
+    app.state.credential_switcher.assert_not_called()
+    denied = [r.getMessage() for r in caplog.records if "DENIED (switch)" in r.getMessage()]
+    assert len(denied) == 1
+    assert ": raw_tcp_forward" in denied[0]
+
+
+@pytest.mark.parametrize("relayed", sorted(_RELAYED))
+@pytest.mark.parametrize("scope", ["tailscale", "all"])
+def test_with_no_serve_config_a_relayed_switch_keeps_todays_answer(app, db, scope, relayed):
+    _set_remote_access(db, True, scope)
+    with (
+        mock.patch("jacked.api.credential_helpers.reconcile_credentials_from_live_store"),
+        mock.patch("jacked.api.usage_monitor._read_active_account_id", return_value=None),
+        mock.patch("jacked.api.usage_monitor.note_external_swap"),
+    ):
+        resp = _relayed_client(app, _RELAYED[relayed]).post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 200, resp.text
+    app.state.credential_switcher.assert_called_once()
+
+
+@pytest.mark.parametrize("scope", ["tailscale", "all"])
+def test_a_direct_tailnet_switch_under_a_forward_keeps_its_scope_answer(app, db, tailscale_serve_config, scope):
+    tailscale_serve_config(_RAW_TCP_FORWARD)
+    _set_remote_access(db, True, scope)
+    with (
+        mock.patch("jacked.api.credential_helpers.reconcile_credentials_from_live_store"),
+        mock.patch("jacked.api.usage_monitor._read_active_account_id", return_value=None),
+        mock.patch("jacked.api.usage_monitor.note_external_swap"),
+    ):
+        resp = _scoped_client(app, TAILNET_IP).post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 200, resp.text
+
+
+def test_the_active_credential_reason_is_raw_tcp_forward(app, db, tailscale_serve_config):
+    """Review M2: the page words the forward, not "turn on remote access"."""
+    tailscale_serve_config(_RAW_TCP_FORWARD)
+    _set_remote_access(db, True, "all")
+    app.state.credential_resolver = lambda: ResolverObservation(
+        ResolverState.RESOLVED, CredentialIdentity(account_id=1), ("authority:ok",)
+    )
+
+    data = _relayed_client(app, {}).get("/api/auth/active-credential").json()
+
+    assert data["allow_credential_activation"] is False
+    assert data["credential_activation_reason"] == "raw_tcp_forward"
+
+
 def test_local_switch_reason_is_unchanged(app, db):
     broadcasts = []
 

@@ -36,6 +36,13 @@ HINT_OUTSIDE = (
     "This browser's address is outside the remote access scope. Widen the "
     "scope under Settings > Advanced on the host machine."
 )
+# Review M2: under a raw TCP forward, the owner on the host gets the fix,
+# never "turn on remote access" or "widen the scope".
+HINT_RAW_TCP_FORWARD = (
+    "Account switching is off while Tailscale serve sends raw TCP to this "
+    "dashboard. Turn off the raw TCP forward, or use HTTP mode. Settings > "
+    "Advanced shows the commands."
+)
 SETTINGS_LOCAL_ONLY = (
     "Remote access settings can only be changed from the machine running "
     "jacked. Open the dashboard on the host to change them."
@@ -290,7 +297,8 @@ def test_reason_specific_hints_are_defined_once_and_clean():
 
     assert HINT_OFF in source
     assert HINT_OUTSIDE in source
-    for sentence in (HINT_OFF, HINT_OUTSIDE):
+    assert HINT_RAW_TCP_FORWARD in source
+    for sentence in (HINT_OFF, HINT_OUTSIDE, HINT_RAW_TCP_FORWARD):
         assert EM_DASH not in sentence
         # Declared once as a constant, then reused for title + hint.
         assert source.count(sentence) == 1
@@ -298,7 +306,12 @@ def test_reason_specific_hints_are_defined_once_and_clean():
 
 @pytest.mark.parametrize(
     "reason,expected",
-    [("remote_access_off", HINT_OFF), ("outside_scope", HINT_OUTSIDE), (None, HINT_OFF)],
+    [
+        ("remote_access_off", HINT_OFF),
+        ("outside_scope", HINT_OUTSIDE),
+        ("raw_tcp_forward", HINT_RAW_TCP_FORWARD),
+        (None, HINT_OFF),
+    ],
 )
 def test_render_action_buttons_title_follows_the_reason(tmp_path, reason, expected):
     result = _run_js(tmp_path, """
@@ -315,7 +328,11 @@ out({ html: renderActionButtons(acct) });
 
 @pytest.mark.parametrize(
     "reason,expected",
-    [("remote_access_off", HINT_OFF), ("outside_scope", HINT_OUTSIDE)],
+    [
+        ("remote_access_off", HINT_OFF),
+        ("outside_scope", HINT_OUTSIDE),
+        ("raw_tcp_forward", HINT_RAW_TCP_FORWARD),
+    ],
 )
 def test_accounts_view_hint_follows_the_reason(tmp_path, reason, expected):
     result = _run_js(tmp_path, """

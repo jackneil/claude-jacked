@@ -249,7 +249,12 @@ CLIENT_READERS = {
         "The rule itself. request_is_local is why_not_local(conn) is None."
     ),
     ("jacked/api/remote_access.py", "is_loopback_address"): (
-        "The address test that why_not_local calls. Only why_not_local calls it."
+        "The address test that why_not_local and came_through_this_machine call."
+    ),
+    ("jacked/api/remote_access.py", "came_through_this_machine"): (
+        "Under a raw TCP forward, refuses a request that came in through this "
+        "machine (a loopback client, a forwarding header or a relay address). "
+        "It refuses more, never less: mutation_gate.raw_tcp_forward_relay."
     ),
     ("jacked/service/serve_config.py", "_reaches_this_machine"): (
         "Reads the target address of a raw TCP forward in the tailscale serve "
@@ -583,11 +588,13 @@ def test_a_raw_tcp_forward_refuses_a_plain_local_write(
     response = _client(*LOCAL).put("/api/claude-settings/raw", json=HOOK)
 
     assert response.status_code == 403, response.text
-    assert response.json()["error"]["code"] == "REMOTE_ACCESS_OFF"
+    # Review M2: the forward has its own reason and copy, never "turn on
+    # remote access" for the owner on the host.
+    assert response.json()["error"]["code"] == "RAW_TCP_FORWARD"
     assert settings_writes == []
     denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
     assert len(denied) == 1
-    assert "for client 127.0.0.1: remote_access_off" in denied[0]
+    assert "for client 127.0.0.1: raw_tcp_forward" in denied[0]
     assert "raw tcp forward from tailscale serve" in denied[0]
 
 
@@ -702,3 +709,176 @@ def test_a_forward_stays_refused_when_the_cli_then_times_out(
     assert response.status_code == 403, response.text
     assert settings_writes == []
     assert client.get("/api/settings/remote-access").json()["raw_tcp_forward"] is True
+
+
+# --- Review I1: under a raw TCP forward, no remote authorization for a request
+# that came in through this machine, whatever the scope ------------------------
+
+TAILNET_XFF = {"X-Forwarded-For": TAILNET_IP}
+RELAYED = {"no header": {}, "tailnet X-Forwarded-For": TAILNET_XFF}
+OWN_TAILNET = "100.64.12.7"
+
+
+@pytest.mark.parametrize("relayed", sorted(RELAYED))
+@pytest.mark.parametrize("scope", ["tailscale", "all"])
+def test_a_relayed_write_under_a_forward_is_refused_whatever_the_scope(
+    db, settings_writes, caplog, tailscale_serve_config, scope, relayed
+):
+    """The relayed client wrote its own X-Forwarded-For, and uvicorn trusts it
+    from 127.0.0.1: before the fix, scope tailscale allowed the tailnet value
+    and scope all allowed the plain 127.0.0.1."""
+    from jacked.api.remote_access import RAW_TCP_FORWARD_MESSAGE
+
+    tailscale_serve_config(RAW_TCP_FORWARDS["top level"])
+    _remote_access(db, True, scope)
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+
+    response = _client(("127.0.0.1", 50000), RELAYED[relayed]).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 403, response.text
+    error = response.json()["error"]
+    assert error["code"] == "RAW_TCP_FORWARD"
+    assert error["message"] == RAW_TCP_FORWARD_MESSAGE
+    assert "Turn on remote access" not in error["message"]
+    assert "Widen" not in error["message"]
+    assert settings_writes == []
+    denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
+    assert len(denied) == 1
+    assert ": raw_tcp_forward" in denied[0]
+    assert "raw tcp forward from tailscale serve" in denied[0]
+    assert [r for r in caplog.records if "ALLOWED" in r.getMessage()] == []
+
+
+@pytest.mark.parametrize("relayed", sorted(RELAYED))
+@pytest.mark.parametrize("scope", ["tailscale", "all"])
+def test_with_no_serve_config_the_same_writes_keep_todays_answers(db, settings_writes, scope, relayed):
+    _remote_access(db, True, scope)
+
+    response = _client(("127.0.0.1", 50000), RELAYED[relayed]).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 200, response.text
+    assert len(settings_writes) == 1
+
+
+@pytest.mark.parametrize("scope", ["tailscale", "all"])
+def test_a_direct_tailnet_peer_under_a_forward_keeps_its_scope_answer(
+    db, settings_writes, tailscale_serve_config, scope
+):
+    tailscale_serve_config(RAW_TCP_FORWARDS["top level"])
+    _remote_access(db, True, scope)
+
+    response = _client((TAILNET_IP, 50000), {}).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 200, response.text
+    assert len(settings_writes) == 1
+
+
+def test_a_forward_to_this_machines_tailnet_address_refuses_a_client_at_that_address(
+    db, settings_writes, caplog, tailscale_serve_config
+):
+    """I1 (c): a raw forward to the bound tailnet address on the service port
+    makes every relayed client look like that address, which scope tailscale
+    allows. While it exists, a client at that address is refused."""
+    from jacked.service.serve_config import LocalAddresses
+
+    tailscale_serve_config(
+        {"TCP": {"443": {"TCPForward": f"{OWN_TAILNET}:8321"}}},
+        local=lambda: LocalAddresses(frozenset({"127.0.0.1", OWN_TAILNET})),
+    )
+    _remote_access(db, True, "tailscale")
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+
+    refused = _client((OWN_TAILNET, 50000), {}).put("/api/claude-settings/raw", json=HOOK)
+    other = _client((TAILNET_IP, 50000), {}).put("/api/claude-settings/raw", json=HOOK)
+
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["code"] == "RAW_TCP_FORWARD"
+    assert other.status_code == 200, other.text
+    assert len(settings_writes) == 1
+    denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
+    assert len(denied) == 1 and f"for client {OWN_TAILNET}: raw_tcp_forward" in denied[0]
+
+
+@pytest.mark.parametrize("relayed", sorted(RELAYED))
+def test_an_oauth_flow_under_a_forward_never_activates_whatever_the_scope(
+    db, started_flows, tailscale_serve_config, relayed
+):
+    tailscale_serve_config(RAW_TCP_FORWARDS["top level"])
+    _remote_access(db, True, "all")
+
+    response = _client(("127.0.0.1", 50000), RELAYED[relayed]).post("/api/auth/accounts/add")
+
+    assert response.status_code == 200, response.text
+    assert started_flows[0].manual is True
+    assert started_flows[0].allow_credential_activation is False
+
+
+def test_the_remote_access_put_says_the_forward_to_a_relayed_request(db, tailscale_serve_config):
+    from jacked.api.routes.settings_remote import _SETTINGS_LOCAL_ONLY_MESSAGE, _TCP_FORWARD_MESSAGE
+
+    tailscale_serve_config(RAW_TCP_FORWARDS["top level"])
+    _remote_access(db, True, "all")
+    body = {"enabled": False, "scope": "tailscale"}
+
+    relayed = _client(("127.0.0.1", 50000), TAILNET_XFF).put("/api/settings/remote-access", json=body)
+    direct = _client((TAILNET_IP, 50000), {}).put("/api/settings/remote-access", json=body)
+
+    assert relayed.status_code == direct.status_code == 403
+    assert relayed.json()["error"]["message"] == _TCP_FORWARD_MESSAGE
+    # A direct tailnet browser is not on the host: the usual message is right.
+    assert direct.json()["error"]["message"] == _SETTINGS_LOCAL_ONLY_MESSAGE
+    assert db.get_setting("remote_access_enabled") == "true"
+
+
+def test_the_status_says_when_the_answer_is_a_kept_one(db, tailscale_serve_config):
+    answers = [RAW_TCP_FORWARDS["top level"], _cli_time_out]
+
+    def run(args, timeout):
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if callable(answer):
+            return answer(args, timeout)
+        return subprocess.CompletedProcess(["tailscale", *args], 0, json.dumps(answer), "")
+
+    probe = tailscale_serve_config(run)
+    client = _client(*LOCAL)
+
+    assert client.get("/api/settings/remote-access").json()["raw_tcp_forward_kept"] is False
+    probe.refresh()
+    status = client.get("/api/settings/remote-access").json()
+
+    assert status["raw_tcp_forward_kept"] is True
+    assert status["raw_tcp_forward_fix"]["kept"] is True
+    assert status["raw_tcp_forward_fix"]["kept_reason"] == "the tailscale command did not answer in time"
+
+
+# --- Review M2: one copy for a raw_tcp_forward denial, at every route --------
+
+
+def _denial_tables_and_lookups():
+    tables, lookups = [], []
+    for path in sorted(PACKAGE.rglob("*.py")):
+        relative = path.relative_to(PACKAGE.parent).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict):
+                keys = {key.id for key in node.value.keys if isinstance(key, ast.Name)}
+                if "REASON_REMOTE_ACCESS_OFF" in keys:
+                    tables.append((relative, node.lineno, keys))
+            if (
+                isinstance(node, ast.Subscript)
+                and isinstance(node.value, ast.Name)
+                and node.value.id.endswith("DENIED_MESSAGES")
+            ):
+                lookups.append(f"{relative}:{node.lineno}")
+    return tables, lookups
+
+
+def test_no_route_indexes_a_denial_table_directly():
+    """A raw_tcp_forward denial has no entry in these tables: a direct
+    lookup would raise. denied_response and denial_message add its copy."""
+    tables, lookups = _denial_tables_and_lookups()
+
+    assert len(tables) >= 6
+    assert lookups == [], "use mutation_gate.denial_message(reason, table): " + ", ".join(lookups)
+    for relative, line, keys in tables:
+        assert {"REASON_REMOTE_ACCESS_OFF", "REASON_OUTSIDE_SCOPE"} <= keys, (relative, line)

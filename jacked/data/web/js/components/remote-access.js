@@ -30,9 +30,10 @@ const _remoteAccessState = {
     // it decides who may switch credentials on the very next request. A
     // remote viewer may see it, not change it.
     editable: true,
-    // The fix commands when tailscale serve relays raw TCP to this port, else
-    // null. Then the server cannot tell a tailnet device from this machine,
-    // so it refuses changes from every browser, the host's own too.
+    // The fix when tailscale serve relays raw TCP to this port, else null.
+    // Then the server cannot tell a tailnet device from this machine, so it
+    // refuses every change that comes in through this machine, the host's
+    // own browser too. A direct tailnet browser keeps its scope answer.
     rawTcpForwardFix: null,
 };
 
@@ -239,19 +240,24 @@ const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'Turn off the raw TCP forward of tailsca
 // Shown in place of the local-only note while tailscale serve relays raw TCP
 // to this port. The commands come from the server. No em-dashes: user-facing.
 function _remoteAccessTcpForwardHTML(fix) {
-    const off = (fix && Array.isArray(fix.off) ? fix.off : []).map(
-        (command) => `<code class="font-mono break-all">${escapeHtml(command)}</code>`
-    );
-    const httpMode = fix && fix.http_mode
-        ? ` To keep remote access, use HTTP mode: <code class="font-mono break-all">${escapeHtml(fix.http_mode)}</code>.`
-        : '';
+    const code = (text) => `<code class="font-mono break-all">${escapeHtml(text)}</code>`;
+    const off = (fix && Array.isArray(fix.off) ? fix.off : []).map(code);
     const steps = [];
     if (off.length) steps.push(`run ${off.join(' and ')}`);
     if (fix && fix.foreground) {
-        steps.push('stop the <code class="font-mono break-all">tailscale serve</code> command that runs in the foreground');
+        steps.push(`stop the ${code('tailscale serve')} command that runs in the foreground`);
     }
-    const offText = steps.length ? ` To fix this, ${steps.join(', and ')} on this machine.` : '';
-    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine, so it refuses changes from every browser.${offText}${httpMode}</p>`;
+    let fixText = steps.length ? ` To fix this, ${steps.join(', and ')} on this machine.` : '';
+    let keptText = '';
+    if (fix && fix.kept) {
+        const reason = fix.kept_reason ? ` (${escapeHtml(fix.kept_reason)})` : '';
+        keptText = ` jacked could not read the tailscale serve config again${reason}, so it keeps the last answer.`;
+        fixText = ` To fix this, start Tailscale on this machine so that jacked can read the config${steps.length ? `, then ${steps.join(', and ')}` : ''}.`;
+    }
+    const httpMode = fix && fix.http_mode
+        ? ` To keep remote access, use HTTP mode: ${code(fix.http_mode)}.`
+        : '';
+    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine, so it refuses every change that comes in through this machine, from the browser on this machine too.${keptText}${fixText}${httpMode}</p>`;
 }
 
 function renderRemoteAccessCardHTML(state) {

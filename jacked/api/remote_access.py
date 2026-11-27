@@ -54,9 +54,19 @@ VALID_SCOPES = ("tailscale", "all")
 
 # Machine-readable reasons a mutation was refused. Published on
 # GET /api/auth/active-credential and used to pick the 403 copy, because the
-# two denials have different fixes: flip a toggle, or widen a scope.
+# three denials have different fixes: flip a toggle, widen a scope, or turn
+# off a raw TCP forward of tailscale serve.
 REASON_REMOTE_ACCESS_OFF = "remote_access_off"
 REASON_OUTSIDE_SCOPE = "outside_scope"
+REASON_RAW_TCP_FORWARD = "raw_tcp_forward"
+
+# The copy of a raw_tcp_forward denial, for every action: the fix is the same.
+# No em-dash: the text is user-facing.
+RAW_TCP_FORWARD_MESSAGE = (
+    "Tailscale serve sends raw TCP from your tailnet to this dashboard, so "
+    "jacked cannot tell where this change comes from and refuses it. Turn off "
+    "the raw TCP forward, or use HTTP mode. Settings > Advanced shows the commands."
+)
 
 
 def read_enabled_scope(db) -> tuple[bool, str]:
@@ -302,6 +312,42 @@ def forwarding_header_names(conn) -> list[str]:
     []
     """
     return [name for name in FORWARDING_HEADERS if name in conn.headers]
+
+
+def came_through_this_machine(conn, relay_addresses: frozenset[str]) -> bool:
+    """Whether the request on ``conn`` came in through this machine.
+
+    True when it carries a forwarding header (uvicorn then replaced the
+    socket peer with a value that the relayed client chose), when its client
+    is a loopback address, or when its client is one of ``relay_addresses``
+    (``serve_forward.relay_addresses``: the addresses that a raw TCP forward
+    to this machine relays from). While a raw TCP forward exists, such a
+    request gets no remote authorization from its address.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> def conn(host, **headers):
+    ...     return Conn(client=Conn(host=host) if host else None, headers=headers)
+    >>> came_through_this_machine(conn('127.0.0.1'), frozenset())
+    True
+    >>> came_through_this_machine(conn('100.64.0.9', **{'x-forwarded-for': '100.64.0.9'}), frozenset())
+    True
+    >>> came_through_this_machine(conn('100.64.12.7'), frozenset({'100.64.12.7'}))
+    True
+    >>> came_through_this_machine(conn('100.64.0.9'), frozenset({'100.64.12.7'})), came_through_this_machine(conn(None), frozenset())
+    (False, False)
+    """
+    if forwarding_header_names(conn):
+        return True
+    client = conn.client
+    host = client.host if client else None
+    if is_loopback_address(host):
+        return True
+    try:
+        address = ipaddress.ip_address(host or "")
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    return str(address) in relay_addresses or (mapped is not None and str(mapped) in relay_addresses)
 
 
 def credential_mutation_decision(

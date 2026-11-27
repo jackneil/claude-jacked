@@ -82,20 +82,24 @@ def _is_loopback_client(request: Request) -> bool:
     return request_is_local(request)
 
 
-def _settings_local_only() -> JSONResponse:
+def _settings_local_only(request: Request) -> JSONResponse:
     """403 for a write attempted from anywhere but the host.
 
-    ``raw_tcp_forward`` tells the page when the refusal comes from a raw TCP
-    forward of tailscale serve, which refuses the host's own browser too.
+    ``raw_tcp_forward`` tells the page when a raw TCP forward of tailscale
+    serve exists. A request that came in through this machine under such a
+    forward gets the forward message, because the host's own browser is
+    refused too (``mutation_gate.raw_tcp_forward_relay``).
     """
+    from jacked.api.mutation_gate import raw_tcp_forward_relay
     from jacked.service.serve_forward import raw_tcp_forward_fix
 
     fix = raw_tcp_forward_fix()
+    relayed = fix is not None and raw_tcp_forward_relay(request)
     return JSONResponse(
         status_code=403,
         content={
             "error": {
-                "message": _TCP_FORWARD_MESSAGE if fix else _SETTINGS_LOCAL_ONLY_MESSAGE,
+                "message": _TCP_FORWARD_MESSAGE if relayed else _SETTINGS_LOCAL_ONLY_MESSAGE,
                 "code": "REMOTE_ACCESS_SETTINGS_LOCAL_ONLY",
             },
             "raw_tcp_forward": fix is not None,
@@ -114,8 +118,11 @@ def _read_state(db) -> dict:
 
     ``raw_tcp_forward`` is True while a raw TCP forward of tailscale serve
     goes to this port (``jacked.service.serve_forward``). Then jacked cannot
-    tell a tailnet device from this machine, so it refuses local-only
-    actions from every browser, and the page says why.
+    tell a tailnet device from this machine, so it refuses every change that
+    comes in through this machine, and the page says why.
+    ``raw_tcp_forward_kept`` is True when the last check could not read the
+    config, so jacked keeps the last answer (``raw_tcp_forward_fix`` holds
+    the reason in the card's words).
     """
     from jacked.service.bind import get_active_plan
     from jacked.service.serve_forward import raw_tcp_forward_fix
@@ -139,6 +146,7 @@ def _read_state(db) -> dict:
         "effective": effective,
         "raw_tcp_forward": fix is not None,
         "raw_tcp_forward_fix": fix,
+        "raw_tcp_forward_kept": bool(fix and fix["kept"]),
     }
 
 
@@ -168,7 +176,7 @@ async def update_remote_access(request: Request, body: RemoteAccessSettings):
 
     Loopback only: see ``_settings_local_only``."""
     if not _is_loopback_client(request):
-        return _settings_local_only()
+        return _settings_local_only(request)
     db = _get_db(request)
     if db is not None:
         # One transaction: a credential gate reading in between must never
@@ -204,7 +212,7 @@ async def restart_remote_access(request: Request):
     if not _is_loopback_client(request):
         # Checked before the lock, so a refused remote call can never wedge a
         # later local apply behind a 409.
-        return _settings_local_only()
+        return _settings_local_only(request)
 
     # Capture the lock instance so the daemon thread releases exactly the one
     # it acquired, even if the module global is later rebound.

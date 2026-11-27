@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from jacked.api import provider_accounts, threaded_json
 from jacked.providers import is_claude, provider_of
-from jacked.api.mutation_gate import mutation_decision
+from jacked.api.mutation_gate import denial_message, mutation_decision
 from jacked.api.write_gate import mutation_refusal
 from jacked.api.remote_access import (
     REASON_OUTSIDE_SCOPE,
@@ -507,8 +507,8 @@ class ActiveCredentialResponse(BaseModel):
     # browser. The JS side defaults a MISSING field to true instead, so an
     # older server stays usable.
     allow_credential_activation: bool
-    # Why not, when not: 'remote_access_off' or 'outside_scope' (None when
-    # allowed). The two have different fixes, so the UI words them differently.
+    # Why not, when not: 'remote_access_off', 'outside_scope' or 'raw_tcp_forward'
+    # (None when allowed). Each has its own fix, so the UI words each one apart.
     credential_activation_reason: Optional[str] = None
 
 
@@ -1750,7 +1750,7 @@ async def use_account(account_id: int, request: Request):
             status_code=status.HTTP_403_FORBIDDEN,
             content={
                 "error": {
-                    "message": _SWITCH_DENIED_MESSAGES[reason],
+                    "message": denial_message(reason, _SWITCH_DENIED_MESSAGES),
                     "code": "CREDENTIAL_MUTATION_LOCAL_ONLY",
                 }
             },
@@ -2070,7 +2070,7 @@ def get_credential_operation(identifier: str, request: Request):
             status_code=status.HTTP_403_FORBIDDEN,
             content={
                 "error": {
-                    "message": _STATUS_DENIED_MESSAGES[reason],
+                    "message": denial_message(reason, _STATUS_DENIED_MESSAGES),
                     "code": "CREDENTIAL_STATUS_LOCAL_ONLY",
                 }
             },

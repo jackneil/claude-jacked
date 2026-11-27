@@ -19,6 +19,10 @@ from fastapi.responses import JSONResponse
 
 from jacked.api.remote_access import (
     ADDRESS_NOT_LOCAL,
+    RAW_TCP_FORWARD,
+    RAW_TCP_FORWARD_MESSAGE,
+    REASON_RAW_TCP_FORWARD,
+    came_through_this_machine,
     credential_mutation_decision,
     read_enabled_scope,
     request_is_local,
@@ -115,6 +119,35 @@ def forwarded_detail(conn) -> str:
     return cause if cause and cause != ADDRESS_NOT_LOCAL else ""
 
 
+def raw_tcp_forward_relay(conn) -> bool:
+    """Whether a raw TCP forward of tailscale serve exists and ``conn`` came in through this machine.
+
+    Such a request gets no remote authorization from its address, whatever
+    the scope: a relayed client chose its forwarding header, and a relayed
+    connection with no header comes from this machine
+    (``remote_access.came_through_this_machine``).
+    """
+    from jacked.service.serve_forward import raw_tcp_forward_found, relay_addresses
+
+    # The forward check first: it also starts a check, which fills the relay addresses.
+    return raw_tcp_forward_found() and came_through_this_machine(conn, relay_addresses())
+
+
+def denial_message(reason: str, messages: Mapping[str, str]) -> str:
+    """The copy of a refusal: the action's own sentence, or the raw TCP forward copy.
+
+    A raw_tcp_forward denial has the same fix for every action, so it has
+    one sentence (``remote_access.RAW_TCP_FORWARD_MESSAGE``), never "turn on
+    remote access" or "widen the scope".
+
+    >>> denial_message("raw_tcp_forward", {}).startswith("Tailscale serve sends raw TCP")
+    True
+    >>> denial_message("outside_scope", {"outside_scope": "Widen it."})
+    'Widen it.'
+    """
+    return RAW_TCP_FORWARD_MESSAGE if reason == REASON_RAW_TCP_FORWARD else messages[reason]
+
+
 def mutation_decision(
     request: Request, *, audit: str | None = None
 ) -> tuple[bool, str | None, str | None]:
@@ -124,6 +157,9 @@ def mutation_decision(
     remote-access setting is on AND its address is inside the enabled scope,
     so the Settings toggle is the one visible switch that hands out mutation
     control. No DB, or a settings DB that will not read, means loopback only.
+    While a raw TCP forward of tailscale serve exists, a request that came in
+    through this machine is refused (``raw_tcp_forward``), whatever the scope:
+    see :func:`raw_tcp_forward_relay`.
 
     Pass ``audit`` (a short action name) from the routes that mutate or expose
     a mutation: every allowed non-loopback decision then leaves one INFO line
@@ -138,7 +174,10 @@ def mutation_decision(
     client = request.client
     host = client.host if client and client.host else None
     enabled, scope = read_enabled_scope(getattr(request.app.state, "db", None))
-    allowed, reason = credential_mutation_decision(local, host, enabled, scope)
+    if not local and raw_tcp_forward_relay(request):
+        allowed, reason = False, REASON_RAW_TCP_FORWARD
+    else:
+        allowed, reason = credential_mutation_decision(local, host, enabled, scope)
     if audit and not local:
         if allowed:
             logger.info(
@@ -151,9 +190,10 @@ def mutation_decision(
         else:
             # A relayed loopback address would read as "the host was refused":
             # the header names say that the request came through a proxy.
-            detail = ", ".join(
-                part for part in (f"enabled={enabled}, scope={scope}", forwarded_detail(request)) if part
-            )
+            parts = [f"enabled={enabled}, scope={scope}", forwarded_detail(request)]
+            if reason == REASON_RAW_TCP_FORWARD and RAW_TCP_FORWARD not in parts:
+                parts.append(RAW_TCP_FORWARD)
+            detail = ", ".join(part for part in parts if part)
             log_denial(audit, str(host), str(reason), detail)
     return allowed, reason, host
 
@@ -169,6 +209,6 @@ def denied_response(
     """
     return JSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
-        content={"error": {"message": messages[reason], "code": code}},
+        content={"error": {"message": denial_message(reason, messages), "code": code}},
         headers={"Cache-Control": "no-store"},
     )

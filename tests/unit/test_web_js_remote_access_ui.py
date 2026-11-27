@@ -221,6 +221,10 @@ class TestRawTcpForward:
         })["html"]
 
         assert "Tailscale serve sends raw TCP from your tailnet to this dashboard." in html
+        # Review M1: what is really refused, with remote access on or off.
+        assert ("so it refuses every change that comes in through this machine, "
+                "from the browser on this machine too.") in html
+        assert "refuses changes from every browser" not in html
         assert "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>" in html
         assert "tailscale serve --tls-terminated-tcp=443 off" in html
         assert "use HTTP mode: <code class=\"font-mono break-all\">tailscale serve --bg 8321</code>" in html
@@ -229,6 +233,35 @@ class TestRawTcpForward:
         assert 'title="Turn off the raw TCP forward of tailscale serve to change this setting."' in html
         assert 'disabled aria-disabled="true"' in html
         assert EM_DASH not in html
+
+    def test_a_kept_answer_names_its_reason_and_the_recovery(self, tmp_path):
+        """Review M4: the CLI could not read the config again, so jacked keeps
+        the last answer. The card says why, and to start Tailscale first."""
+        html = self._render(tmp_path, {
+            "enabled": True, "scope": "all", "editable": False, "effective": None,
+            "raw_tcp_forward": True, "raw_tcp_forward_kept": True,
+            "raw_tcp_forward_fix": {
+                "off": ["tailscale serve --tcp=8321 off"], "foreground": False,
+                "http_mode": "tailscale serve --bg 8321",
+                "kept": True, "kept_reason": "the tailscale command did not answer in time",
+            },
+        })["html"]
+
+        assert ("jacked could not read the tailscale serve config again (the tailscale "
+                "command did not answer in time), so it keeps the last answer.") in html
+        assert ("To fix this, start Tailscale on this machine so that jacked can read the "
+                "config, then run <code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>.") in html
+        assert EM_DASH not in html
+
+    def test_a_kept_reason_is_escaped(self, tmp_path):
+        html = self._render(tmp_path, {
+            "enabled": False, "scope": "tailscale", "editable": False, "effective": None,
+            "raw_tcp_forward": True,
+            "raw_tcp_forward_fix": {"off": [], "foreground": False, "kept": True,
+                                    "kept_reason": "<img src=x>"},
+        })["html"]
+
+        assert "<img src=x>" not in html
 
     def test_a_foreground_forward_says_to_stop_its_command(self, tmp_path):
         html = self._render(tmp_path, {
