@@ -1086,7 +1086,7 @@ async def list_accounts(request: Request, include_inactive: bool = False):
         lambda: threaded_json.model_response(list[AccountResponse], [
             _account_to_response(row, db=db)
             for row in db.list_accounts(include_inactive=include_inactive)
-        ])
+        ], request)
     )
 
 

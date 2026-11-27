@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from jacked.api import threaded_json
 from jacked.api.log_capture import server_log_buffer
@@ -16,6 +16,7 @@ _LEVEL_ORDER = {"DEBUG": 0, "INFO": 1, "WARNING": 2, "ERROR": 3, "CRITICAL": 4}
 
 @router.get("/logs/server")
 async def list_server_logs(
+    request: Request,
     limit: int = Query(default=200, ge=1, le=2000),
     level: str | None = Query(default=None),
 ) -> dict:
@@ -37,4 +38,4 @@ async def list_server_logs(
         entries = entries[-limit:]
 
     answer = {"entries": entries, "buffer_size": server_log_buffer.buffer_size}
-    return await asyncio.to_thread(threaded_json.model_response, dict, answer)
+    return await asyncio.to_thread(threaded_json.model_response, dict, answer, request)

@@ -638,7 +638,7 @@ def list_installations(request: Request):
                 except (json.JSONDecodeError, TypeError):
                     r[field] = None
         results.append(InstallationResponse(**r))
-    return threaded_json.model_response(list[InstallationResponse], results)
+    return threaded_json.model_response(list[InstallationResponse], results, request)
 
 
 @router.get("/installations/overview", response_model=InstallationsOverview)
@@ -770,7 +770,7 @@ def installations_overview(request: Request):
         global_install=global_install,
         projects=projects,
         total_projects=total_projects,
-    ))
+    ), request)
 
 
 # --- Self-upgrade ---
@@ -1054,7 +1054,7 @@ def get_settings(request: Request):
             except (json.JSONDecodeError, TypeError):
                 pass
         results.append(SettingResponse(**r))
-    return threaded_json.model_response(list[SettingResponse], results)
+    return threaded_json.model_response(list[SettingResponse], results, request)
 
 
 _PROTECTED_SETTING_KEYS = {

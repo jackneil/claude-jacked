@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import inspect
 import json
 import logging
 import time
@@ -38,7 +39,7 @@ from pathlib import Path
 
 import fastapi.routing
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import ResponseValidationError
 from fastapi.testclient import TestClient
@@ -218,9 +219,9 @@ def test_each_listed_route_gives_the_same_bytes_as_a_default_twin_route(
         calls.append(("json", None, content))
         return real_json(content)
 
-    def spy_model(model, content):
+    def spy_model(model, content, request):
         calls.append(("model", model, content))
-        return real_model(model, content)
+        return real_model(model, content, request)
 
     monkeypatch.setattr(threaded_json, "json_response", spy_json)
     monkeypatch.setattr(threaded_json, "model_response", spy_model)
@@ -271,8 +272,8 @@ def _helper_and_default(model, content):
     app.add_exception_handler(ValueError, value_error_handler)
 
     @app.get("/helper", response_model=model)
-    def helper():
-        return threaded_json.model_response(model, content)
+    def helper(request: Request):
+        return threaded_json.model_response(model, content, request)
 
     @app.get("/default", response_model=model)
     def default():
@@ -306,8 +307,9 @@ def test_a_model_route_still_filters_and_validates():
     assert helper.status_code == default.status_code == 500
     assert b"many" not in helper.content
 
+    request = Request({"type": "http", "method": "GET", "path": "/x", "headers": []})
     with pytest.raises(ResponseValidationError) as raised:
-        threaded_json.model_response(_Small, {"count": "many"})
+        threaded_json.model_response(_Small, {"count": "many"}, request)
     with pytest.raises(ValidationError) as plain:
         TypeAdapter(_Small).validate_python({"count": "many"}, from_attributes=True)
     expected = [
@@ -315,6 +317,41 @@ def test_a_model_route_still_filters_and_validates():
         for err in plain.value.errors(include_url=False)
     ]
     assert list(raised.value.errors()) == expected
+
+
+def test_a_model_route_error_names_its_route_in_the_log_as_fastapi_does(caplog):
+    """The service log names the file, line, function and route of a bad answer."""
+    from jacked.api import threaded_json
+    from jacked.api.main import general_exception_handler
+
+    app = FastAPI()
+    app.add_exception_handler(Exception, general_exception_handler)
+    router = APIRouter()
+
+    # One endpoint for both paths, so FastAPI's text and the helper's text
+    # can be equal only when the helper names the same route.
+    @router.get("/probe/{path}", response_model=_Small)
+    def probe(path: str, request: Request):
+        bad = {"count": "many"}
+        if path == "helper":
+            return threaded_json.model_response(_Small, bad, request)
+        return bad
+
+    app.include_router(router, prefix="/api")
+    texts = {}
+    with TestClient(app, raise_server_exceptions=False) as client:
+        for path in ("default", "helper"):
+            caplog.clear()
+            with caplog.at_level(logging.ERROR, logger="jacked.api.main"):
+                assert client.get(f"/api/probe/{path}").status_code == 500
+            texts[path] = [
+                r.getMessage() for r in caplog.records if r.getMessage().startswith("Unhandled")
+            ]
+    assert len(texts["helper"]) == 1
+    assert texts["helper"] == texts["default"]
+    line = inspect.getsourcelines(probe)[1]
+    assert f'File "{inspect.getsourcefile(probe)}", line {line}, in probe' in texts["helper"][0]
+    assert "GET /api/probe/{path}" in texts["helper"][0]
 
 
 def _on_loop() -> bool:

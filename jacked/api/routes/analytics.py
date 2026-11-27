@@ -123,7 +123,7 @@ def agent_stats(request: Request, days: int = Query(default=7, ge=1, le=365)):
         unique_agents=len(agent_data),
         agent_breakdown=breakdown,
         avg_duration_ms=avg_dur,
-    ))
+    ), request)
 
 
 @router.get("/hooks", response_model=HookStats)
@@ -177,7 +177,7 @@ def hook_stats(request: Request, days: int = Query(default=7, ge=1, le=365)):
         success_rate=round(rate, 1),
         hook_breakdown=breakdown,
         avg_duration_ms=avg_dur,
-    ))
+    ), request)
 
 
 @router.get("/lessons", response_model=LessonStats)
@@ -229,7 +229,7 @@ def lesson_stats(request: Request, days: int = Query(default=7, ge=1, le=365)):
         graduated=graduated,
         archived=archived,
         top_tags=top_tags,
-    ))
+    ), request)
 
 
 # --- Dashboard endpoints (new) ---

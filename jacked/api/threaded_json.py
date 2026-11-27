@@ -29,7 +29,8 @@ The bytes are the same as the bytes of FastAPI's default path:
   return annotation, which FastAPI uses as the model. It validates the answer
   against the model and writes it with pydantic, the same as FastAPI does.
   Fields that the model does not declare are not sent. An answer that does
-  not agree with the model is a server error, not unchecked bytes.
+  not agree with the model is a server error, not unchecked bytes. The error
+  names the route as FastAPI's own error does.
 
 These functions do not remove rows and do not cut fields. The answer stays
 complete.
@@ -37,13 +38,15 @@ complete.
 
 from __future__ import annotations
 
+import inspect
 import json
 from functools import cache
 from typing import Any
 
 from fastapi.encoders import jsonable_encoder
-from fastapi.exceptions import ResponseValidationError
+from fastapi.exceptions import EndpointContext, ResponseValidationError
 from pydantic import TypeAdapter, ValidationError
+from starlette.requests import Request
 from starlette.responses import Response
 
 
@@ -101,24 +104,59 @@ def _adapter(model: Any) -> TypeAdapter:
     return TypeAdapter(model)
 
 
-def model_response(model: Any, content: Any) -> Response:
+def _endpoint_context(request: Request) -> EndpointContext:
+    """Return the route context that FastAPI puts on its own validation error.
+
+    FastAPI names the endpoint function (file, line, function) and the route
+    (method and path) in the text of a ``ResponseValidationError``. The
+    service log shows that text, so an error from this module names the
+    route the same way.
+
+    >>> scope = {"type": "http", "method": "GET", "path": "/x", "headers": []}
+    >>> _endpoint_context(Request(scope))
+    {}
+    """
+    route = request.scope.get("route")
+    endpoint = getattr(route, "endpoint", None)
+    ctx = EndpointContext()
+    if endpoint is not None:
+        try:
+            if (source_file := inspect.getsourcefile(endpoint)) is not None:
+                ctx["file"] = source_file
+            if (line := inspect.getsourcelines(endpoint)[1]) is not None:
+                ctx["line"] = line
+            if (name := getattr(endpoint, "__name__", None)) is not None:
+                ctx["function"] = name
+        except Exception:
+            ctx = EndpointContext()
+    path = getattr(route, "path_format", None)
+    if path:
+        mount_path = request.scope.get("root_path", "").rstrip("/")
+        ctx["path"] = f"{request.method} {mount_path}{path}"
+    return ctx
+
+
+def model_response(model: Any, content: Any, request: Request) -> Response:
     """Validate ``content`` against ``model`` and encode it as FastAPI does.
 
     ``model`` is the ``response_model`` of the route: a pydantic model, or a
     type such as ``list[Model]`` or ``dict``. This function makes the same
     calls as FastAPI: ``validate_python`` with ``from_attributes=True``, then
-    ``dump_json`` with ``by_alias=True``.
+    ``dump_json`` with ``by_alias=True``. ``request`` is the request of the
+    route. An error names its route from it.
 
     A ``ResponseValidationError`` comes out when ``content`` does not agree
-    with ``model``. This is the error that FastAPI gives, so the service
-    answers 500. A pydantic ``ValidationError`` is a ``ValueError``, and the
-    service answers 400 to an unhandled ``ValueError``, so this function does
-    not let one out.
+    with ``model``. This is the error that FastAPI gives, with the same
+    errors and the same route context, so the service answers 500 and logs
+    the same text. A pydantic ``ValidationError`` is a ``ValueError``, and
+    the service answers 400 to an unhandled ``ValueError``, so this function
+    does not let one out.
 
     >>> from pydantic import BaseModel
     >>> class Row(BaseModel):
     ...     count: int
-    >>> model_response(list[Row], [{"count": "3", "extra": "x"}]).body
+    >>> request = Request({"type": "http", "method": "GET", "path": "/x", "headers": []})
+    >>> model_response(list[Row], [{"count": "3", "extra": "x"}], request).body
     b'[{"count":3}]'
     """
     adapter = _adapter(model)
@@ -129,5 +167,7 @@ def model_response(model: Any, content: Any) -> Response:
             {**err, "loc": ("response", *err.get("loc", ()))}
             for err in exc.errors(include_url=False)
         ]
-        raise ResponseValidationError(errors, body=content) from None
+        raise ResponseValidationError(
+            errors, body=content, endpoint_ctx=_endpoint_context(request)
+        ) from None
     return Response(adapter.dump_json(value, by_alias=True), media_type="application/json")
