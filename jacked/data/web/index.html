@@ -20,26 +20,15 @@
         })();
     </script>
     <title>jacked dashboard</title>
-    <script src="/js/vendor/tailwindcss-3.4.17.js"></script>
     <script src="/js/vendor/sweetalert2-11.26.25.all.min.js"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        slate: {
-                            850: '#172033',
-                        }
-                    }
-                }
-            }
-        }
-    </script>
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/token-pills.css">
     <link rel="stylesheet" href="/css/swal-dark.css">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💪</text></svg>">
+    <!-- Prebuilt by scripts/build_css.sh from tailwind.config.js. It is the last
+         element of <head>, where the Play runtime put its style, so Tailwind
+         still wins ties against the house stylesheets above. -->
+    <link rel="stylesheet" href="/css/tailwind.css">
 </head>
 <body class="bg-slate-900 text-slate-200 min-h-screen flex" style="-webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;">
 

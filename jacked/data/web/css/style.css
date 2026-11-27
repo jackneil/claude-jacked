@@ -32,7 +32,7 @@ body {
 
 .status-dot.checking {
     background-color: #3b82f6;
-    animation: pulse 1.5s ease-in-out infinite;
+    animation: dot-pulse 1.5s ease-in-out infinite;
 }
 
 .status-dot.warning {
@@ -48,7 +48,9 @@ body {
 }
 
 /* Pulse animation for checking state */
-@keyframes pulse {
+/* Not "pulse": tailwind.css defines @keyframes pulse for animate-pulse, and it
+   loads last, so a house rule of that name would lose to it. */
+@keyframes dot-pulse {
     0%, 100% {
         opacity: 1;
         transform: scale(1);
@@ -629,7 +631,7 @@ body {
 
 /* Logs live/paused indicator */
 .logs-live-indicator {
-    animation: pulse 1.5s ease-in-out infinite;
+    animation: dot-pulse 1.5s ease-in-out infinite;
 }
 
 /* Pagination controls */

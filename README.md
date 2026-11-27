@@ -1088,7 +1088,7 @@ The dashboard is a local web application:
 
 - **Backend:** FastAPI (Python) serving a REST API
 - **Database:** SQLite at `~/.claude/jacked.db`
-- **Frontend:** Vanilla JS + Tailwind CSS (no build step, no npm)
+- **Frontend:** Vanilla JS + prebuilt Tailwind CSS (no npm). After you change a class in `jacked/data/web/`, run `scripts/build_css.sh` and commit `jacked/data/web/css/tailwind.css`.
 - **Server:** Uvicorn, normally at `localhost:8321`; `jacked service status` reports a quarantine port when needed
 
 All data stays on your machine. The dashboard reads Claude Code's configuration files (`~/.claude/settings.json`, `~/.claude/agents/`, etc.) and provides a visual interface for managing them.

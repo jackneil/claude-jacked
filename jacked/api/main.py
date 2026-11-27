@@ -678,7 +678,7 @@ except ImportError:
 # --- Static files + SPA catch-all ---
 
 # The pages use inline <script> blocks, inline on* handlers and injected
-# <style> (Tailwind Play, SweetAlert2), so script-src and style-src keep
+# <style> (SweetAlert2) and style attributes, so script-src and style-src keep
 # 'unsafe-inline'; nothing needs eval. The policy still stops any script,
 # style, image, frame or connection from another origin, <base> hijacks and
 # plugins (tests/unit/test_web_vendor_scripts.py keeps the pages honest).

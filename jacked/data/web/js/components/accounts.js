@@ -219,7 +219,6 @@ function renderExtraUsageCredits(usage) {
     }
 
     const colorClass = pct >= 90 ? 'red' : (pct >= 71 ? 'yellow' : 'green');
-    const barColor = colorClass === 'red' ? 'bg-red-500' : colorClass === 'yellow' ? 'bg-yellow-500' : 'bg-green-500';
     // Themed via usageTextClass (usage.js, loaded before this file) so the America
     // 250 scheme recolors the percent label alongside the CSS-themed bar fill.
     const textColor = usageTextClass(colorClass);
