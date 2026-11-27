@@ -299,16 +299,20 @@ def test_a_rebuild_with_the_pinned_cli_gives_the_committed_css(tmp_path):
 
     It runs where TAILWIND_CLI names the downloaded v3.4.17 CLI (the hosted
     ubuntu job fetches it with build_css.sh --fetch-cli). The suite itself
-    downloads nothing. JACKED_REQUIRE_TAILWIND_REBUILD=1 turns the skip into a
-    failure, so the CI step cannot pass without the rebuild.
+    downloads nothing. Other runs skip it with a reason. With
+    JACKED_REQUIRE_TAILWIND_REBUILD=1, a missing CLI or a missing bash fails
+    the test, so the CI step cannot pass without the rebuild.
     """
+    required = os.environ.get("JACKED_REQUIRE_TAILWIND_REBUILD") == "1"
     cli = os.environ.get("TAILWIND_CLI")
     if not cli or not Path(cli).is_file():
-        if os.environ.get("JACKED_REQUIRE_TAILWIND_REBUILD") == "1":
+        if required:
             pytest.fail("JACKED_REQUIRE_TAILWIND_REBUILD=1, but TAILWIND_CLI names no file", pytrace=False)
         pytest.skip("set TAILWIND_CLI to the downloaded v3.4.17 CLI to rebuild")
     bash = _bash()
     if bash is None:
+        if required:
+            pytest.fail("JACKED_REQUIRE_TAILWIND_REBUILD=1, but no bash runs build_css.sh", pytrace=False)
         pytest.skip("no bash to run build_css.sh")
     tree = _copy_of_the_tree(tmp_path)
     proc = subprocess.run(
@@ -501,9 +505,16 @@ def test_the_build_script_pins_the_cli_hash():
 
 
 def test_the_build_script_refuses_a_cli_it_does_not_pin(tmp_path):
-    """The fake CLI never has to execute: the script must refuse it first."""
+    """The fake CLI never has to execute: the script must refuse it first.
+
+    A run without bash skips this test with a reason, except in CI (the CI
+    variable is set): there, a missing bash (Git Bash on Windows) fails the
+    test, so the Windows leg cannot hide it as one more skip.
+    """
     bash = _bash()
     if bash is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI is set, but no bash (Git Bash on Windows) runs build_css.sh", pytrace=False)
         pytest.skip("no bash (Git Bash on Windows) to run build_css.sh")
     tree = _copy_of_the_tree(tmp_path)
     out = tree / "jacked" / "data" / "web" / "css" / "tailwind.css"
