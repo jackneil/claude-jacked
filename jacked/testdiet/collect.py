@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import json
 import os
+import dataclasses
 import subprocess
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,6 +72,14 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
     The list command has no time-out, and its output has no size cap, the
     same as the gate of ``jacked tests run``. A cap would drop the tests
     after it, and the data-integrity rule forbids a cap that drops data.
+
+    The list command runs on the process path of the gate
+    (``process.start_and_wait`` with ``process.Signals``): a SIGTERM or a
+    SIGHUP goes on to it, and collect waits for it. A stop (a signal or an
+    interrupt) before the write stores nothing. The exit code is then the
+    code of the list command, which is 128 plus N when signal N stopped it,
+    or 128 plus N (130 for an interrupt) when the command exited with 0.
+    A signal during the write is noted, and the complete collection stays.
     """
     if runner in NO_LISTING:
         emit(f"collect cannot list the tests of {runner}: its list command names no ID for each test. Use a run "
@@ -83,6 +93,20 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
     if runner not in LISTED:
         emit(f"collect has no list rule for the runner {one_line(runner)}; give pytest, playwright or nextest.")
         return 1, None
+    signals = process.Signals()
+    signals.install()
+    try:
+        return _collect(list(argv), Path(cwd), runner, signals)
+    except KeyboardInterrupt:
+        if not signals.interrupted:  # an interrupt during the wait already has its line
+            emit("collect got an interrupt, so it stores nothing.")
+        return process.EXIT_INTERRUPTED, None
+    finally:
+        signals.restore()
+
+
+def _collect(argv: list[str], cwd: Path, runner: str, signals: process.Signals) -> tuple[int, str | None]:
+    """The steps of ``collect`` after the runner checks, with the stop handlers of ``signals`` set."""
     try:
         top = tree.work_tree_top(Path(cwd))
         folder = tree.work_folder(Path(cwd))
@@ -98,7 +122,13 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
         emit("the work tree has changes that are not committed, so collect stores nothing: commit the ledger "
              "and the edits first, then run collect again.")
         return 1, None
-    code, text = _listing(list(argv), Path(cwd))
+    listed = _listing(argv, cwd, signals)
+    if listed is None:
+        return 1, None
+    code, text = listed
+    stop = _stop_code(code, signals)
+    if stop is not None:
+        return stop, None
     try:
         # No set: an ID that the listing gives two times names two tests (ruling 38).
         found = sorted(ids.ids_from_listing(runner, text, root=top))
@@ -125,6 +155,9 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
     collection = store.Collection(id=history.new_run_id(), created=record.now_utc(), runner=runner,
                                   folder=folder, command_sha=tree.command_sha(list(argv), folder=folder),
                                   tree=before, ids=tuple(found))
+    stop = _stop_code(0, signals)  # a signal after the list command, before the write
+    if stop is not None:
+        return stop, None
     try:
         store.write_collection(store_path, collection)
     except OSError as exc:
@@ -136,21 +169,45 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
     return 0, collection.id
 
 
-def _listing(argv: list[str], cwd: Path) -> tuple[int, str]:
+_LIST_COMMAND = process.Child(name="list", stdin=subprocess.DEVNULL,
+                              interrupt_line="collect got an interrupt: it waits for the list command to stop, and "
+                                             "then stores nothing.")
+
+
+def _listing(argv: list[str], cwd: Path, signals: process.Signals) -> tuple[int, str] | None:
     """Run the list command with no shell and no input. Return its exit code and its standard output.
 
-    Its standard error goes to the terminal. A command that cannot start
-    gives ``process.EXIT_NOT_STARTED``. The output is UTF-8; a byte that is
-    not UTF-8 is kept as a lone surrogate (``model.git_name``).
+    It runs on the process path of the gate (``process.start_and_wait``),
+    and its standard output goes to a temporary file. Its standard error
+    goes to the terminal. A command that cannot start gives
+    ``process.EXIT_NOT_STARTED``. The output is UTF-8; a byte that is not
+    UTF-8 is kept as a lone surrogate (``model.git_name``). None, after one
+    line, when the temporary file cannot be made or read.
     """
     try:
-        done = subprocess.run(process.program_argv(argv), cwd=cwd, stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                              check=False)
-    except (OSError, ValueError) as exc:
-        name = os.path.basename(argv[0]) if argv else ""
-        emit(f"the list command {one_line(name)!r} cannot start ({type(exc).__name__}).")
-        return process.EXIT_NOT_STARTED, ""
-    return done.returncode, git_name(done.stdout)
+        with tempfile.TemporaryFile() as out:
+            code = process.start_and_wait(argv, cwd, signals, dataclasses.replace(_LIST_COMMAND, stdout=out))
+            out.seek(0)
+            return code, git_name(out.read())
+    except OSError as exc:
+        emit(f"collect cannot keep the output of the list command in a temporary file ({error_text(exc)}), so it "
+             "stores nothing.")
+        return None
+
+
+def _stop_code(code: int, signals: process.Signals) -> int | None:
+    """The exit code of collect when a stop came (a signal or an interrupt), else None.
+
+    It is ``code``, the code of the list command, or 128 plus the signal
+    (130 for an interrupt) when that code is 0: an exit 0 says that a
+    collection is stored.
+    """
+    if signals.received is not None:
+        emit(f"collect got signal {signals.received}, so it stores nothing.")
+        return code or 128 + signals.received
+    if signals.interrupted:  # start_and_wait printed the line
+        return code or process.EXIT_INTERRUPTED
+    return None
 
 
 @dataclass(frozen=True)

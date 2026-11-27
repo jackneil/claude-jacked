@@ -10,7 +10,12 @@ the captured reports and listings of tests/fixtures/testdiet.
 from __future__ import annotations
 
 import json
+import os
+import signal
+import subprocess
 import sys
+import threading
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -203,6 +208,120 @@ def test_collect_stores_the_ids_with_the_tree_the_folder_and_the_command(repo, h
     assert sorted(p.name for p in folder.iterdir()) == sorted(
         [f"{collection_id}.ids.json.gz", f"{collection_id}.meta.json"])
     assert store.collection_ids(repo.store) == {collection_id}
+
+
+# A list command that writes its PID (one atomic rename), then waits. The test stops it only by that PID.
+_WAITER = ("import os, sys, time\n"
+           "open(sys.argv[1] + '.tmp', 'w').write(str(os.getpid()))\n"
+           "os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n"
+           "time.sleep(120)\n")
+# collect in its own process, with the default handlers, as a shell starts it (not the handlers of nohup).
+_COLLECT = ("import signal, sys\n"
+            "from pathlib import Path\n"
+            "for number in (signal.SIGTERM, signal.SIGHUP):\n"
+            "    signal.signal(number, signal.SIG_DFL)\n"
+            "from jacked.testdiet import collect\n"
+            "sys.exit(collect.collect(sys.argv[1:], cwd=Path.cwd(), runner='pytest')[0])\n")
+POSIX = pytest.mark.skipif(os.name == "nt", reason="SIGTERM and SIGHUP forwarding is POSIX only, as for the gate")
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@POSIX
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_stop_signal_to_collect_ends_the_list_command_and_stores_nothing(repo, tmp_path, name):
+    # Quality F9, its signal half: the list command runs on the process path of the gate (process.Signals).
+    number = getattr(signal, name)
+    pid_file = tmp_path / "list.pid"
+    proc = subprocess.Popen([sys.executable, "-c", _COLLECT, sys.executable, "-c", _WAITER, str(pid_file)],
+                            cwd=repo.top, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    child = None
+    try:
+        deadline = time.monotonic() + 60
+        while not pid_file.exists():
+            assert proc.poll() is None, proc.stderr.read()
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        child = int(pid_file.read_text())
+        proc.send_signal(number)
+        out, err = proc.communicate(timeout=60)
+        deadline = time.monotonic() + 10
+        while _alive(child) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert not _alive(child), "the list command still runs after collect stopped"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        if child is not None and _alive(child):
+            os.kill(child, signal.SIGKILL)
+    assert proc.returncode == 128 + number
+    assert out == b""
+    assert err.decode().splitlines() == [f"jacked tests: collect got signal {number}, so it stores nothing."]
+    assert store.collection_ids(repo.store) == set()
+
+
+@POSIX
+def test_an_interrupt_while_the_list_command_runs_stores_nothing(repo):
+    # The terminal sends the interrupt to the list command too; collect waits for it, then stores nothing.
+    interrupter = ("import os, signal, time\n"
+                   "os.kill(os.getppid(), signal.SIGINT)\n"
+                   "time.sleep(0.5)\n"
+                   f"print({SHAPE!r})\n")
+    proc = subprocess.run([sys.executable, "-c", _COLLECT, sys.executable, "-c", interrupter], cwd=repo.top,
+                          capture_output=True, timeout=120)
+    assert proc.returncode == 130
+    assert proc.stdout == b""
+    assert proc.stderr.decode().splitlines() == [
+        "jacked tests: collect got an interrupt: it waits for the list command to stop, and then stores nothing."]
+    assert store.collection_ids(repo.store) == set()
+
+
+@POSIX
+def test_a_stop_signal_after_the_list_command_stores_nothing(repo, here, monkeypatch):
+    if threading.current_thread() is not threading.main_thread():
+        pytest.skip("a signal handler needs the main thread")
+    leaked = []
+
+    def caught(number, frame):
+        leaked.append(number)
+
+    previous = signal.signal(signal.SIGTERM, caught)
+    real = ids.ids_from_listing
+
+    def signal_then_read(*args, **kwargs):
+        os.kill(os.getpid(), signal.SIGTERM)  # collect's handler holds it: the list command is done
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ids, "ids_from_listing", signal_then_read)
+    try:
+        result = invoke("collect", "--runner", "pytest", "--", *lister())
+        restored = signal.getsignal(signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert leaked == [] and restored is caught  # collect put the handler of the test back
+    assert result.exit_code == 128 + signal.SIGTERM
+    assert result.stderr.splitlines() == [f"jacked tests: collect got signal {signal.SIGTERM}, so it stores nothing."]
+    assert result.stdout == "" and store.collection_ids(repo.store) == set()
+
+
+def test_an_interrupt_before_the_list_command_stores_nothing_and_gives_130(repo, here, monkeypatch):
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tree, "tree_state", interrupt)
+    result = invoke("collect", "--runner", "pytest", "--", *lister())
+    assert result.exit_code == 130
+    assert result.stderr.splitlines() == ["jacked tests: collect got an interrupt, so it stores nothing."]
+    assert result.stdout == "" and store.collection_ids(repo.store) == set()
 
 
 def test_collect_refuses_a_tree_that_is_not_clean(repo, here):
