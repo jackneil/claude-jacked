@@ -16,12 +16,17 @@ The sites and their probes:
   ``tests/unit/test_use_account.py``;
 - the debug routes (``routes.debug.require_loopback_client``):
   ``tests/unit/test_debug_routes_loopback.py``.
+
+A raw TCP forward of ``tailscale serve`` (``jacked.service.serve_forward``)
+makes every request not local, at each site: here, and in the two files
+above.
 """
 
 from __future__ import annotations
 
 import ast
 import logging
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -239,9 +244,16 @@ def test_each_exception_still_exists():
 
 # (module, function) -> why it may read the client address or test loopback.
 CLIENT_READERS = {
-    ("jacked/api/remote_access.py", "request_is_local"): "The rule itself.",
+    ("jacked/api/remote_access.py", "why_not_local"): (
+        "The rule itself. request_is_local is why_not_local(conn) is None."
+    ),
     ("jacked/api/remote_access.py", "is_loopback_address"): (
-        "The address test that request_is_local calls. Only request_is_local calls it."
+        "The address test that why_not_local calls. Only why_not_local calls it."
+    ),
+    ("jacked/service/serve_forward.py", "_local_target_port"): (
+        "Reads the target address of a raw TCP forward in the tailscale serve "
+        "config, not a client. It finds a forward that makes tailnet clients "
+        "look local, so it refuses more, never less."
     ),
     ("jacked/api/mutation_gate.py", "mutation_decision"): (
         "The host decides the scope and goes into the audit line. Locality "
@@ -492,3 +504,153 @@ def test_a_plain_local_oauth_flow_uses_the_browser_and_may_activate(db, started_
     assert response.json()["mode"] == "browser"
     assert started_flows[0].manual is False
     assert started_flows[0].allow_credential_activation is True
+
+
+# --- A raw TCP forward of tailscale serve (jacked.service.serve_forward) ----
+# `tailscale serve --tcp` relays raw TCP with no header, so a tailnet device
+# connects as a plain 127.0.0.1 request. While such a forward goes to the
+# service port (8321 here), no request is local. The configs follow
+# tailscale's ipn/serve.go types, with example host names.
+
+SERVE_HOST = "studio.tailnet-example.ts.net"
+RAW_TCP_FORWARDS = {
+    "top level": {"TCP": {"8321": {"TCPForward": "127.0.0.1:8321"}}},
+    "Foreground session": {
+        "Foreground": {
+            "session-1": {
+                "TCP": {"443": {"TCPForward": "localhost:8321", "TerminateTLS": SERVE_HOST}}
+            }
+        }
+    },
+    "Services": {"Services": {"svc:dashboard": {"TCP": {"443": {"TCPForward": "[::1]:8321"}}}}},
+}
+STILL_LOCAL = {
+    "no serve config": {},
+    # `tailscale serve --bg 8321`: the Web proxy goes to the same port, and
+    # each request carries forwarding headers.
+    "HTTP mode": {
+        "TCP": {"443": {"HTTPS": True}},
+        "Web": {f"{SERVE_HOST}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:8321"}}}},
+    },
+    "a forward to another port": {"TCP": {"5432": {"TCPForward": "127.0.0.1:5432"}}},
+}
+
+
+def _no_cli(args, timeout):
+    raise FileNotFoundError(2, "No such file or directory", "tailscale")
+
+
+def _cli_exit_one(args, timeout):
+    return subprocess.CompletedProcess(["tailscale", *args], 1, "", "")
+
+
+def _cli_time_out(args, timeout):
+    raise subprocess.TimeoutExpired(["tailscale", *args], timeout)
+
+
+def _cli_bad_json(args, timeout):
+    return subprocess.CompletedProcess(["tailscale", *args], 0, "{not json", "")
+
+
+NO_ANSWER = {
+    "no CLI": _no_cli,
+    "non-zero exit": _cli_exit_one,
+    "time-out": _cli_time_out,
+    "bad JSON": _cli_bad_json,
+}
+
+
+@pytest.mark.parametrize("forward", sorted(RAW_TCP_FORWARDS))
+def test_a_raw_tcp_forward_refuses_a_plain_local_write(
+    db, settings_writes, caplog, tailscale_serve_config, forward
+):
+    tailscale_serve_config(RAW_TCP_FORWARDS[forward])
+    _remote_access(db, False)
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+
+    response = _client(*LOCAL).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 403, response.text
+    assert response.json()["error"]["code"] == "REMOTE_ACCESS_OFF"
+    assert settings_writes == []
+    denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
+    assert len(denied) == 1
+    assert "for client 127.0.0.1: remote_access_off" in denied[0]
+    assert "raw tcp forward from tailscale serve" in denied[0]
+
+
+@pytest.mark.parametrize("forward", sorted(RAW_TCP_FORWARDS))
+def test_a_raw_tcp_forward_refuses_the_remote_access_grant(db, tailscale_serve_config, forward):
+    from jacked.api.routes.settings_remote import _TCP_FORWARD_MESSAGE
+
+    tailscale_serve_config(RAW_TCP_FORWARDS[forward])
+    _remote_access(db, True, "all")
+    client = _client(*LOCAL)
+
+    status = client.get("/api/settings/remote-access").json()
+    assert status["editable"] is False
+    assert status["raw_tcp_forward"] is True
+    assert status["raw_tcp_forward_fix"]["http_mode"] == "tailscale serve --bg 8321"
+    assert all(command.endswith(" off") for command in status["raw_tcp_forward_fix"]["off"])
+    assert status["raw_tcp_forward_fix"]["off"]
+
+    response = client.put(
+        "/api/settings/remote-access", json={"enabled": False, "scope": "tailscale"}
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["raw_tcp_forward"] is True
+    assert response.json()["error"]["message"] == _TCP_FORWARD_MESSAGE
+    assert client.post("/api/settings/remote-access/restart").status_code == 403
+    assert db.get_setting("remote_access_enabled") == "true"
+    assert db.get_setting("remote_access_scope") == "all"
+
+
+@pytest.mark.parametrize("forward", sorted(RAW_TCP_FORWARDS))
+def test_a_raw_tcp_forward_makes_an_oauth_flow_manual_with_no_activation(
+    db, started_flows, tailscale_serve_config, forward
+):
+    tailscale_serve_config(RAW_TCP_FORWARDS[forward])
+    _remote_access(db, False)
+
+    response = _client(*LOCAL).post("/api/auth/accounts/add")
+
+    assert response.status_code == 200, response.text
+    assert started_flows[0].manual is True
+    assert started_flows[0].allow_credential_activation is False
+
+
+def _assert_local_and_says_no_forward(db, settings_writes, client):
+    response = client.put("/api/claude-settings/raw", json=HOOK)
+    assert response.status_code == 200, response.text
+    assert len(settings_writes) == 1
+    status = client.get("/api/settings/remote-access").json()
+    assert status["editable"] is True
+    assert status["raw_tcp_forward"] is False
+    assert status["raw_tcp_forward_fix"] is None
+
+
+@pytest.mark.parametrize("config", sorted(STILL_LOCAL))
+def test_a_serve_config_with_no_raw_forward_to_this_port_keeps_local_local(
+    db, settings_writes, tailscale_serve_config, config
+):
+    tailscale_serve_config(STILL_LOCAL[config])
+    _remote_access(db, False)
+
+    _assert_local_and_says_no_forward(db, settings_writes, _client(*LOCAL))
+
+
+@pytest.mark.parametrize("failure", sorted(NO_ANSWER))
+def test_no_answer_from_the_cli_keeps_local_local(
+    db, settings_writes, caplog, tailscale_serve_config, failure
+):
+    """Unknown keeps the old rule, and one INFO line names the cause type."""
+    caplog.set_level(logging.INFO, logger="jacked.service.serve_forward")
+    tailscale_serve_config(NO_ANSWER[failure])
+    _remote_access(db, False)
+
+    _assert_local_and_says_no_forward(db, settings_writes, _client(*LOCAL))
+
+    infos = [r for r in caplog.records if r.name == "jacked.service.serve_forward"]
+    assert len(infos) == 1
+    assert infos[0].levelno == logging.INFO
+    assert "Could not read the tailscale serve config" in infos[0].getMessage()

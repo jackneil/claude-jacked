@@ -64,6 +64,15 @@ _SETTINGS_LOCAL_ONLY_MESSAGE = (
 )
 
 
+# The 403 message while tailscale serve relays raw TCP to this port. Then the
+# browser on the host is refused too, so the usual message is wrong for it.
+_TCP_FORWARD_MESSAGE = (
+    "Tailscale serve sends raw TCP from your tailnet to this dashboard, so "
+    "jacked cannot tell those devices from this machine. Turn off the raw TCP "
+    "forward, or use HTTP mode, to change these settings."
+)
+
+
 def _is_loopback_client(request: Request) -> bool:
     """Whether this request came from the machine running jacked.
 
@@ -74,14 +83,23 @@ def _is_loopback_client(request: Request) -> bool:
 
 
 def _settings_local_only() -> JSONResponse:
-    """403 for a write attempted from anywhere but the host."""
+    """403 for a write attempted from anywhere but the host.
+
+    ``raw_tcp_forward`` tells the page when the refusal comes from a raw TCP
+    forward of tailscale serve, which refuses the host's own browser too.
+    """
+    from jacked.service.serve_forward import raw_tcp_forward_fix
+
+    fix = raw_tcp_forward_fix()
     return JSONResponse(
         status_code=403,
         content={
             "error": {
-                "message": _SETTINGS_LOCAL_ONLY_MESSAGE,
+                "message": _TCP_FORWARD_MESSAGE if fix else _SETTINGS_LOCAL_ONLY_MESSAGE,
                 "code": "REMOTE_ACCESS_SETTINGS_LOCAL_ONLY",
-            }
+            },
+            "raw_tcp_forward": fix is not None,
+            "raw_tcp_forward_fix": fix,
         },
         headers={"Cache-Control": "no-store"},
     )
@@ -93,10 +111,17 @@ def _read_state(db) -> dict:
     ``effective`` is the plan the server actually bound (published by the
     serving path), or an honest ``'unknown'`` when nothing is registered
     (TestClient, ``webux --reload``) — we never fabricate a live mode.
+
+    ``raw_tcp_forward`` is True while a raw TCP forward of tailscale serve
+    goes to this port (``jacked.service.serve_forward``). Then jacked cannot
+    tell a tailnet device from this machine, so it refuses local-only
+    actions from every browser, and the page says why.
     """
     from jacked.service.bind import get_active_plan
+    from jacked.service.serve_forward import raw_tcp_forward_fix
 
     enabled, scope = _read_enabled_scope(db)
+    fix = raw_tcp_forward_fix()
 
     plan = get_active_plan()
     if plan is not None:
@@ -108,7 +133,13 @@ def _read_state(db) -> dict:
             "tailscale_ip": None,
             "fallback_reason": None,
         }
-    return {"enabled": enabled, "scope": scope, "effective": effective}
+    return {
+        "enabled": enabled,
+        "scope": scope,
+        "effective": effective,
+        "raw_tcp_forward": fix is not None,
+        "raw_tcp_forward_fix": fix,
+    }
 
 
 @router.get("/remote-access")

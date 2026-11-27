@@ -21,6 +21,7 @@ absent DB, or a scope string nobody recognizes all land on local-only.
 """
 
 import ipaddress
+from typing import Callable
 import logging
 import threading
 import time
@@ -195,12 +196,23 @@ def is_loopback_address(host: str | None) -> bool:
     return address.is_loopback or bool(mapped and mapped.is_loopback)
 
 
-def request_is_local(conn) -> bool:
-    """Whether the request on ``conn`` came direct from this machine.
+# The values-free causes that why_not_local gives. An audit line uses them.
+ADDRESS_NOT_LOCAL = "not loopback"
+RAW_TCP_FORWARD = "raw tcp forward from tailscale serve"
+
+
+def _raw_tcp_forward_found() -> bool:
+    from jacked.service.serve_forward import raw_tcp_forward_found
+
+    return raw_tcp_forward_found()
+
+
+def why_not_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) -> str | None:
+    """None when the request on ``conn`` came direct from this machine, else why not.
 
     ``conn`` is a Starlette ``HTTPConnection`` (a ``Request`` or a
     ``WebSocket``), after uvicorn's proxy step. The request is local only
-    when both are true:
+    when all three are true:
 
     - It carries none of ``X-Forwarded-For``, ``X-Forwarded-Host``,
       ``X-Forwarded-Proto`` and ``Forwarded`` (:data:`FORWARDING_HEADERS`).
@@ -212,18 +224,56 @@ def request_is_local(conn) -> bool:
       ``X-Forwarded-For`` only when it has its serve context (tailscale's
       ``ipn/ipnlocal/serve.go``, function ``addProxyForwardedHeaders``).
       Without ``X-Forwarded-For``, uvicorn leaves the 127.0.0.1 peer as the
-      client, so only the other headers show the proxy.
+      client, so only the other headers show the proxy. The cause is
+      ``forwarded: <header names>``.
     - ``conn.client.host`` is a loopback IP address (:func:`is_loopback_address`).
       A name, such as ``localhost`` or Starlette's ``testclient``, is never
-      local.
+      local. The cause is :data:`ADDRESS_NOT_LOCAL`.
+    - No raw TCP forward of ``tailscale serve`` goes to this service's port
+      (``jacked.service.serve_forward``). Such a forward relays raw TCP with
+      no header, so every tailnet device connects from 127.0.0.1. The cause
+      is :data:`RAW_TCP_FORWARD`. When the serve config cannot be read, this
+      check does not refuse. ``raw_tcp_forward`` replaces the check (tests).
 
     A caller on the host connects direct and sends no forwarding header.
 
     >>> from types import SimpleNamespace as Conn
     >>> def conn(host, **headers):
     ...     return Conn(client=Conn(host=host) if host else None, headers=headers)
-    >>> request_is_local(conn('127.0.0.1')), request_is_local(conn('::1'))
-    (True, True)
+    >>> none_found, found = (lambda: False), (lambda: True)
+    >>> why_not_local(conn('127.0.0.1'), raw_tcp_forward=none_found) is None
+    True
+    >>> why_not_local(conn('127.0.0.1', **{'x-forwarded-host': 'studio.example.ts.net'}))
+    'forwarded: x-forwarded-host'
+    >>> why_not_local(conn('localhost')), why_not_local(conn(None))
+    ('not loopback', 'not loopback')
+    >>> why_not_local(conn('127.0.0.1'), raw_tcp_forward=found)
+    'raw tcp forward from tailscale serve'
+    """
+    names = forwarding_header_names(conn)
+    if names:
+        return f"forwarded: {', '.join(names)}"
+    client = conn.client
+    if not is_loopback_address(client.host if client else None):
+        return ADDRESS_NOT_LOCAL
+    if (raw_tcp_forward or _raw_tcp_forward_found)():
+        return RAW_TCP_FORWARD
+    return None
+
+
+def request_is_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) -> bool:
+    """Whether the request on ``conn`` came direct from this machine.
+
+    The one rule for every authorization site: see :func:`why_not_local`.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> def conn(host, **headers):
+    ...     return Conn(client=Conn(host=host) if host else None, headers=headers)
+    >>> none_found = lambda: False
+    >>> request_is_local(conn('127.0.0.1'), raw_tcp_forward=none_found)
+    True
+    >>> request_is_local(conn('::1'), raw_tcp_forward=none_found)
+    True
     >>> request_is_local(conn('127.0.0.1', **{'x-forwarded-for': '127.0.0.1'}))
     False
     >>> request_is_local(conn('127.0.0.1', forwarded='for=127.0.0.1'))
@@ -234,11 +284,10 @@ def request_is_local(conn) -> bool:
     (False, False)
     >>> request_is_local(conn('100.101.102.103')), request_is_local(conn(None))
     (False, False)
+    >>> request_is_local(conn('127.0.0.1'), raw_tcp_forward=lambda: True)
+    False
     """
-    if forwarding_header_names(conn):
-        return False
-    client = conn.client
-    return is_loopback_address(client.host if client else None)
+    return why_not_local(conn, raw_tcp_forward=raw_tcp_forward) is None
 
 
 def forwarding_header_names(conn) -> list[str]:

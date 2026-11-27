@@ -266,3 +266,33 @@ def test_a_local_debug_request_writes_no_audit_line(service_app, caplog):
         assert local.request(method, path).status_code == 200, (method, path)
 
     assert _audit_lines(caplog) == []
+
+
+# --- A raw TCP forward of tailscale serve --------------------------------------
+
+RAW_TCP_FORWARD = {"TCP": {"8321": {"TCPForward": "127.0.0.1:8321"}}}
+
+
+@pytest.mark.parametrize(("method", "path"), DEBUG_REQUESTS)
+def test_a_raw_tcp_forward_refuses_every_debug_route(
+    service_app, caplog, tailscale_serve_config, method, path
+):
+    """`tailscale serve --tcp=8321` relays raw TCP with no header: a tailnet
+    device connects as a plain 127.0.0.1 peer. The gate refuses it, and the
+    audit line says why."""
+    tailscale_serve_config(RAW_TCP_FORWARD)
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+    client = _behind_the_proxy(service_app, LOOPBACK_PEER)
+
+    response = client.request(method, path)
+
+    assert response.status_code == 403
+    assert response.json() == {"detail": LOOPBACK_ONLY_TEXT}
+    assert not tracemalloc.is_tracing()
+    assert loop_switches.paused() == []
+    denied = [line for line in _audit_lines(caplog) if "DENIED" in line]
+    assert len(denied) == 1
+    assert (
+        "for client 127.0.0.1: raw_tcp_forward (raw tcp forward from tailscale serve)"
+        in denied[0]
+    )

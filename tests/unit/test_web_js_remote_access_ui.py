@@ -74,6 +74,10 @@ texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'all',
     effective: { addresses: ['0.0.0.0'], tailscale_ip: null, fallback_reason: null } }));
 texts.push(_remoteAccessLoadingHTML());
 texts.push(_remoteAccessErrorHTML('some failure'));
+// The raw TCP forward note of tailscale serve.
+texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'tailscale', editable: false,
+    rawTcpForwardFix: { off: ['tailscale serve --tcp=8321 off'], http_mode: 'tailscale serve --bg 8321' },
+    effective: { addresses: ['127.0.0.1'], tailscale_ip: null, fallback_reason: null } }));
 
 // Every confirm variant.
 push(_remoteAccessConfirmOptions({ enabled: false, scope: 'tailscale' }, { enabled: true, scope: 'tailscale' }, false));
@@ -95,6 +99,7 @@ out({ combined: texts.join('\n') });
     assert "will not reconnect" in combined
     # The scope-switch lockout copy cites the Tailscale address, not "turning off".
     assert "Tailscale address" in combined
+    assert "sends raw TCP from your tailnet" in combined
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +188,67 @@ out({
 # ---------------------------------------------------------------------------
 # Rendering: loading -> populated, scope picker, status line, error
 # ---------------------------------------------------------------------------
+
+
+class TestRawTcpForward:
+    """GET /api/settings/remote-access says when tailscale serve relays raw
+    TCP to this port. The card copies the field into its state and shows why
+    the host's own controls are locked, with the fix commands."""
+
+    def _render(self, tmp_path, body):
+        return _run(tmp_path, r"""
+(async () => {
+    global.window.location = { hostname: '127.0.0.1', port: '8321' };
+    global.api.get = async () => (__BODY__);
+    const container = __makeEl('div');
+    await renderRemoteAccessCard(container);
+    out({ html: container.innerHTML });
+    process.exit(0);
+})().catch(e => { console.error(e); process.exit(1); });
+""".replace("__BODY__", json.dumps(body)))
+
+    def test_a_raw_tcp_forward_replaces_the_local_only_note(self, tmp_path):
+        html = self._render(tmp_path, {
+            "enabled": True, "scope": "tailscale", "editable": False,
+            "effective": {"mode": "tailscale", "addresses": ["127.0.0.1"],
+                          "tailscale_ip": None, "fallback_reason": None},
+            "raw_tcp_forward": True,
+            "raw_tcp_forward_fix": {
+                "off": ["tailscale serve --tcp=8321 off",
+                        "tailscale serve --tls-terminated-tcp=443 off"],
+                "http_mode": "tailscale serve --bg 8321",
+            },
+        })["html"]
+
+        assert "Tailscale serve sends raw TCP from your tailnet to this dashboard." in html
+        assert "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>" in html
+        assert "tailscale serve --tls-terminated-tcp=443 off" in html
+        assert "use HTTP mode: <code class=\"font-mono break-all\">tailscale serve --bg 8321</code>" in html
+        # The owner is on the host: "open the dashboard on the host" is wrong here.
+        assert "Open the dashboard on the host" not in html
+        assert 'title="Turn off the raw TCP forward of tailscale serve to change this setting."' in html
+        assert 'disabled aria-disabled="true"' in html
+        assert EM_DASH not in html
+
+    def test_the_fix_commands_are_escaped(self, tmp_path):
+        html = self._render(tmp_path, {
+            "enabled": False, "scope": "tailscale", "editable": False,
+            "effective": None,
+            "raw_tcp_forward": True,
+            "raw_tcp_forward_fix": {"off": ["<img src=x>"], "http_mode": "<b>x</b>"},
+        })["html"]
+
+        assert "<img src=x>" not in html
+        assert "<b>x</b>" not in html
+
+    def test_no_forward_shows_no_note(self, tmp_path):
+        html = self._render(tmp_path, {
+            "enabled": False, "scope": "tailscale", "editable": True,
+            "effective": None, "raw_tcp_forward": False, "raw_tcp_forward_fix": None,
+        })["html"]
+
+        assert "raw TCP" not in html
+        assert 'disabled aria-disabled="true"' not in html
 
 
 class TestRender:

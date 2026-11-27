@@ -1664,6 +1664,24 @@ def test_remote_switch_is_attributed_in_the_swap_broadcast(app, db):
     assert reasons and reasons[0].endswith(f" from {TAILNET_IP}")
 
 
+def test_a_raw_tcp_forward_refuses_a_plain_local_switch(app, db, caplog, tailscale_serve_config):
+    """`tailscale serve --tcp=8321` relays raw TCP with no header, so a
+    tailnet device connects as a plain 127.0.0.1 peer. The switch gets the
+    remote rule: remote access is off, so it is refused."""
+    tailscale_serve_config({"TCP": {"8321": {"TCPForward": "127.0.0.1:8321"}}})
+    caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
+    _set_remote_access(db, False, "tailscale")
+
+    resp = _scoped_client(app, "127.0.0.1").post("/api/auth/accounts/1/use")
+
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "CREDENTIAL_MUTATION_LOCAL_ONLY"
+    app.state.credential_switcher.assert_not_called()
+    denied = [r.getMessage() for r in caplog.records if "DENIED (switch)" in r.getMessage()]
+    assert len(denied) == 1
+    assert "raw tcp forward from tailscale serve" in denied[0]
+
+
 def test_local_switch_reason_is_unchanged(app, db):
     broadcasts = []
 

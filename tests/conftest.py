@@ -414,6 +414,72 @@ class _InertIdentityWatcher:
 
 
 @pytest.fixture(autouse=True)
+def _fake_tailscale_serve_status(request, monkeypatch):
+    """No test reads the real ``tailscale serve`` config.
+
+    ``request_is_local`` asks ``jacked.service.serve_forward`` whether a raw
+    TCP forward exists, so almost every route test reaches it. Each test
+    gets a fresh probe (no cache leaks from one test to the next) whose fake
+    CLI reports no serve config, and which checks at once instead of in a
+    thread. A call of the real CLI (a probe built with no ``run``) fails the
+    test. A test that needs a forward installs its own probe. A test marked
+    ``real_tailscale_seam`` keeps the real ``_run_cli`` and must mock
+    ``subprocess.run`` itself.
+    """
+    from jacked.service import serve_forward
+
+    real_calls: list[list[str]] = []
+
+    def _real_cli(args, timeout):
+        real_calls.append(list(args))
+        raise RuntimeError("test tripwire: the real tailscale CLI")
+
+    def _no_serve_config(args, timeout):
+        return subprocess.CompletedProcess(["tailscale", *args], 0, "{}\n", "")
+
+    if request.node.get_closest_marker("real_tailscale_seam") is None:
+        monkeypatch.setattr(serve_forward, "_run_cli", _real_cli)
+    monkeypatch.setattr(
+        serve_forward,
+        "PROBE",
+        serve_forward.ServeForwardProbe(run=_no_serve_config, spawn=lambda check: check()),
+    )
+    yield
+    assert not real_calls, f"a test ran the real tailscale CLI: {real_calls}"
+
+
+@pytest.fixture
+def tailscale_serve_config(monkeypatch):
+    """Install a fake ``tailscale serve status --json`` answer.
+
+    Call it with the config (a dict, dumped as JSON) or with a callable that
+    stands in for the CLI. The service port is 8321 and no bind plan is
+    active, so ``serve_forward.service_port()`` is 8321. Returns the probe.
+    """
+    import json
+
+    from jacked.service import bind, serve_forward
+
+    monkeypatch.setattr(bind, "_active_plan", None)
+    monkeypatch.setenv("JACKED_PORT", "8321")
+
+    def install(config):
+        if callable(config):
+            run = config
+        else:
+            text = json.dumps(config)
+
+            def run(args, timeout):
+                return subprocess.CompletedProcess(["tailscale", *args], 0, text, "")
+
+        probe = serve_forward.ServeForwardProbe(run=run, spawn=lambda check: check())
+        monkeypatch.setattr(serve_forward, "PROBE", probe)
+        return probe
+
+    return install
+
+
+@pytest.fixture(autouse=True)
 def _tripwire_real_identity_watcher(monkeypatch):
     """Tripwire: the service identity watcher never runs under test.
 

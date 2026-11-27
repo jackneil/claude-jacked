@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import socket
 import subprocess
 import sys
@@ -114,9 +115,19 @@ _active_plan: BindPlan | None = None
 
 
 def set_active_plan(plan: BindPlan | None) -> None:
-    """Publish the BindPlan the server actually bound (``None`` clears it)."""
+    """Publish the BindPlan the server actually bound (``None`` clears it).
+
+    A new plan also starts the first ``tailscale serve`` check in the
+    background (``jacked.service.serve_forward``), so the first request
+    after a start finds the answer ready.
+    """
     global _active_plan
     _active_plan = plan
+    if plan is not None:
+        # A call-time import: serve_forward imports this module.
+        from jacked.service import serve_forward
+
+        serve_forward.prime()
 
 
 def get_active_plan() -> BindPlan | None:
@@ -338,6 +349,60 @@ def _detect_via_udp() -> str | None:
     return None
 
 
+# The tailscale CLI. Every jacked call to it goes through run_tailscale, so
+# each call finds it the same way and has the same flags.
+TAILSCALE_CLI = "tailscale"
+
+
+def _tailscale_install_paths() -> list[str]:
+    """Where the Tailscale installers put the CLI, for a PATH that does not have it.
+
+    The service PATH has system folders only
+    (``jacked.service.environment._SAFE_PATHS``). On Windows the installer
+    puts the CLI in Program Files, which is not on that PATH. On macOS the
+    app binary is also the CLI (Tailscale's macOS CLI docs tell users to
+    alias it), and an app with no CLI link is not on any PATH.
+    """
+    if sys.platform == "darwin":
+        return ["/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
+    if sys.platform == "win32":
+        roots = [os.environ.get("ProgramFiles"), r"C:\Program Files"]
+        return [os.path.join(root, "Tailscale", "tailscale.exe") for root in roots if root]
+    return []
+
+
+def tailscale_program() -> str:
+    """The tailscale CLI to run: PATH first, then the installer's folder.
+
+    A folder that another user can change is refused
+    (``jacked.findbin.trusted_path_refusal``). With no CLI found, this gives
+    the bare name, and the run fails with ``OSError`` as before.
+    """
+    from jacked.findbin import find_bin, trusted_path_refusal
+
+    found = find_bin(TAILSCALE_CLI)
+    if found:
+        return found
+    for path in _tailscale_install_paths():
+        if os.path.isfile(path) and trusted_path_refusal(path) is None:
+            return path
+    return TAILSCALE_CLI
+
+
+def run_tailscale(args: list[str], timeout: float) -> subprocess.CompletedProcess:
+    """Run ``tailscale <args>`` with a time limit and no console window.
+
+    Raises ``OSError`` (no CLI) or ``subprocess.SubprocessError`` (time-out).
+    """
+    return subprocess.run(
+        [tailscale_program(), *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        creationflags=NO_WINDOW,  # hidden console on Windows, no-op on POSIX
+    )
+
+
 def _detect_via_cli() -> str | None:
     """Fallback detection: shell out to ``tailscale ip -4``.
 
@@ -346,13 +411,7 @@ def _detect_via_cli() -> str | None:
     the same CGNAT range.
     """
     try:
-        result = subprocess.run(
-            ["tailscale", "ip", "-4"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            creationflags=NO_WINDOW,  # hidden console on Windows, no-op on POSIX
-        )
+        result = run_tailscale(["ip", "-4"], timeout=3)
     except (OSError, subprocess.SubprocessError) as exc:
         # FileNotFoundError (⊂ OSError), TimeoutExpired (⊂ SubprocessError), ...
         # debug-level so an on-call can distinguish "binary missing" from "CLI

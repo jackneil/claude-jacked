@@ -30,6 +30,10 @@ const _remoteAccessState = {
     // it decides who may switch credentials on the very next request. A
     // remote viewer may see it, not change it.
     editable: true,
+    // The fix commands when tailscale serve relays raw TCP to this port, else
+    // null. Then the server cannot tell a tailnet device from this machine,
+    // so it refuses changes from every browser, the host's own too.
+    rawTcpForwardFix: null,
 };
 
 // Shown in place of the controls when this browser may not change them.
@@ -229,6 +233,22 @@ function _remoteAccessStatusHTML(effective, port) {
     `;
 }
 
+// The toggle tooltip while tailscale serve relays raw TCP to this port.
+const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'Turn off the raw TCP forward of tailscale serve to change this setting.';
+
+// Shown in place of the local-only note while tailscale serve relays raw TCP
+// to this port. The commands come from the server. No em-dashes: user-facing.
+function _remoteAccessTcpForwardHTML(fix) {
+    const off = (fix && Array.isArray(fix.off) ? fix.off : []).map(
+        (command) => `<code class="font-mono break-all">${escapeHtml(command)}</code>`
+    );
+    const httpMode = fix && fix.http_mode
+        ? ` To keep remote access, use HTTP mode: <code class="font-mono break-all">${escapeHtml(fix.http_mode)}</code>.`
+        : '';
+    const offText = off.length ? ` To fix this, run ${off.join(' and ')} on this machine.` : '';
+    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine, so it refuses changes from every browser.${offText}${httpMode}</p>`;
+}
+
 function renderRemoteAccessCardHTML(state) {
     const enabled = !!state.enabled;
     const scope = state.scope === 'all' ? 'all' : 'tailscale';
@@ -238,9 +258,12 @@ function renderRemoteAccessCardHTML(state) {
     const editable = state.editable !== false;
 
     const scopePicker = enabled ? _remoteAccessScopePickerHTML(scope, editable) : '';
-    const lockNote = editable
-        ? ''
-        : `<p class="text-xs text-yellow-300 mt-2 text-pretty">${escapeHtml(REMOTE_ACCESS_LOCAL_ONLY_NOTE)}</p>`;
+    const lockTitle = state.rawTcpForwardFix ? REMOTE_ACCESS_TCP_FORWARD_TITLE : REMOTE_ACCESS_LOCAL_ONLY_NOTE;
+    const lockNote = state.rawTcpForwardFix
+        ? _remoteAccessTcpForwardHTML(state.rawTcpForwardFix)
+        : editable
+            ? ''
+            : `<p class="text-xs text-yellow-300 mt-2 text-pretty">${escapeHtml(REMOTE_ACCESS_LOCAL_ONLY_NOTE)}</p>`;
 
     return `
         <div class="flex items-start justify-between gap-3">
@@ -249,7 +272,7 @@ function renderRemoteAccessCardHTML(state) {
                 <p class="text-xs text-slate-400 mt-1 text-pretty">Choose which networks can reach this dashboard. It has no login, so where it listens is the security boundary. Saving a change restarts the jacked service.</p>
                 ${lockNote}
             </div>
-            <label class="toggle-switch flex-shrink-0 ${editable ? '' : 'opacity-60 cursor-not-allowed'}" title="${editable ? 'Allow remote access' : escapeHtml(REMOTE_ACCESS_LOCAL_ONLY_NOTE)}">
+            <label class="toggle-switch flex-shrink-0 ${editable ? '' : 'opacity-60 cursor-not-allowed'}" title="${editable ? 'Allow remote access' : escapeHtml(lockTitle)}">
                 <input type="checkbox" id="chk-remote-access" ${enabled ? 'checked' : ''} ${editable ? '' : 'disabled aria-disabled="true"'} aria-label="Allow remote access">
                 <span class="toggle-slider"></span>
             </label>
@@ -465,6 +488,7 @@ async function renderRemoteAccessCard(container) {
         _remoteAccessState.effective = (state && state.effective) || null;
         // Absent field (older server) must not lock the host's own controls.
         _remoteAccessState.editable = !state || state.editable !== false;
+        _remoteAccessState.rawTcpForwardFix = (state && state.raw_tcp_forward && state.raw_tcp_forward_fix) || null;
         _remoteAccessState.loaded = true;
         container.innerHTML = renderRemoteAccessCardHTML(_remoteAccessState);
         _bindRemoteAccessEvents(container);

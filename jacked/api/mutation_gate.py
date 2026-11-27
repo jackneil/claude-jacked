@@ -18,10 +18,11 @@ from fastapi import Request, status
 from fastapi.responses import JSONResponse
 
 from jacked.api.remote_access import (
+    ADDRESS_NOT_LOCAL,
     credential_mutation_decision,
-    forwarding_header_names,
     read_enabled_scope,
     request_is_local,
+    why_not_local,
 )
 
 logger = logging.getLogger(__name__)
@@ -98,16 +99,20 @@ def log_denial(
 
 
 def forwarded_detail(conn) -> str:
-    """``forwarded: <header names>`` when ``conn`` came through a proxy, else ``""``.
+    """The values-free reason why a loopback-looking request is not local, else ``""``.
+
+    It is ``forwarded: <header names>`` for a request through a proxy, or the
+    raw TCP forward cause of ``remote_access.why_not_local``. A client that is
+    not a loopback address needs no detail: its address says it.
 
     >>> from types import SimpleNamespace as Conn
-    >>> forwarded_detail(Conn(headers={'x-forwarded-for': '127.0.0.1'}))
+    >>> forwarded_detail(Conn(client=Conn(host='127.0.0.1'), headers={'x-forwarded-for': '127.0.0.1'}))
     'forwarded: x-forwarded-for'
-    >>> forwarded_detail(Conn(headers={}))
+    >>> forwarded_detail(Conn(client=Conn(host='100.64.0.9'), headers={}))
     ''
     """
-    names = forwarding_header_names(conn)
-    return f"forwarded: {', '.join(names)}" if names else ""
+    cause = why_not_local(conn)
+    return cause if cause and cause != ADDRESS_NOT_LOCAL else ""
 
 
 def mutation_decision(

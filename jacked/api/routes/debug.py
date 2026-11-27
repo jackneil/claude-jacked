@@ -26,8 +26,8 @@ from fastapi.responses import JSONResponse, Response
 from starlette.requests import HTTPConnection
 
 from jacked.api import loop_switches, memory_report, threaded_json
-from jacked.api.mutation_gate import forwarded_detail, log_denial
-from jacked.api.remote_access import forwarding_header_names, request_is_local
+from jacked.api.mutation_gate import log_denial
+from jacked.api.remote_access import ADDRESS_NOT_LOCAL, RAW_TCP_FORWARD, why_not_local
 
 logger = logging.getLogger(__name__)
 
@@ -43,18 +43,24 @@ async def require_loopback_client(conn: HTTPConnection) -> None:
     the forwarded value is a loopback address: its client is behind a proxy.
     A caller on the host connects direct and sends no forwarding header.
     """
-    if not request_is_local(conn):
+    cause = why_not_local(conn)
+    if cause is not None:
         # One values-free audit line, folded like every other refusal: the
         # action, the client, and why (the header names, never their values).
         route = conn.scope.get("route")
         action = f"{conn.scope.get('method', 'WEBSOCKET')} {getattr(route, 'path', conn.url.path)}"
         client = conn.client
-        reason = "forwarded" if forwarding_header_names(conn) else "not_loopback"
+        if cause == ADDRESS_NOT_LOCAL:
+            reason, detail = "not_loopback", ""
+        elif cause == RAW_TCP_FORWARD:
+            reason, detail = "raw_tcp_forward", cause
+        else:
+            reason, detail = "forwarded", cause
         log_denial(
             action,
             str(client.host if client else None),
             reason,
-            forwarded_detail(conn),
+            detail,
             subject="debug request",
         )
         raise HTTPException(
