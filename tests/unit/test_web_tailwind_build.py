@@ -328,10 +328,6 @@ MARKERS = {
     "reset-caption": "read by tests/unit/test_web_js_panel.py",
     "reset-text": "read by tests/unit/test_web_js_plan_windows.py",
     "pack-status": "js/components/settings.js:903, a marker with no rule and no reader",
-    "hover:bg-slate-750": (
-        "js/components/auto-swap.js:163: the theme has no slate-750, so the Play runtime "
-        "made no rule for it either; it stays as it was so the page does not change"
-    ),
 }
 
 

@@ -160,7 +160,7 @@ function renderAutoSwapPanel() {
         <div class="mt-6">
             <div class="bg-slate-800 border border-slate-700 rounded-lg">
                 <!-- Collapsible Header -->
-                <button id="btn-toggle-swap-panel" class="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-slate-750 transition-colors rounded-lg">
+                <button id="btn-toggle-swap-panel" class="w-full flex items-center justify-between px-4 py-3 text-left transition-colors rounded-lg">
                     <div class="flex items-center gap-2">
                         <svg class="w-4 h-4 text-teal-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
                         <span class="text-white font-medium">Auto-Swap &amp; Window Keeper</span>
