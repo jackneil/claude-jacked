@@ -56,8 +56,7 @@ LOCAL = (("127.0.0.1", 50000), {})
 
 def _client(peer, headers) -> TestClient:
     proxied = ProxyHeadersMiddleware(app, trusted_hosts=SERVER_SETTINGS["forwarded_allow_ips"])
-    # A copy: TestClient adds its user-agent to the dict that it gets.
-    return TestClient(proxied, client=peer, headers=dict(headers))
+    return TestClient(proxied, client=peer, headers=headers)
 
 
 @pytest.fixture
@@ -100,6 +99,30 @@ def test_a_test_client_with_no_client_connects_as_127_0_0_1():
         (TAILNET_IP, 7),
         ("testclient", 9),
     ]
+
+
+def test_a_test_client_never_changes_the_headers_dict_that_it_gets():
+    """tests/conftest.py: Starlette adds its own headers to the dict in place."""
+
+    async def _app(scope, receive, send):
+        if scope["type"] == "websocket":
+            await receive()
+            await send({"type": "websocket.accept"})
+            await send({"type": "websocket.close", "code": 1000})
+            return
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    shared = {"X-A": "1"}
+    client = TestClient(_app, headers=shared)
+    client.get("/")
+    with client.websocket_connect("/ws", headers=shared):
+        pass
+    positional = {"X-B": "2"}
+    TestClient(_app, "http://testserver", True, "", "asyncio", None, None, positional)
+
+    assert shared == {"X-A": "1"}
+    assert positional == {"X-B": "2"}
 
 
 # --- No authorization site compares a host to a list of names ---------------
