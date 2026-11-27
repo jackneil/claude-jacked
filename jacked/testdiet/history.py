@@ -9,26 +9,29 @@ Each file is written atomically.
 The store holds IDs, numbers, states and the class name of a failure. It
 holds no failure message, no test output and no command text. Nothing is
 deleted automatically: ``prune`` deletes on request.
+
+The ID collections of /test-diet (``jacked.testdiet.store``) use the same
+two-file pattern in ``<store>/collections/``: ``<id>.ids.json.gz``, then
+``<id>.meta.json``. ``prune_collections`` deletes them as ``prune`` deletes
+the runs.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import gzip
-import hashlib
 import json
 import os
 import re
 import secrets
 import zlib
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet.model import (
-    FAILING_STATES,
     LABEL_RE,
     MACHINE_ID_RE,
     STATES,
@@ -39,16 +42,29 @@ from jacked.testdiet.model import (
     emit,
     error_text,
 )
+from jacked.testdiet.summary import (  # noqa: F401 -- the summary of a run, read from history too
+    counts_of,
+    failing_of,
+    failing_set_summary,
+    failing_signature,
+    flaky_of,
+    sum_test_seconds,
+    verdict_of,
+)
 
 RUNS = "runs"
 META_SUFFIX = ".meta.json"
 TESTS_SUFFIX = ".tests.json.gz"
+#: The folder of the ID collections of /test-diet, and the suffix of the IDs file of a collection.
+COLLECTIONS = "collections"
+IDS_SUFFIX = ".ids.json.gz"
+#: The data file of each folder of the store. The meta file of each is ``META_SUFFIX``, written last.
+_DATA_SUFFIX = {RUNS: TESTS_SUFFIX, COLLECTIONS: IDS_SUFFIX}
 #: A run ID: the UTC time to the microsecond, then 8 random hex characters.
 # Explicit ASCII classes, not \d: \d also matches digits such as U+0660, and a
 # pattern that embeds this one (``_TEMP_RE``) does not get the flag of this one.
 RUN_ID_RE = re.compile(r"([0-9]{8})T[0-9]{12}Z-[0-9a-f]{8}", re.ASCII)
 
-_RAN_STATES = ("passed", "flaky")
 #: A tests file with no meta file is a write that is in progress or that
 #: stopped. A write takes milliseconds, so ``prune`` deletes such a file only
 #: when its run ID is older than this margin. It is a margin for a live
@@ -132,100 +148,6 @@ def check_id(run_id: str) -> str:
     if not is_run_id(run_id):
         raise ValueError("a run ID must be <UTC time>Z-<8 hex characters>")
     return run_id
-
-
-def failing_signature(cases: Iterable[CaseResult]) -> str | None:
-    """Return the SHA-256 of the sorted (id, failure_type) pairs of the failed and error tests.
-
-    A flaky test is not in the failing set. The result is None when no test failed.
-    """
-    pairs = sorted({(c.id, c.failure_type or "") for c in cases if c.state in FAILING_STATES})
-    if not pairs:
-        return None
-    text = json.dumps(pairs, ensure_ascii=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("ascii")).hexdigest()
-
-
-def counts_of(data: RunData | None) -> dict[str, int] | None:
-    """Return the number of tests in each state, or None for a run with no report.
-
-    >>> counts_of(None) is None
-    True
-    """
-    if data is None:
-        return None
-    return {state: sum(1 for case in data.tests if case.state == state) for state in STATES}
-
-
-def failing_of(data: RunData | None) -> tuple[str, ...]:
-    """Return the sorted IDs of the failed and the error tests."""
-    if data is None:
-        return ()
-    return tuple(sorted(case.id for case in data.tests if case.state in FAILING_STATES))
-
-
-def flaky_of(data: RunData | None) -> tuple[str, ...]:
-    """Return the sorted IDs of the flaky tests."""
-    if data is None:
-        return ()
-    return tuple(sorted(case.id for case in data.tests if case.state == "flaky"))
-
-
-def sum_test_seconds(data: RunData | None) -> float | None:
-    """Return the sum of the test seconds that the report holds, or None when no test has a time.
-
-    >>> sum_test_seconds(None) is None
-    True
-    """
-    if data is None:
-        return None
-    known = [case.seconds for case in data.tests if case.seconds is not None]
-    return sum(known) if known else None
-
-
-def failing_set_summary(records: Iterable[RunMeta]) -> dict[str, int | None]:
-    """Return the tree and default-branch counts of the records of one failing set.
-
-    ``trees`` is the number of distinct trees, or None when no record holds
-    a tree; ``trees_unknown`` counts the records with no tree.
-    ``on_default_branch`` is the number of records on the default branch, or
-    None when no record holds that value; ``on_default_branch_unknown``
-    counts the records with no value. An unknown value is never 0.
-    """
-    records = list(records)
-    trees = {m.tree.tree for m in records if m.tree is not None}
-    known_branch = [m.on_default_branch for m in records if m.on_default_branch is not None]
-    return {
-        "runs": len(records),
-        "trees": len(trees) if trees else None,
-        "trees_unknown": sum(1 for m in records if m.tree is None),
-        "on_default_branch": sum(known_branch) if known_branch else None,
-        "on_default_branch_unknown": len(records) - len(known_branch),
-    }
-
-
-def verdict_of(exit_code: int | None, data: RunData | None) -> str:
-    """Return the verdict of a run.
-
-    "unknown": no exit code. "failed": an exit code that is not 0.
-    "no-data": exit code 0 and no report, or a report in which no test
-    ran (no test, or only skipped tests). "conflict": exit code 0 and a
-    failed or an error test, or a failure that only a suite counts. "passed": exit code 0, no failed and no error
-    test, and at least one test that passed (a flaky test passed too).
-    """
-    if exit_code is None:
-        return "unknown"
-    if exit_code != 0:
-        return "failed"
-    if data is not None and data.suite_failures:
-        return "conflict"  # a failure that only a suite counts is still a failure
-    if data is None or not data.tests:
-        return "no-data"
-    if any(case.state in FAILING_STATES for case in data.tests):
-        return "conflict"
-    if not any(case.state in _RAN_STATES for case in data.tests):
-        return "no-data"
-    return "passed"
 
 
 def write_run(store: Path, meta: RunMeta, data: RunData | None) -> None:
@@ -411,9 +333,9 @@ def run_ids(store: Path) -> set[str]:
             if name.endswith(META_SUFFIX) and is_run_id(name[: -len(META_SUFFIX)])}
 
 
-#: The temporary file of an atomic write: ".<run file>.<random>.tmp".
-_TEMP_RE = re.compile(rf"\.(?P<id>{RUN_ID_RE.pattern})(?:{re.escape(META_SUFFIX)}|{re.escape(TESTS_SUFFIX)})"
-                      r"\.[A-Za-z0-9_]+\.tmp", re.ASCII)
+#: The temporary file of an atomic write: ".<run or collection file>.<random>.tmp".
+_TEMP_RE = re.compile(rf"\.(?P<id>{RUN_ID_RE.pattern})(?:{re.escape(META_SUFFIX)}|{re.escape(TESTS_SUFFIX)}"
+                      rf"|{re.escape(IDS_SUFFIX)})\.[A-Za-z0-9_]+\.tmp", re.ASCII)
 
 
 def _prune_temp_files(runs: Path, names: set[str], orphan_limit: datetime, dry_run: bool) -> None:
@@ -454,19 +376,34 @@ def prune(store: Path, before: date, *, now: datetime | None = None, dry_run: bo
     cannot be deleted, the other files still go, and then ``PruneError``
     names each file that stays and holds the deleted IDs.
     """
+    return _prune(Path(store) / RUNS, before, now, dry_run)
+
+
+def prune_collections(store: Path, before: date, *, now: datetime | None = None,
+                      dry_run: bool = False) -> list[str]:
+    """Delete each ID collection whose UTC date is before ``before``, by the rules of ``prune``.
+
+    Return the deleted collection IDs, sorted. The meta file goes first, then
+    the IDs file. ``PruneError`` holds the deleted IDs, as for ``prune``.
+    """
+    return _prune(Path(store) / COLLECTIONS, before, now, dry_run)
+
+
+def _prune(folder: Path, before: date, now: datetime | None, dry_run: bool) -> list[str]:
+    """The prune of one folder of the store: ``runs`` or ``collections``, each with its data suffix."""
     if now is not None and now.tzinfo is None:
         raise ValueError("now must be an aware datetime (UTC)")
-    runs = Path(store) / RUNS
+    data_suffix = _DATA_SUFFIX[folder.name]
     try:
-        names = set(os.listdir(runs))
+        names = set(os.listdir(folder))
     except FileNotFoundError:
         return []
     limit = f"{before:%Y%m%d}"
     orphan_limit = (now or datetime.now(timezone.utc)) - ORPHAN_AGE
-    _prune_temp_files(runs, names, orphan_limit, dry_run)
+    _prune_temp_files(folder, names, orphan_limit, dry_run)
     found: dict[str, set[str]] = {}
     for name in names:
-        for suffix in (META_SUFFIX, TESTS_SUFFIX):
+        for suffix in (META_SUFFIX, data_suffix):
             run_id = name[: -len(suffix)]
             if name.endswith(suffix) and is_run_id(run_id):
                 if run_id[:8] < limit:
@@ -481,11 +418,11 @@ def prune(store: Path, before: date, *, now: datetime | None = None, dry_run: bo
             deleted.append(run_id)
             continue
         gone = False
-        for suffix in (META_SUFFIX, TESTS_SUFFIX):
+        for suffix in (META_SUFFIX, data_suffix):
             if suffix not in suffixes:
                 continue
             try:
-                (runs / f"{run_id}{suffix}").unlink(missing_ok=True)
+                (folder / f"{run_id}{suffix}").unlink(missing_ok=True)
             except OSError as exc:
                 failed.append((f"{run_id}{suffix}", type(exc).__name__))
                 if suffix == META_SUFFIX:

@@ -36,6 +36,9 @@ from pathlib import Path
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet.model import SCRIPT_FILE_RE, ListingError
 
+#: The runners whose listing omits each skipped test (``vitest list``, also with ``--no-staticParse``).
+#: A collection of such a runner cannot show a skipped test (ruling 35).
+LISTING_OMITS_SKIPPED = ("vitest",)
 _SKIP_DIRS = {".git", "node_modules", "target", "vendor", "__pycache__"}
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:/")
 _PLAYWRIGHT_LOCATION = re.compile(r"^(?P<file>.+?):[0-9]+:[0-9]+(?P<rest> › .*)$")
@@ -320,19 +323,22 @@ def ids_from_listing(runner: str, text: str, *, root: Path) -> list[str]:
     """Return the test IDs of a listing, in the form of ``normalize``.
 
     The listing of jest names files only, and the listing of Go names the
-    top-level tests only. An error line raises ``ListingError``.
+    top-level tests only. An error line raises ``ListingError``, with the
+    number of that line (from 1) in ``line``. The message never holds the
+    text of the line.
 
     >>> ids_from_listing("pytest", "a.py::t\\n\\n1 test collected in 0.01s\\n", root=Path("."))
     ['a.py::t']
     """
     ids: list[str] = []
     pending: list[str] = []
+    first_pending = 0
     # pytest prints the IDs first; after the first blank line come the
     # summary and the errors. The reader looks for an error in each line.
     in_ids = True
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), start=1):
         if _listing_error(runner, line):
-            raise ListingError(f"the {runner} listing holds an error line: {line.strip()[:200]}")
+            raise ListingError(f"the {runner} listing holds an error at line {number}", line=number)
         stripped = line.strip()
         if not stripped:
             in_ids = in_ids and not (runner == "pytest" and ids)
@@ -358,6 +364,7 @@ def ids_from_listing(runner: str, text: str, *, root: Path) -> list[str]:
                 ids.extend(f"{ok.group(1)}.{name}" for name in pending)
                 pending = []
             elif re.fullmatch(r"(Test|Benchmark|Example|Fuzz)\w*", stripped):
+                first_pending = first_pending if pending else number
                 pending.append(stripped)
         elif runner == "nextest":
             if re.fullmatch(r"\S+ \S+", stripped):
@@ -365,7 +372,8 @@ def ids_from_listing(runner: str, text: str, *, root: Path) -> list[str]:
         else:
             ids.append(stripped)
     if pending:
-        raise ListingError(f"the {runner} listing has test names with no package line")
+        raise ListingError(f"the {runner} listing has test names with no package line, from line {first_pending}",
+                           line=first_pending)
     return ids
 
 

@@ -25,7 +25,7 @@ EXIT_INTERRUPTED = 130
 _SIGNAL_BASE = 128
 
 
-def _program(argv: list[str]) -> list[str]:
+def program_argv(argv: list[str]) -> list[str]:
     """Return the argv to start. On Windows, a bare program name is resolved first.
 
     Popen with no shell finds only ``.exe`` files on Windows.
@@ -136,7 +136,7 @@ def start_and_wait(argv: list[str], cwd: Path, signals: Signals) -> int:
     """
     name = os.path.basename(argv[0]) if argv else ""
     try:
-        proc = subprocess.Popen(_program(argv), cwd=cwd)
+        proc = subprocess.Popen(program_argv(argv), cwd=cwd)
     except (OSError, ValueError) as exc:
         signals.child_done = True
         emit(f"the gate command {name!r} cannot start ({type(exc).__name__}). The exit code is 127.")

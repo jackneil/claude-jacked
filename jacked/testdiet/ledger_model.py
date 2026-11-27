@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from jacked.regular_file import NotRegularFileError, is_reparse_point
-from jacked.testdiet import model, privacy, tree
+from jacked.testdiet import ids, model, privacy, tree
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.record import LOCAL
 
@@ -41,8 +41,10 @@ CHAIN_PROOF_MARKS = ("speed", "fix", "consolidate")
 
 LEDGER_FIELDS = ("version", "scope", "base_tree", "gate_command_sha", "baseline_run", "id_command_sha",
                  "coverage", "areas", "failing_sets", "batches", "rows")
+#: ``restore_reason`` is the reason of a restore (ruling 4): the old cut row becomes a retain row of the
+#: restore batch, and ``jacked tests ids`` accepts its test as an added ID only with this text.
 ROW_FIELDS = ("key", "id", "mark", "kind", "area", "batch", "status", *EVIDENCE, "dead_target", "keeper",
-              "renamed_to", "protected", "proof", "tier_runner", "tier_cadence")
+              "renamed_to", "protected", "proof", "tier_runner", "tier_cadence", "restore_reason")
 PROOF_FIELDS = ("method", "patch", "patch_sha", "row_digest", "commit", "commits", "blobs", "subject",
                 "keeper", "after", "rest", "ran_at")
 BATCH_FIELDS = ("before", "after", "before_ref", "after_ref")
@@ -218,17 +220,71 @@ def is_hex(value) -> bool:
     return isinstance(value, str) and HEX_RE.fullmatch(value) is not None
 
 
-def file_of(test_id: str) -> str:
-    """The file part of a test ID: the text before the first ``::``.
+#: The separator after the file in the ID of each runner whose ID starts with its file (``ids.normalize``).
+_FILE_SEPARATORS = {"pytest": "::", "vitest": " > ", "jest": " > ", "playwright": " \u203a "}
 
-    Ruling 17 moved this here from Task 2: ``collect`` and ``reconcile``
-    (Task 2) and the coverage block and the report (Task 3) call it for
-    "the files that hold a test", so each of them uses one rule.
 
-    >>> file_of("tests/test_a.py::TestX::test_y")
+def file_of(runner: str, test_id: str) -> str | None:
+    """The file that holds the test ``test_id`` of ``runner``, as the recorder names it, or None.
+
+    This is the one answer to "the files that hold a test" (ruling 17):
+    ``reconcile``, the coverage block, the control and the report call it.
+    The rule is the rule of ``ids.normalize``: the ID starts with the file,
+    then the separator of the runner. The file of a pytest ID is a ``.py``
+    file. The file of a vitest, jest or Playwright ID is a script file. A
+    head that is not a relative path inside the root (the recorder then
+    gives no file and keeps the class name) gives None. A Go or nextest ID
+    holds no file, so it gives None, as does an unknown runner.
+
+    >>> file_of("pytest", "tests/test_a.py::TestX::test_y[a::b]")
     'tests/test_a.py'
+    >>> file_of("vitest", "src/a.test.js > group > b"), file_of("jest", "src/a.test.js > b")
+    ('src/a.test.js', 'src/a.test.js')
+    >>> file_of("playwright", "tests/a.spec.js \u203a group \u203a b")
+    'tests/a.spec.js'
+    >>> file_of("pytest", "tests.test_a.TestX::test_y") is None, file_of("go", "example.com/m.TestA") is None
+    (True, True)
     """
-    return test_id.split("::", 1)[0]
+    separator = _FILE_SEPARATORS.get(runner)
+    if separator is None or not isinstance(test_id, str):
+        return None
+    head = test_id.split(separator, 1)[0]
+    if ids.relative_path(head, root=Path(".")) != head:
+        return None
+    if runner == "pytest":
+        return head if head.endswith(".py") else None
+    return head if model.SCRIPT_FILE_RE.search(head) else None
+
+
+def resolve_files(top: Path, tree_hash: str, folder: str, files) -> dict[str, str]:
+    """Map each file of ``files`` (as a runner names it) to its path from the top of the work tree.
+
+    Ruling 36: ``reconcile``, its deleted-path rule and the dead-target link
+    check call this one function. A runner names a file from its own root,
+    which is often the folder of the gate. In a folder that is not the top,
+    a file ``f`` maps to ``folder/f`` when the tree ``tree_hash`` holds that
+    path, else to ``f`` when the tree holds it; a file that the tree does
+    not hold is not in the map. At the top, each file maps to itself, and
+    no git call runs. A git failure raises ``TreeError``.
+
+    >>> resolve_files(Path("."), "ab" * 20, ".", ["tests/test_a.py", None])
+    {'tests/test_a.py': 'tests/test_a.py'}
+    """
+    names = {name for name in files if name}
+    if folder in ("", "."):
+        return {name: name for name in names}
+    code, out = tree.git(Path(top), "ls-tree", "-r", "-z", "--name-only", "--end-of-options", tree_hash)
+    if code != 0:
+        raise tree.TreeError(f"git ls-tree exited with {code}; a tree object can be missing")
+    paths = {model.git_name(item) for item in out.split(b"\0") if item}
+    found = {}
+    for name in names:
+        joined = f"{folder}/{name}"
+        if joined in paths:
+            found[name] = joined
+        elif name in paths:
+            found[name] = name
+    return found
 
 
 def private_fields(value, machine: privacy.Machine) -> bool:

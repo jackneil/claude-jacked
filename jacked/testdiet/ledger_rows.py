@@ -45,7 +45,8 @@ from jacked.testdiet.ledger_model import (
 from jacked.testdiet.model import one_line
 
 #: The row fields that are text or null.
-_TEXT_FIELDS = (*EVIDENCE, "kind", "area", "dead_target", "keeper", "protected", "tier_runner", "tier_cadence")
+_TEXT_FIELDS = (*EVIDENCE, "kind", "area", "dead_target", "keeper", "protected", "tier_runner", "tier_cadence",
+                "restore_reason")
 
 
 def static_problems(ledger, top: Path) -> list[Problem]:

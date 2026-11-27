@@ -245,7 +245,8 @@ def test_each_option_in_the_prose_is_an_option_of_its_command(name):
 def test_each_command_of_the_group_is_in_the_reference(name):
     section = "\n".join(_code_text(_section(name)))
     _, commands = _group()
-    assert set(commands) == {"run", "record", "seen", "profile", "history", "prune", "loss", "ledger"}
+    assert set(commands) == {"run", "record", "seen", "profile", "history", "prune", "loss", "ledger", "collect",
+                             "ids"}
     for sub in commands:
         assert f"jacked tests {sub}" in section, f"{name}: jacked tests {sub}"
 

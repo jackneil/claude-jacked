@@ -1,4 +1,4 @@
-"""The ``jacked tests`` command group: run, record, seen, profile, history, prune, loss and ledger.
+"""The ``jacked tests`` command group: run, record, seen, profile, history, prune, loss, ledger, collect and ids.
 
 ``jacked.cli`` adds this group to ``main``. Each command imports its module
 inside the function, so ``jacked --help`` does not load the recorder.
@@ -253,28 +253,41 @@ def history_command(machine, days, as_json):
 
 @recorder_group.command(name="prune")
 @click.option("--before", required=True, type=click.DateTime(formats=["%Y-%m-%d"]), metavar="YYYY-MM-DD",
-              help="Delete each run whose UTC date is before this date.")
-@click.option("--dry-run", is_flag=True, help="Print the runs that prune deletes, and delete nothing.")
+              help="Delete each run and each ID collection whose UTC date is before this date.")
+@click.option("--dry-run", is_flag=True, help="Print the runs and collections that prune deletes, and delete nothing.")
 def prune_command(before, dry_run):
-    """Delete the runs before a date. Print each run that is deleted, and the count that stays."""
+    """Delete the runs and the ID collections before a date. Print each one that is deleted, and the count that stays."""
     from jacked.testdiet import history as _history
+    from jacked.testdiet import store as _store
 
     store = _store_or_exit()
+    verb = "would delete" if dry_run else "deleted"
+    had_collections = bool(_store.collection_ids(store))
+    failed = False
     try:
         deleted = _history.prune(store, before.date(), dry_run=dry_run)
     except _history.PruneError as exc:
-        for run_id in exc.deleted:
-            click.echo(_model.clean_text(f"deleted {run_id}"))
+        deleted, failed = exc.deleted, True
         for name, error in exc.failed:
             _model.emit(f"cannot delete {name} ({error})")
-        click.echo(_kept_line(len(_history.run_ids(store))))
-        raise SystemExit(1)
-    verb = "would delete" if dry_run else "deleted"
+    try:
+        gone = _history.prune_collections(store, before.date(), dry_run=dry_run)
+    except _history.PruneError as exc:
+        gone, failed = exc.deleted, True
+        for name, error in exc.failed:
+            _model.emit(f"cannot delete {name} ({error})")
     for run_id in deleted:
         click.echo(_model.clean_text(f"{verb} {run_id}"))
-    if not deleted:
+    for collection_id in gone:
+        click.echo(_model.clean_text(f"{verb} the collection {collection_id}"))
+    if not deleted and not gone and not failed:
         _model.emit(f"no run is before {before:%Y-%m-%d}. Nothing is deleted.")
     click.echo(_kept_line(len(_history.run_ids(store) - set(deleted))))
+    if had_collections:
+        kept = len(_store.collection_ids(store) - set(gone))
+        click.echo("1 collection stays in the history." if kept == 1 else f"{kept} collections stay in the history.")
+    if failed:
+        raise SystemExit(1)
 
 
 def _kept_line(count: int) -> str:
@@ -341,3 +354,44 @@ def ledger_verify_command(ctx, path):
     from jacked.testdiet import ledger as _ledger
 
     ctx.exit(_ledger.verify_command(path))
+
+
+@recorder_group.command(name="collect", context_settings={"ignore_unknown_options": True,
+                                                        "allow_interspersed_args": False})
+@click.option("--runner", required=True, type=click.Choice(_RUNNERS),
+              help="The runner of the list command. jest and go give exit 1: their ref is a run of the gate.")
+@click.argument("command", nargs=-1, type=click.UNPROCESSED)
+@click.pass_context
+def collect_command(ctx, runner, command):
+    """Run the list command of a runner on a clean tree, and store its test IDs with the tree.
+
+    Usage: jacked tests collect --runner NAME -- LISTCMD... The last line is
+    the collection ID. A tree with changes that are not committed, a list
+    command that fails and a listing with an error line store nothing and
+    give exit 1.
+    """
+    import os as _os
+
+    from jacked.testdiet import collect as _collect
+
+    if not command:
+        raise click.UsageError("give the list command after --")
+    code, _ = _collect.collect(list(command), cwd=Path(_os.getcwd()), runner=runner)
+    ctx.exit(code)
+
+
+@recorder_group.command(name="ids")
+@click.option("--before", required=True, metavar="REF", help="The collection ID or the run ID before the batch.")
+@click.option("--after", required=True, metavar="REF", help="The collection ID or the run ID after the batch.")
+@click.option("--ledger", "ledger_path", required=True, type=click.Path(path_type=Path), metavar="PATH",
+              help="The ledger.json of the /test-diet run.")
+@click.option("--batch", required=True, type=click.IntRange(min=1), metavar="N", help="The number of the next batch.")
+@click.pass_context
+def ids_command(ctx, before, after, ledger_path, batch):
+    """Check the test IDs of one batch against the rows of the ledger. On a pass, write the batch entry.
+
+    Exit 1 and print one line for each problem when the batch does not pass.
+    """
+    from jacked.testdiet import collect as _collect
+
+    ctx.exit(_collect.ids_command(before, after, ledger_path, batch))

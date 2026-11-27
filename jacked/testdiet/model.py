@@ -268,7 +268,19 @@ class JUnitError(ValueError):
 
 
 class ListingError(ValueError):
-    """A test listing holds an error line."""
+    """A test listing holds an error line.
+
+    ``line`` is the number of that line in the listing, from 1. The message
+    names the runner and the line number, never the text of the line, so a
+    caller can print it.
+
+    >>> ListingError("the pytest listing holds an error at line 3", line=3).line
+    3
+    """
+
+    def __init__(self, message: str, *, line: int | None = None) -> None:
+        super().__init__(message)
+        self.line = line
 
 
 #: A reason in ``Declaration.unread``.

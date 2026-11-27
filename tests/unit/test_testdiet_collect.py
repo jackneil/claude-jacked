@@ -1,0 +1,843 @@
+"""Tests for collect and the ID check of a batch: ``jacked tests collect`` and ``jacked tests ids``.
+
+Each test that runs git builds a real repository (the ``world`` of the ledger
+tests) and a real history store. The list command of a collect test is a
+small Python program that lists the test functions of the tree, so the IDs
+follow the commits of the test. The tests that read real runner output use
+the captured reports and listings of tests/fixtures/testdiet.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from jacked.cli import main
+from jacked.testdiet import history, ids, privacy, store, tree
+from jacked.testdiet.junit import read_junit
+from jacked.testdiet.idset import IdSet, Sides
+from jacked.testdiet.ledger_model import file_of, resolve_files
+from jacked.testdiet.model import ListingError, TreeId
+from jacked.testdiet.reconcile import reconcile
+from tests._testdiet import (
+    REPORT_ROOT,
+    REPORTS,
+    fixture_listing,
+    fixture_project,
+    fixture_reports,
+    git,
+    make_case,
+    store_run,
+    tree_of,
+)
+from tests.unit.test_testdiet_ledger import (
+    BASE_TESTS,
+    FAKE_MACHINE,
+    GATE,
+    KEEPER,
+    OLD,
+    SUBJECT,
+    World,
+    commit_all,
+    make_ledger,
+    make_row,
+    make_world,
+)
+
+#: A list command for the sample tree: one ``path::name`` line for each test function, then a summary.
+LISTER = ("import pathlib, re, sys\n"
+          "for path in sorted(pathlib.Path('tests').glob('test_*.py')):\n"
+          "    for name in re.findall(r'^def (test_\\w+)', path.read_text(), re.M):\n"
+          "        print(f'{path.as_posix()}::{name}')\n"
+          "print()\n"
+          "print('tests collected')\n"
+          "sys.exit(int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 0)\n")
+BASE_IDS = frozenset(test_id for test_id, _, _ in BASE_TESTS)
+SUBTRACTS = "tests/test_calc.py::test_subtracts"
+SHAPE = "tests/test_shape.py::test_shape_one"
+NEW = "tests/test_calc.py::test_math"
+LIST_SHA = "f0" * 32
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch) -> World:
+    """The sample repository of the ledger tests: the base commit, the store, the run folder and the baseline."""
+    return make_world(tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def repo(world) -> World:
+    return world
+
+
+@pytest.fixture(autouse=True)
+def _fixed_machine(monkeypatch):
+    """The private values of a fake machine, so no line depends on the host that runs the test."""
+    monkeypatch.setattr(privacy, "machine_values", lambda: FAKE_MACHINE)
+
+
+def lister(*extra: str) -> list[str]:
+    return [sys.executable, "-c", LISTER, *extra]
+
+
+def invoke(*args: str):
+    return CliRunner().invoke(main, ["tests", *args], catch_exceptions=False)
+
+
+def collect_id(*argv: str) -> str:
+    """Run ``jacked tests collect --runner pytest`` in the current folder and return the collection ID."""
+    result = invoke("collect", "--runner", "pytest", "--", *(argv or lister()))
+    assert result.exit_code == 0, result.stderr
+    return result.stdout.splitlines()[-1]
+
+
+def side(world: World, test_ids, *, tree_hash: str | None = None, states=None, folder: str = ".",
+         runner: str = "pytest") -> IdSet:
+    files = {file_of("pytest", test_id) for test_id in test_ids} - {None}
+    return IdSet(ids=frozenset(test_ids), tree=TreeId(commit=world.base_commit, tree=tree_hash or world.base_tree,
+                                                      clean=True),
+                 command_sha=LIST_SHA, states=states, files=frozenset(files), folder=folder, runner=runner)
+
+
+def check(world: World, before, after, rows, batch: int = 1, **fields):
+    """``reconcile`` of two ID sets on the base tree (no file is deleted), with ``rows``."""
+    return reconcile(Sides(side(world, before), side(world, after)), make_ledger(world, rows, **fields), batch,
+                     world.place)
+
+
+def applied(key: str, test_id: str, mark: str = "delete", kind: str | None = "covered", batch: int = 1, **over):
+    over.setdefault("keeper", KEEPER if kind in ("covered", "duplicate") else None)
+    return make_row(key, test_id, mark, kind, status="applied", batch=batch, **over)
+
+
+def texts(problems, row="any") -> list[str]:
+    return [p.text for p in problems if row == "any" or p.row == row]
+
+
+def has(problems, row, fragment: str) -> bool:
+    return any(fragment in text for text in texts(problems, row))
+
+
+# --------------------------------------------------------------------------- the line number of a listing error
+
+
+@pytest.mark.parametrize("runner,text,line", [
+    ("pytest", fixture_listing("pytest_import_error"), 3),
+    ("go", "TestA\nTestB\n", 1),
+    ("go", "ok  \texample.com/m\t0.1s\nTestA\nFAIL\texample.com/n\n", 3),
+    ("vitest", "src/a.test.js > a\nError: no config\n", 2),
+])
+def test_a_listing_error_holds_its_line_number_and_no_text(runner, text, line):
+    with pytest.raises(ListingError) as caught:
+        ids.ids_from_listing(runner, text, root=Path(REPORT_ROOT))
+    assert caught.value.line == line
+    assert f"line {line}" in str(caught.value)
+    assert "ImportError" not in str(caught.value) and "no config" not in str(caught.value)
+
+
+# --------------------------------------------------------------------------- file_of
+
+
+@pytest.mark.parametrize("capture,runner", [
+    ("pytest", "pytest"), ("pytest_rerun", "pytest"), ("pytest_import_error", "pytest"), ("vitest", "vitest"),
+    ("playwright", "playwright"), ("playwright_moved", "playwright"), ("jest", "jest"),
+])
+def test_file_of_gives_the_file_that_the_recorder_gives_for_each_case_of_a_real_report(capture, runner):
+    data = read_junit(fixture_reports(capture), root=fixture_project(capture), report_root=REPORT_ROOT)
+    assert data.tests
+    for case in data.tests:
+        assert file_of(runner, case.id) == case.file, case.id
+
+
+@pytest.mark.parametrize("runner", ["pytest", "vitest", "playwright"])
+def test_file_of_gives_the_file_of_each_id_of_a_real_listing(runner):
+    files = {case.file for case in read_junit(fixture_reports(runner), root=fixture_project(runner),
+                                              report_root=REPORT_ROOT).tests}
+    listed = ids.ids_from_listing(runner, fixture_listing(runner), root=Path(REPORT_ROOT))
+    assert listed and {file_of(runner, test_id) for test_id in listed} <= files
+
+
+@pytest.mark.parametrize("runner", ["go", "nextest"])
+def test_file_of_gives_none_for_go_and_nextest(runner):
+    data = read_junit(fixture_reports(runner), root=fixture_project(runner), report_root=REPORT_ROOT)
+    assert data.tests and all(file_of(runner, case.id) is None for case in data.tests)
+
+
+def test_file_of_gives_none_for_an_id_whose_head_is_not_a_file_of_the_tree():
+    assert file_of("pytest", "tests.test_sample.TestGroup::test_in_class") is None
+    assert file_of("pytest", "../tests/test_a.py::t") is None
+    assert file_of("vitest", "../src/a.test.js > a") is None
+    assert file_of("jest", "group > a") is None
+    assert file_of("playwright", "/abs/a.spec.js › a") is None
+    assert file_of("unknown", "tests/test_a.py::t") is None
+
+
+# --------------------------------------------------------------------------- collect
+
+
+@pytest.fixture
+def here(world, monkeypatch) -> World:
+    monkeypatch.chdir(world.top)
+    return world
+
+
+def test_collect_stores_the_ids_with_the_tree_the_folder_and_the_command(repo, here):
+    result = invoke("collect", "--runner", "pytest", "--", *lister())
+    assert result.exit_code == 0, result.stderr
+    collection_id = result.stdout.splitlines()[-1]
+    assert history.is_run_id(collection_id) and result.stdout.splitlines() == [collection_id]
+    found = store.read_collection(repo.store, collection_id)
+    assert set(found.ids) == BASE_IDS
+    assert found.tree == tree_of(repo.top) and found.tree.clean and found.tree.tree == repo.base_tree
+    assert (found.folder, found.runner) == (".", "pytest")
+    assert found.command_sha == tree.command_sha(lister(), folder=".")
+    folder = repo.store / "collections"
+    assert sorted(p.name for p in folder.iterdir()) == sorted(
+        [f"{collection_id}.ids.json.gz", f"{collection_id}.meta.json"])
+    assert store.collection_ids(repo.store) == {collection_id}
+
+
+def test_collect_refuses_a_tree_that_is_not_clean(repo, here):
+    (repo.top / "notes.txt").write_bytes(b"not committed\n")
+    result = invoke("collect", "--runner", "pytest", "--", *lister())
+    assert result.exit_code == 1
+    assert len(result.stderr.splitlines()) == 1
+    assert "commit the ledger and the edits first" in result.stderr
+    assert store.collection_ids(repo.store) == set()
+
+
+def test_a_list_command_that_fails_stores_nothing_and_exits_1(repo, here):
+    result = invoke("collect", "--runner", "pytest", "--", *lister("3"))
+    assert result.exit_code == 1 and "the pytest list command exited with 3" in result.stderr
+    result = invoke("collect", "--runner", "pytest", "--", "jacked-no-such-list-program")
+    assert result.exit_code == 1 and "cannot start" in result.stderr
+    assert store.collection_ids(repo.store) == set()
+    assert result.stdout == ""
+
+
+def test_a_real_collection_error_stores_nothing_and_prints_the_line_number_not_the_text(repo, here, capsys):
+    path = REPORTS / "pytest_import_error.list.txt"
+    argv = [sys.executable, "-c", "import sys; sys.stdout.write(open(sys.argv[1], encoding='utf-8').read())",
+            str(path)]
+    result = invoke("collect", "--runner", "pytest", "--", *argv)
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == ["jacked tests: the pytest listing holds an error at line 3, so collect "
+                                          "stores nothing."]
+    for fragment in ("ImportError", "sample_module_that_does_not_exist", "ERRORS", "test_broken"):
+        assert fragment not in result.output and fragment not in capsys.readouterr().err
+    assert store.collection_ids(repo.store) == set()
+
+
+@pytest.mark.parametrize("runner", ["jest", "go"])
+def test_collect_refuses_jest_and_go(repo, here, tmp_path, runner):
+    marker = tmp_path / "ran"
+    argv = [sys.executable, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('x')", str(marker)]
+    result = invoke("collect", "--runner", runner, "--", *argv)
+    assert result.exit_code == 1
+    assert len(result.stderr.splitlines()) == 1 and "run of the full gate" in result.stderr
+    assert not marker.exists() and store.collection_ids(repo.store) == set()
+
+
+def test_collect_refuses_a_listing_with_no_id_and_a_list_command_that_changes_the_tree(repo, here):
+    empty = [sys.executable, "-c", "print('no tests ran')"]
+    result = invoke("collect", "--runner", "pytest", "--", *empty)
+    assert result.exit_code == 1 and "holds no test ID" in result.stderr
+    writer = [sys.executable, "-c", "import pathlib; pathlib.Path('cache.txt').write_text('x'); "
+                                    "print('tests/test_calc.py::test_adds')"]
+    result = invoke("collect", "--runner", "pytest", "--", *writer)
+    assert result.exit_code == 1 and "the list command changed the tree" in result.stderr
+    assert store.collection_ids(repo.store) == set()
+
+
+# --------------------------------------------------------------------------- reconcile: the test IDs
+
+
+def test_a_removal_with_no_row_is_a_problem(world):
+    problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [])
+    assert texts(problems) == [f"the test {SUBJECT} is gone after batch 1, and no applied delete, consolidate or "
+                               "rename row of batch 1 or before names it"]
+
+
+def test_an_applied_delete_row_whose_test_is_still_collected_is_a_problem(world):
+    problems = check(world, BASE_IDS, BASE_IDS, [applied("R001", SUBJECT)])
+    assert texts(problems, "R001") == [f"the row deletes the test {SUBJECT}, and the test is still in the tests "
+                                       "after batch 1"]
+
+
+def test_a_planned_row_of_a_later_batch_is_not_a_problem(world):
+    rows = [applied("R001", SUBJECT), make_row("R002", SUBJECT.replace("adds", "subtracts"), batch=2,
+                                               keeper=KEEPER)]
+    assert check(world, BASE_IDS, BASE_IDS - {SUBJECT}, rows) == []
+
+
+def test_a_proposed_row_whose_test_was_removed_is_a_problem(world):
+    row = make_row("R001", SUBJECT, keeper=KEEPER, status="proposed", protected="security")
+    assert check(world, BASE_IDS, BASE_IDS, [row]) == []
+    problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [row])
+    assert texts(problems, "R001") == [f"the row is proposed, so its test {SUBJECT} must stay, and it is not in the "
+                                       "tests after batch 1"]
+    assert has(problems, None, f"the test {SUBJECT} is gone after batch 1")
+
+
+def test_a_consolidation_that_renames_tests_passes_with_the_map(world):
+    row = applied("R001", SUBTRACTS, mark="consolidate", kind="shape", renamed_to=[NEW])
+    assert check(world, BASE_IDS, BASE_IDS - {SUBTRACTS} | {NEW}, [row]) == []
+
+
+def test_a_split_of_one_test_into_two_passes_with_a_list_of_new_ids(world):
+    new = [f"{NEW}[ints]", f"{NEW}[floats]"]
+    row = applied("R001", SUBTRACTS, mark="consolidate", kind="shape", renamed_to=new)
+    assert check(world, BASE_IDS, BASE_IDS - {SUBTRACTS} | set(new), [row]) == []
+    assert has(check(world, BASE_IDS, BASE_IDS - {SUBTRACTS} | {new[0]}, [row]), "R001", new[1])
+
+
+def test_an_added_id_that_no_row_names_is_a_problem(world):
+    problems = check(world, BASE_IDS, BASE_IDS | {NEW}, [])
+    assert texts(problems) == [f"the test {NEW} is new after batch 1, and no applied row of batch 1 names it in "
+                               "renamed_to or restores it"]
+
+
+def test_a_renamed_to_that_is_not_collected_after_is_a_problem(world):
+    row = applied("R001", SUBTRACTS, mark="consolidate", kind="shape", renamed_to=[NEW])
+    problems = check(world, BASE_IDS, BASE_IDS - {SUBTRACTS}, [row])
+    assert texts(problems, "R001") == [f"the new ID {NEW} of renamed_to is not in the tests after batch 1"]
+
+
+def test_a_keeper_that_does_not_exist_after_the_batch_is_a_problem(world):
+    problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT, KEEPER}, [applied("R001", SUBJECT)])
+    assert texts(problems, "R001") == [f"the keeper {KEEPER} is not in the tests after batch 1"]
+
+
+def test_a_keeper_that_did_not_pass_in_the_after_run_is_a_problem(world):
+    after_ids = BASE_IDS - {SUBJECT}
+    for state in ("failed", "skipped", "flaky"):
+        states = {test_id: "passed" for test_id in after_ids} | {KEEPER: state}
+        sides = Sides(side(world, BASE_IDS), side(world, after_ids, states=states))
+        problems = reconcile(sides, make_ledger(world, [applied("R001", SUBJECT)]), 1, world.place)
+        assert texts(problems, "R001") == [f"the keeper {KEEPER} is {state} in the after run; a keeper must pass"]
+    states = {test_id: "passed" for test_id in after_ids}
+    sides = Sides(side(world, BASE_IDS), side(world, after_ids, states=states))
+    assert reconcile(sides, make_ledger(world, [applied("R001", SUBJECT)]), 1, world.place) == []
+
+
+def test_a_later_batch_can_cut_a_test_that_an_earlier_batch_renamed(world):
+    stable = "tests/test_calc.py::test_adds_ints"
+    rows = [applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[stable]),
+            applied("R002", stable, batch=2)]
+    first = BASE_IDS - {SUBJECT} | {stable}
+    assert check(world, BASE_IDS, first, rows[:1]) == []
+    assert check(world, first, first - {stable}, rows, batch=2) == []
+
+
+def test_a_restore_batch_passes_only_with_the_reason_of_the_restore(world):
+    restored = applied("R001", SUBJECT, mark="retain", kind="covered", batch=2,
+                       restore_reason="the coverage diff showed that add lost its only test")
+    before = BASE_IDS - {SUBJECT}
+    assert check(world, before, BASE_IDS, [restored], batch=2) == []
+    no_reason = dict(restored, restore_reason=None)
+    assert has(check(world, before, BASE_IDS, [no_reason], batch=2), None, f"the test {SUBJECT} is new after batch 2")
+    assert has(check(world, before, before, [restored], batch=2), "R001",
+               f"the row restores the test {SUBJECT}, and it is not in the tests after batch 2")
+
+
+def test_a_row_that_the_static_check_refuses_is_named_and_not_counted(world):
+    row = applied("R001", SUBJECT, proof="not an object")
+    problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [row])
+    assert has(problems, "R001", "the row cannot be read, so the ID check cannot count it")
+    assert has(problems, None, f"the test {SUBJECT} is gone after batch 1")
+
+
+# --------------------------------------------------------------------------- reconcile: the trees
+
+
+def commit_without(world: World, *paths: str) -> TreeId:
+    for path in paths:
+        git(world.repo, "rm", "-q", "-r", path)
+    commit, tree_hash = commit_all(world.repo, "the batch")
+    return TreeId(commit=commit, tree=tree_hash, clean=True)
+
+
+def tree_check(world: World, after: TreeId, after_ids, rows):
+    sides = Sides(side(world, BASE_IDS), side(world, after_ids, tree_hash=after.tree))
+    return reconcile(sides, make_ledger(world, rows), 1, world.place)
+
+
+def dead(world: World, form: str):
+    after = commit_without(world, "tests/test_old.py")
+    row = applied("R002", OLD, kind="dead-target", dead_target=form)
+    return tree_check(world, after, BASE_IDS - {OLD}, [row])
+
+
+def test_a_dead_target_path_that_exists_in_base_tree_is_a_problem(repo):
+    assert has(dead(repo, "src/calc.py"), "R002", "the dead target src/calc.py is in the base tree, so it is not dead")
+
+
+def test_a_dead_target_name_that_a_file_of_base_tree_holds_is_a_problem(repo):
+    # src/calc.py defines add; tests/test_calc.py and tests/test_keep.py call it.
+    assert has(dead(repo, "src/calc.py::add"), "R002", "the name add is in 3 file(s) of the base tree, so it is not dead")
+
+
+def test_a_dead_target_name_that_the_subject_file_does_not_hold_is_a_problem(repo):
+    problems = dead(repo, "src/legacy.py::old_fnuc")
+    assert texts(problems) == ["the name old_fnuc is not a whole word in tests/test_old.py, so the dead target is "
+                               "not linked to the test"]
+
+
+@pytest.mark.parametrize("form", ["src/legacy.py", "src/legacy.py::old_func"])
+def test_a_dead_target_whose_code_was_gone_before_the_run_passes(repo, form):
+    assert dead(repo, form) == []
+
+
+def test_the_dead_target_check_reads_the_tree_and_not_the_work_tree(repo):
+    after = commit_without(repo, "tests/test_old.py")
+    # The work tree now holds the dead file again and a test file with no link word; the trees do not.
+    (repo.top / "src" / "legacy.py").write_bytes(b"def old_func():\n    return 1\n")
+    (repo.top / "tests" / "test_old.py").write_bytes(b"def test_old():\n    assert True\n")
+    for form in ("src/legacy.py", "src/legacy.py::old_func"):
+        row = applied("R002", OLD, kind="dead-target", dead_target=form)
+        assert tree_check(repo, after, BASE_IDS - {OLD}, [row]) == [], form
+
+
+def test_a_dead_target_row_that_passed_in_the_baseline_is_a_problem_for_ids_too(repo):
+    after = commit_without(repo, "tests/test_calc.py")
+    gone = {test_id for test_id, file, _ in BASE_TESTS if file == "tests/test_calc.py"}
+    rows = [applied("R001", SUBJECT, kind="dead-target", dead_target="src/legacy.py"),
+            applied("R002", SUBTRACTS), applied("R003", "tests/test_calc.py::test_flaky", kind="shape")]
+    problems = tree_check(repo, after, BASE_IDS - gone, rows)
+    assert has(problems, "R001", "passed in the baseline, so it is not a dead target")
+    assert not texts(problems, "R002") and not texts(problems, "R003")
+
+
+def test_a_batch_that_deletes_a_file_with_no_test_is_a_problem(repo):
+    after = commit_without(repo, "src/calc.py")
+    assert texts(tree_check(repo, after, BASE_IDS, [])) == [
+        "batch 1 deletes src/calc.py, a file that holds no test: a run never deletes production code"]
+
+
+def test_a_batch_that_deletes_a_whole_test_file_passes(repo):
+    after = commit_without(repo, "tests/test_shape.py")
+    assert tree_check(repo, after, BASE_IDS - {SHAPE}, [applied("R001", SHAPE, kind="shape")]) == []
+
+
+def test_a_deleted_test_file_that_only_the_baseline_names_holds_a_test(repo):
+    # A collection whose IDs give no file (the pytest fallback ID) still finds the file in the baseline.
+    after = commit_without(repo, "tests/test_shape.py")
+    before = side(repo, BASE_IDS)
+    sides = Sides(IdSet(ids=before.ids, tree=before.tree, command_sha=LIST_SHA, states=None, files=frozenset()),
+                  side(repo, BASE_IDS - {SHAPE}, tree_hash=after.tree))
+    assert reconcile(sides, make_ledger(repo, [applied("R001", SHAPE, kind="shape")]), 1, repo.place) == []
+    problems = reconcile(sides, make_ledger(repo, [applied("R001", SHAPE, kind="shape")], baseline_run=None), 1,
+                         repo.place)
+    assert has(problems, None, "the ledger names no baseline run")
+    assert has(problems, None, "batch 1 deletes tests/test_shape.py, a file that holds no test")
+
+
+def test_resolve_files_finds_a_file_of_a_subfolder_gate_in_the_tree(repo):
+    (repo.top / "sub" / "tests").mkdir(parents=True)
+    (repo.top / "sub" / "tests" / "test_x.py").write_bytes(b"def test_a():\n    pass\n")
+    _, tree_hash = commit_all(repo.repo, "a subfolder gate")
+    assert resolve_files(repo.top, tree_hash, "sub", {"tests/test_x.py", "tests/test_calc.py", "tests/none.py"}) == {
+        "tests/test_x.py": "sub/tests/test_x.py", "tests/test_calc.py": "tests/test_calc.py"}
+    assert resolve_files(repo.top, tree_hash, ".", {"tests/none.py", None}) == {"tests/none.py": "tests/none.py"}
+
+
+PKG = "tests/pkg/test_p.py::test_p"
+
+
+def _with_pkg(world: World, extra: dict[str, bytes] | None = None) -> TreeId:
+    """Commit a test folder tests/pkg with an __init__.py, a conftest.py and one test file."""
+    files = {"tests/pkg/__init__.py": b"", "tests/pkg/conftest.py": b"import pytest\n",
+             "tests/pkg/test_p.py": b"def test_p():\n    pass\n", **(extra or {})}
+    for name, data in files.items():
+        (world.top / name).parent.mkdir(parents=True, exist_ok=True)
+        (world.top / name).write_bytes(data)
+    commit, tree_hash = commit_all(world.repo, "a test folder")
+    return TreeId(commit=commit, tree=tree_hash, clean=True)
+
+
+def _pkg_check(world: World, before: TreeId, after: TreeId, before_ids, after_ids):
+    """``reconcile`` of a batch that deletes ``before_ids - after_ids``, each with an applied delete row."""
+    rows = [applied(f"R{index:03d}", test_id, kind="shape")
+            for index, test_id in enumerate(sorted(set(before_ids) - set(after_ids)), start=1)]
+    sides = Sides(side(world, before_ids, tree_hash=before.tree), side(world, after_ids, tree_hash=after.tree))
+    return reconcile(sides, make_ledger(world, rows), 1, world.place)
+
+
+def test_a_batch_that_empties_a_test_folder_can_delete_its_init_and_conftest(repo):
+    before = _with_pkg(repo)
+    after = commit_without(repo, "tests/pkg")
+    assert _pkg_check(repo, before, after, BASE_IDS | {PKG}, BASE_IDS) == []
+
+
+def test_the_init_and_conftest_of_a_folder_that_stays_or_holds_a_helper_are_problems(repo):
+    line = "batch 1 deletes {}, a file that holds no test: a run never deletes production code"
+    before = _with_pkg(repo, {"tests/pkg/test_q.py": b"def test_q():\n    pass\n"})
+    after = commit_without(repo, "tests/pkg/__init__.py", "tests/pkg/conftest.py", "tests/pkg/test_p.py")
+    stays = BASE_IDS | {"tests/pkg/test_q.py::test_q"}
+    assert texts(_pkg_check(repo, before, after, stays | {PKG}, stays)) == [
+        line.format("tests/pkg/__init__.py"), line.format("tests/pkg/conftest.py")]
+
+
+def test_a_deleted_helper_of_an_emptied_folder_takes_its_init_and_conftest_with_it(repo):
+    line = "batch 1 deletes {}, a file that holds no test: a run never deletes production code"
+    before = _with_pkg(repo, {"tests/pkg/helpers.py": b"def make():\n    return 1\n"})
+    after = commit_without(repo, "tests/pkg")
+    assert texts(_pkg_check(repo, before, after, BASE_IDS | {PKG}, BASE_IDS)) == [
+        line.format("tests/pkg/__init__.py"), line.format("tests/pkg/conftest.py"), line.format("tests/pkg/helpers.py")]
+
+
+def test_an_init_of_a_removed_folder_with_no_test_is_a_problem(repo):
+    before = _with_pkg(repo, {"tests/other/__init__.py": b""})
+    after = commit_without(repo, "tests/other")
+    assert texts(_pkg_check(repo, before, after, BASE_IDS | {PKG}, BASE_IDS | {PKG})) == [
+        "batch 1 deletes tests/other/__init__.py, a file that holds no test: a run never deletes production code"]
+
+
+def test_a_vitest_collection_cannot_show_a_skipped_test_and_says_to_use_run_refs(world):
+    skipped = "tests/test_keep.py::test_skipped_keeper"
+    visible = BASE_IDS - {OLD, skipped}
+    rows = [make_row("R001", OLD, kind="dead-target", dead_target="skip", status="proposed", protected="security"),
+            applied("R002", skipped, kind="shape")]
+    sides = Sides(side(world, visible, runner="vitest"), side(world, visible, runner="vitest"))
+    problems = reconcile(sides, make_ledger(world, rows), 1, world.place)
+    for label, test_id in (("R001", OLD), ("R002", skipped)):
+        assert texts(problems, label) == [
+            f"the test {test_id} is skipped in the baseline, and the vitest listing omits skipped tests, so the ID "
+            "check cannot see it: use the run IDs of the two gates as the refs (the JUnit report lists skipped tests)"]
+    assert texts(problems, None) == []
+    # A pytest collection lists skipped tests, so there the proposed row reads as gone.
+    pytest_sides = Sides(side(world, visible), side(world, visible))
+    assert has(reconcile(pytest_sides, make_ledger(world, rows), 1, world.place), "R001", "must stay")
+
+
+def test_collect_prints_a_notice_for_a_runner_whose_listing_omits_skipped_tests(repo, here):
+    argv = [sys.executable, "-c", "print('src/a.test.js > works')"]
+    result = invoke("collect", "--runner", "vitest", "--", *argv)
+    assert result.exit_code == 0, result.stderr
+    assert ids.LISTING_OMITS_SKIPPED == ("vitest",)
+    assert "the vitest listing omits skipped tests" in result.stderr
+    assert store.read_collection(repo.store, result.stdout.splitlines()[-1]).ids == ("src/a.test.js > works",)
+
+
+def test_the_dead_target_link_check_finds_the_test_file_of_a_subfolder_gate(repo):
+    files = {"sub/src/gone.py": b"def gone_func():\n    return 1\n",
+             "sub/tests/test_gone.py": (b"import pytest\n\ngone = pytest.importorskip(\"gone\")\n\n\n"
+                                        b"def test_g():\n    assert gone.gone_func() == 1\n"),
+             "sub/tests/test_stay.py": b"def test_s():\n    pass\n"}
+    for name, data in files.items():
+        (repo.top / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / name).write_bytes(data)
+    commit_all(repo.repo, "a subfolder gate")
+    base = commit_without(repo, "sub/src/gone.py")
+    gone, stay = "tests/test_gone.py::test_g", "tests/test_stay.py::test_s"
+    run_id = store_run(repo.store, "20261127T090000", exit_code=0, tree=base.tree, commit=base.commit,
+                       command_sha=GATE, folder="sub",
+                       tests=[make_case(gone, "tests/test_gone.py", 1.0, "skipped"),
+                              make_case(stay, "tests/test_stay.py", 1.0)])
+    after = commit_without(repo, "sub/tests/test_gone.py")
+    row = applied("R001", gone, kind="dead-target", dead_target="sub/src/gone.py")
+    value = make_ledger(repo, [row], base_tree=base.tree, baseline_run=run_id)
+    sides = Sides(side(repo, {gone, stay}, tree_hash=base.tree, folder="sub"),
+                  side(repo, {stay}, tree_hash=after.tree, folder="sub"))
+    assert reconcile(sides, value, 1, repo.place) == []
+    typo = make_ledger(repo, [dict(row, dead_target="sub/src/gone.py::gone_fnuc")], base_tree=base.tree,
+                       baseline_run=run_id)
+    assert texts(reconcile(sides, typo, 1, repo.place)) == [
+        "the name gone_fnuc is not a whole word in sub/tests/test_gone.py, so the dead target is not linked to the test"]
+
+
+# --------------------------------------------------------------------------- ids: the command
+
+
+def ledger_file(world: World) -> Path:
+    return world.ledger_dir / "ledger.json"
+
+
+def write_ledger(world: World, value: dict) -> Path:
+    path = ledger_file(world)
+    path.write_bytes((json.dumps(value, indent=1, sort_keys=True) + "\n").encode("ascii"))
+    return path
+
+
+def read_ledger(world: World) -> dict:
+    return json.loads(ledger_file(world).read_bytes())
+
+
+def start(world: World, rows, **fields) -> str:
+    """Commit the ledger with ``rows`` and collect the before side of batch 1. Return the collection ID."""
+    write_ledger(world, make_ledger(world, rows, **fields))
+    commit_all(world.repo, "the ledger")
+    return collect_id()
+
+
+def apply_batch(world: World, number: int, edit) -> str:
+    """Make one batch: ``edit`` changes the tree, each row of the batch becomes applied, commit, collect."""
+    edit()
+    value = read_ledger(world)
+    for row in value["rows"]:
+        if row["batch"] == number:
+            row["status"] = "applied"
+    write_ledger(world, value)
+    commit_all(world.repo, f"batch {number}")
+    return collect_id()
+
+
+def drop_shape(world: World):
+    return lambda: git(world.repo, "rm", "-q", "tests/test_shape.py")
+
+
+def check_ids(before: str, after: str, path: Path, batch: int = 1):
+    return invoke("ids", "--before", before, "--after", after, "--ledger", str(path), "--batch", str(batch))
+
+
+def shape_row(batch: int = 1):
+    return make_row("R001", SHAPE, kind="shape", batch=batch)
+
+
+def test_ids_accepts_a_before_that_differs_from_the_expected_only_in_the_run_folder(repo, here):
+    before = start(repo, [shape_row()])
+    assert git(repo.repo, "diff", "--name-only", repo.base_commit, "HEAD") == "docs/test-diet/2026-11-27-trim/ledger.json"
+    after = apply_batch(repo, 1, drop_shape(repo))
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr.splitlines() == ["jacked tests: batch 1 checked; commit the ledger before the next collect."]
+    value = read_ledger(repo)
+    assert value["batches"] == {"1": {"before": store.read_collection(repo.store, before).tree.tree,
+                                      "after": store.read_collection(repo.store, after).tree.tree,
+                                      "before_ref": before, "after_ref": after}}
+    assert value["id_command_sha"] == tree.command_sha(lister(), folder=".")
+
+
+def test_ids_refuses_a_before_that_differs_outside_the_run_folder(repo, here):
+    write_ledger(repo, make_ledger(repo, [shape_row()]))
+    (repo.top / "README.md").write_bytes(b"changed\n")
+    commit_all(repo.repo, "the ledger and a change")
+    before = collect_id()
+    after = apply_batch(repo, 1, drop_shape(repo))
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == ["jacked tests: the tree of --before differs from base_tree outside the run "
+                                          "files: 1 path, such as README.md"]
+
+
+def test_the_after_ref_of_the_last_batch_is_a_valid_before(repo, here):
+    second = make_row("R002", SUBTRACTS, kind="shape", batch=2)
+    before = start(repo, [shape_row(), second])
+    after = apply_batch(repo, 1, drop_shape(repo))
+    assert check_ids(before, after, ledger_file(repo)).exit_code == 0
+    commit_all(repo.repo, "the ledger of batch 1")
+
+    def drop_subtracts():
+        path = repo.top / "tests" / "test_calc.py"
+        text = path.read_bytes().replace(b"def test_subtracts():\n    assert sub(3, 2) == 1\n", b"")
+        path.write_bytes(text)
+
+    later = apply_batch(repo, 2, drop_subtracts)
+    result = check_ids(after, later, ledger_file(repo), batch=2)
+    assert result.exit_code == 0, result.stderr
+    assert set(read_ledger(repo)["batches"]) == {"1", "2"}
+    assert read_ledger(repo)["batches"]["2"]["before_ref"] == after
+
+
+def test_ids_writes_only_the_next_batch(repo, here):
+    before = start(repo, [shape_row(batch=2)])
+    after = apply_batch(repo, 2, drop_shape(repo))
+    data = ledger_file(repo).read_bytes()
+    for number in (2, 3):
+        result = check_ids(before, after, ledger_file(repo), batch=number)
+        assert result.exit_code == 1
+        assert (f"jacked tests: batch {number} is not the next batch: ids checks only batch 1 of this ledger"
+                in result.stderr.splitlines())
+    assert ledger_file(repo).read_bytes() == data
+
+
+def test_ids_refuses_two_refs_with_different_commands(repo, here):
+    before = start(repo, [shape_row()])
+    drop_shape(repo)()
+    value = read_ledger(repo)
+    value["rows"][0]["status"] = "applied"
+    write_ledger(repo, value)
+    commit_all(repo.repo, "batch 1")
+    after = collect_id(*lister("--other"))
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    assert "the two refs have different commands" in result.stderr
+
+
+def test_ids_refuses_a_ref_whose_command_is_not_the_id_command_of_the_ledger(repo, here):
+    before = start(repo, [shape_row()], id_command_sha="ab" * 32)
+    after = apply_batch(repo, 1, drop_shape(repo))
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == ["jacked tests: the command of the refs is not the id_command_sha of the "
+                                          "ledger: each batch uses the command of the first batch"]
+
+
+def _run_ref(world: World, when: str, at: TreeId, gone=frozenset(), **kw) -> str:
+    tests = [make_case(test_id, file, 1.0, state) for test_id, file, state in BASE_TESTS if test_id not in gone]
+    kw.setdefault("tests", tests)
+    kw.setdefault("exit_code", 0)
+    return store_run(world.store, when, tree=at.tree, commit=at.commit, command_sha="9a" * 32, **kw)
+
+
+def _batch_with_run_refs(world: World) -> tuple[TreeId, TreeId]:
+    write_ledger(world, make_ledger(world, [shape_row()]))
+    commit, tree_hash = commit_all(world.repo, "the ledger")
+    first = TreeId(commit=commit, tree=tree_hash, clean=True)
+    drop_shape(world)()
+    value = read_ledger(world)
+    value["rows"][0]["status"] = "applied"
+    write_ledger(world, value)
+    commit, tree_hash = commit_all(world.repo, "batch 1")
+    return first, TreeId(commit=commit, tree=tree_hash, clean=True)
+
+
+def test_two_run_refs_of_the_full_gate_pass_and_give_the_keeper_states(repo, here):
+    first, second = _batch_with_run_refs(repo)
+    before = _run_ref(repo, "20261127T100000", first)
+    after = _run_ref(repo, "20261127T110000", second, gone={SHAPE})
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 0, result.stderr
+    assert read_ledger(repo)["id_command_sha"] == "9a" * 32
+
+
+@pytest.mark.parametrize("case", ["failed", "no-data", "tree-changed", "not-clean", "interrupted"])
+def test_ids_refuses_a_run_ref_that_is_red_partial_or_of_a_changed_tree(repo, here, case):
+    first, second = _batch_with_run_refs(repo)
+    bad = {"failed": {"exit_code": 1}, "no-data": {"tests": None}, "tree-changed": {"tree_changed": True},
+           "not-clean": {"clean": False}, "interrupted": {"interrupted": True}}[case]
+    before = _run_ref(repo, "20261127T100000", first, **bad)
+    after = _run_ref(repo, "20261127T110000", second, gone={SHAPE})
+    data = ledger_file(repo).read_bytes()
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    (line,) = result.stderr.splitlines()
+    assert line.startswith(f"jacked tests: --before {before}: the run proves no tree: ")
+    cause = {"failed": "its verdict is failed", "no-data": "its verdict is no-data",
+             "tree-changed": "the gate changed the tree", "not-clean": "its tree has changes that are not committed",
+             "interrupted": "the user stopped the run"}[case]
+    assert line.endswith(cause)
+    assert ledger_file(repo).read_bytes() == data
+
+
+def test_ids_writes_the_batch_entry_only_on_a_pass(repo, here):
+    before = start(repo, [shape_row()])
+    after = apply_batch(repo, 1, lambda: (repo.top / "tests" / "test_shape.py").write_bytes(
+        b"def test_shape_one():\n    assert True\n\n\ndef test_shape_two():\n    assert True\n"))
+    data = ledger_file(repo).read_bytes()
+    failed = check_ids(before, after, ledger_file(repo))
+    assert failed.exit_code == 1
+    assert has_line(failed, "R001: the row deletes the test tests/test_shape.py::test_shape_one")
+    assert has_line(failed, "the test tests/test_shape.py::test_shape_two is new after batch 1")
+    assert ledger_file(repo).read_bytes() == data
+    assert "batches" not in json.loads(data) or json.loads(data)["batches"] == {}
+    unknown = check_ids("20261127T100000000000Z-00000000", after, ledger_file(repo))
+    assert unknown.exit_code == 1 and "is not a collection or a run in the history" in unknown.stderr
+    assert ledger_file(repo).read_bytes() == data
+
+
+def has_line(result, fragment: str) -> bool:
+    return any(fragment in line for line in result.stderr.splitlines())
+
+
+def test_ids_refuses_a_ledger_that_is_not_the_ledger_file_of_a_run_folder(repo, here):
+    before = start(repo, [shape_row()])
+    other = repo.top / "ledger.json"
+    other.write_bytes(ledger_file(repo).read_bytes())
+    for path in (other, repo.ledger_dir / "copy.json"):
+        path.write_bytes(ledger_file(repo).read_bytes())
+        result = check_ids(before, before, path)
+        assert result.exit_code == 1 and "the ledger must be the file ledger.json of a run folder" in result.stderr
+
+
+def test_a_gate_in_a_subfolder_matches_its_deleted_test_file_from_the_top(repo, here, monkeypatch):
+    (repo.top / "sub" / "tests").mkdir(parents=True)
+    (repo.top / "sub" / "tests" / "test_x.py").write_bytes(b"def test_a():\n    pass\n\n\ndef test_b():\n    pass\n")
+    (repo.top / "sub" / "tests" / "test_y.py").write_bytes(b"def test_c():\n    pass\n")
+    _, base_tree = commit_all(repo.repo, "a subfolder gate")
+    rows = [make_row("R001", "tests/test_x.py::test_a", kind="shape", batch=1),
+            make_row("R002", "tests/test_x.py::test_b", kind="shape", batch=1)]
+    write_ledger(repo, make_ledger(repo, rows, base_tree=base_tree, baseline_run=None))
+    commit_all(repo.repo, "the ledger")
+    monkeypatch.chdir(repo.top / "sub")
+    before = collect_id()
+    assert store.read_collection(repo.store, before).folder == "sub"
+    git(repo.repo, "rm", "-q", "sub/tests/test_x.py")
+    value = read_ledger(repo)
+    for row in value["rows"]:
+        row["status"] = "applied"
+    write_ledger(repo, value)
+    commit_all(repo.repo, "batch 1")
+    after = collect_id()
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 0, result.stderr
+
+
+# --------------------------------------------------------------------------- prune reaches the collections
+
+
+def _old_collection(world: World, when: datetime) -> str:
+    collection_id = history.new_run_id(when)
+    store.write_collection(world.store, store.Collection(
+        id=collection_id, created=when.isoformat(), runner="pytest", folder=".", command_sha=LIST_SHA,
+        tree=TreeId(commit=world.base_commit, tree=world.base_tree, clean=True), ids=(SUBJECT,)))
+    return collection_id
+
+
+def test_prune_deletes_the_collections_before_the_date(repo, here):
+    old = _old_collection(repo, datetime(2020, 1, 1, 8, tzinfo=timezone.utc))
+    kept = collect_id()
+    dry = invoke("prune", "--dry-run", "--before", "2021-01-01")
+    assert dry.exit_code == 0
+    assert f"would delete the collection {old}" in dry.stdout.splitlines()
+    assert store.collection_ids(repo.store) == {old, kept}
+    real = invoke("prune", "--before", "2021-01-01")
+    assert real.exit_code == 0
+    assert real.stdout.splitlines() == [f"deleted the collection {old}", "1 run stays in the history.",
+                                        "1 collection stays in the history."]
+    assert store.collection_ids(repo.store) == {kept}
+    assert sorted(p.name for p in (repo.store / "collections").iterdir()) == sorted(
+        [f"{kept}.ids.json.gz", f"{kept}.meta.json"])
+
+
+def test_prune_collections_deletes_an_ids_file_with_no_meta_file_only_after_a_day(repo):
+    young_id = history.new_run_id(datetime(2026, 11, 27, 9, tzinfo=timezone.utc))
+    old_id = history.new_run_id(datetime(2026, 11, 20, 9, tzinfo=timezone.utc))
+    folder = repo.store / "collections"
+    folder.mkdir(parents=True)
+    for name in (young_id, old_id):
+        (folder / f"{name}.ids.json.gz").write_bytes(b"x")
+    now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc)
+    assert history.prune_collections(repo.store, now.date().replace(day=28), now=now) == [old_id]
+    assert sorted(p.name for p in folder.iterdir()) == [f"{young_id}.ids.json.gz"]
+
+
+def test_a_damaged_collection_is_not_a_ref(repo, here):
+    collection_id = start(repo, [])
+    meta = repo.store / "collections" / f"{collection_id}.meta.json"
+    value = json.loads(meta.read_bytes())
+    value["count"] = 99
+    meta.write_bytes(json.dumps(value).encode("ascii"))
+    with pytest.raises(history.DamagedRecordError):
+        store.read_collection(repo.store, collection_id)
+    result = check_ids(collection_id, collection_id, ledger_file(repo))
+    assert result.exit_code == 1
+    assert has_line(result, f"--before {collection_id}: its collection cannot be read (DamagedRecordError")
+
+
+def test_a_collection_that_prune_cannot_delete_gives_exit_1_and_one_line(repo, here, monkeypatch):
+    kept = collect_id()
+
+    def refuse(store_path, before, *, now=None, dry_run=False):
+        raise history.PruneError([], [(f"{kept}.meta.json", "PermissionError")])
+
+    monkeypatch.setattr(history, "prune_collections", refuse)
+    result = invoke("prune", "--before", "2099-01-01")
+    assert result.exit_code == 1
+    assert f"jacked tests: cannot delete {kept}.meta.json (PermissionError)" in result.stderr.splitlines()
+    assert "1 collection stays in the history." in result.stdout.splitlines()

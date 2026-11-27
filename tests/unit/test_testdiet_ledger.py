@@ -105,6 +105,14 @@ def record(world: World, when: str, *, exit_code: int | None = 0, tests="base", 
 
 @pytest.fixture
 def world(tmp_path, monkeypatch) -> World:
+    return make_world(tmp_path, monkeypatch)
+
+
+def make_world(tmp_path: Path, monkeypatch) -> World:
+    """The sample repository at its base commit, its store, the run folder and a green baseline run.
+
+    tests/unit/test_testdiet_collect.py builds its world with it too.
+    """
     if shutil.which("git") is None:
         skip_or_fail_in_ci("the ledger tests drive the real git binary")
     hermetic_git(tmp_path, monkeypatch)

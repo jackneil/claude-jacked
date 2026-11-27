@@ -26,7 +26,7 @@ from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
 from jacked.testdiet import ids, tree
-from jacked.testdiet.ledger_model import Check, is_hex
+from jacked.testdiet.ledger_model import Check, is_hex, resolve_files
 from jacked.testdiet.model import git_name, one_line
 
 #: The name of a ``path::name`` form: one word of ASCII letters, digits and underscores.
@@ -61,12 +61,15 @@ def check_dead_targets(check: Check) -> None:
         return
     top = check.place.top
     base_tree = check.ledger["base_tree"]
-    dead_files = {base.files.get(test_id) for test_id in dead_target_ids(check.rows)} - {None}
+    # Ruling 36: the file of a test is a path from the top, in the base tree (a gate in a folder names it
+    # from that folder).
+    paths = resolve_files(top, base_tree, base.meta.folder or ".", base.files.values())
+    dead_files = {paths.get(base.files.get(test_id)) for test_id in dead_target_ids(check.rows)} - {None}
     for label, row in rows:
         form = parse_form(row.get("dead_target"), top)
         if form is None or form[0] == "skip":
             continue
-        test_file = base.files.get(row["id"])
+        test_file = paths.get(base.files.get(row["id"]))
         if test_file is None:
             check.add(label, "the baseline has no file for the test, so the dead target cannot be linked to it")
             continue
@@ -124,8 +127,8 @@ def dead_target_ids(rows: list[tuple[str, Mapping]]) -> set[str]:
     """The test IDs of the dead-target cut rows: a ``(label, row)`` list, as ``Check.rows`` holds.
 
     ``check_dead_targets`` leaves the files of these tests out of the name
-    check of a ``path::name`` form. ``reconcile`` (Task 2) calls it too,
-    because ruling 8 makes reconcile use the dead-target check of Task 1.
+    check of a ``path::name`` form. ``reconcile`` runs ``check_dead_targets``
+    on every valid row, so this set is the same as in ``ledger verify``.
     """
     return {row["id"] for _, row in rows if row.get("kind") == "dead-target" and row.get("mark") in
             ("delete", "consolidate")}
