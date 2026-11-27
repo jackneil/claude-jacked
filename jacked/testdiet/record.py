@@ -294,7 +294,8 @@ def _not_proved_any(deciders: list[RunMeta]) -> str:
 
 
 def seen_answer(store: Path, tree_value: TreeId, command_sha: str, *, folder: str,
-                inputs_sha: str | None, machine_id: str | None, any_machine: bool = False) -> SeenAnswer:
+                inputs_sha: str | None, machine_id: str | None, any_machine: bool = False,
+                runs: Sequence[RunMeta] | None = None) -> SeenAnswer:
     """Find the run that proves this tree passed this command on this machine.
 
     The identity of a run: its source is "run", its schema is ``SCHEMA``,
@@ -307,7 +308,9 @@ def seen_answer(store: Path, tree_value: TreeId, command_sha: str, *, folder: st
     machine identity decide for that machine, so the times of two machines
     are never compared; a miss then names the newest run of each machine
     (at most ``DEFAULT_TOP``). The commit is not compared, so a second commit
-    with the same content is the same tree.
+    with the same content is the same tree. ``runs`` is the list of
+    ``history.iter_runs`` that a caller already read (newest first), so the
+    store is read one time and each warning prints one time.
     """
     if tree_value is None or not command_sha or inputs_sha == INPUTS_UNAVAILABLE:
         return SeenAnswer(None, None, "")
@@ -317,7 +320,7 @@ def seen_answer(store: Path, tree_value: TreeId, command_sha: str, *, folder: st
                     machine_id=machine_id, any_machine=any_machine)
     deciders: dict[str | None, RunMeta] = {}
     read: list[RunMeta] = []  # one read of the store: each store warning prints one time
-    for meta in history.iter_runs(store):
+    for meta in history.iter_runs(store) if runs is None else runs:
         read.append(meta)
         if not same_identity(meta, want):
             continue
@@ -332,7 +335,7 @@ def seen_answer(store: Path, tree_value: TreeId, command_sha: str, *, folder: st
     if decider is not None:
         why = _not_proved_any(list(deciders.values())) if any_machine else _not_proved(decider)
         return SeenAnswer(None, decider, why)
-    all_runs = read if read or not _runs_unreadable(store) else None
+    all_runs = read if read or runs is not None or not _runs_unreadable(store) else None
     return SeenAnswer(None, None, _nearest(all_runs, tree_value, command_sha, folder, inputs_sha,
                                            machine_id, any_machine))
 

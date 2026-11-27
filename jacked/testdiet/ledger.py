@@ -7,9 +7,10 @@ It gives exit 0 when the ledger is ready, and exit 1 with one line for each
 problem.
 
 The chain of trees is compared modulo the run folder: each write of the
-ledger changes the tree, so only the run folder may differ between two
-links of the chain. "Inside" compares path parts, so ``docs/test-diet/ab``
-is not inside ``docs/test-diet/a``.
+ledger changes the tree, so only the files of the run (``ledger.json``,
+``report.html`` and ``proofs/<row key>.patch``) may differ between two
+links of the chain. Each other path counts as outside, a path in the run
+folder too. The run folder must be ``docs/test-diet/<one plain name>``.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
-from jacked.testdiet import baseline, deadtarget, ledger_proofs, ledger_rows, tree
+from jacked.testdiet import baseline, deadtarget, ledger_proofs, ledger_rows, privacy, tree
 from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of the ledger
     AREA_STATES,
     BATCH_FIELDS,
@@ -30,6 +31,7 @@ from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of 
     EVIDENCE,
     LEDGER_FIELDS,
     LEDGER_VERSION,
+    LEDGER_WORDS,
     MARKS,
     METHODS,
     PROOF_FIELDS,
@@ -44,11 +46,14 @@ from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of 
     Problem,
     is_hex,
     is_link,
+    is_run_file,
+    is_run_folder,
     open_no_link,
+    outside_paths,
     refuse_links,
     row_digest,
 )
-from jacked.testdiet.model import TreeId, emit, error_text, one_line
+from jacked.testdiet.model import emit, error_text, one_line
 
 logger = logging.getLogger(__name__)
 
@@ -108,9 +113,9 @@ def run_folder(place: LedgerPlace) -> str | None:
     """The folder of the ledger relative to the top of the work tree, as a POSIX path, or None outside it.
 
     A ledger in the common git directory (the report mode) is outside the
-    work tree. The folder is found from the path as it is given, and each
-    part of it below the top must not be a link: a link raises
-    ``LedgerError``. The top itself gives ".".
+    work tree. The folder is found from the path as it is given. Each part
+    of it below the top, or below the common git directory, must not be a
+    link: a link raises ``LinkError``. The top itself gives ".".
     """
     top = Path(place.top)
     common = tree.common_dir(top)
@@ -118,11 +123,13 @@ def run_folder(place: LedgerPlace) -> str | None:
     parts: list[str] = []
     linked = False
     while True:
-        if _same(current, common):
+        at_common, at_top = _same(current, common), _same(current, top)
+        if (at_common or at_top) and linked:
+            raise LinkError("a folder on the way from the top of the work tree or the git directory to the "
+                            "ledger is a link")
+        if at_common:
             return None
-        if _same(current, top):
-            if linked:
-                raise LinkError("a folder on the way from the top of the work tree to the ledger is a link")
+        if at_top:
             return "/".join(reversed(parts)) or "."
         linked = linked or is_link(current)
         if current.parent == current:
@@ -139,21 +146,15 @@ def _same(a: Path, b: Path) -> bool:
 
 
 def outside_run_folder(place: LedgerPlace, expected: str, actual: str) -> list[str]:
-    """The paths that differ between the trees ``expected`` and ``actual`` and are outside the run folder.
+    """The paths that differ between the trees ``expected`` and ``actual`` and are not files of the run.
 
-    A tree that git cannot find raises ``TreeError``. A ledger outside the
-    work tree has no run folder, so each changed path is outside it.
+    The files of the run are ``ledger.json``, ``report.html`` and
+    ``proofs/<row key>.patch`` of the run folder ``docs/test-diet/<name>``.
+    Each other path counts as outside, a path in the run folder too. A
+    ledger outside the work tree, or in a folder that is not a run folder,
+    has no run file. A tree that git cannot find raises ``TreeError``.
     """
-    return _outside(Path(place.top), run_folder(place), expected, actual)
-
-
-def _outside(top: Path, folder: str | None, expected: str, actual: str) -> list[str]:
-    # changed_paths reads only the tree hash of a TreeId; a tree of the chain has no commit of its own here.
-    paths = tree.changed_paths(top, TreeId(commit=expected, tree=expected, clean=True),
-                               TreeId(commit=actual, tree=actual, clean=True))
-    if folder is None or folder == ".":
-        return paths
-    return [p for p in paths if not (p == folder or p.startswith(folder + "/"))]
+    return outside_paths(Path(place.top), run_folder(place), expected, actual)
 
 
 def verify_ledger(ledger, place: LedgerPlace) -> list[Problem]:
@@ -183,9 +184,9 @@ def _chain(check: Check) -> None:
     except LinkError as exc:
         check.add(None, f"the ledger cannot be checked: {exc}")
         return
-    if check.folder == ".":
-        check.add(None, "the ledger must be in a run folder below the top of the work tree, such as "
-                        "docs/test-diet/<date>-<slug>")
+    if check.folder is not None and not is_run_folder(check.folder):
+        check.add(None, f"the ledger must be in a run folder docs/test-diet/<name> of the work tree, and "
+                        f"{one_line(check.folder)} is not one")
     raw = check.ledger.get("batches")
     raw = raw if isinstance(raw, Mapping) else {}
     entries = _entries(check, raw)
@@ -236,7 +237,7 @@ def _links(check: Check, base: str) -> None:
     while number in check.batches:
         before = check.batches[number]["before"]
         try:
-            diff = _outside(Path(check.place.top), check.folder, previous, before)
+            diff = outside_paths(Path(check.place.top), check.folder, previous, before)
         except tree.TreeError:
             check.add(None, f"a tree of the chain is not in the repository (batch {number} or the tree before it)")
             return
@@ -249,9 +250,15 @@ def _links(check: Check, base: str) -> None:
 
 
 def print_problems(problems: Sequence[Problem]) -> None:
-    """Print each problem as one line on standard error: the row key first, when the problem has one."""
+    """Print each problem as one line on standard error: the row key first, when the problem has one.
+
+    Each private value of this machine in a line (a test ID or a path that
+    holds the home path, for example) prints as ``privacy.REDACTED``.
+    """
+    machine = privacy.machine_values()
     for problem in problems:
-        emit(f"{one_line(problem.row)}: {problem.text}" if problem.row is not None else problem.text)
+        line = f"{one_line(problem.row)}: {problem.text}" if problem.row is not None else problem.text
+        emit(privacy.redact(line, machine, allowed=LEDGER_WORDS))
 
 
 def verify_command(path: Path) -> int:
@@ -262,8 +269,10 @@ def verify_command(path: Path) -> int:
     """
     try:
         top = tree.work_tree_top(Path(os.getcwd()))
-        place = LedgerPlace(store=tree.store_dir(top), ledger_dir=Path(os.path.abspath(path)).parent, top=top)
-        ledger = load_ledger(Path(path))
+        given = Path(os.path.abspath(path))
+        place = LedgerPlace(store=tree.store_dir(top), ledger_dir=given.parent, top=top)
+        # The file read is the file in the checked folder, never a path that the OS resolves another way.
+        ledger = load_ledger(place.ledger_dir / given.name)
     except (LedgerError, tree.TreeError, OSError) as exc:
         emit(f"the ledger cannot be read: {error_text(exc)}")
         return 1

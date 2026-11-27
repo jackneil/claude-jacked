@@ -9,7 +9,7 @@ the identity decides. The rule is the rule of ``seen``, never a copy.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,14 +27,17 @@ class Baseline:
     files: dict[str, str | None]
 
 
-def load_baseline(store_path: Path, ledger: Mapping) -> tuple[Baseline | None, str]:
-    """Return the baseline of ``ledger``, or None and the reason, as one line."""
+def load_baseline(store_path: Path, ledger: Mapping, runs: Sequence[RunMeta]) -> tuple[Baseline | None, str]:
+    """Return the baseline of ``ledger``, or None and the reason, as one line.
+
+    ``runs`` is the one read of the store (``store.read_runs``).
+    """
     run_id = ledger.get("baseline_run")
     if run_id is None:
         return None, "the ledger names no baseline run"
     if not history.is_run_id(run_id):
         return None, "the baseline run is not a run ID"
-    meta = store.run_meta(store_path, run_id)
+    meta = store.run_meta(runs, run_id)
     if meta is None:
         return None, "the baseline run is not in the history of this clone"
     base_tree, command = ledger.get("base_tree"), ledger.get("gate_command_sha")
@@ -48,7 +51,7 @@ def load_baseline(store_path: Path, ledger: Mapping) -> tuple[Baseline | None, s
     if reason is None:
         answer = record.seen_answer(store_path, TreeId(commit=meta.tree.commit, tree=base_tree, clean=True),
                                     command, folder=want.folder, inputs_sha=want.inputs_sha,
-                                    machine_id=want.machine_id)
+                                    machine_id=want.machine_id, runs=runs)
         reason = None if answer.hit is not None else answer.why or "no run of its identity proves the tree"
     data = history.load_tests(store_path, meta.id) if reason is None else None
     if reason is None and data is None:
@@ -80,7 +83,9 @@ def check_baseline(check: Check) -> None:
     needs = [(label, row) for label, row in check.rows if row["mark"] in BASELINE_MARKS]
     if not needs:
         return
-    base, reason = load_baseline(check.place.store, check.ledger)
+    if check.runs is None:
+        check.runs = store.read_runs(check.place.store)
+    base, reason = load_baseline(check.place.store, check.ledger, check.runs)
     if base is None:
         check.add(None, reason)
         for label, row in needs:
@@ -126,15 +131,20 @@ def _ran(states) -> bool:
 def _skip_history(check: Check) -> None:
     """A dead-target cut: its test never passed in a recorded run, and a skipped test is skipped in each run.
 
-    Code that does not exist cannot make a test pass. The runs are each run
-    of the store that holds the ID, of each tree and each machine.
+    Code that does not exist cannot make a test pass. The runs are the runs
+    of the base tree (any command, any machine) that hold the ID, other than
+    the baseline itself. A pass on an older tree, before the subject was
+    deleted, does not count (ruling 9).
     """
     targets = {row["id"]: (label, state_of(check.baseline.states.get(row["id"])) == "skipped")
                for label, row in check.rows if row["mark"] in CUTS and row.get("kind") == "dead-target"}
     found: dict[str, tuple[str, str]] = {}
     if not targets:
         return
-    for meta in history.iter_runs(check.place.store):
+    base_tree = check.ledger["base_tree"]
+    for meta in check.runs:
+        if meta.tree is None or meta.tree.tree != base_tree or meta.id == check.baseline.meta.id:
+            continue
         data = history.load_tests(check.place.store, meta.id)
         for case in () if data is None else data.tests:
             if case.id not in targets or case.id in found:

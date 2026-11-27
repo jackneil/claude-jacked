@@ -1,8 +1,10 @@
 """The checks of a ledger that read only the ledger: the types, the keys, the evidence and the rules of a row.
 
-``static_problems`` runs them. ``jacked.testdiet.ledger.verify_ledger``
-runs them first, and then the checks that read git and the history store.
-No check here starts a process.
+``check_static`` runs them on a ``Check``: ``jacked.testdiet.ledger.verify_ledger``
+calls it first, and then the checks that read git and the history store.
+``static_problems`` runs them on a ledger alone and returns the problems
+(for a caller with no repository, and for the tests). No check here starts
+a process.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from jacked.testdiet.ledger_model import (
     RESULTS,
     ROW_FIELDS,
     SET_VERDICTS,
+    AREA_FIELDS,
+    FAILING_SET_FIELDS,
     SHA256_RE,
     STATUSES,
     Check,
@@ -33,6 +37,7 @@ from jacked.testdiet.ledger_model import (
     has_text,
     is_hex,
     private_fields,
+    unknown_fields,
 )
 from jacked.testdiet.model import one_line
 
@@ -73,8 +78,7 @@ def check_static(check: Check, top: Path) -> None:
 
 def _ledger_fields(check: Check) -> None:
     ledger = check.ledger
-    for name in sorted(set(ledger) - set(LEDGER_FIELDS), key=str):
-        check.add(None, f"the field {one_line(name)} is not a field of a ledger")
+    unknown_fields(check, None, ledger, LEDGER_FIELDS)
     if ledger.get("version") != LEDGER_VERSION or isinstance(ledger.get("version"), bool):
         check.add(None, f"the ledger version is not {LEDGER_VERSION}")
     if not is_hex(ledger.get("base_tree")):
@@ -100,8 +104,7 @@ def _row_shape(check: Check, index: int, row) -> tuple[str, bool]:
     key = row.get("key")
     label = key if isinstance(key, str) else f"row {index + 1}"
     before = len(check.problems)
-    for name in sorted(set(row) - set(ROW_FIELDS), key=str):
-        check.add(label, f"the field {one_line(name)} is not a field of a row")
+    unknown_fields(check, label, row, ROW_FIELDS)
     if not has_text(row.get("id")):
         check.add(label, "the field id is not a test ID")
     for name, values in (("mark", MARKS), ("status", STATUSES)):
@@ -128,8 +131,7 @@ def _proof_shape(check: Check, label: str, proof) -> None:
     if not isinstance(proof, Mapping):
         check.add(label, "the field proof is not an object")
         return
-    for name in sorted(set(proof) - set(PROOF_FIELDS), key=str):
-        check.add(label, f"the field {one_line(name)} is not a field of a proof")
+    unknown_fields(check, label, proof, PROOF_FIELDS)
     method = proof.get("method")
     if method not in METHODS or not isinstance(method, str):
         check.add(label, f"the proof method {one_line(method)} is not known")
@@ -180,10 +182,16 @@ def _row_rules(check: Check, label: str, row: Mapping, top: Path) -> None:
 
 
 def _renames(check: Check) -> None:
-    targets = Counter(new for _, row in check.rows if row["mark"] == "retain" for new in row.get("renamed_to") or [])
-    for new, count in sorted(targets.items()):
-        if count > 1:
-            check.add(None, f"the new ID {one_line(new)} is the target of two retain rows")
+    """Each new ID of a retain row (a pure rename) is the target of that one row only, of any mark.
+
+    Two consolidate rows can merge two tests into one new test: only a
+    target of a retain row is counted against the targets of every row.
+    """
+    targets = Counter(new for _, row in check.rows for new in row.get("renamed_to") or [])
+    renamed = {new for _, row in check.rows if row["mark"] == "retain" for new in row.get("renamed_to") or []}
+    for new in sorted(renamed):
+        if targets[new] > 1:
+            check.add(None, f"the new ID {one_line(new)} of a rename is the target of two rows")
 
 
 def _areas(check: Check, top: Path) -> None:
@@ -195,6 +203,7 @@ def _areas(check: Check, top: Path) -> None:
         if not isinstance(area, Mapping) or not isinstance(area.get("files"), list):
             check.add(None, "an area is not an object with a list of files")
             continue
+        unknown_fields(check, None, area, AREA_FIELDS)
         if area.get("state") not in AREA_STATES:
             check.add(None, f"the area state {one_line(area.get('state'))} is not open or done")
         for path in area["files"]:
@@ -216,6 +225,12 @@ def _failing_sets(check: Check) -> None:
         if not isinstance(item, Mapping):
             check.add(None, "a failing set is not an object")
             continue
+        unknown_fields(check, None, item, FAILING_SET_FIELDS)
+        if not (isinstance(item.get("signature"), str) and SHA256_RE.fullmatch(item["signature"])):
+            check.add(None, "the signature of a failing set is not a SHA-256")
+        tests = item.get("tests")
+        if not (isinstance(tests, list) and tests and all(has_text(test_id) for test_id in tests)):
+            check.add(None, "the tests of a failing set are not a list of test IDs")
         if item.get("verdict") not in SET_VERDICTS:
             check.add(None, f"the failing set verdict {one_line(item.get('verdict'))} is not known")
         elif item["verdict"] == "brittle" and item.get("row") not in fixable:

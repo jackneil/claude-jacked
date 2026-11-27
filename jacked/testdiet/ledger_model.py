@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from jacked.regular_file import NotRegularFileError
-from jacked.testdiet import model, privacy
+from jacked.testdiet import model, privacy, tree
+from jacked.testdiet.model import TreeId
 from jacked.testdiet.record import LOCAL
 
 #: The version of the ledger format that ``ledger verify`` reads.
@@ -45,11 +46,25 @@ ROW_FIELDS = ("key", "id", "mark", "kind", "area", "batch", "status", *EVIDENCE,
 PROOF_FIELDS = ("method", "patch", "patch_sha", "row_digest", "commit", "commits", "blobs", "subject",
                 "keeper", "after", "rest", "ran_at")
 BATCH_FIELDS = ("before", "after", "before_ref", "after_ref")
+AREA_FIELDS = ("files", "state")
+FAILING_SET_FIELDS = ("signature", "tests", "base", "verdict", "row")
+BLOB_FIELDS = ("path", "blob")
+COMMITS_FIELDS = ("subject", "after")
 BLOB_NAMES = ("subject", "keeper", "after")
 #: The fields of a row that ``row_digest`` reads: the claim of the row.
 DIGEST_FIELDS = ("id", "mark", "kind", "keeper", "renamed_to", "dead_target")
 
+#: The name of the object of each field list, for the line of an unknown field.
+_OBJECT_NAMES = {LEDGER_FIELDS: "a ledger", ROW_FIELDS: "a row", PROOF_FIELDS: "a proof", AREA_FIELDS: "an area",
+                 FAILING_SET_FIELDS: "a failing set", BLOB_FIELDS: "a blob entry",
+                 COMMITS_FIELDS: "the commits of a proof"}
+
 KEY_RE = re.compile(r"R[0-9]{3,}")
+#: The folder that holds each run folder of the work tree: ``docs/test-diet/<name>``.
+RUN_FOLDER_PARENT = ("docs", "test-diet")
+#: The files of a run folder that a link of the chain may change. Each other path counts as outside.
+RUN_FILES = ("ledger.json", "report.html")
+PROOF_FILE_RE = re.compile(r"proofs/R[0-9]{3,}\.patch")
 BATCH_KEY_RE = re.compile(r"[1-9][0-9]*")
 HEX_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
@@ -58,6 +73,7 @@ SHA256_RE = re.compile(r"[0-9a-f]{64}")
 LEDGER_WORDS = frozenset(word.lower() for word in (
     LOCAL, *model.KINDS, *model.VERDICTS, *model.RUNNERS, *model.STATES, *MARKS, *CUT_KINDS, *STATUSES,
     *METHODS, *SET_VERDICTS, *AREA_STATES, *LEDGER_FIELDS, *ROW_FIELDS, *PROOF_FIELDS, *BATCH_FIELDS,
+    *AREA_FIELDS, *FAILING_SET_FIELDS, *BLOB_FIELDS,
     "skip", "jacked", "tests", "gate", "junit"))
 
 
@@ -94,6 +110,7 @@ class Check:
     label. ``batches`` maps each batch number whose entry is valid to its
     entry. ``final_tree`` is the after of the last batch, or ``base_tree``.
     ``baseline`` is the ``Baseline`` when the baseline proves the base tree.
+    ``runs`` is the one read of the history store (``store.read_runs``).
     """
 
     ledger: Mapping
@@ -104,6 +121,7 @@ class Check:
     batches: dict[int, dict] = field(default_factory=dict)
     final_tree: str | None = None
     baseline: object | None = None
+    runs: list | None = None
 
     def add(self, row: str | None, text: str) -> None:
         self.problems.append(Problem(row, text))
@@ -125,6 +143,61 @@ def row_digest(row: Mapping) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
+def plain_name(part) -> bool:
+    """True when ``part`` is one plain name: not empty, not ``.`` or ``..``, and no ``/``, ``\\``, ``:`` or NUL.
+
+    >>> plain_name("2026-11-27-trim"), plain_name(".."), plain_name("a/b")
+    (True, False, False)
+    """
+    return isinstance(part, str) and part not in ("", ".", "..") and not any(ch in part for ch in "/\\:\0")
+
+
+def is_run_folder(folder) -> bool:
+    """True when ``folder`` (relative to the top of the work tree) is ``docs/test-diet/<one plain name>``.
+
+    >>> is_run_folder("docs/test-diet/2026-11-27-trim"), is_run_folder("tests/unit"), is_run_folder(".")
+    (True, False, False)
+    """
+    parts = folder.split("/") if isinstance(folder, str) else []
+    return len(parts) == 3 and tuple(parts[:2]) == RUN_FOLDER_PARENT and plain_name(parts[2])
+
+
+def is_run_file(path: str, folder: str | None) -> bool:
+    """True when ``path`` is a file of the run folder ``folder``: ``ledger.json``, ``report.html`` or a proof patch.
+
+    A folder that is not a run folder has no run file.
+
+    >>> folder = "docs/test-diet/a"
+    >>> is_run_file(folder + "/proofs/R001.patch", folder), is_run_file(folder + "/extra.py", folder)
+    (True, False)
+    """
+    if not is_run_folder(folder) or not path.startswith(folder + "/"):
+        return False
+    rest = path[len(folder) + 1:]
+    return rest in RUN_FILES or PROOF_FILE_RE.fullmatch(rest) is not None
+
+
+def outside_paths(top: Path, folder: str | None, expected: str, actual: str) -> list[str]:
+    """The paths that differ between the trees ``expected`` and ``actual``, except the run files of ``folder``.
+
+    A tree that git cannot find raises ``TreeError``.
+    """
+    # changed_paths reads only the tree hash of a TreeId; a tree of the chain has no commit of its own here.
+    paths = tree.changed_paths(top, TreeId(commit=expected, tree=expected, clean=True),
+                               TreeId(commit=actual, tree=actual, clean=True))
+    return [p for p in paths if not is_run_file(p, folder)]
+
+
+def unknown_fields(check: "Check", label: str | None, value: Mapping, known: tuple[str, ...]) -> None:
+    """Add one problem for each key of ``value`` that is not in ``known`` (ruling 31: every level).
+
+    ``known`` is one of the exported field lists; the line names its object, for example "a failing set".
+    """
+    what = _OBJECT_NAMES[known]
+    for name in sorted(set(value) - set(known), key=str):
+        check.add(label, f"the field {model.one_line(name)} is not a field of {what}")
+
+
 def has_text(value) -> bool:
     """True when ``value`` is a string that holds more than white space."""
     return isinstance(value, str) and bool(value.strip())
@@ -136,11 +209,19 @@ def is_hex(value) -> bool:
 
 
 def file_of(test_id: str) -> str:
-    """The file part of a test ID: the text before the first ``::``."""
+    """The file part of a test ID: the text before the first ``::``.
+
+    Ruling 17 moved this here from Task 2: ``collect`` and ``reconcile``
+    (Task 2) and the coverage block and the report (Task 3) call it for
+    "the files that hold a test", so each of them uses one rule.
+
+    >>> file_of("tests/test_a.py::TestX::test_y")
+    'tests/test_a.py'
+    """
     return test_id.split("::", 1)[0]
 
 
-def private_fields(value, machine: Mapping[str, str]) -> bool:
+def private_fields(value, machine: privacy.Machine) -> bool:
     """True when a string in ``value`` (a dict key too) holds a private value of ``machine``.
 
     ``machine`` is ``privacy.machine_values()``, read one time by the caller.
@@ -149,8 +230,7 @@ def private_fields(value, machine: Mapping[str, str]) -> bool:
     while stack:
         item = stack.pop()
         if isinstance(item, str):
-            if privacy.private_hits(item, host=machine["host"], login=machine["login"], home=machine["home"],
-                                    allowed=LEDGER_WORDS):
+            if privacy.private_hits(item, machine, allowed=LEDGER_WORDS):
                 return True
         elif isinstance(item, Mapping):
             stack += [*item.keys(), *item.values()]
@@ -159,15 +239,21 @@ def private_fields(value, machine: Mapping[str, str]) -> bool:
     return False
 
 
+#: FILE_ATTRIBUTE_REPARSE_POINT: a Windows junction or another reparse point (the in-house check of
+#: jacked/credentials/file_store.py and jacked/service/instance_storage.py). It works on Python 3.11 too.
+_REPARSE_POINT = 0x400
+
+
 def is_link(path) -> bool:
-    """True when ``path`` itself is a symbolic link or a Windows junction. A missing path is not a link."""
+    """True when ``path`` itself is a symbolic link, a Windows junction or another reparse point.
+
+    A missing path is not a link.
+    """
     try:
-        if stat.S_ISLNK(os.lstat(path).st_mode):
-            return True
-    except FileNotFoundError:
+        info = os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
         return False
-    junction = getattr(os.path, "isjunction", None)  # Python 3.12 and later
-    return bool(junction and junction(path))
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_POINT)
 
 
 def refuse_links(base: Path, parts: tuple[str, ...]) -> Path:
@@ -181,7 +267,7 @@ def refuse_links(base: Path, parts: tuple[str, ...]) -> Path:
     if not parts:
         raise LinkError("the path has no name below its anchor")
     for part in parts:
-        if not isinstance(part, str) or part in ("", ".", "..") or any(ch in part for ch in "/\\:\0"):
+        if not plain_name(part):
             raise LinkError("a part of the path is not one plain name")
         path = path / part
         if is_link(path):

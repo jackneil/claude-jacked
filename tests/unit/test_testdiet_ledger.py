@@ -20,11 +20,14 @@ from click.testing import CliRunner
 from jacked.cli import main
 from jacked.testdiet import ledger, ledger_proofs, ledger_rows, privacy, tree
 from jacked.testdiet.model import VERDICTS
+from jacked.testdiet.privacy import Machine
 from tests._testdiet import git, hermetic_git, make_case, make_repo, skip_or_fail_in_ci, store_run
 
 GATE = "e5" * 32
 RUN_FOLDER = "docs/test-diet/2026-11-27-trim"
-FAKE_MACHINE = {"host": "box7.example", "login": "zed9", "home": "/home/zed9"}
+FAKE_MACHINE = Machine(host="box7.example", login="zed9", home="/home/zed9")
+#: The real function, kept before the autouse fixture replaces it.
+_REAL_MACHINE_VALUES = privacy.machine_values
 
 FILES = {
     "src/calc.py": b"def add(a, b):\n    return a + b\n\n\ndef sub(a, b):\n    return a - b\n",
@@ -54,7 +57,7 @@ BASE_TESTS = [
 @pytest.fixture(autouse=True)
 def _fixed_machine(monkeypatch):
     """The private values of a fake machine, so no result depends on the host that runs the test."""
-    monkeypatch.setattr(privacy, "machine_values", lambda: dict(FAKE_MACHINE))
+    monkeypatch.setattr(privacy, "machine_values", lambda: FAKE_MACHINE)
 
 
 @dataclass
@@ -289,7 +292,14 @@ def test_a_new_id_that_is_the_target_of_two_renames_is_refused():
     rows = [make_row("R001", SUBJECT, mark="retain", kind=None, renamed_to=[new]),
             make_row("R002", "tests/test_calc.py::test_subtracts", mark="retain", kind=None, renamed_to=[new])]
     problems = ledger_rows.static_problems(make_ledger(None, rows), Path("/x"))
-    assert f"the new ID {new} is the target of two retain rows" in texts(problems)
+    assert f"the new ID {new} of a rename is the target of two rows" in texts(problems)
+    rows[1] = make_row("R002", "tests/test_calc.py::test_subtracts", mark="consolidate", kind="shape",
+                       renamed_to=[new])
+    problems = ledger_rows.static_problems(make_ledger(None, rows), Path("/x"))
+    assert f"the new ID {new} of a rename is the target of two rows" in texts(problems)
+    merge = [make_row(f"R00{i}", test_id, mark="consolidate", kind="shape", renamed_to=[new])
+             for i, test_id in ((1, SUBJECT), (2, "tests/test_calc.py::test_subtracts"))]
+    assert ledger_rows.static_problems(make_ledger(None, merge), Path("/x")) == []
 
 
 def test_a_file_in_two_areas_or_an_unknown_area_state_is_refused():
@@ -478,14 +488,15 @@ def test_a_complete_dead_target_row_on_a_green_baseline_is_ready(store, repo, fo
 
 
 def test_a_skip_row_whose_test_is_skipped_in_each_recorded_run_is_ready(store):
-    record(store, "20261120T090000", tree="a1" * 20, commit="c1" * 20)
-    record(store, "20261121T090000", tree="a2" * 20, commit="c2" * 20, tests=None)
-    record(store, "20261122T090000", tree="a3" * 20, commit="c3" * 20, tests=[])
+    record(store, "20261120T090000")
+    record(store, "20261120T100000", command_sha="f1" * 32, machine_id=None, source="record")
+    record(store, "20261121T090000", tests=None)
+    record(store, "20261122T090000", tests=[])
     assert ledger.verify_ledger(make_ledger(store, [dead_row(store)]), store.place) == []
 
 
 def test_a_skip_row_whose_test_passed_in_one_recorded_run_is_refused(store):
-    older = record(store, "20261120T090000", tree="a1" * 20, commit="c1" * 20, tests=cases({OLD: "passed"}))
+    older = record(store, "20261120T090000", command_sha="f1" * 32, tests=cases({OLD: "passed"}))
     problems = ledger.verify_ledger(make_ledger(store, [dead_row(store)]), store.place)
     assert (f"the test {OLD} is passed in the recorded run {older}; a dead-target cut needs a test that never "
             "passed, and a skipped test that stays skipped in each run") in texts(problems, "R002")
@@ -494,9 +505,18 @@ def test_a_skip_row_whose_test_passed_in_one_recorded_run_is_refused(store):
 @pytest.mark.parametrize("form", ["src/legacy.py", "src/legacy.py::old_func"])
 def test_a_path_form_row_whose_test_passed_or_ran_in_one_recorded_run_is_refused(store, form):
     for when, state in (("20261120T090000", "passed"), ("20261120T100000", "failed")):
-        older = record(store, when, tree="a1" * 20, commit="c1" * 20, tests=cases({OLD: state}))
+        older = record(store, when, tests=cases({OLD: state}))
         problems = ledger.verify_ledger(make_ledger(store, [dead_row(store, form)]), store.place)
         assert any(f"is {state} in the recorded run {older}" in t for t in texts(problems, "R002")), state
+
+
+@pytest.mark.parametrize("form", ["skip", "src/legacy.py", "src/legacy.py::old_func"])
+def test_a_pass_on_an_older_tree_does_not_block_a_dead_target_cut(store, form):
+    older_tree = git(store.repo, "rev-parse", "HEAD~1^{tree}")
+    record(store, "20261120T090000", tree=older_tree, commit=git(store.repo, "rev-parse", "HEAD~1"),
+           tests=cases({OLD: "passed"}))
+    record(store, "20261121T090000", tests=cases())
+    assert ledger.verify_ledger(make_ledger(store, [dead_row(store, form)]), store.place) == []
 
 
 def test_a_skip_form_row_whose_test_is_not_skipped_in_the_baseline_is_refused(store):
@@ -693,10 +713,32 @@ def test_a_proof_patch_file_that_is_not_the_recorded_regular_file_is_refused(tmp
 
 
 def _link_or_skip(link: Path, target: Path) -> None:
+    """Make a symbolic link. These tests are the only proof of the link rule (ruling 6), so CI never skips them."""
     try:
         link.symlink_to(target, target_is_directory=target.is_dir())
     except OSError:
-        pytest.skip("this system cannot make a symbolic link")
+        skip_or_fail_in_ci("this system cannot make a symbolic link")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows folder link")
+def test_a_windows_junction_is_a_link_for_the_reader_and_the_writer(tmp_path):
+    import _winapi
+
+    anchor = tmp_path / "top"
+    anchor.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        _winapi.CreateJunction(str(outside), str(anchor / "docs"))
+    except OSError:
+        skip_or_fail_in_ci("this system cannot make a junction")
+    assert ledger.is_link(anchor / "docs")
+    with pytest.raises(ledger.LinkError):
+        ledger.save_ledger(anchor, ("docs", "ledger.json"), {"rows": []})
+    (outside / "ledger.json").write_bytes(b"{}")
+    with pytest.raises(ledger.LinkError):
+        ledger.open_no_link(anchor, ("docs", "ledger.json"))
+    assert list(outside.iterdir()) == [outside / "ledger.json"]
 
 
 def test_a_proof_patch_that_holds_the_home_path_is_refused(tmp_path):
@@ -713,22 +755,37 @@ def test_a_proof_patch_that_holds_the_home_path_is_refused(tmp_path):
 
 
 def test_the_login_as_a_plain_word_is_not_a_private_value():
-    assert privacy.private_hits("the runner of the gate", host="", login="runner", home="/home/runner") == []
-    assert privacy.private_hits("RUNNER runs", host="", login="runner", home="/x") == []
+    assert privacy.private_hits("the runner of the gate", Machine(host="", login="runner", home="/home/runner")) == []
+    assert privacy.private_hits("RUNNER runs", Machine(host="", login="runner", home="/x")) == []
 
 
 def test_the_login_in_a_path_or_before_an_at_sign_is_a_private_value():
-    assert privacy.private_hits("see /work/runner/a", host="", login="runner", home="/x") == ["runner"]
-    assert privacy.private_hits("see C:\\runner", host="", login="runner", home="/x") == ["runner"]
-    assert privacy.private_hits("mail runner@box", host="", login="runner", home="/x") == ["runner"]
-    assert privacy.private_hits("/runners and xrunner@", host="", login="runner", home="/x") == []
+    assert privacy.private_hits("see /work/runner/a", Machine(host="", login="runner", home="/x")) == ["runner"]
+    assert privacy.private_hits("see C:\\runner", Machine(host="", login="runner", home="/x")) == ["runner"]
+    assert privacy.private_hits("mail runner@box", Machine(host="", login="runner", home="/x")) == ["runner"]
+    assert privacy.private_hits("/runners and xrunner@", Machine(host="", login="runner", home="/x")) == []
 
 
-def test_machine_values_gives_the_three_values(monkeypatch):
-    monkeypatch.undo()
-    values = privacy.machine_values()
-    assert set(values) == {"host", "login", "home"}
-    assert all(isinstance(v, str) for v in values.values())
+def test_machine_values_gives_the_three_values():
+    values = _REAL_MACHINE_VALUES()
+    assert isinstance(values, Machine)
+    assert all(isinstance(v, str) for v in (values.host, values.login, values.home))
+
+
+@pytest.mark.parametrize("home", ["/", "C:\\", "C:/", "\\"])
+def test_a_home_that_is_a_file_system_root_is_not_a_private_value(home):
+    assert privacy.private_hits("see /usr/x and C:\\x", Machine(host="", login="", home=home)) == []
+
+
+def test_print_problems_redacts_each_private_value_in_each_line(capsys):
+    problems = [ledger.Problem("R001", "the test /home/zed9/t.py::x is not in the baseline"),
+                ledger.Problem(None, "the field scope came from box7 and zed9@box7.example")]
+    ledger.print_problems(problems)
+    err = capsys.readouterr().err
+    assert "zed9" not in err and "box7" not in err
+    assert err.splitlines() == [
+        "jacked tests: R001: the test (private value)/t.py::x is not in the baseline",
+        "jacked tests: the field scope came from (private value) and (private value)@(private value)"]
 
 
 def test_a_ledger_value_that_holds_the_home_path_is_refused(tmp_path):
@@ -740,7 +797,7 @@ def test_a_ledger_value_that_holds_the_home_path_is_refused(tmp_path):
 
 
 def test_a_ledger_word_named_like_the_host_is_not_a_private_value(monkeypatch):
-    monkeypatch.setattr(privacy, "machine_values", lambda: {"host": "local.lan", "login": "", "home": "/home/q"})
+    monkeypatch.setattr(privacy, "machine_values", lambda: Machine(host="local.lan", login="", home="/home/q"))
     rows = [make_row("R001", SUBJECT, mark="tier", kind=None, tier_runner="local", tier_cadence="daily")]
     assert ledger_rows.static_problems(make_ledger(None, rows), Path("/x")) == []
 
@@ -854,10 +911,25 @@ def test_a_link_inside_the_work_tree_on_the_way_to_the_ledger_is_refused(repo):
     assert any("link" in t for t in texts(problems, None))
 
 
-def test_a_ledger_at_the_top_of_the_work_tree_is_refused(repo):
-    place = ledger.LedgerPlace(store=repo.store, ledger_dir=repo.top, top=repo.top)
+@pytest.mark.parametrize("folder", [".", "tests/unit", "docs/test-diet", "docs/test-diet/a/b", "docs/other/a"])
+def test_a_ledger_in_a_folder_that_is_not_a_run_folder_is_refused(repo, folder):
+    ledger_dir = repo.top / folder
+    ledger_dir.mkdir(parents=True, exist_ok=True)
+    place = ledger.LedgerPlace(store=repo.store, ledger_dir=ledger_dir, top=repo.top)
     problems = ledger.verify_ledger(make_ledger(repo, []), place)
-    assert any("below the top of the work tree" in t for t in texts(problems, None))
+    assert any("must be in a run folder docs/test-diet/<name>" in t for t in texts(problems, None))
+
+
+def test_a_ledger_in_tests_cannot_hide_a_test_edit_in_the_chain(repo):
+    (repo.top / "tests" / "unit").mkdir(parents=True)
+    place = ledger.LedgerPlace(store=repo.store, ledger_dir=repo.top / "tests" / "unit", top=repo.top)
+    _write(repo.repo, {"tests/unit/ledger.json": b"{}\n", "tests/unit/test_x.py": b"def test_x():\n    pass\n"})
+    _, before = commit_all(repo.repo, "ledger and a test in tests/unit")
+    problems = ledger.verify_ledger(make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)}), place)
+    assert ("the before tree of batch 1 differs from base_tree outside the run folder: 2 paths, such as "
+            "tests/unit/ledger.json") in texts(problems, None)
+    assert ledger.outside_run_folder(place, repo.base_tree, before) == ["tests/unit/ledger.json",
+                                                                       "tests/unit/test_x.py"]
 
 
 def _ledger_commit(world: World, name: str = "ledger.json", text: bytes = b"{}\n") -> tuple[str, str]:
@@ -915,6 +987,28 @@ def test_a_chain_link_that_differs_outside_the_run_folder_is_refused(repo):
     problems = ledger.verify_ledger(data, repo.place)
     assert ("the before tree of batch 2 differs from the after tree of batch 1 outside the run folder: 1 path, "
             "such as src/calc.py") in texts(problems, None)
+
+
+def test_a_chain_link_that_differs_by_another_file_of_the_run_folder_is_refused(repo):
+    _write(repo.repo, {f"{RUN_FOLDER}/ledger.json": b"{}\n", f"{RUN_FOLDER}/extra.py": b"x = 1\n"})
+    _, before = commit_all(repo.repo, "ledger and an extra file")
+    problems = ledger.verify_ledger(make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)}),
+                                    repo.place)
+    assert ("the before tree of batch 1 differs from base_tree outside the run folder: 1 path, such as "
+            f"{RUN_FOLDER}/extra.py") in texts(problems, None)
+
+
+def test_a_chain_link_that_differs_only_by_the_three_run_files_passes(repo):
+    _write(repo.repo, {f"{RUN_FOLDER}/ledger.json": b"{}\n", f"{RUN_FOLDER}/report.html": b"<p>r</p>\n",
+                       f"{RUN_FOLDER}/proofs/R001.patch": b"--- a\n+++ b\n"})
+    _, before = commit_all(repo.repo, "the three run files")
+    assert ledger.outside_run_folder(repo.place, repo.base_tree, before) == []
+    data = make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)})
+    assert ledger.verify_ledger(data, repo.place) == []
+    _write(repo.repo, {f"{RUN_FOLDER}/proofs/notes.patch": b"x\n", f"{RUN_FOLDER}/proofs/R1.patch": b"x\n"})
+    _, after = commit_all(repo.repo, "two names that are not run files")
+    assert ledger.outside_run_folder(repo.place, before, after) == [f"{RUN_FOLDER}/proofs/R1.patch",
+                                                                   f"{RUN_FOLDER}/proofs/notes.patch"]
 
 
 def test_a_path_whose_name_only_starts_with_the_run_folder_name_is_outside_it(repo):
@@ -978,6 +1072,17 @@ def test_a_proof_of_an_older_body_of_the_new_form_is_refused(repo):
     problems = ledger.verify_ledger(data, repo.place)
     assert ("the after blob is not the body of tests/test_calc.py in the after tree of batch 1: the proof ran "
             "on an older body. Run the proof again.") in texts(problems, "R001")
+
+
+def test_a_chain_proof_whose_commits_are_not_the_commits_of_its_batch_is_refused(repo):
+    data, _, _, _, _ = _speed_chain(repo)
+    commits = data["rows"][0]["proof"]["commits"]
+    commits["subject"], commits["after"] = commits["after"], commits["subject"]
+    problems = ledger.verify_ledger(data, repo.place)
+    assert ("the proof commit after is not a commit of the chain: its tree differs from the after tree of batch 1 "
+            "outside the run files") in texts(problems, "R001")
+    assert ("the proof commit subject is not a commit of the chain: its tree differs from the before tree of "
+            "batch 1 outside the run files") in texts(problems, "R001")
 
 
 def test_a_proof_whose_subject_is_not_the_body_of_the_before_tree_is_refused(repo):
@@ -1062,3 +1167,72 @@ def test_verify_never_raises_on_a_ledger_of_the_wrong_shape(repo):
                  {"base_tree": 5, "rows": [make_row("R001", SUBJECT, keeper=KEEPER)]}):
         assert ledger.verify_ledger(data, repo.place)
     assert os.path.isdir(repo.ledger_dir)
+
+
+# --------------------------------------------------------------------------- fix round 2
+
+
+def test_an_unknown_field_of_an_area_a_failing_set_a_blob_or_the_commits_is_refused(store):
+    areas = {"calc": {"files": ["tests/test_calc.py"], "state": "open", "owner": "x"}}
+    sets = [{"signature": "ab" * 32, "tests": [SUBJECT], "base": "failed", "verdict": "known-failure",
+             "row": None, "note": "y"}]
+    problems = ledger_rows.static_problems(make_ledger(store, [], areas=areas, failing_sets=sets), store.top)
+    assert "the field owner is not a field of an area" in texts(problems, None)
+    assert "the field note is not a field of a failing set" in texts(problems, None)
+    row = covered_row(store)
+    row["proof"]["blobs"]["subject"]["mode"] = "100644"
+    problems = ledger.verify_ledger(make_ledger(store, [row]), store.place)
+    assert texts(problems, "R001") == ["the field mode is not a field of a blob entry"]
+    data, _, _, _, _ = _speed_chain(store)
+    data["rows"][0]["proof"]["commits"]["scratch"] = store.base_commit
+    problems = ledger.verify_ledger(data, store.place)
+    assert texts(problems, "R001") == ["the field scratch is not a field of the commits of a proof"]
+
+
+@pytest.mark.parametrize("item, fragment", [
+    ({"signature": "not a sha"}, "the signature of a failing set is not a SHA-256"),
+    ({"tests": []}, "the tests of a failing set are not a list of test IDs"),
+    ({"tests": [" "]}, "the tests of a failing set are not a list of test IDs"),
+    ({"tests": "x"}, "the tests of a failing set are not a list of test IDs"),
+])
+def test_the_signature_and_the_tests_of_a_failing_set_are_checked(item, fragment):
+    base = {"signature": "ab" * 32, "tests": [SUBJECT], "base": "failed", "verdict": "known-failure", "row": None}
+    problems = ledger_rows.static_problems(make_ledger(None, [], failing_sets=[{**base, **item}]), Path("/x"))
+    assert texts(problems, None) == [fragment]
+
+
+def test_one_verify_reads_the_store_one_time(store, capsys):
+    runs = store.store / "runs"
+    (runs / "20261101T000000000000Z-0a0b0c0d.meta.json").write_bytes(b"{damaged")
+    data = make_ledger(store, [covered_row(store), dead_row(store)])
+    assert ledger.verify_ledger(data, store.place) == []
+    warnings = [line for line in capsys.readouterr().err.splitlines() if "damaged record" in line]
+    assert len(warnings) == 1
+
+
+def test_verify_reads_the_ledger_at_the_checked_path(repo, monkeypatch):
+    monkeypatch.chdir(repo.top)
+    _write_ledger(repo, make_ledger(repo, [covered_row(repo)]))
+    elsewhere = repo.top.parent / "elsewhere"
+    (elsewhere / "inner").mkdir(parents=True)
+    (elsewhere / "2026-11-27-trim").mkdir()
+    (elsewhere / "2026-11-27-trim" / "ledger.json").write_bytes(b"{not json")
+    _link_or_skip(repo.top / "docs" / "test-diet" / "link", elsewhere / "inner")
+    path = "docs/test-diet/link/../2026-11-27-trim/ledger.json"
+    result = CliRunner().invoke(main, ["tests", "ledger", "verify", path], catch_exceptions=False)
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."]
+
+
+def test_a_link_below_the_common_git_directory_is_refused(repo):
+    common = tree.common_dir(repo.top)
+    (common / "jacked-test-diet").mkdir()
+    outside = repo.top.parent / "outside"
+    (outside / "run").mkdir(parents=True)
+    _link_or_skip(common / "jacked-test-diet" / "linked", outside)
+    place = ledger.LedgerPlace(store=repo.store, ledger_dir=common / "jacked-test-diet" / "linked" / "run",
+                               top=repo.top)
+    with pytest.raises(ledger.LinkError):
+        ledger.run_folder(place)
+    plain = ledger.LedgerPlace(store=repo.store, ledger_dir=common / "jacked-test-diet", top=repo.top)
+    assert ledger.run_folder(plain) is None

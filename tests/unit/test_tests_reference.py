@@ -21,6 +21,7 @@ import pytest
 
 from jacked.cli import main
 from jacked.testdiet import privacy
+from jacked.testdiet.privacy import Machine
 from tests._testdiet import private_hits, skip_or_fail_in_ci
 
 REPO = Path(__file__).resolve().parents[2]
@@ -264,11 +265,11 @@ def _recorder_words() -> frozenset[str]:
 
 
 def test_a_host_named_like_a_recorder_word_is_not_a_hit_and_the_real_home_is_checked():
-    assert private_hits("the local machine", host="local.lan", login="", home="/x",
+    assert private_hits("the local machine", Machine(host="local.lan", login="", home="/x"),
                         allowed=_recorder_words()) == []
-    assert private_hits("the local machine", host="local.lan", login="", home="/x") == ["local"]
+    assert private_hits("the local machine", Machine(host="local.lan", login="", home="/x")) == ["local"]
     home = os.environ.get("JACKED_TESTS_REAL_HOME") or str(Path.home())
-    assert private_hits(f"see {home}/x", host="", login="", home=home) == [home]
+    assert private_hits(f"see {home}/x", Machine(host="", login="", home=home)) == [home]
 
 
 @pytest.mark.parametrize("name", sorted(DOCS))
@@ -283,8 +284,8 @@ def test_the_new_sections_have_no_em_dash_and_name_no_host(name):
     home = os.environ.get("JACKED_TESTS_REAL_HOME") or str(Path.home())
     # A host whose first part is a word of the recorder (a command, an
     # option, a machine label) is not a hit.
-    login = privacy.machine_values()["login"]
-    assert private_hits(section, host=host, login=login, home=home, allowed=_recorder_words()) == []
+    login = privacy.machine_values().login
+    assert private_hits(section, Machine(host=host, login=login, home=home), allowed=_recorder_words()) == []
     for shape in ("/Users/", "/home/", "C:\\Users", "/private/var/", "/var/folders/"):
         assert shape not in section, shape
     assert not re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", section)

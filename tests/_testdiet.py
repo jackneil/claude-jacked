@@ -64,11 +64,11 @@ def provenance() -> dict:
     return json.loads((FIXTURES / "PROVENANCE.json").read_bytes())
 
 
-def private_hits(text: str, *, host: str, login: str, home: str, allowed: frozenset[str] = frozenset()) -> list[str]:
-    """Return each private value that ``text`` holds: ``jacked.testdiet.privacy.private_hits``."""
+def private_hits(text: str, machine, *, allowed: frozenset[str] = frozenset()) -> list[str]:
+    """Return each private value of ``machine`` that ``text`` holds: ``jacked.testdiet.privacy.private_hits``."""
     from jacked.testdiet import privacy
 
-    return privacy.private_hits(text, host=host, login=login, home=home, allowed=allowed)
+    return privacy.private_hits(text, machine, allowed=allowed)
 
 
 #: The git variables that point git at another repository, index, object store or config.

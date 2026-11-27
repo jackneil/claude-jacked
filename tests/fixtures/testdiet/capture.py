@@ -56,6 +56,7 @@ PROVENANCE = HERE / "PROVENANCE.json"
 REPORT_HOST = "gate.example"
 
 sys.path.insert(0, str(REPO_ROOT))
+from jacked.testdiet.privacy import Machine  # noqa: E402
 from tests._testdiet import REPORT_ROOT, private_hits  # noqa: E402
 
 # Exact versions, with the publish date of each one (from the registry).
@@ -288,7 +289,7 @@ def _rewrite(data: bytes, roots: list[str]) -> bytes:
 
 
 def _check_private(label: str, data: bytes, private: dict[str, str]) -> None:
-    hits = private_hits(data.decode("utf-8", errors="replace"), **private)
+    hits = private_hits(data.decode("utf-8", errors="replace"), Machine(**private))
     if hits:
         raise CaptureError(f"{label} still holds a private value of this machine ({len(hits)} hit(s)); nothing written")
 

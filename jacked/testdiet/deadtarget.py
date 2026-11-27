@@ -61,7 +61,7 @@ def check_dead_targets(check: Check) -> None:
         return
     top = check.place.top
     base_tree = check.ledger["base_tree"]
-    dead_files = {base.files.get(row["id"]) for _, row in rows} - {None}
+    dead_files = {base.files.get(test_id) for test_id in dead_target_ids(check.rows)} - {None}
     for label, row in rows:
         form = parse_form(row.get("dead_target"), top)
         if form is None or form[0] == "skip":
@@ -121,6 +121,11 @@ def _whole_word_in(top: Path, tree_hash: str, word: str, path: str) -> bool:
 
 
 def dead_target_ids(rows: list[tuple[str, Mapping]]) -> set[str]:
-    """The test IDs of the dead-target cut rows."""
+    """The test IDs of the dead-target cut rows: a ``(label, row)`` list, as ``Check.rows`` holds.
+
+    ``check_dead_targets`` leaves the files of these tests out of the name
+    check of a ``path::name`` form. ``reconcile`` (Task 2) calls it too,
+    because ruling 8 makes reconcile use the dead-target check of Task 1.
+    """
     return {row["id"] for _, row in rows if row.get("kind") == "dead-target" and row.get("mark") in
             ("delete", "consolidate")}
