@@ -99,6 +99,14 @@ if [ "$CLI" != "$TMP/$ASSET" ]; then
 fi
 chmod +x "$CLI"
 
+# The browser targets for autoprefixer. Safari still needs the -webkit-
+# text-decoration longhands: it does not support an unprefixed
+# text-decoration-style (https://caniuse.com/text-decoration, note 2), so
+# without them the dotted underline of a plan label draws solid. The Play
+# runtime kept these prefixes; this query keeps them too.
+export BROWSERSLIST="defaults, safari >= 12"
+unset BROWSERSLIST_CONFIG BROWSERSLIST_ENV
+
 printf '@tailwind base;\n@tailwind components;\n@tailwind utilities;\n' > "$TMP/input.css"
 
 (cd "$WEB" && "$CLI" --config "$CONFIG" --input "$TMP/input.css" --output "$TMP/tailwind.css")

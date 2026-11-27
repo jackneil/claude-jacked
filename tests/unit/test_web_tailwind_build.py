@@ -802,3 +802,12 @@ def test_no_house_keyframes_share_a_name_with_tailwind():
         house |= keyframes(_read(WEB / "css" / name))
     assert tailwind, "the built CSS has no keyframes: the test reads the wrong file"
     assert not tailwind & house
+
+
+def test_the_css_keeps_the_safari_text_decoration_prefixes():
+    """Safari has no unprefixed text-decoration-style (caniuse, text-decoration,
+    note 2). Without the -webkit- longhand a dotted underline draws solid."""
+    rules = dict(re.findall(r"\n(\.[\w-]+) \{([^}]*)\}", _read(CSS)))
+    assert "-webkit-text-decoration-style: dotted" in rules[".decoration-dotted"]
+    assert "-webkit-text-decoration-line: underline" in rules[".underline"]
+    assert 'export BROWSERSLIST="defaults, safari >= 12"' in _read(SCRIPT)
