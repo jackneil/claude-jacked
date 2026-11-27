@@ -40,7 +40,7 @@ from jacked.web import oauth as oauth_mod
 from jacked.web.database import Database
 
 PACKAGE = Path(__file__).resolve().parents[3] / "jacked"
-TAILNET_IP = "100.101.102.103"
+TAILNET_IP = "100.64.47.72"
 
 # Each way a request that is not local can reach the service. All refused.
 NOT_LOCAL = {

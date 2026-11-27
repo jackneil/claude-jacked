@@ -29,7 +29,7 @@ from jacked.api.remote_access import (
 
 # A real tailnet address (CGNAT 100.64.0.0/10) and a LAN address that is NOT
 # on the tailnet — the pair the whole policy turns on.
-TAILNET_IP = "100.101.102.103"
+TAILNET_IP = "100.64.47.72"
 LAN_IP = "192.168.42.5"
 TAILNET_IPV6 = "fd7a:115c:a1e0::1"
 
