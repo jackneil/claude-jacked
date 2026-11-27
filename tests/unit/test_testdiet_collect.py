@@ -880,3 +880,69 @@ def test_a_collection_that_prune_cannot_delete_gives_exit_1_and_one_line(repo, h
     assert result.exit_code == 1
     assert f"jacked tests: cannot delete {kept}.meta.json (PermissionError)" in result.stderr.splitlines()
     assert "1 collection stays in the history." in result.stdout.splitlines()
+
+
+# --------------------------------------------------------------------------- a pytest gate whose rootdir is a folder
+
+
+_SUB_GATE = {"sub/pytest.ini": b"[pytest]\n",
+             "sub/tests/test_x.py": (b"def test_a():\n    pass\n\n\nclass TestGroup:\n"
+                                     b"    def test_b(self):\n        pass\n"),
+             "sub/tests/test_y.py": b"import pytest\n\n\n@pytest.mark.parametrize('n', [1, 2])\n"
+                                    b"def test_c(n):\n    pass\n"}
+_SUB_PYTEST = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:randomly"]
+
+
+def _sub_gate(repo, monkeypatch, files):
+    """Write ``files``, run the pytest gate in sub with its rootdir there, and return its meta and its cases."""
+    for name, data in files.items():
+        (repo.top / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / name).write_bytes(data)
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.chdir(repo.top / "sub")
+    result = invoke("run", "--kind", "full", "--", *_SUB_PYTEST, "-q", "--junitxml={junit}", "tests")
+    assert result.exit_code == 0, result.stderr
+    meta = next(history.iter_runs(repo.store))
+    return meta, history.load_tests(repo.store, meta.id).tests
+
+
+def test_a_pytest_gate_whose_rootdir_is_a_subfolder_records_the_ids_of_its_listing(repo, here, monkeypatch):
+    for name, data in _SUB_GATE.items():
+        (repo.top / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / name).write_bytes(data)
+    commit_all(repo.repo, "a pytest gate with its rootdir in sub")
+    meta, cases = _sub_gate(repo, monkeypatch, {})
+    assert (meta.folder, meta.verdict, meta.tree_changed, meta.tree.clean) == ("sub", "passed", False, True)
+    listed = store.read_collection(repo.store, collect_id(*_SUB_PYTEST, "--collect-only", "-q", "tests")).ids
+    assert sorted(case.id for case in cases) == sorted(listed) == [
+        "tests/test_x.py::TestGroup::test_b", "tests/test_x.py::test_a", "tests/test_y.py::test_c[1]",
+        "tests/test_y.py::test_c[2]"]
+    # The file is as pytest names it, the input of the one resolver (ruling 36).
+    assert all(case.file == file_of("pytest", case.id) for case in cases)
+    resolved = resolve_files(repo.top, meta.tree.tree, "sub", {case.file for case in cases})
+    assert resolved == {"tests/test_x.py": "sub/tests/test_x.py", "tests/test_y.py": "sub/tests/test_y.py"}
+
+
+def test_a_pytest_gate_in_a_subfolder_with_a_new_file_that_is_not_committed_records_its_listing_ids(
+        repo, here, monkeypatch):
+    for name, data in _SUB_GATE.items():
+        (repo.top / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / name).write_bytes(data)
+    commit_all(repo.repo, "a pytest gate with its rootdir in sub")
+    # The recorded tree of a dirty work tree holds the new file through the objects of the run.
+    meta, cases = _sub_gate(repo, monkeypatch, {"sub/tests/test_new.py": b"def test_n():\n    pass\n"})
+    assert (meta.folder, meta.tree.clean) == ("sub", False)
+    assert "tests/test_new.py::test_n" in {case.id for case in cases}
+    # No case keeps a class-name ID (tests.test_new::test_n): each one is path::name, as the listing prints it.
+    assert all(case.id.startswith("tests/") and ".py::" in case.id for case in cases), sorted(c.id for c in cases)
+    assert len(cases) == 5
+
+
+def test_a_recorded_tree_that_git_cannot_list_gives_one_line_and_no_file(repo, capsys):
+    from jacked.testdiet.treefiles import TreeView
+
+    view = TreeView(repo.top, "ab" * 20, "sub")
+    assert view.find("tests/test_x.py") is None and view.paths == frozenset()
+    lines = [line for line in capsys.readouterr().err.splitlines() if "cannot be listed" in line]
+    assert len(lines) == 1 and "keeps its class name in its ID" in lines[0]

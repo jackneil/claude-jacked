@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from jacked.regular_file import NotRegularFileError, is_reparse_point
-from jacked.testdiet import ids, model, privacy, tree
+from jacked.testdiet import ids, model, privacy, tree, treefiles
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.record import LOCAL
 
@@ -260,12 +260,14 @@ def resolve_files(top: Path, tree_hash: str, folder: str, files) -> dict[str, st
     """Map each file of ``files`` (as a runner names it) to its path from the top of the work tree.
 
     Ruling 36: ``reconcile``, its deleted-path rule and the dead-target link
-    check call this one function. A runner names a file from its own root,
-    which is often the folder of the gate. In a folder that is not the top,
-    a file ``f`` maps to ``folder/f`` when the tree ``tree_hash`` holds that
-    path, else to ``f`` when the tree holds it; a file that the tree does
-    not hold is not in the map. At the top, each file maps to itself, and
-    no git call runs. A git failure raises ``TreeError``.
+    check call this one function, and the rule is ``treefiles.tree_path``,
+    which the pytest lookup of the JUnit reader uses too. A runner names a
+    file from its own root, which is often the folder of the gate. In a
+    folder that is not the top, a file ``f`` maps to ``folder/f`` when the
+    tree ``tree_hash`` holds that path, else to ``f`` when the tree holds
+    it; a file that the tree does not hold is not in the map. At the top,
+    each file maps to itself, and no git call runs. A git failure raises
+    ``TreeError``.
 
     >>> resolve_files(Path("."), "ab" * 20, ".", ["tests/test_a.py", None])
     {'tests/test_a.py': 'tests/test_a.py'}
@@ -273,18 +275,9 @@ def resolve_files(top: Path, tree_hash: str, folder: str, files) -> dict[str, st
     names = {name for name in files if name}
     if folder in ("", "."):
         return {name: name for name in names}
-    code, out = tree.git(Path(top), "ls-tree", "-r", "-z", "--name-only", "--end-of-options", tree_hash)
-    if code != 0:
-        raise tree.TreeError(f"git ls-tree exited with {code}; a tree object can be missing")
-    paths = {model.git_name(item) for item in out.split(b"\0") if item}
-    found = {}
-    for name in names:
-        joined = f"{folder}/{name}"
-        if joined in paths:
-            found[name] = joined
-        elif name in paths:
-            found[name] = name
-    return found
+    paths = treefiles.tree_paths(Path(top), tree_hash)
+    found = {name: treefiles.tree_path(paths, folder, name) for name in names}
+    return {name: path for name, path in found.items() if path is not None}
 
 
 def private_fields(value, machine: privacy.Machine) -> bool:

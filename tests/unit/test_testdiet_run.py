@@ -26,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from jacked.testdiet import globs, history, junit, machine, process, record, reports, run, tree
+from jacked.testdiet.ids import TreeLookup
 from jacked.testdiet.model import TreeId
 from tests._testdiet import fixture_project, fixture_reports, make_repo, skip_or_fail_in_ci
 from tests._testdiet import git as _git
@@ -326,9 +327,9 @@ def _boom(*args, **kwargs):
 
 
 @pytest.mark.parametrize("owner, name", [
-    (history, "write_run"), (tree, "tree_state"), (junit, "read_junit"), (tree, "store_dir"),
+    (history, "write_run"), (tree, "tree_state"), (junit, "read_cases"), (tree, "store_dir"),
     (globs, "input_fingerprint"),
-], ids=["write_run", "tree_state", "read_junit", "store_dir", "input_fingerprint"])
+], ids=["write_run", "tree_state", "read_cases", "store_dir", "input_fingerprint"])
 @pytest.mark.parametrize("code", [0, 7])
 def test_a_recorder_error_in_one_step_does_not_change_the_exit_code(repo, monkeypatch, capsys, owner,
                                                                     name, code):
@@ -343,7 +344,7 @@ def test_a_recorder_error_in_one_step_does_not_change_the_exit_code(repo, monkey
         return
     [meta] = runs
     assert meta.exit_code == code
-    if name == "read_junit":
+    if name == "read_cases":
         assert meta.counts is None and meta.verdict == ("failed" if code else "no-data")
     elif name == "tree_state":
         assert meta.tree is None and meta.tree_changed is None
@@ -440,7 +441,7 @@ def test_an_interrupt_after_the_gate_keeps_its_exit_code_and_writes_a_record_tha
     def interrupt(*args, **kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(junit, "read_junit", interrupt)
+    monkeypatch.setattr(junit, "read_cases", interrupt)
     assert run.run_gate(junit_gate(0, GREEN), cwd=repo) == 0
     err = capsys.readouterr().err
     lines = [line for line in err.splitlines() if "after the gate stopped" in line]
@@ -895,7 +896,7 @@ def test_a_sigterm_during_the_post_run_steps_keeps_the_code_and_cleans_up(repo, 
         time.sleep(10)
         raise AssertionError("the signal did not stop the recorder")
 
-    monkeypatch.setattr(junit, "read_junit", slow_read)
+    monkeypatch.setattr(junit, "read_cases", slow_read)
     caught = _CaughtTerm()
     previous = signal.signal(signal.SIGTERM, caught)
     try:
@@ -1320,8 +1321,8 @@ def test_a_gate_that_changes_an_input_file_cannot_prove_a_tree(repo, capsys):
 
 @pytest.mark.parametrize("owner, name, consequence", [
     (history, "write_run", "The run is not recorded."),
-    (junit, "read_junit", "The run has no test data."),
-], ids=["write_run", "read_junit"])
+    (junit, "read_cases", "The run has no test data."),
+], ids=["write_run", "read_cases"])
 def test_a_failed_recorder_step_says_what_it_costs_and_prints_no_traceback(repo, monkeypatch, capsys,
                                                                             owner, name, consequence):
     monkeypatch.setattr(owner, name, _boom)
@@ -1345,7 +1346,7 @@ def test_the_fixed_reports_are_listed_one_time_after_the_gate(repo, monkeypatch)
     calls = []
     real = _globs.matches
     monkeypatch.setattr(_globs, "matches", lambda top, pattern: calls.append(pattern) or real(top, pattern))
-    reports.read_reports(repo, None, ["a/*.xml", "b/*.xml"], {}, None)
+    reports.read_reports(TreeLookup(repo), None, ["a/*.xml", "b/*.xml"], {}, None)
     assert calls == ["a/*.xml", "b/*.xml"]
 
 

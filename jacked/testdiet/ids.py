@@ -23,6 +23,14 @@ A JUnit file of pytest, Go and nextest holds no file path. For these runners
 the file comes from a lookup in the tree. A lookup that the tree does not
 prove gives ``None``. The ``file`` of a case is always a relative POSIX path
 inside the root.
+
+A pytest gate whose rootdir is a folder below the top names its files from
+that folder (classname ``tests.test_a``). With a ``treefiles.TreeView`` of
+the recorded tree, the lookup finds ``tests/test_a.py`` in that tree, the
+path of the gate folder first (ruling 36). The ID and the file keep the path
+as pytest names it, so the ID is the ID of the listing
+(``tests/test_a.py::test_b``), and the consumers map the file to the top with
+``ledger_model.resolve_files``, the same rule.
 """
 
 from __future__ import annotations
@@ -35,6 +43,7 @@ from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet.model import SCRIPT_FILE_RE, ListingError
+from jacked.testdiet.treefiles import TreeView
 
 #: The runners whose listing omits each skipped test (``vitest list``, also with ``--no-staticParse``).
 #: A collection of such a runner cannot show a skipped test (ruling 35).
@@ -108,10 +117,17 @@ class TreeLookup:
     One object reads each file, lists each folder and answers each lookup
     one time: the answers are kept for the life of the object, because the
     tree does not change during one read. Make a new one for each read.
+
+    ``view`` is the recorded tree of a run whose gate is in a folder below
+    the top (``treefiles.TreeView``). The pytest lookup then proves each
+    file in that tree, the path of the gate folder first (ruling 36). With
+    no view, it proves the file in the work tree at the top. The file that
+    it gives is always the path as pytest names it.
     """
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, view: TreeView | None = None):
         self.root = root
+        self.view = view
         self._manifests: dict[str, list[str]] = {}
         self._texts: dict[str, bytes | None] = {}
         self._memo: dict[tuple, object] = {}
@@ -150,7 +166,7 @@ class TreeLookup:
         return self._manifests[name]
 
     def pytest_module(self, dotted: str) -> tuple[str, list[str]] | None:
-        """Find the longest dotted prefix that is a ``.py`` file. Return it and the rest."""
+        """Find the longest dotted prefix that is a ``.py`` file. Return it, as pytest names it, and the rest."""
         return self._cached(("pytest", dotted), lambda: self._pytest_module(dotted))
 
     def _pytest_module(self, dotted: str) -> tuple[str, list[str]] | None:
@@ -159,9 +175,15 @@ class TreeLookup:
             return None
         for end in range(len(parts), 0, -1):
             rel = "/".join(parts[:end]) + ".py"
-            if relative_path(rel, root=self.root) and self._in_root(rel):
+            if relative_path(rel, root=self.root) and self._holds(rel):
                 return rel, parts[end:]
         return None
+
+    def _holds(self, rel: str) -> bool:
+        """True when the tree holds the file ``rel`` that pytest names: the view when there is one, else the root."""
+        if self.view is not None:
+            return self.view.find(rel) is not None
+        return self._in_root(rel)
 
     def go_file(self, package: str, test: str) -> str | None:
         """Find the ``_test.go`` file of ``package`` that declares ``func test(``."""

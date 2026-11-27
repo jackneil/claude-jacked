@@ -221,7 +221,17 @@ def read_junit(paths: Sequence[Path], *, root: Path, report_root: str | None = N
     ``flaky`` only through a rerun marker inside one element (the
     ``flakyFailure`` and ``rerunFailure`` children).
     """
-    lookup = TreeLookup(root)
+    return read_cases(paths, TreeLookup(root), report_root=report_root, runner=runner)
+
+
+def read_cases(paths: Sequence[Path], lookup: TreeLookup, *, report_root: str | None = None,
+               runner: str | None = None) -> RunData:
+    """``read_junit`` with a lookup that the caller made: ``lookup.root`` is the folder of the repository.
+
+    ``jacked tests run`` gives a lookup with the view of its recorded tree
+    when its gate is in a folder below the top (``treefiles.TreeView``).
+    """
+    root = lookup.root
     runners: list[str] = []
     suite_failures = 0
     merged: dict[str, dict] = {}

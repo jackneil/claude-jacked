@@ -24,10 +24,12 @@ from pathlib import Path
 from jacked.public_errors import os_error_reason
 from jacked.testdiet import globs, history, machine, reports, tree
 from jacked.testdiet.cleanup import remove_tree_quietly
+from jacked.testdiet.ids import TreeLookup
 from jacked.testdiet.model import SCHEMA, RunMeta, TreeId, emit
 from jacked.testdiet.process import EXIT_INTERRUPTED, Signals, Stopped, start_and_wait
 from jacked.testdiet.record import (INPUTS_UNAVAILABLE, LOCAL, NO_DATA_REPAIR, check_options, guard, now_utc,
                                     repeat_notice)
+from jacked.testdiet.treefiles import TreeView
 
 logger = logging.getLogger(__name__)
 
@@ -213,7 +215,7 @@ class _Run:
             if self.signals.stopped is not None:
                 raise Stopped(self.signals.stopped)
             self.data = guard("read the report",
-                              lambda: reports.read_reports(top, self.report, opt.junit, self.fixed_before,
+                              lambda: reports.read_reports(self.lookup(), self.report, opt.junit, self.fixed_before,
                                                            opt.runner), None, then="The run has no test data.")
             if self.report_dir is not None:
                 remove_tree_quietly(self.report_dir)
@@ -233,6 +235,17 @@ class _Run:
             guard("write the record", self.write, None, then=NOT_RECORDED)
         finally:
             self.signals.raise_ok = False
+
+    def lookup(self) -> TreeLookup:
+        """The lookup of the report read. A gate in a folder below the top gets the view of the recorded tree.
+
+        So a pytest gate whose rootdir is that folder records the IDs of its
+        listing: the view proves each file in the recorded tree, the path of
+        the gate folder first (``ids.TreeLookup``).
+        """
+        if self.before is None or self.folder in (None, "."):
+            return TreeLookup(self.top)
+        return TreeLookup(self.top, TreeView(self.top, self.before.tree, self.folder, self.objects))
 
     def spent(self) -> float:
         """The time of the recorder itself: the run so far, less the gate."""

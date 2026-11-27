@@ -252,3 +252,42 @@ def test_a_playwright_location_needs_ascii_digits():
 
     assert ids._PLAYWRIGHT_LOCATION.match("a.spec.ts:12:3 › t")
     assert ids._PLAYWRIGHT_LOCATION.match("a.spec.ts:١٢:3 › t") is None
+
+
+class _View:
+    """A recorded tree of a gate in a folder: the paths of the tree, with the lookup rule of ruling 36."""
+
+    def __init__(self, paths, folder):
+        self.paths, self.folder = frozenset(paths), folder
+
+    def find(self, name):
+        from jacked.testdiet.treefiles import tree_path
+
+        return tree_path(self.paths, self.folder, name)
+
+
+def test_a_pytest_gate_in_a_folder_gets_the_listing_id_from_a_view_of_its_recorded_tree(tmp_path):
+    from jacked.testdiet.ids import TreeLookup
+
+    # pytest with its rootdir in sub names the class tests.test_x; its listing prints tests/test_x.py::...
+    # The view proves the file in the recorded tree (sub/tests/test_x.py); the file stays as pytest names it.
+    lookup = TreeLookup(tmp_path, _View({"sub/tests/test_x.py", "sub/tests/test_y.py"}, "sub"))
+    assert normalize("pytest", "tests.test_x.TestG", "test_c", None, root=tmp_path, lookup=lookup) == (
+        "tests/test_x.py::TestG::test_c", "tests/test_x.py")
+    # The longest dotted prefix that the tree holds is the file: tests.test_y.TestH is a class in test_y.py.
+    assert normalize("pytest", "tests.test_y.TestH", "test_d", None, root=tmp_path, lookup=lookup) == (
+        "tests/test_y.py::TestH::test_d", "tests/test_y.py")
+    # A rootdir at the top names the folder itself; the gate folder path is tried first and is not there.
+    top_root = TreeLookup(tmp_path, _View({"sub/tests/test_x.py"}, "sub"))
+    assert normalize("pytest", "sub.tests.test_x", "test_a", None, root=tmp_path, lookup=top_root) == (
+        "sub/tests/test_x.py::test_a", "sub/tests/test_x.py")
+    # A class name that the recorded tree does not hold keeps the class name, as before.
+    assert normalize("pytest", "tests.test_none", "test_a", None, root=tmp_path, lookup=lookup) == (
+        "tests.test_none::test_a", None)
+    # The view, not the work tree, decides: the work tree at the top holds no tests/test_x.py here.
+    assert not (tmp_path / "tests").exists()
+    # With no view, the lookup reads the work tree at the top, as before.
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_bytes(b"def test_a():\n    pass\n")
+    assert normalize("pytest", "tests.test_x", "test_a", None, root=tmp_path) == (
+        "tests/test_x.py::test_a", "tests/test_x.py")
