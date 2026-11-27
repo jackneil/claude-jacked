@@ -84,21 +84,13 @@ def test_an_answer_that_cannot_be_encoded_is_an_error_not_an_empty_list(monkeypa
     assert response.status_code == 500
     assert "Could not read the recorded projects" not in caplog.text
 
-    # With the service's handlers, the status is the one FastAPI's default
-    # path gives for the same answer (a ValueError from the encoder).
-    def build(route):
-        app = FastAPI()
-        app.add_exception_handler(ValueError, value_error_handler)
-        app.add_exception_handler(Exception, general_exception_handler)
-        app.state.db = object()
-        app.include_router(route, prefix="/api")
-        return TestClient(app, raise_server_exceptions=False)
-
-    from fastapi import APIRouter
-
-    default = APIRouter()
-    default.add_api_route("/claude-settings/projects", lambda: {"projects": [float("nan")]})
-    served = build(permissions.router).get("/api/claude-settings/projects")
-    expected = build(default).get("/api/claude-settings/projects")
-    assert served.status_code == expected.status_code != 200
-    assert served.content == expected.content
+    # With the service's handlers it is a server fault (500 from the general
+    # handler), not the 400 that the ValueError handler gives for bad input.
+    app = FastAPI()
+    app.add_exception_handler(ValueError, value_error_handler)
+    app.add_exception_handler(Exception, general_exception_handler)
+    app.state.db = object()
+    app.include_router(permissions.router, prefix="/api")
+    served = TestClient(app, raise_server_exceptions=False).get("/api/claude-settings/projects")
+    assert served.status_code == 500
+    assert served.json()["error"]["code"] == "INTERNAL_ERROR"

@@ -448,13 +448,98 @@ def test_json_response_encodes_each_list_item_in_its_own_call(monkeypatch):
 
 
 def test_a_chunked_answer_still_refuses_a_value_that_is_not_json():
+    """The encoder refuses what JSONResponse refuses, as a server fault."""
     from jacked.api import threaded_json
 
     for content in ({"rows": [1.0, float("nan")]}, [float("inf")]):
         with pytest.raises(ValueError):
             JSONResponse(content)
-        with pytest.raises(ValueError):
+        with pytest.raises(threaded_json.ResponseEncodingError) as raised:
             threaded_json.json_response(content)
+        assert not isinstance(raised.value, ValueError)
+        assert isinstance(raised.value.__cause__, ValueError)
+
+
+class _Opaque:
+    """A value with no JSON form whose text must never reach a log."""
+
+    def __repr__(self):
+        return PAYLOAD_MARKER
+
+    __str__ = __repr__
+
+
+PAYLOAD_MARKER = "payload-marker-7f3a"
+
+
+@pytest.fixture
+def real_app(monkeypatch):
+    """The service app with all of its handlers and middleware, no lifespan.
+
+    A plain TestClient (no ``with``) never runs the lifespan, so no
+    background loop starts and the real home folder is not touched.
+    """
+    from jacked.api.main import app
+
+    sentinel = object()
+    previous = getattr(app.state, "db", sentinel)
+    app.state.db = object()
+    try:
+        yield app
+    finally:
+        if previous is sentinel:
+            app.state._state.pop("db", None)
+        else:
+            app.state.db = previous
+
+
+def _main_log_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "jacked.api.main"]
+
+
+def test_an_answer_with_nan_is_a_500_in_the_real_app(real_app, monkeypatch, caplog):
+    """Not 400 VALIDATION_ERROR: the general handler answers and logs one line."""
+    monkeypatch.setattr(
+        "jacked.web.project_activity.list_recorded_projects",
+        lambda db: [PAYLOAD_MARKER, float("nan")],
+    )
+    client = TestClient(real_app, raise_server_exceptions=False)
+    with caplog.at_level(logging.WARNING):
+        response = client.get("/api/claude-settings/projects")
+
+    assert response.status_code == 500
+    assert response.json() == {
+        "error": {"message": "An internal error occurred", "code": "INTERNAL_ERROR"}
+    }
+    assert _main_log_lines(caplog) == [
+        "Unhandled exception: The answer could not be encoded as JSON."
+    ]
+    assert PAYLOAD_MARKER not in caplog.text
+    assert PAYLOAD_MARKER not in response.text
+
+
+def test_a_model_answer_with_no_json_form_is_a_500_that_names_the_route(
+    real_app, monkeypatch, caplog
+):
+    from jacked.api.routes import logs
+
+    class _Buffer:
+        buffer_size = 1
+
+        def get_recent(self, limit=200):
+            return [{"level": "INFO", "msg": _Opaque()}]
+
+    monkeypatch.setattr(logs, "server_log_buffer", _Buffer())
+    client = TestClient(real_app, raise_server_exceptions=False)
+    with caplog.at_level(logging.WARNING):
+        response = client.get("/api/logs/server")
+
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "INTERNAL_ERROR"
+    assert _main_log_lines(caplog) == [
+        "Unhandled exception: The answer of GET /api/logs/server could not be encoded as JSON."
+    ]
+    assert PAYLOAD_MARKER not in caplog.text
 
 
 def test_a_listed_route_answer_holds_every_row(tmp_path):

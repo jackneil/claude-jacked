@@ -32,6 +32,13 @@ The bytes are the same as the bytes of FastAPI's default path:
   not agree with the model is a server error, not unchecked bytes. The error
   names the route as FastAPI's own error does.
 
+An answer that cannot be encoded (NaN or infinity, which ``allow_nan=False``
+refuses, or a value with no JSON form) is a fault of the server, not of the
+request. Both functions raise ``ResponseEncodingError`` for it. That is not
+a ``ValueError``, so the service's ``ValueError`` handler (400, for bad input)
+does not take it, and the general handler answers 500 and logs it. Its text
+holds no value of the answer.
+
 These functions do not remove rows and do not cut fields. The answer stays
 complete.
 """
@@ -48,6 +55,19 @@ from fastapi.exceptions import EndpointContext, ResponseValidationError
 from pydantic import TypeAdapter, ValidationError
 from starlette.requests import Request
 from starlette.responses import Response
+
+
+class ResponseEncodingError(RuntimeError):
+    """An answer of a route that cannot be encoded as JSON (a server fault).
+
+    The text names the route when the caller gives it, and holds no value of
+    the answer. The cause (``__cause__``) is the encoder's own error.
+    """
+
+
+def _encoding_error(route: str | None) -> ResponseEncodingError:
+    where = f" of {route}" if route else ""
+    return ResponseEncodingError(f"The answer{where} could not be encoded as JSON.")
 
 
 # The options of starlette's JSONResponse.render. One encoder is safe to share
@@ -108,10 +128,20 @@ def _encode_body(value: Any) -> bytes:
 def json_response(content: Any) -> Response:
     """Encode ``content`` as FastAPI encodes a route that has no model.
 
+    An answer with no JSON form raises ``ResponseEncodingError``.
+
     >>> json_response({"name": "café", "rows": [1, None]}).body.decode("utf-8")
     '{"name":"café","rows":[1,null]}'
+    >>> json_response({"rows": [float("nan")]})
+    Traceback (most recent call last):
+    ...
+    jacked.api.threaded_json.ResponseEncodingError: The answer could not be encoded as JSON.
     """
-    return Response(_encode_body(jsonable_encoder(content)), media_type="application/json")
+    try:
+        body = _encode_body(jsonable_encoder(content))
+    except (ValueError, TypeError) as exc:
+        raise _encoding_error(None) from exc
+    return Response(body, media_type="application/json")
 
 
 @cache
@@ -165,6 +195,9 @@ def model_response(model: Any, content: Any, request: Request) -> Response:
     ``dump_json`` with ``by_alias=True``. ``request`` is the request of the
     route. An error names its route from it.
 
+    A ``ResponseEncodingError`` that names the route comes out when pydantic
+    cannot write the validated value as JSON.
+
     A ``ResponseValidationError`` comes out when ``content`` does not agree
     with ``model``. This is the error that FastAPI gives, with the same
     errors and the same route context, so the service answers 500 and logs
@@ -190,4 +223,8 @@ def model_response(model: Any, content: Any, request: Request) -> Response:
         raise ResponseValidationError(
             errors, body=content, endpoint_ctx=_endpoint_context(request)
         ) from None
-    return Response(adapter.dump_json(value, by_alias=True), media_type="application/json")
+    try:
+        body = adapter.dump_json(value, by_alias=True)
+    except (ValueError, TypeError) as exc:  # PydanticSerializationError is a ValueError
+        raise _encoding_error(_endpoint_context(request).get("path")) from exc
+    return Response(body, media_type="application/json")
