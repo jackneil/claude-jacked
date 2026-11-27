@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._js_class_lexer import GLUED_PARTS, Lexer, js_class_tokens
+from tests._js_class_lexer import GLUED_PARTS, Lexer, glued_parts, is_utility_part, js_class_tokens
 from tests._platform import shebang_exec_supported
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -343,11 +343,60 @@ FRAGMENTS = {
 }
 
 
+# House class prefixes that a run-time value completes. Each has house rules
+# for its values; none is a Tailwind utility.
+HOUSE_PREFIXES = ("provider-", "usage-", "status-", "section-", "key-", "env-", "data-")
+
+
+def _all_sources():
+    """(name, JS text) for every script and every inline script of a page."""
+    out = [(s.relative_to(WEB).as_posix(), _read(s)) for s in _scripts()]
+    for page in _pages():
+        out += [(page.name, script) for script in _page_parts(page).scripts]
+    return out
+
+
 def test_no_tailwind_class_is_built_from_parts():
-    """bg-${color}-500 would get no CSS: the CLI sees only whole words."""
+    """bg-${color}-500 would get no CSS: the CLI sees only whole words.
+
+    Two checks. Inside class contexts, the parts that a value completes must
+    be the known house parts. In every string and template literal of every
+    script (a class string is often built in a variable first), no Tailwind
+    utility root may be joined to a run-time value.
+    """
     GLUED_PARTS.clear()
     _class_contexts()
     assert set(GLUED_PARTS) == set(FRAGMENTS)
+    built = sorted(
+        f"{name}: {part}"
+        for name, text in _all_sources()
+        for part in glued_parts(text)
+        if is_utility_part(part) and not part.lstrip("*").startswith(HOUSE_PREFIXES)
+    )
+    assert not built, "a Tailwind utility is built from parts (write each class whole):\n" + "\n".join(built)
+
+
+@pytest.mark.parametrize("source, part", [
+    ("const tone = `text-${c}-400`; a.innerHTML = `<b class=\"${tone}\">`;", "text-*-400"),
+    ('const tone = "bg-" + c + "-900"; el.className = tone;', "bg-*"),
+    ('const M = {ok: "bg-" + c}; el.classList.add(M.ok);', "bg-*"),
+    ("const c = `${tone}-500`;", "*-500"),
+    ("el.className = 'hover:border-' + edge;", "hover:border-*"),
+])
+def test_the_parts_scan_sees_each_built_utility_shape(source, part):
+    parts = [p for p in glued_parts(source) if is_utility_part(p)]
+    assert part in parts
+
+
+@pytest.mark.parametrize("source", [
+    "el.id = 'decision-detail-' + e.id;",
+    "a.innerHTML = `<b class=\"provider-${p} usage-bar\" data-${k}=\"1\">`;",
+    "fetch('/api/auth/accounts/' + id);",
+    "const t = `${n} min ago`;",
+])
+def test_the_parts_scan_passes_house_and_non_class_text(source):
+    flagged = [p for p in glued_parts(source) if is_utility_part(p) and not p.lstrip("*").startswith(HOUSE_PREFIXES)]
+    assert not flagged
 
 
 def test_every_safelisted_class_is_in_the_css():
