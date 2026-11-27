@@ -71,7 +71,7 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
     """
     check = Check(ledger=ledger, place=place)
     found: list[Problem] = []
-    base = _Baseline(place, ledger)
+    base = _Baseline(place, ledger, sides.runs)
     try:
         ledger_rows.check_static(check, Path(place.top))
         found += _unread_rows(ledger, check.rows) + _baseline_coverage(sides, batch, base)
@@ -88,8 +88,8 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
 class _Baseline:
     """The baseline of the ledger: read at most one time, with at most one problem line when it is missing."""
 
-    def __init__(self, place: LedgerPlace, ledger: Mapping) -> None:
-        self.place, self.ledger = place, ledger
+    def __init__(self, place: LedgerPlace, ledger: Mapping, runs: Sequence | None = None) -> None:
+        self.place, self.ledger, self.runs = place, ledger, runs
         self.read = False
         self.value: baseline.Baseline | None = None
         self.problems: list[Problem] = []
@@ -97,8 +97,8 @@ class _Baseline:
     def get(self) -> baseline.Baseline | None:
         if not self.read:
             self.read = True
-            self.value, reason = baseline.load_baseline(self.place.store, self.ledger,
-                                                        store.read_runs(self.place.store))
+            runs = store.read_runs(self.place.store) if self.runs is None else self.runs
+            self.value, reason = baseline.load_baseline(self.place.store, self.ledger, runs)
             if self.value is None:
                 self.problems.append(Problem(None, f"{reason}, so ids cannot read the baseline that this batch "
                                                    "needs"))
@@ -337,7 +337,8 @@ def _dead_target_problems(sides: Sides, check: Check, batch: int, base: _Baselin
             if row.get("kind") == "dead-target" and row["mark"] in CUTS}
     if not dead:
         return []
-    deep = Check(ledger=check.ledger, place=check.place, rows=list(check.rows))
+    deep = Check(ledger=check.ledger, place=check.place, rows=list(check.rows),
+                 runs=None if sides.runs is None else list(sides.runs))
     baseline.check_baseline(deep)
     base.take(deep.baseline)
     raw = check.ledger.get("batches")

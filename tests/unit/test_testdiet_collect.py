@@ -1238,6 +1238,25 @@ def test_prune_collections_deletes_an_ids_file_with_no_meta_file_only_after_a_da
     assert sorted(p.name for p in folder.iterdir()) == [f"{young_id}.ids.json.gz"]
 
 
+def test_ids_reads_the_store_one_time_so_a_damaged_record_warns_one_time(repo, here):
+    # Quality F4: id_set read the store for each ref, and the baseline read it again.
+    before = start(repo, [shape_row()])
+    after = apply_batch(repo, 1, drop_shape(repo))
+    damaged = history.new_run_id()
+    (repo.store / "runs" / f"{damaged}.meta.json").write_bytes(b"not json")
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 0, result.stderr
+    assert sum(damaged in line for line in result.stderr.splitlines()) == 1
+
+
+def test_a_collection_whose_ids_file_is_not_gzip_is_damaged(repo):
+    # Quality F6: gzip.BadGzipFile is an OSError, and read_collection says that it raises DamagedRecordError.
+    found = _collection(repo, TreeId(commit=repo.base_commit, tree=repo.base_tree, clean=True), [SHAPE], "pytest")
+    (repo.store / "collections" / f"{found}.ids.json.gz").write_bytes(b"x")
+    with pytest.raises(history.DamagedRecordError):
+        store.read_collection(repo.store, found)
+
+
 def test_a_damaged_collection_is_not_a_ref(repo, here):
     collection_id = start(repo, [])
     meta = repo.store / "collections" / f"{collection_id}.meta.json"

@@ -236,14 +236,15 @@ def _check_refs(request: IdsRequest, led: _Ledger) -> tuple[list[Problem], Sides
         problems.append(Problem(None, f"batch {request.batch} is not the next batch: ids checks only batch "
                                       f"{following} of this ledger"))
     found = {}
+    runs = tuple(store.read_runs(led.place.store))  # one read: a damaged record warns one time (quality F4)
     for flag, ref in (("--before", request.before), ("--after", request.after)):
         try:
-            found[flag] = id_set(led.place.store, ref)
+            found[flag] = id_set(led.place.store, ref, runs)
         except RefError as exc:
             problems.append(Problem(None, f"{flag} {one_line(ref)}: {exc}"))
     if len(found) < 2 or problems:
         return problems, None
-    sides = Sides(before=found["--before"], after=found["--after"])
+    sides = Sides(before=found["--before"], after=found["--after"], runs=runs)
     if sides.before.command_sha != sides.after.command_sha:
         problems.append(Problem(None, "the two refs have different commands: both must be collections of one "
                                       "list command, or runs of one gate command, in one folder"))

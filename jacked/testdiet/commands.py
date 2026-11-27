@@ -257,41 +257,15 @@ def history_command(machine, days, as_json):
 @click.option("--dry-run", is_flag=True, help="Print the runs and collections that prune deletes, and delete nothing.")
 def prune_command(before, dry_run):
     """Delete the runs and the ID collections before a date. Print each one that is deleted, and the count that stays."""
-    from jacked.testdiet import history as _history
     from jacked.testdiet import store as _store
 
-    store = _store_or_exit()
-    verb = "would delete" if dry_run else "deleted"
-    had_collections = bool(_store.collection_ids(store))
-    failed = False
-    try:
-        deleted = _history.prune(store, before.date(), dry_run=dry_run)
-    except _history.PruneError as exc:
-        deleted, failed = exc.deleted, True
-        for name, error in exc.failed:
-            _model.emit(f"cannot delete {name} ({error})")
-    try:
-        gone = _history.prune_collections(store, before.date(), dry_run=dry_run)
-    except _history.PruneError as exc:
-        gone, failed = exc.deleted, True
-        for name, error in exc.failed:
-            _model.emit(f"cannot delete {name} ({error})")
-    for run_id in deleted:
-        click.echo(_model.clean_text(f"{verb} {run_id}"))
-    for collection_id in gone:
-        click.echo(_model.clean_text(f"{verb} the collection {collection_id}"))
-    if not deleted and not gone and not failed:
-        _model.emit(f"no run is before {before:%Y-%m-%d}. Nothing is deleted.")
-    click.echo(_kept_line(len(_history.run_ids(store) - set(deleted))))
-    if had_collections:
-        kept = len(_store.collection_ids(store) - set(gone))
-        click.echo("1 collection stays in the history." if kept == 1 else f"{kept} collections stay in the history.")
-    if failed:
-        raise SystemExit(1)
-
-
-def _kept_line(count: int) -> str:
-    return "1 run stays in the history." if count == 1 else f"{count} runs stay in the history."
+    output = _store.prune_store(_store_or_exit(), before.date(), dry_run=dry_run)
+    for notice in output.notices:
+        _model.emit(notice)
+    for line in output.lines:
+        click.echo(line)
+    if output.code:
+        raise SystemExit(output.code)
 
 
 @recorder_group.command(name="loss")

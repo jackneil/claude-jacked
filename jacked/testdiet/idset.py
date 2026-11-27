@@ -9,13 +9,13 @@ form of a run ID, so ``id_set`` finds a ref by its folder in the store.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from jacked.testdiet import baseline, history, ids, record, store, tree
 from jacked.testdiet.ledger_model import file_of, resolve_files
-from jacked.testdiet.model import TreeId, error_text, git_name
+from jacked.testdiet.model import RunMeta, TreeId, error_text, git_name
 
 
 @dataclass(frozen=True)
@@ -47,18 +47,26 @@ class IdSet:
 
 @dataclass(frozen=True)
 class Sides:
-    """The two sides of one batch: the tests before the batch and the tests after it."""
+    """The two sides of one batch: the tests before the batch and the tests after it.
+
+    ``runs`` is the one read of the store that the sides came from
+    (``store.read_runs``), so a damaged record warns one time; None makes
+    ``reconcile`` read the store.
+    """
 
     before: IdSet
     after: IdSet
+    runs: tuple[RunMeta, ...] | None = None
 
 
 class RefError(ValueError):
     """A ref names no collection and no run that can be a side of the ID check. The message is one line."""
 
 
-def id_set(store_path: Path, ref: str) -> IdSet:
+def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) -> IdSet:
     """Return the side that ``ref`` names: a collection ID or a run ID of the store ``store_path``.
+
+    ``runs`` is the one read of the store (``store.read_runs``); None reads it.
 
     A run must pass ``record.ran_clean``, its tree must be clean, and it must
     have test data. A collection of a runner whose listing omits skipped tests
@@ -73,7 +81,7 @@ def id_set(store_path: Path, ref: str) -> IdSet:
         found = store.read_collection(store_path, ref)
     except (history.DamagedRecordError, OSError) as exc:
         raise RefError(f"its collection cannot be read ({error_text(exc)})") from None
-    meta = store.run_meta(store.read_runs(store_path), ref)
+    meta = store.run_meta(store.read_runs(store_path) if runs is None else runs, ref)
     if found is not None and meta is not None:
         raise RefError("it names a collection and a run of the history")
     if found is not None:

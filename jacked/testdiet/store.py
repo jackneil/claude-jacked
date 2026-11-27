@@ -21,13 +21,14 @@ import os
 import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet import history
 from jacked.testdiet.ledger_model import HEX_RE, SHA256_RE
-from jacked.testdiet.model import RUNNERS, SCHEMA, RunMeta, TreeId
+from jacked.testdiet.model import RUNNERS, SCHEMA, RunMeta, TreeId, clean_text
 
 #: The folder of the collections in the store, and the suffixes of their two files.
 COLLECTIONS = history.COLLECTIONS
@@ -116,7 +117,8 @@ def read_collection(store: Path, collection_id: str) -> Collection | None:
         data = json.loads(gzip.decompress(_read(folder / f"{name}{IDS_SUFFIX}")))
     except FileNotFoundError as exc:
         raise history.DamagedRecordError("the collection has a meta file and no IDs file") from exc
-    except (ValueError, EOFError, zlib.error) as exc:
+    except (gzip.BadGzipFile, ValueError, EOFError, zlib.error) as exc:
+        # BadGzipFile is an OSError: catch it here, so it does not go up as a read error (quality F6).
         raise history.DamagedRecordError("the IDs file of the collection cannot be read") from exc
     ids = data.get("ids") if isinstance(data, dict) else None
     if not (isinstance(ids, list) and all(isinstance(item, str) for item in ids)
@@ -130,12 +132,7 @@ def read_collection(store: Path, collection_id: str) -> Collection | None:
 
 def collection_ids(store: Path) -> set[str]:
     """Return the ID of each collection that has a meta file in ``store``."""
-    try:
-        names = os.listdir(Path(store) / COLLECTIONS)
-    except FileNotFoundError:
-        return set()
-    return {name[: -len(META_SUFFIX)] for name in names
-            if name.endswith(META_SUFFIX) and history.is_run_id(name[: -len(META_SUFFIX)])}
+    return history.record_ids(Path(store) / COLLECTIONS)
 
 
 def _read(path: Path) -> bytes:
@@ -159,3 +156,42 @@ def _valid_meta(meta, name: str) -> bool:
             and isinstance(meta["folder"], str) and isinstance(meta["created"], str)
             and isinstance(meta["command_sha"], str) and SHA256_RE.fullmatch(meta["command_sha"]) is not None
             and isinstance(count, int) and not isinstance(count, bool))
+
+
+@dataclass(frozen=True)
+class PruneOutput:
+    """What ``jacked tests prune`` prints: the lines of standard output, the notices, and the exit code."""
+
+    lines: tuple[str, ...]
+    notices: tuple[str, ...]
+    code: int
+
+
+def prune_store(store: Path, before: date, *, dry_run: bool) -> PruneOutput:
+    """Delete the runs and the collections of ``store`` before ``before``, and return what to print.
+
+    A file that cannot be deleted gives one notice and exit 1, after both
+    folders are pruned. The count of the collections that stay prints only
+    when the store had a collection.
+    """
+    verb = "would delete" if dry_run else "deleted"
+    had_collections = bool(collection_ids(store))
+    notices: list[str] = []
+    found: dict[str, list[str]] = {}
+    for name, prune in (("runs", history.prune), ("collections", history.prune_collections)):
+        try:
+            found[name] = prune(store, before, dry_run=dry_run)
+        except history.PruneError as exc:
+            found[name] = exc.deleted
+            notices += [f"cannot delete {file_name} ({error})" for file_name, error in exc.failed]
+    failed = bool(notices)
+    lines = [clean_text(f"{verb} {run_id}") for run_id in found["runs"]]
+    lines += [clean_text(f"{verb} the collection {collection_id}") for collection_id in found["collections"]]
+    if not found["runs"] and not found["collections"] and not failed:
+        notices.append(f"no run is before {before:%Y-%m-%d}. Nothing is deleted.")
+    kept = len(history.run_ids(store) - set(found["runs"]))
+    lines.append("1 run stays in the history." if kept == 1 else f"{kept} runs stay in the history.")
+    if had_collections:
+        kept = len(collection_ids(store) - set(found["collections"]))
+        lines.append("1 collection stays in the history." if kept == 1 else f"{kept} collections stay in the history.")
+    return PruneOutput(lines=tuple(lines), notices=tuple(notices), code=1 if failed else 0)

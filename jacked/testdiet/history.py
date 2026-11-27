@@ -328,8 +328,13 @@ def _case_from(case: dict) -> CaseResult:
 
 def run_ids(store: Path) -> set[str]:
     """Return the ID of each run that has a meta file in ``store``."""
+    return record_ids(Path(store) / RUNS)
+
+
+def record_ids(folder: Path) -> set[str]:
+    """Return the ID of each record (a run or a collection) that has a meta file in ``folder``."""
     try:
-        names = os.listdir(Path(store) / RUNS)
+        names = os.listdir(folder)
     except FileNotFoundError:
         return set()
     return {name[: -len(META_SUFFIX)] for name in names
