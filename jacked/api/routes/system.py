@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from jacked import upgrade_guard
+from jacked.api import threaded_json
 from jacked.api.mutation_gate import denied_response, mutation_decision
 from jacked.api.project_paths import (
     ProjectRefused,
@@ -616,8 +617,6 @@ def update_project_lessons(body: LessonsUpdateRequest, request: Request):
 @router.get("/installations", response_model=list[InstallationResponse])
 def list_installations(request: Request):
     """List repos where jacked is installed."""
-    import json
-
     db = getattr(request.app.state, "db", None)
     if db is None:
         return JSONResponse(
@@ -639,7 +638,7 @@ def list_installations(request: Request):
                 except (json.JSONDecodeError, TypeError):
                     r[field] = None
         results.append(InstallationResponse(**r))
-    return results
+    return threaded_json.model_response(list[InstallationResponse], results)
 
 
 @router.get("/installations/overview", response_model=InstallationsOverview)
@@ -767,11 +766,11 @@ def installations_overview(request: Request):
         except Exception:
             logger.exception("Failed to load project activity")
 
-    return InstallationsOverview(
+    return threaded_json.model_response(InstallationsOverview, InstallationsOverview(
         global_install=global_install,
         projects=projects,
         total_projects=total_projects,
-    )
+    ))
 
 
 # --- Self-upgrade ---
@@ -996,12 +995,12 @@ def list_hook_logs(
     result = db.list_hook_executions(
         limit=clamped_limit, offset=clamped_offset, hook_name=hook_name
     )
-    return {
+    return threaded_json.json_response({
         "logs": result["rows"],
         "total": result["total"],
         "limit": clamped_limit,
         "offset": clamped_offset,
-    }
+    })
 
 
 @router.get("/logs/version-checks")
@@ -1017,12 +1016,12 @@ def list_version_check_logs(
     clamped_limit = max(1, min(200, limit))
     clamped_offset = max(offset, 0)
     result = db.list_version_checks(limit=clamped_limit, offset=clamped_offset)
-    return {
+    return threaded_json.json_response({
         "logs": result["rows"],
         "total": result["total"],
         "limit": clamped_limit,
         "offset": clamped_offset,
-    }
+    })
 
 
 @router.get("/settings", response_model=list[SettingResponse])
@@ -1033,8 +1032,6 @@ def get_settings(request: Request):
     but old DBs still carry its settings (including a possible stored API
     key, which must never be listed).
     """
-    import json
-
     db = getattr(request.app.state, "db", None)
     if db is None:
         return JSONResponse(
@@ -1057,7 +1054,7 @@ def get_settings(request: Request):
             except (json.JSONDecodeError, TypeError):
                 pass
         results.append(SettingResponse(**r))
-    return results
+    return threaded_json.model_response(list[SettingResponse], results)
 
 
 _PROTECTED_SETTING_KEYS = {

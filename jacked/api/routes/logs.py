@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Query
 
+from jacked.api import threaded_json
 from jacked.api.log_capture import server_log_buffer
 
 router = APIRouter()
@@ -21,6 +24,10 @@ async def list_server_logs(
     Query params:
       - ``limit`` — max entries to return (default 200, max 2000)
       - ``level`` — minimum severity filter (DEBUG/INFO/WARNING/ERROR/CRITICAL)
+
+    The answer is encoded in a worker thread, not on the event loop. The
+    ``dict`` return annotation is the model of the route, so the encoding
+    validates against ``dict``, as FastAPI does.
     """
     entries = server_log_buffer.get_recent(limit=limit if not level else 2000)
 
@@ -29,4 +36,5 @@ async def list_server_logs(
         entries = [e for e in entries if _LEVEL_ORDER.get(e["level"], 0) >= min_ord]
         entries = entries[-limit:]
 
-    return {"entries": entries, "buffer_size": server_log_buffer.buffer_size}
+    answer = {"entries": entries, "buffer_size": server_log_buffer.buffer_size}
+    return await asyncio.to_thread(threaded_json.model_response, dict, answer)

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 # would snapshot the original Lock at import time and miss every subsequent
 # rebind — silently reintroducing the "bound to a different event loop" bug
 # after the first tray restart. Do NOT auto-tidy this back to a from-import.
+from jacked.api import threaded_json
 from jacked.api.project_paths import (
     LinkOutsideProject,
     ProjectRefused,
@@ -135,7 +136,7 @@ def list_recorded_projects(request: Request):
     if db is None:
         return {"projects": []}
     try:
-        return {"projects": _recorded(db)}
+        return threaded_json.json_response({"projects": _recorded(db)})
     except Exception:
         logger.exception("Could not read the recorded projects")
         return {"projects": []}
