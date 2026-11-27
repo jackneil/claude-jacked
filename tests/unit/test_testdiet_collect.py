@@ -530,53 +530,72 @@ def test_an_init_of_a_folder_whose_module_stays_is_a_problem(repo):
         "batch 1 deletes src/pkg/__init__.py, a file that holds no test: a run never deletes production code"]
 
 
-def test_the_real_vitest_listing_omits_its_skipped_test_and_ids_says_to_use_run_refs(world):
-    # The captured vitest report has the skipped test; the captured vitest listing does not.
+def test_the_real_vitest_listing_omits_the_skipped_test_that_its_report_holds():
+    # The premise of ruling 37, from the captured vitest run and listing.
     report = read_junit(fixture_reports("vitest"), root=fixture_project("vitest"), report_root=REPORT_ROOT)
     skipped = [case.id for case in report.tests if case.state == "skipped"]
     assert skipped == ["src/sample.test.js > skipped"]
-    listed = frozenset(ids.ids_from_listing("vitest", fixture_listing("vitest"), root=Path(REPORT_ROOT)))
-    assert skipped[0] not in listed and listed
-    green = [case for case in report.tests if case.state not in ("failed", "error")]
-    run_id = store_run(world.store, "20261127T090000", exit_code=0, tests=green, tree=world.base_tree,
-                       commit=world.base_commit, command_sha=GATE)
-    row = make_row("R001", skipped[0], kind="dead-target", dead_target="skip", status="proposed",
-                   protected="security")
-    visible = listed - {"src/sample.test.js > fails"}
-    sides = Sides(side(world, listed, runner="vitest"), side(world, visible, runner="vitest"))
-    rows = [row, applied("R002", "src/sample.test.js > fails", kind="shape")]
-    problems = reconcile(sides, make_ledger(world, rows, baseline_run=run_id), 1, world.place)
-    assert texts(problems, "R001") == [
-        "the test src/sample.test.js > skipped is skipped in the baseline, and the vitest listing omits skipped "
-        "tests, so the ID check cannot see it: use the run IDs of the two gates as the refs (the JUnit report lists "
-        "skipped tests)"]
-    assert not any("must stay" in text for text in texts(problems))
+    listed = ids.ids_from_listing("vitest", fixture_listing("vitest"), root=Path(REPORT_ROOT))
+    assert listed and skipped[0] not in listed
+    assert "vitest" in ids.LISTING_OMITS_SKIPPED
 
 
-def test_a_vitest_collection_cannot_show_a_skipped_test_and_says_to_use_run_refs(world):
-    skipped = "tests/test_keep.py::test_skipped_keeper"
-    visible = BASE_IDS - {OLD, skipped}
-    rows = [make_row("R001", OLD, kind="dead-target", dead_target="skip", status="proposed", protected="security"),
-            applied("R002", skipped, kind="shape")]
-    sides = Sides(side(world, visible, runner="vitest"), side(world, visible, runner="vitest"))
-    problems = reconcile(sides, make_ledger(world, rows), 1, world.place)
-    for label, test_id in (("R001", OLD), ("R002", skipped)):
-        assert texts(problems, label) == [
-            f"the test {test_id} is skipped in the baseline, and the vitest listing omits skipped tests, so the ID "
-            "check cannot see it: use the run IDs of the two gates as the refs (the JUnit report lists skipped tests)"]
-    assert texts(problems, None) == []
-    # A pytest collection lists skipped tests, so there the proposed row reads as gone.
-    pytest_sides = Sides(side(world, visible), side(world, visible))
-    assert has(reconcile(pytest_sides, make_ledger(world, rows), 1, world.place), "R001", "must stay")
-
-
-def test_collect_prints_a_notice_for_a_runner_whose_listing_omits_skipped_tests(repo, here):
-    argv = [sys.executable, "-c", "print('src/a.test.js > works')"]
+def test_collect_refuses_vitest_and_names_the_run_ids_of_the_gates(repo, here, tmp_path):
+    marker = tmp_path / "ran"
+    argv = [sys.executable, "-c", "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('x')", str(marker)]
     result = invoke("collect", "--runner", "vitest", "--", *argv)
-    assert result.exit_code == 0, result.stderr
-    assert ids.LISTING_OMITS_SKIPPED == ("vitest",)
-    assert "the vitest listing omits skipped tests" in result.stderr
-    assert store.read_collection(repo.store, result.stdout.splitlines()[-1]).ids == ("src/a.test.js > works",)
+    assert result.exit_code == 1 and result.stdout == ""
+    assert result.stderr.splitlines() == [
+        "jacked tests: collect cannot list the tests of vitest: its listing omits skipped tests, so a collection "
+        "cannot show the removal of a skipped test. Use the run IDs of the two gates as the refs of ids "
+        "(jacked tests run of the full gate), from batch 1 on."]
+    assert not marker.exists() and store.collection_ids(repo.store) == set()
+
+
+def _collection(world: World, at: TreeId, test_ids, runner: str) -> str:
+    """Write one collection of ``runner`` on the tree ``at`` straight into the store. Return its ID."""
+    found = store.Collection(id=history.new_run_id(), created="2026-11-27T09:00:00+00:00", runner=runner,
+                             folder=".", command_sha="9b" * 32, tree=at, ids=tuple(sorted(test_ids)))
+    store.write_collection(world.store, found)
+    return found.id
+
+
+def test_ids_refuses_a_collection_of_vitest_from_batch_1(repo, here):
+    # Spec F3: the batch deletes a test that is skipped in the baseline and adds no row. vitest list omits
+    # the skipped test on both sides, so two collections show no removal, and the batch passed.
+    write_ledger(repo, make_ledger(repo, []))
+    commit, tree_hash = commit_all(repo.repo, "the ledger")
+    first = TreeId(commit=commit, tree=tree_hash, clean=True)
+    (repo.top / "tests" / "test_shape.py").write_bytes(b"def test_shape_one():\n    assert True\n")
+    commit, tree_hash = commit_all(repo.repo, "batch 1 deletes a skipped test")
+    second = TreeId(commit=commit, tree=tree_hash, clean=True)
+    listed = ["src/a.test.js > passes"]
+    refs = [_collection(repo, first, listed, "vitest"), _collection(repo, second, listed, "vitest")]
+    data = ledger_file(repo).read_bytes()
+    result = check_ids(*refs, ledger_file(repo))
+    assert result.exit_code == 1
+    line = ("it is a collection of vitest, whose listing omits skipped tests: use the run IDs of the two gates as "
+            "the refs (jacked tests run), from batch 1 on")
+    assert result.stderr.splitlines() == [f"jacked tests: --before {refs[0]}: {line}",
+                                          f"jacked tests: --after {refs[1]}: {line}"]
+    assert ledger_file(repo).read_bytes() == data
+
+
+def test_vitest_run_refs_show_a_skipped_test_that_a_batch_removes(repo, here):
+    # With run refs, the removal of a skipped test is a removal: it needs a row.
+    write_ledger(repo, make_ledger(repo, []))
+    commit, tree_hash = commit_all(repo.repo, "the ledger")
+    first = TreeId(commit=commit, tree=tree_hash, clean=True)
+    drop_shape(repo)()
+    commit, tree_hash = commit_all(repo.repo, "batch 1 deletes the skipped test and adds no row")
+    second = TreeId(commit=commit, tree=tree_hash, clean=True)
+    skipped = [make_case(test_id, file, 0.0, "skipped" if test_id == SHAPE else state)
+               for test_id, file, state in BASE_TESTS]
+    before = _run_ref(repo, "20261127T100000", first, runner="vitest", tests=skipped)
+    after = _run_ref(repo, "20261127T110000", second, gone={SHAPE}, runner="vitest")
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    assert has_line(result, f"the test {SHAPE} is gone after batch 1")
 
 
 def test_the_dead_target_link_check_finds_the_test_file_of_a_subfolder_gate(repo):

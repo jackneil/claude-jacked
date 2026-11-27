@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from jacked.testdiet import baseline, history, record, store, tree
+from jacked.testdiet import baseline, history, ids, record, store, tree
 from jacked.testdiet.ledger_model import file_of, resolve_files
 from jacked.testdiet.model import TreeId, error_text, git_name
 
@@ -54,8 +54,11 @@ def id_set(store_path: Path, ref: str) -> IdSet:
     """Return the side that ``ref`` names: a collection ID or a run ID of the store ``store_path``.
 
     A run must pass ``record.ran_clean``, its tree must be clean, and it must
-    have test data. A ref that names no collection and no run, or both, a
-    damaged collection, and a run that fails these checks raise ``RefError``.
+    have test data. A collection of a runner whose listing omits skipped tests
+    (``ids.LISTING_OMITS_SKIPPED``) is refused: such a runner has run refs
+    only, from batch 1 on (ruling 37). A ref that names no collection and no
+    run, or both, a damaged collection, and a run that fails these checks
+    raise ``RefError``.
     """
     if not history.is_run_id(ref):
         raise RefError("it is not a collection ID or a run ID (<UTC time>Z-<8 hex characters>)")
@@ -67,6 +70,9 @@ def id_set(store_path: Path, ref: str) -> IdSet:
     if found is not None and meta is not None:
         raise RefError("it names a collection and a run of the history")
     if found is not None:
+        if found.runner in ids.LISTING_OMITS_SKIPPED:
+            raise RefError(f"it is a collection of {found.runner}, whose listing omits skipped tests: use the run IDs "
+                           "of the two gates as the refs (jacked tests run), from batch 1 on")
         if not found.tree.clean:
             raise RefError("its collection has a tree with changes that are not committed")
         files = {file_of(found.runner, test_id) for test_id in found.ids} - {None}

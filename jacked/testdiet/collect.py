@@ -40,8 +40,9 @@ from jacked.testdiet.reconcile import batch_entries, reconcile
 
 #: The runners whose list command names no ID for each test. Their refs are runs of the full gate.
 NO_LISTING = ("jest", "go")
-#: The runners whose list command gives one ID for each test (``ids.ids_from_listing``).
-LISTED = ("pytest", "vitest", "playwright", "nextest")
+#: The runners whose list command gives one ID for each test, skipped tests too (``ids.ids_from_listing``).
+#: A runner of ``ids.LISTING_OMITS_SKIPPED`` (vitest) has run refs only (ruling 37).
+LISTED = ("pytest", "playwright", "nextest")
 #: The name of the ledger file of a run folder: a write of any other file changes the chain.
 LEDGER_NAME = "ledger.json"
 
@@ -66,9 +67,13 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
         emit(f"collect cannot list the tests of {runner}: its list command names no ID for each test. Use a run "
              "of the full gate's selection as the ref (jacked tests run, with no parallel workers).")
         return 1, None
+    if runner in ids.LISTING_OMITS_SKIPPED:
+        emit(f"collect cannot list the tests of {runner}: its listing omits skipped tests, so a collection cannot "
+             "show the removal of a skipped test. Use the run IDs of the two gates as the refs of ids (jacked tests "
+             "run of the full gate), from batch 1 on.")
+        return 1, None
     if runner not in LISTED:
-        emit(f"collect has no list rule for the runner {one_line(runner)}; give pytest, vitest, playwright or "
-             "nextest.")
+        emit(f"collect has no list rule for the runner {one_line(runner)}; give pytest, playwright or nextest.")
         return 1, None
     try:
         top = tree.work_tree_top(Path(cwd))
@@ -118,9 +123,6 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
         return 1, None
     emit(f"collected {len(found)} test ID{'' if len(found) == 1 else 's'} of {runner} in the folder "
          f"{one_line(folder)}.")
-    if runner in ids.LISTING_OMITS_SKIPPED:
-        emit(f"the {runner} listing omits skipped tests: for a batch with a row of a skipped test, use the run IDs "
-             "of the two gates as the refs of ids.")
     click.echo(collection.id)
     return 0, collection.id
 

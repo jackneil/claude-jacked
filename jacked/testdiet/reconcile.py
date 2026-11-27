@@ -16,9 +16,9 @@ The rules:
 - A counted delete row whose test is on the after side, and a keeper that is
   not on the after side (or did not pass, when the after side is a run),
   are problems.
-- A side from a collection of a runner whose listing omits skipped tests
-  (``ids.LISTING_OMITS_SKIPPED``) cannot show a test that is skipped in the
-  baseline. A row of such a test is a problem that says to use run refs.
+- A runner whose listing omits skipped tests (``ids.LISTING_OMITS_SKIPPED``)
+  has run refs only, from batch 1 on: ``idset.id_set`` refuses its
+  collections (ruling 37).
 - A counted dead-target row gets the checks of ``ledger verify`` for its
   form, with the before tree of batch N as the tree of its batch.
 - A file that the batch deleted outside the run files must hold a test of
@@ -33,7 +33,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import baseline, deadtarget, ids, ledger_rows, store, tree
+from jacked.testdiet import baseline, deadtarget, ledger_rows, store, tree
 from jacked.testdiet.idset import IdSet, Sides, deleted_paths, side_files
 from jacked.testdiet.ledger import run_folder
 from jacked.testdiet.ledger_model import (
@@ -67,7 +67,7 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
         ledger_rows.check_static(check, Path(place.top))
         found += _unread_rows(ledger, check.rows)
         dead = _dead_target_problems(sides, check, batch, base)
-        found += id_problems(sides, check.rows, batch, _blind_ids(sides, check.rows, batch, base))
+        found += id_problems(sides, check.rows, batch)
         found += dead + _deleted_problems(sides, check, batch, base)
     except Exception as exc:  # noqa: BLE001 -- a check that cannot run fails the batch, never a traceback
         logger.debug("reconcile: a check stopped", exc_info=True)
@@ -106,15 +106,8 @@ def counted_rows(rows: Sequence[tuple[str, Mapping]], batch: int) -> list[tuple[
             if row["status"] == "applied" and isinstance(row.get("batch"), int) and row["batch"] <= batch]
 
 
-def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int,
-                blind: frozenset[str] = frozenset()) -> list[Problem]:
-    """The rules of the test IDs, on the valid rows ``rows`` (``Check.rows``). No git, no store.
-
-    ``blind`` holds the tests that a side cannot show (a skipped test in a
-    collection of a runner whose listing omits it). The row of such a test
-    gets one problem that says so, and no line that says the test is not on
-    the after side.
-    """
+def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -> list[Problem]:
+    """The rules of the test IDs, on the valid rows ``rows`` (``Check.rows``). No git, no store."""
     before, after = sides.before.ids, sides.after.ids
     counted = counted_rows(rows, batch)
     current = [(label, row) for label, row in counted if row["batch"] == batch]
@@ -132,16 +125,7 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int,
         if test_id not in targets and test_id not in restored:
             problems.append(Problem(None, f"the test {one_line(test_id)} is new after batch {batch}, and no "
                                           f"applied row of batch {batch} names it in renamed_to or restores it"))
-    runner = next((s.runner for s in (sides.before, sides.after) if s.states is None), "")
-    for label, row in [*counted, *((label, row) for label, row in rows if row["status"] == "proposed")]:
-        if row["id"] in blind:
-            problems.append(Problem(label, f"the test {one_line(row['id'])} is skipped in the baseline, and the "
-                                           f"{runner} listing omits skipped tests, so the ID check cannot see it: "
-                                           "use the run IDs of the two gates as the refs (the JUnit report lists "
-                                           "skipped tests)"))
     for label, row in current:
-        if row["id"] in blind:
-            continue
         for new in row.get("renamed_to") or []:
             if new not in after:
                 problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to is not in the tests "
@@ -155,7 +139,7 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int,
                                            f"still in the tests after batch {batch}"))
         problems += _keeper_problems(label, row, sides.after, batch)
     for label, row in rows:
-        if row["status"] == "proposed" and row["id"] not in after and row["id"] not in blind:
+        if row["status"] == "proposed" and row["id"] not in after:
             problems.append(Problem(label, f"the row is proposed, so its test {one_line(row['id'])} must stay, "
                                            f"and it is not in the tests after batch {batch}"))
     return problems
@@ -177,18 +161,6 @@ def _keeper_problems(label: str, row: Mapping, after: IdSet, batch: int) -> list
         return [Problem(label, f"the keeper {one_line(keeper)} is {one_line(state) or 'not recorded'} in the "
                                "after run; a keeper must pass")]
     return []
-
-
-def _blind_ids(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int, base: _Baseline) -> frozenset[str]:
-    """The tests of the counted and proposed rows that a collection side cannot show (ruling 35)."""
-    if not any(s.states is None and s.runner in ids.LISTING_OMITS_SKIPPED for s in (sides.before, sides.after)):
-        return frozenset()
-    read = [row["id"] for _, row in counted_rows(rows, batch)]
-    read += [row["id"] for _, row in rows if row["status"] == "proposed"]
-    value = base.get() if read else None
-    if value is None:
-        return frozenset()
-    return frozenset(test_id for test_id in read if baseline.state_of(value.states.get(test_id)) == "skipped")
 
 
 def _unread_rows(ledger: Mapping, valid: Sequence[tuple[str, Mapping]]) -> list[Problem]:

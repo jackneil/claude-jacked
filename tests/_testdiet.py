@@ -173,7 +173,7 @@ def store_run(store: Path, when: str, *, exit_code: int | None, tests=None, kind
               wall: float | None = 100.0, on_default_branch: bool | None = None,
               folder: str | None = ".", tree_changed=_DEFAULT, inputs_sha: str | None = None,
               schema: int | None | object = _DEFAULT, clean: bool = True,
-              interrupted: bool | None = None, inputs_changed: bool | None = None) -> str:
+              interrupted: bool | None = None, inputs_changed: bool | None = None, runner: str = "pytest") -> str:
     """Write one run into ``store`` and return its run ID.
 
     ``when`` is the UTC time of the run ID, as ``YYYYMMDDTHHMMSS``. ``tests``
@@ -187,12 +187,12 @@ def store_run(store: Path, when: str, *, exit_code: int | None, tests=None, kind
     from jacked.testdiet.model import SCHEMA, RunData, RunMeta, TreeId
 
     moment = datetime.strptime(when, "%Y%m%dT%H%M%S").replace(tzinfo=timezone.utc)
-    data = None if tests is None else RunData(runner="pytest", tests=tuple(tests), seconds_reported=None)
+    data = None if tests is None else RunData(runner=runner, tests=tuple(tests), seconds_reported=None)
     cases = () if data is None else data.tests
     meta = RunMeta(
         id=history.new_run_id(moment), started=moment.isoformat(timespec="seconds"), source=source,
         wall_seconds=wall, exit_code=exit_code, verdict=history.verdict_of(exit_code, data),
-        kind=kind, label=None, runner=None if data is None else "pytest", command_sha=command_sha,
+        kind=kind, label=None, runner=None if data is None else runner, command_sha=command_sha,
         inputs_sha=inputs_sha, machine=machine, machine_id=machine_id,
         tree=None if tree is None else TreeId(commit=commit, tree=tree, clean=clean),
         tree_changed=((None if tree is None else False) if tree_changed is _DEFAULT
