@@ -31,12 +31,16 @@ a pause stays in effect across that restart until the operator resumes the
 loop or the limit comes: nothing in the lifespan clears it, and
 ``tests/unit/test_debug_memory.py`` pins that.
 
-The limit counts on :data:`clock`, a monotonic clock, so a step of the wall
-clock (NTP, a manual change) cannot make a pause longer or shorter. A
-monotonic clock does not count the time that the machine sleeps on every
-platform, and the loops do not run then either. The resume time in the
-answers and in the log is :data:`wall_clock` at the pause plus the limit.
-A test replaces both clocks. ``tests/unit/test_debug_memory.py`` walks the source: each loop that
+A pause ends at the EARLIER of two deadlines: :data:`wall_clock` at the
+pause plus the limit, and :data:`clock` (monotonic) at the pause plus the
+limit. Ending early is the safe direction. The wall deadline counts the time
+that the machine sleeps (a monotonic clock does not on macOS and Linux), so
+a laptop that sleeps through a 30 minute ``token_refresh`` pause resumes
+refresh when it wakes. The wall deadline also catches a forward step of the
+wall clock. The monotonic deadline catches a backward step (NTP, a manual
+change), which would otherwise make a pause longer than its limit. The
+resume time in the answers and in the log is the wall deadline. A test
+replaces both clocks. ``tests/unit/test_debug_memory.py`` walks the source: each loop that
 ``main.py`` starts has its name in :data:`LOOPS` and calls ``next_tick`` with
 that name, or it is in :data:`NOT_SWITCHABLE` with the reason.
 """
@@ -91,13 +95,12 @@ PAUSE_RISKS = {
     "token_refresh": "Tokens can expire while this loop is paused.",
 }
 
-# The clock of the limit (monotonic) and the clock of the shown resume time
-# (wall). A test replaces them.
+# The two clocks of a pause limit. A pause ends at the earlier of its two
+# deadlines (see the module docstring). A test replaces them.
 clock = time.monotonic
 wall_clock = time.time
 
-# name -> (the clock() value at which the loop resumes by itself, the wall
-# time that the answers show for it).
+# name -> (monotonic deadline, wall deadline). The answers show the wall one.
 _paused: dict[str, tuple[float, float]] = {}
 _lock = threading.Lock()
 
@@ -106,9 +109,13 @@ def _iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds")
 
 
-def _expire_locked(now: float) -> list[str]:
-    """Remove each pause whose limit has come. Return the names, sorted."""
-    ended = sorted(name for name, (until, _wall) in _paused.items() if until <= now)
+def _expire_locked(now: float, wall_now: float) -> list[str]:
+    """Remove each pause whose first deadline has come. Return the names, sorted."""
+    ended = sorted(
+        name
+        for name, (until, wall_until) in _paused.items()
+        if until <= now or wall_until <= wall_now
+    )
     for name in ended:
         del _paused[name]
     return ended
@@ -121,7 +128,7 @@ def _log_auto_resume(names: list[str]) -> None:
 
 def _expire() -> None:
     with _lock:
-        ended = _expire_locked(clock())
+        ended = _expire_locked(clock(), wall_clock())
     _log_auto_resume(ended)
 
 
@@ -149,10 +156,10 @@ def pause(name: str, minutes: int = PAUSE_MINUTES_DEFAULT) -> bool:
             f"a pause is from {PAUSE_MINUTES_MIN} to {PAUSE_MINUTES_MAX} minutes"
         )
     _known(name)
-    now = clock()
-    shown = wall_clock() + minutes * 60
+    now, wall_now = clock(), wall_clock()
+    shown = wall_now + minutes * 60
     with _lock:
-        ended = _expire_locked(now)
+        ended = _expire_locked(now, wall_now)
         was_running = name not in _paused
         _paused[name] = (now + minutes * 60, shown)
     _log_auto_resume(ended)
@@ -174,7 +181,7 @@ def resume(name: str) -> bool:
     """
     _known(name)
     with _lock:
-        ended = _expire_locked(clock())
+        ended = _expire_locked(clock(), wall_clock())
         resumed = _paused.pop(name, None) is not None
     _log_auto_resume(ended)
     if resumed:

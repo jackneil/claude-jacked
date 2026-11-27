@@ -348,24 +348,59 @@ def fake_clock(monkeypatch):
     return clock
 
 
-def test_a_step_of_the_wall_clock_does_not_change_a_pause(debug_client, monkeypatch):
-    """The limit counts on the monotonic clock; the wall clock only shows it."""
+@pytest.fixture
+def two_clocks(monkeypatch):
+    """A monotonic and a wall clock that a test moves apart."""
     monotonic, wall = _Clock(500.0), _Clock(T0)
     monkeypatch.setattr(loop_switches, "clock", monotonic)
     monkeypatch.setattr(loop_switches, "wall_clock", wall)
+    return monotonic, wall
 
+
+def test_a_pause_ends_when_the_wall_clock_passes_its_limit(debug_client, two_clocks):
+    """Machine sleep or a forward step: the monotonic clock does not move
+    (macOS and Linux do not count sleep), the wall clock does."""
+    monotonic, wall = two_clocks
     answer = debug_client.post("/api/admin/debug/loops/logs_watch/pause?minutes=5").json()
     assert answer["resumes_at"] == _iso(T0 + 300)
 
+    wall.now = T0 + 300
+    assert not loop_switches.is_paused("logs_watch")
+    assert monotonic.now == 500.0
+
+
+def test_a_backward_wall_step_does_not_make_a_pause_longer(debug_client, two_clocks):
+    monotonic, wall = two_clocks
+    debug_client.post("/api/admin/debug/loops/logs_watch/pause?minutes=5")
+
     wall.now = T0 - 86400  # NTP or a manual change: one day back.
-    monotonic.now = 500.0 + 299
-    assert loop_switches.is_paused("logs_watch")
     monotonic.now = 500.0 + 300
     assert not loop_switches.is_paused("logs_watch")
 
-    loop_switches.pause("logs_watch", 5)
-    wall.now = T0 + 86400  # One day forward: the pause does not end early.
+
+def test_a_pause_lasts_until_one_of_its_deadlines(debug_client, two_clocks):
+    monotonic, wall = two_clocks
+    debug_client.post("/api/admin/debug/loops/logs_watch/pause?minutes=5")
+
+    monotonic.now, wall.now = 500.0 + 299, T0 + 299
     assert loop_switches.is_paused("logs_watch")
+    monotonic.now, wall.now = 500.0 + 299, T0 - 3600
+    assert loop_switches.is_paused("logs_watch")
+
+
+def test_a_token_refresh_pause_ends_when_the_laptop_wakes(two_clocks, caplog):
+    """The failure the limit exists to prevent: a 30 minute pause, then a
+    night of sleep. On wake the monotonic clock has not moved; refresh resumes."""
+    caplog.set_level(logging.INFO, logger="jacked.api.loop_switches")
+    monotonic, wall = two_clocks
+    loop_switches.pause("token_refresh")
+
+    wall.now = T0 + 8 * 3600
+    assert not loop_switches.is_paused("token_refresh")
+    assert [r.getMessage() for r in _pause_lines(caplog) if "by itself" in r.getMessage()] == [
+        "Background loop token_refresh is resumed by itself at the end of its pause"
+    ]
+    loop_switches.reset()
 
 
 def test_an_unknown_name_does_not_drop_the_line_of_an_ended_pause(fake_clock, caplog):
