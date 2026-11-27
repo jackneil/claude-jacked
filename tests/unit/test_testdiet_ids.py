@@ -152,13 +152,18 @@ def test_detect_runner_gives_unknown_for_a_report_it_does_not_know():
     assert detect_runner({"name": "custom"}, {"classname": "a.b"}) == "unknown"
 
 
-def test_private_hits_finds_a_login_as_a_whole_word():
-    assert private_hits("made by jack.", host="box.lan", login="jack", home="/home/jack") == ["jack"]
-    assert private_hits("JACK ran it", host="box.lan", login="jack", home="/home/jack") == ["jack"]
+def test_private_hits_finds_a_login_only_in_a_path_or_before_an_at_sign():
+    # A hosted runner logs in as "runner", a word that prose uses: a plain word is not a hit.
+    assert private_hits("made by jack.", host="box.lan", login="jack", home="/home/zz") == []
+    assert private_hits("JACK ran it", host="box.lan", login="jack", home="/home/zz") == []
+    assert private_hits("at /srv/JACK/x", host="box.lan", login="jack", home="/home/zz") == ["jack"]
+    assert private_hits("at C:\\jack", host="box.lan", login="jack", home="/home/zz") == ["jack"]
+    assert private_hits("mail jack@box", host="h.lan", login="jack", home="/home/zz") == ["jack"]
 
 
 def test_private_hits_accepts_a_word_that_only_contains_the_login():
-    assert private_hits("jacked jack_x xjack 1jack", host="box.lan", login="jack", home="/home/jack") == []
+    assert private_hits("jacked jack_x xjack 1jack /jacked /jack_x xjack@", host="box.lan", login="jack",
+                        home="/home/zz") == []
 
 
 def test_private_hits_finds_the_home_path_with_either_separator():

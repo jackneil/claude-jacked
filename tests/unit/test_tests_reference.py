@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from jacked.cli import main
+from jacked.testdiet import privacy
 from tests._testdiet import private_hits, skip_or_fail_in_ci
 
 REPO = Path(__file__).resolve().parents[2]
@@ -243,7 +244,7 @@ def test_each_option_in_the_prose_is_an_option_of_its_command(name):
 def test_each_command_of_the_group_is_in_the_reference(name):
     section = "\n".join(_code_text(_section(name)))
     _, commands = _group()
-    assert set(commands) == {"run", "record", "seen", "profile", "history", "prune", "loss"}
+    assert set(commands) == {"run", "record", "seen", "profile", "history", "prune", "loss", "ledger"}
     for sub in commands:
         assert f"jacked tests {sub}" in section, f"{name}: jacked tests {sub}"
 
@@ -280,10 +281,10 @@ def test_the_new_sections_have_no_em_dash_and_name_no_host(name):
     host = socket.gethostname()
     # The real home, not the per-test HOME of tests/conftest.py: else the check never fires.
     home = os.environ.get("JACKED_TESTS_REAL_HOME") or str(Path.home())
-    # The login is not checked: on hosted CI it is "runner", a word that the
-    # text uses for the --runner option. A host whose first part is a word of
-    # the recorder (a command, an option, a machine label) is not a hit.
-    assert private_hits(section, host=host, login="", home=home, allowed=_recorder_words()) == []
+    # A host whose first part is a word of the recorder (a command, an
+    # option, a machine label) is not a hit.
+    login = privacy.machine_values()["login"]
+    assert private_hits(section, host=host, login=login, home=home, allowed=_recorder_words()) == []
     for shape in ("/Users/", "/home/", "C:\\Users", "/private/var/", "/var/folders/"):
         assert shape not in section, shape
     assert not re.search(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", section)

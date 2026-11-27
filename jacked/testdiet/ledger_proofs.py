@@ -1,0 +1,197 @@
+"""The proof of each ledger row: its method, its results, its patch file, its commits and its blobs.
+
+The model runs the proof and writes the result; no command runs it. This
+module only checks that the record is complete, that it belongs to the
+row as it is now (``row_digest``), and that it ran on the bodies that ship
+(the blobs).
+
+The proof that each row needs:
+
+- a cut of kind covered or duplicate: defect; subject failed, keeper failed.
+- a cut of kind shape: defect; subject passed.
+- a cut of kind test: defect, subject passed; or refactor, subject failed, rest passed.
+- a cut of kind dead-target: unskip; subject failed. In each form, a ready
+  dead-target cut has a skipped test, because a red baseline proves nothing.
+- a cut of kind the-past: none.
+- a speed or a fix row: defect; subject failed, after failed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Mapping
+from pathlib import Path
+
+from jacked.testdiet import ids, privacy, tree
+from jacked.testdiet.ledger_model import (
+    BLOB_NAMES,
+    CHAIN_PROOF_MARKS,
+    CUTS,
+    KEY_RE,
+    LEDGER_WORDS,
+    Check,
+    LinkError,
+    has_text,
+    is_hex,
+    open_no_link,
+    row_digest,
+)
+from jacked.regular_file import NotRegularFileError
+from jacked.testdiet.model import error_text, one_line
+
+#: The proof of each kind of cut: the methods, and the results of each method.
+_CUT_PROOFS: dict[str, dict[str, dict[str, str]]] = {
+    "covered": {"defect": {"subject": "failed", "keeper": "failed"}},
+    "duplicate": {"defect": {"subject": "failed", "keeper": "failed"}},
+    "shape": {"defect": {"subject": "passed"}},
+    "test": {"defect": {"subject": "passed"}, "refactor": {"subject": "failed", "rest": "passed"}},
+    "dead-target": {"unskip": {"subject": "failed"}},
+}
+_CHANGE_PROOF = {"defect": {"subject": "failed", "after": "failed"}}
+
+
+def proof_rule(row: Mapping) -> dict[str, dict[str, str]] | None:
+    """The methods and results of the proof that ``row`` needs, or None when it needs no proof."""
+    if row.get("mark") in CUTS:
+        return _CUT_PROOFS.get(row.get("kind"))
+    if row.get("mark") in ("speed", "fix"):
+        return _CHANGE_PROOF
+    return None
+
+
+def check_proofs(check: Check) -> None:
+    """Add a problem for each row whose proof is missing, stale, or not the proof of its kind."""
+    for label, row in check.rows:
+        rule = proof_rule(row)
+        if rule is None:
+            continue
+        proof = row.get("proof")
+        methods = " or ".join(rule)
+        if proof is None:
+            check.add(label, f"the row needs a proof by the method {methods}")
+            continue
+        method = proof.get("method")
+        if method not in rule:
+            what = row["kind"] if row["mark"] in CUTS else row["mark"]
+            check.add(label, f"a {what} row needs the proof method {methods}")
+            continue
+        for name, want in rule[method].items():
+            if proof.get(name) != want:
+                check.add(label, f"the proof needs {name} {want}, and it has {proof.get(name) or 'null'}")
+        if proof.get("row_digest") != row_digest(row):
+            check.add(label, "the proof belongs to an older form of the row (row_digest). Run the proof again.")
+        problem = patch_problem(check.place.ledger_dir, row["key"], proof)
+        if problem is not None:
+            check.add(label, problem)
+        _commits(check, label, row)
+        needed = [name for name in rule[method] if name in BLOB_NAMES]
+        if method == "refactor" and has_text(row.get("keeper")):
+            needed.append("keeper")
+        _blobs(check, label, row, needed)
+
+
+def patch_problem(ledger_dir: Path, key, proof: Mapping) -> str | None:
+    """None when the patch of ``proof`` is the regular file ``proofs/<key>.patch`` of ``ledger_dir`` with its SHA-256.
+
+    Each part below ``ledger_dir`` must not be a link. The text of the
+    patch must hold no private value of this machine.
+    """
+    if not (isinstance(key, str) and KEY_RE.fullmatch(key)):
+        return "the proof patch has no name: the key of the row is not valid"
+    want = f"proofs/{key}.patch"
+    if proof.get("patch") != want:
+        return f"the proof patch must be {want}"
+    try:
+        fd = open_no_link(Path(ledger_dir), ("proofs", f"{key}.patch"))
+    except (FileNotFoundError, NotADirectoryError):
+        return "the proof patch file is missing"
+    except LinkError:
+        return "the proof patch file or its folder is a link"
+    except NotRegularFileError:
+        return "the proof patch is not a regular file"
+    except OSError as exc:
+        return f"the proof patch file cannot be read ({error_text(exc)})"
+    with os.fdopen(fd, "rb") as handle:
+        data = handle.read()
+    if hashlib.sha256(data).hexdigest() != proof.get("patch_sha"):
+        return "the proof patch file does not match patch_sha"
+    machine = privacy.machine_values()
+    if privacy.private_hits(data.decode("utf-8", "replace"), host=machine["host"], login=machine["login"],
+                            home=machine["home"], allowed=LEDGER_WORDS):
+        return "the proof patch file holds a private value of this machine"
+    return None
+
+
+def _commits(check: Check, label: str, row: Mapping) -> None:
+    """A speed, fix or consolidate proof names two commits of the chain; another proof names one commit."""
+    proof, top = row["proof"], check.place.top
+    if row["mark"] in CHAIN_PROOF_MARKS and row["status"] != "proposed":
+        commits = proof.get("commits")
+        if not (isinstance(commits, Mapping) and "subject" in commits and "after" in commits):
+            check.add(label, "the proof needs commits with a subject and an after commit")
+            return
+        for name in ("subject", "after"):
+            if not _is_commit(top, commits[name]):
+                check.add(label, f"the proof commit {name} is not a commit of the repository")
+    elif not _is_commit(top, proof.get("commit")):
+        check.add(label, "the proof commit is not a commit of the repository")
+
+
+def _is_commit(top: Path, value) -> bool:
+    return is_hex(value) and tree.rev(top, f"{value}^{{commit}}") is not None
+
+
+def _blobs(check: Check, label: str, row: Mapping, needed: list[str]) -> None:
+    """Each blob is the body of its file in the trees where the row says that body is: before, after, final."""
+    blobs = row["proof"].get("blobs")
+    if not isinstance(blobs, Mapping):
+        blobs = {}
+    for name in sorted(set(blobs) - set(BLOB_NAMES), key=str):
+        check.add(label, f"the proof blob {one_line(name)} is not subject, keeper or after")
+    for name in needed:
+        if name not in blobs:
+            check.add(label, f"the proof needs the {name} blob")
+    for name in BLOB_NAMES:
+        if name in blobs:
+            _one_blob(check, label, row, name)
+
+
+def _one_blob(check: Check, label: str, row: Mapping, name: str) -> None:
+    entry = row["proof"]["blobs"][name]
+    top = check.place.top
+    if not (isinstance(entry, Mapping) and isinstance(entry.get("path"), str) and is_hex(entry.get("blob"))
+            and ids.relative_path(entry["path"], root=top) == entry["path"]):
+        check.add(label, f"the {name} blob is not a relative path and a blob ID")
+        return
+    path = entry["path"]
+    owner = {"subject": row["id"], "keeper": row.get("keeper")}.get(name)
+    base = check.baseline
+    expected = base.files.get(owner) if base is not None and owner is not None else None
+    if expected is not None and path != expected:
+        what = "test" if name == "subject" else "keeper"
+        check.add(label, f"the {name} blob names a different file than the file of the {what} in the baseline")
+    for what, tree_hash in _trees(check, row, name):
+        found = tree.rev(top, f"{tree_hash}:{path}")
+        if found != entry["blob"]:
+            check.add(label, f"the {name} blob is not the body of {one_line(path)} in the {what}: the proof ran "
+                             "on an older body. Run the proof again.")
+
+
+def _trees(check: Check, row: Mapping, name: str) -> list[tuple[str, str]]:
+    """The trees that hold the body of the blob ``name``: before for a subject; after and final for the rest.
+
+    A row with no batch entry (planned or proposed) compares each blob with
+    the final tree: the after of the last batch, or ``base_tree``.
+    """
+    final = check.final_tree
+    entry = check.batches.get(row.get("batch"))
+    if entry is None:
+        return [("final tree", final)] if is_hex(final) else []
+    batch = row["batch"]
+    if name == "subject":
+        return [(f"before tree of batch {batch}", entry["before"])]
+    trees = [(f"after tree of batch {batch}", entry["after"])]
+    if is_hex(final) and final != entry["after"]:
+        trees.append(("final tree", final))
+    return trees

@@ -1,0 +1,245 @@
+"""The checks of a ledger that read only the ledger: the types, the keys, the evidence and the rules of a row.
+
+``static_problems`` runs them. ``jacked.testdiet.ledger.verify_ledger``
+runs them first, and then the checks that read git and the history store.
+No check here starts a process.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping
+from pathlib import Path
+
+from jacked.testdiet import deadtarget, ids, privacy
+from jacked.testdiet.ledger_model import (
+    AREA_STATES,
+    CUT_KINDS,
+    CUTS,
+    EVIDENCE,
+    KEY_RE,
+    LEDGER_FIELDS,
+    LEDGER_VERSION,
+    MARKS,
+    METHODS,
+    PROOF_FIELDS,
+    RESULTS,
+    ROW_FIELDS,
+    SET_VERDICTS,
+    SHA256_RE,
+    STATUSES,
+    Check,
+    Problem,
+    has_text,
+    is_hex,
+    private_fields,
+)
+from jacked.testdiet.model import one_line
+
+#: The row fields that are text or null.
+_TEXT_FIELDS = (*EVIDENCE, "kind", "area", "dead_target", "keeper", "protected", "tier_runner", "tier_cadence")
+
+
+def static_problems(ledger, top: Path) -> list[Problem]:
+    """Return each problem of ``ledger`` that the ledger alone shows. ``top`` is the top of the work tree."""
+    check = Check(ledger=ledger if isinstance(ledger, Mapping) else {}, place=None)
+    if not isinstance(ledger, Mapping):
+        check.add(None, "the ledger is not a JSON object")
+        return check.problems
+    check_static(check, top)
+    return check.problems
+
+
+def check_static(check: Check, top: Path) -> None:
+    """Add the problems of the ledger fields and of each row, and fill ``check.rows`` with the valid rows."""
+    ledger = check.ledger
+    _ledger_fields(check)
+    rows = ledger.get("rows")
+    if not isinstance(rows, list):
+        check.add(None, "the field rows is not a list of rows")
+        rows = []
+    for index, row in enumerate(rows):
+        label, ok = _row_shape(check, index, row)
+        if ok:
+            check.rows.append((label, row))
+    _keys(check, rows)
+    for label, row in check.rows:
+        _row_rules(check, label, row, top)
+    _renames(check)
+    _areas(check, top)
+    _failing_sets(check)
+    _privacy(check, rows)
+
+
+def _ledger_fields(check: Check) -> None:
+    ledger = check.ledger
+    for name in sorted(set(ledger) - set(LEDGER_FIELDS), key=str):
+        check.add(None, f"the field {one_line(name)} is not a field of a ledger")
+    if ledger.get("version") != LEDGER_VERSION or isinstance(ledger.get("version"), bool):
+        check.add(None, f"the ledger version is not {LEDGER_VERSION}")
+    if not is_hex(ledger.get("base_tree")):
+        check.add(None, "the field base_tree is not a tree hash")
+    command = ledger.get("gate_command_sha")
+    if command is not None and not (isinstance(command, str) and SHA256_RE.fullmatch(command)):
+        check.add(None, "the field gate_command_sha is not a SHA-256")
+    for name in ("scope", "baseline_run", "id_command_sha"):
+        if ledger.get(name) is not None and not isinstance(ledger.get(name), str):
+            check.add(None, f"the field {name} is not text")
+    for name, kind, what in (("areas", Mapping, "an object"), ("failing_sets", list, "a list"),
+                             ("batches", Mapping, "an object")):
+        if ledger.get(name) is not None and not isinstance(ledger.get(name), kind):
+            check.add(None, f"the field {name} is not {what}")
+
+
+def _row_shape(check: Check, index: int, row) -> tuple[str, bool]:
+    """Return the label of the row, and True when each field has the right type and a known value."""
+    if not isinstance(row, Mapping):
+        label = f"row {index + 1}"
+        check.add(label, "the row is not a JSON object")
+        return label, False
+    key = row.get("key")
+    label = key if isinstance(key, str) else f"row {index + 1}"
+    before = len(check.problems)
+    for name in sorted(set(row) - set(ROW_FIELDS), key=str):
+        check.add(label, f"the field {one_line(name)} is not a field of a row")
+    if not has_text(row.get("id")):
+        check.add(label, "the field id is not a test ID")
+    for name, values in (("mark", MARKS), ("status", STATUSES)):
+        if row.get(name) not in values or not isinstance(row.get(name), str):
+            check.add(label, f"the {name} {one_line(row.get(name))} is not known")
+    for name in _TEXT_FIELDS:
+        if row.get(name) is not None and not isinstance(row.get(name), str):
+            check.add(label, f"the field {name} is not text")
+    if isinstance(row.get("kind"), str) and row["kind"] not in CUT_KINDS:
+        check.add(label, f"the kind {one_line(row['kind'])} is not known")
+    batch = row.get("batch")
+    if batch is not None and (isinstance(batch, bool) or not isinstance(batch, int) or batch < 1):
+        check.add(label, "the field batch is not a batch number")
+    renamed = row.get("renamed_to")
+    if renamed is not None and not (isinstance(renamed, list) and all(has_text(r) for r in renamed)):
+        check.add(label, "renamed_to is not a list of test IDs")
+    _proof_shape(check, label, row.get("proof"))
+    return label, len(check.problems) == before
+
+
+def _proof_shape(check: Check, label: str, proof) -> None:
+    if proof is None:
+        return
+    if not isinstance(proof, Mapping):
+        check.add(label, "the field proof is not an object")
+        return
+    for name in sorted(set(proof) - set(PROOF_FIELDS), key=str):
+        check.add(label, f"the field {one_line(name)} is not a field of a proof")
+    method = proof.get("method")
+    if method not in METHODS or not isinstance(method, str):
+        check.add(label, f"the proof method {one_line(method)} is not known")
+    for name in ("subject", "keeper", "after", "rest"):
+        if proof.get(name) is not None and proof.get(name) not in RESULTS:
+            check.add(label, f"the proof result {name} is not failed, passed or null")
+
+
+def _keys(check: Check, rows: list) -> None:
+    keys = [row.get("key") for row in rows if isinstance(row, Mapping)]
+    for index, row in enumerate(rows):
+        key = row.get("key") if isinstance(row, Mapping) else None
+        if isinstance(row, Mapping) and not (isinstance(key, str) and KEY_RE.fullmatch(key)):
+            check.add(key if isinstance(key, str) else f"row {index + 1}",
+                      "the key is not R and three digits or more (for example R001)")
+    for key, count in sorted(Counter(k for k in keys if isinstance(k, str)).items()):
+        if count > 1:
+            check.add(None, f"two rows have the key {one_line(key)}")
+    cut = Counter(row["id"] for _, row in check.rows if row["mark"] in CUTS)
+    for test_id, count in sorted(cut.items()):
+        if count > 1:
+            check.add(None, f"two delete or consolidate rows cut the test {one_line(test_id)}")
+
+
+def _row_rules(check: Check, label: str, row: Mapping, top: Path) -> None:
+    mark, kind, status = row["mark"], row.get("kind"), row["status"]
+    if mark in CUTS:
+        if kind is None:
+            check.add(label, f"a {mark} row needs a kind")
+        for name in EVIDENCE:
+            if not has_text(row.get(name)):
+                check.add(label, f"the evidence field {name} is empty")
+        if mark == "consolidate" and not has_text(row.get("keeper")) and not row.get("renamed_to"):
+            check.add(label, "a consolidate row needs a keeper or a renamed_to that is not empty")
+        if row.get("protected") is not None and status != "proposed":
+            check.add(label, f"a protected {mark} row must have the status proposed")
+    if kind in ("duplicate", "covered") and not has_text(row.get("keeper")):
+        check.add(label, f"a {kind} row needs a keeper")
+    if kind == "dead-target" and deadtarget.parse_form(row.get("dead_target"), top) is None:
+        check.add(label, "a dead-target row needs dead_target: skip, a path, or path::name")
+    if status == "proposed":
+        if mark not in CUTS:
+            check.add(label, "only a delete or a consolidate row can be proposed")
+        if row.get("batch") is not None:
+            check.add(label, "a proposed row has no batch")
+    if mark == "tier" and not (has_text(row.get("tier_runner")) and has_text(row.get("tier_cadence"))):
+        check.add(label, "a tier row needs tier_runner and tier_cadence")
+
+
+def _renames(check: Check) -> None:
+    targets = Counter(new for _, row in check.rows if row["mark"] == "retain" for new in row.get("renamed_to") or [])
+    for new, count in sorted(targets.items()):
+        if count > 1:
+            check.add(None, f"the new ID {one_line(new)} is the target of two retain rows")
+
+
+def _areas(check: Check, top: Path) -> None:
+    areas = check.ledger.get("areas")
+    if not isinstance(areas, Mapping):
+        return
+    seen: Counter[str] = Counter()
+    for area in areas.values():
+        if not isinstance(area, Mapping) or not isinstance(area.get("files"), list):
+            check.add(None, "an area is not an object with a list of files")
+            continue
+        if area.get("state") not in AREA_STATES:
+            check.add(None, f"the area state {one_line(area.get('state'))} is not open or done")
+        for path in area["files"]:
+            if not isinstance(path, str) or ids.relative_path(path, root=top) != path:
+                check.add(None, f"the area file {one_line(path)} is not a relative path in the work tree")
+            else:
+                seen[path] += 1
+    for path, count in sorted(seen.items()):
+        if count > 1:
+            check.add(None, f"the file {one_line(path)} is in two areas")
+
+
+def _failing_sets(check: Check) -> None:
+    sets = check.ledger.get("failing_sets")
+    if not isinstance(sets, list):
+        return
+    fixable = {row["key"] for _, row in check.rows if row["mark"] in ("fix", *CUTS)}
+    for item in sets:
+        if not isinstance(item, Mapping):
+            check.add(None, "a failing set is not an object")
+            continue
+        if item.get("verdict") not in SET_VERDICTS:
+            check.add(None, f"the failing set verdict {one_line(item.get('verdict'))} is not known")
+        elif item["verdict"] == "brittle" and item.get("row") not in fixable:
+            check.add(None, "a brittle failing set names no fix row or cut row")
+        if item.get("base") not in RESULTS:
+            check.add(None, "the base of a failing set is not passed or failed")
+
+
+def _privacy(check: Check, rows: list) -> None:
+    """A value of the ledger that holds a private value of this machine: the field name, never the value."""
+    machine = privacy.machine_values()
+    for name in sorted((n for n in check.ledger if n != "rows"), key=str):
+        if private_fields(name, machine) or private_fields(check.ledger[name], machine):
+            check.add(None, f"the field {_field_name(name)} holds a private value of this machine")
+    for index, row in enumerate(rows):
+        if not isinstance(row, Mapping):
+            continue
+        label = row.get("key") if isinstance(row.get("key"), str) else f"row {index + 1}"
+        for name in sorted(row, key=str):
+            if private_fields(name, machine) or private_fields(row[name], machine):
+                check.add(label, f"the field {_field_name(name)} holds a private value of this machine")
+
+
+def _field_name(name) -> str:
+    """The name of a field for a problem line. A name that is not a known field is not printed."""
+    known = (*LEDGER_FIELDS, *ROW_FIELDS)
+    return name if name in known else "(a field that is not known)"

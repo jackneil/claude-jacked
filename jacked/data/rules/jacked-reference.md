@@ -185,6 +185,7 @@ jacked tests profile [--run ID] [--machine LABEL] [--top N] [--json]
 jacked tests history [--machine LABEL] [--days N] [--json]
 jacked tests prune --before YYYY-MM-DD [--dry-run]
 jacked tests loss [--base REF] [--json]
+jacked tests ledger verify PATH
 ```
 
 - `jacked tests run` runs CMD, records the run, and returns the exit code of CMD. A recorder error never changes that code. The one exception is `--strict`: it gives exit 1 when the gate returns 0 and the report holds failures. `--strict` needs a git work tree: outside one, `run` reads no report and records nothing, so the exit code is the code of the gate. When CMD cannot start, the exit code is 127. When signal N stops CMD, the exit code is 128 plus N. A SIGTERM or a SIGHUP to `run` goes on to CMD. Under `nohup`, SIGHUP stays ignored for CMD, as with `nohup CMD`. Put the options before CMD. Put `--` between the options and CMD.
@@ -237,6 +238,13 @@ jacked tests loss [--base REF] [--json]
   - When a paired test has a computed case list, or a body that `loss` cannot read, `loss` prints a `not read` line.
   - A TypeScript, JavaScript, Go or Rust file with a comment or a string that does not close gives a `not read file` line with the line number, because `loss` cannot be sure of the rest of that file. A regex literal (for example `/\/*$/`) is not a comment. In a TypeScript or JavaScript file, only a block comment or a template string that does not close gives this line: a quote that does not close on its line is text, for example the apostrophe of JSX text `<p>Don't panic</p>`.
   - When `loss` cannot make a report, it prints one line and gives exit 1. With no `refs/remotes/origin/HEAD`, give `--base`, or run `git remote set-head origin --auto`. In a shallow clone with no merge base, run `git fetch --unshallow`. On a branch with no commit, make a commit first.
+- `jacked tests ledger verify PATH` checks the ledger of a /test-diet run (`ledger.json`). When the ledger is ready, it gives exit 0. When it is not ready, it gives exit 1 and prints one line for each problem. A line starts with the key of the row (for example `R001`) when the problem has a row. A ledger that it cannot read gives exit 1 and one line.
+  - The work tree, the history store and the repository are those of the current folder. Run it in the work tree of the /test-diet run.
+  - A row that cuts a test (`delete` or `consolidate`) needs a kind and the seven evidence fields, each with text. A `speed`, `fix`, `delete` or `consolidate` row needs the baseline: the run `baseline_run` must prove `base_tree` with `gate_command_sha`, as `seen` proves a tree. That run must have a clean tree, and the newest run of its tree and command decides.
+  - The test of a cut must pass in the baseline, and each keeper must pass in the baseline. A dead-target cut needs a test that did not pass in the baseline or in a recorded run of the history. A skipped test must stay skipped in each recorded run.
+  - A proof must belong to the row as it is now. Its patch must be the regular file `proofs/<key>.patch` of the run folder, with the SHA-256 that the proof records. Each blob of a proof must be the body of its file in the tree that ships.
+  - The ledger must be in a run folder below the top of the work tree, for example `docs/test-diet/<date>-<slug>/`. The trees of the chain of batches can differ only inside that folder. A ledger outside the work tree can have no batch and no applied row. A link in the path below the top of the work tree is a problem.
+  - A value of the ledger or of a patch that holds the home path, the host name or the login of this machine is a problem. The line names the field, never the value.
 
 ### Where the history is
 

@@ -1,4 +1,4 @@
-"""The ``jacked tests`` command group: run, record, seen, profile, history, prune and loss.
+"""The ``jacked tests`` command group: run, record, seen, profile, history, prune, loss and ledger.
 
 ``jacked.cli`` adds this group to ``main``. Each command imports its module
 inside the function, so ``jacked --help`` does not load the recorder.
@@ -326,3 +326,18 @@ def loss_command(base, as_json):
         click.echo(_json.dumps(dataclasses.asdict(report), indent=1, sort_keys=True))
     else:
         click.echo(_loss.render(report))
+
+
+@recorder_group.group(name="ledger")
+def ledger_group():
+    """Check the ledger of a /test-diet run."""
+
+
+@ledger_group.command(name="verify")
+@click.argument("path", type=click.Path(path_type=Path))
+@click.pass_context
+def ledger_verify_command(ctx, path):
+    """Exit 0 when the ledger at PATH is ready. Exit 1 and print one line for each problem when it is not."""
+    from jacked.testdiet import ledger as _ledger
+
+    ctx.exit(_ledger.verify_command(path))

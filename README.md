@@ -748,9 +748,12 @@ jacked tests history               # verdicts, failing sets, flaky tests, repeat
 jacked tests loss                  # tests that the change removes or weakens, against the merge base with origin/HEAD
 jacked tests record --junit report.xml --exit-code 0 --machine ci   # a run that run did not wrap
 jacked tests prune --dry-run --before 2026-01-01   # prints the runs that it would delete
+jacked tests ledger verify docs/test-diet/2026-11-27-trim/ledger.json   # exit 0: the ledger of a /test-diet run is ready
 ```
 
 `jacked tests run` returns the exit code of the gate command. A recorder error never changes it. An argument that holds `{junit}` gets the path of a private report file. For a runner that writes its report at a fixed path, give that path with `run --junit GLOB`. A run with no report cannot prove a tree, and `run` says so before the gate starts. After each record, `run` prints the run ID, the verdict and the time of the recorder itself. `seen` matches the tree hash (with the changes that are not committed), the command as you typed it, the folder that the gate ran in and the machine. Run `seen` in the folder where the gate runs. It never compares the times of two machines. When no run proves the tree, `seen` names the nearest record and what to do. Ctrl-C before the gate starts gives exit 130, and jacked records nothing. A run that Ctrl-C stopped during or after the gate never proves a tree.
+
+`jacked tests ledger verify PATH` checks the ledger of a /test-diet run. It gives exit 0 when the ledger is ready. Else it gives exit 1 and prints one line for each problem. A cut needs its evidence, a proof that belongs to the row as it is now, and a baseline run that proves the start tree as `seen` does. The test of a cut and its keeper must pass in that baseline. The ledger and its proof patches must hold no home path, host name or login of this machine.
 
 To use the recorder in a gate script and keep the script working with an older jacked, use this gate line. When the `tests` group is not there, it runs the bare command and prints one line:
 
