@@ -220,6 +220,9 @@ def test_a_trace_that_another_owner_started_is_never_stopped(debug_client, caplo
         assert started["active"] is True
         assert started["owner"] == "other"
         assert started["frames"] == 3
+        # The timer never stops this trace, so it shows no stop time.
+        assert started["stops_at"] is None
+        assert started["started_at"] is not None
 
         assert debug_client.delete(TRACE).json() == {
             "stopped": False,

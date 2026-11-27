@@ -260,9 +260,11 @@ def start_trace() -> dict:
     """Start tracemalloc with :data:`TRACE_FRAMES` frames and take the baseline.
 
     When tracing is on already, this takes a new baseline and starts a new
-    time limit. A trace that another owner started keeps its own frame
-    count, and this module does not take it over: see :func:`stop_trace`.
-    Returns :func:`trace_status`.
+    timer. When this module started the trace, the timer stops it at
+    ``stops_at``. A trace that another owner started keeps its own frame
+    count and has no stop time here (``stops_at`` is null): the timer only
+    drops the baseline, and this module does not take the trace over. See
+    :func:`stop_trace`. Returns :func:`trace_status`.
     """
     global _baseline, _started_at, _timer, _generation, _owned
     with _lock:
@@ -335,19 +337,24 @@ def _stop_at_limit(generation: int) -> None:
 
 
 def trace_status() -> dict:
-    """Whether tracing is on, since when, until when, and the traced bytes."""
+    """Whether tracing is on, since when, until when, and the traced bytes.
+
+    ``stops_at`` is null unless this module started the trace: the timer
+    never stops a trace that another owner started.
+    """
     with _lock:
         active = tracemalloc.is_tracing()
         started_at = _started_at
         traced, peak = tracemalloc.get_traced_memory() if active else (None, None)
         frames = tracemalloc.get_traceback_limit() if active else None
-        owner = (OWNER_DEBUG_ROUTE if _owned else OWNER_OTHER) if active else None
+        owned = active and _owned
+        owner = (OWNER_DEBUG_ROUTE if owned else OWNER_OTHER) if active else None
     return {
         "active": active,
         "owner": owner,
         "frames": frames,
         "started_at": _iso(started_at),
-        "stops_at": _iso(started_at + TRACE_LIMIT_SECONDS if started_at else None),
+        "stops_at": _iso(started_at + TRACE_LIMIT_SECONDS if started_at and owned else None),
         "traced_bytes": traced,
         "traced_peak_bytes": peak,
     }
