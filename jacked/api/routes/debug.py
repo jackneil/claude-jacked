@@ -1,0 +1,175 @@
+"""Diagnostic routes under ``/api/admin/debug``. They answer loopback only.
+
+One router-level dependency, :func:`require_loopback_client`, gates each
+route of this router. ``jacked.api.routes.system`` includes this router, so
+no debug route can skip the gate. ``tests/unit/test_debug_routes_loopback.py``
+walks the route table of the service app and fails on a debug route that
+does not run the gate.
+
+The gate reads ``request.client`` after uvicorn's proxy step. With remote
+access on, ``tailscale serve`` connects from 127.0.0.1 and sends the tailnet
+address of its client in ``X-Forwarded-For``, and uvicorn trusts that header
+from 127.0.0.1 only (``jacked.api.serving``). So a tailnet client is not
+loopback here, and the remote access setting does not open these routes.
+
+The answers hold sizes, counts, type names, loop names and file:line
+locations. They never hold a value.
+"""
+
+import asyncio
+import logging
+import time
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse, Response
+from starlette.requests import HTTPConnection
+
+from jacked.api import loop_switches, memory_report, threaded_json
+from jacked.api.remote_access import is_loopback_address
+
+logger = logging.getLogger(__name__)
+
+LOOPBACK_ONLY_TEXT = "This diagnostic route answers only on the host machine."
+
+
+async def require_loopback_client(conn: HTTPConnection) -> None:
+    """Refuse a client that is not a loopback address, with a 403.
+
+    A name such as ``localhost`` is refused: see
+    ``jacked.api.remote_access.is_loopback_address``.
+    """
+    client = conn.client
+    if not is_loopback_address(client.host if client else None):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=LOOPBACK_ONLY_TEXT,
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+router = APIRouter(prefix="/admin/debug", dependencies=[Depends(require_loopback_client)])
+
+
+@router.get("/identity-watcher")
+async def debug_identity_watcher(request: Request):
+    """Report the Claude config identity watcher and the identity coverage.
+
+    Diagnostic-only, values-free: account row ids, reasons, durations and
+    counts. It shows when the watcher cannot repair a config (owner not
+    proven, breaker tripped, CLAUDE_CONFIG_DIR set) and how many Claude
+    accounts still have no stored profile.
+    """
+    from jacked.api.session_observer import IDENTITY_WATCHER
+
+    db = getattr(request.app.state, "db", None)
+    coverage = None
+    if db is not None:
+        try:
+            coverage = await asyncio.to_thread(db.claude_identity_coverage)
+        except Exception as e:  # noqa: BLE001 - diagnostics must still answer
+            coverage = {"error": type(e).__name__}
+    return {"watcher": IDENTITY_WATCHER.status(), "coverage": coverage}
+
+
+@router.get("/tasks")
+async def debug_tasks(request: Request):
+    """Dump every asyncio task on the running event loop.
+
+    Diagnostic-only: returns each task's name, done state, and the
+    file:line of its current frame so a wedged task can be pinpointed
+    without attaching a debugger. The router gate refuses a client that is
+    not a loopback address, also when remote access is on.
+    """
+    out = []
+    for t in asyncio.all_tasks():
+        coro = t.get_coro()
+        frame = getattr(coro, "cr_frame", None)
+        location = None
+        if frame is not None:
+            location = (
+                f"{frame.f_code.co_filename}:{frame.f_lineno} "
+                f"in {frame.f_code.co_name}"
+            )
+        try:
+            cancelled = t.cancelled()
+        except Exception:
+            cancelled = None
+        out.append({
+            "name": t.get_name(),
+            "done": t.done(),
+            "cancelled": cancelled,
+            "coro_name": getattr(coro, "__qualname__", repr(coro)),
+            "location": location,
+        })
+
+    # Heartbeat snapshot for the active poll loop — pairs with the task
+    # list so the caller can correlate "is the task object alive" with
+    # "is the task body actually ticking".
+    last_tick = getattr(request.app.state, "active_poll_last_tick_at", None)
+    heartbeat = {
+        "active_poll_last_tick_at_monotonic": last_tick,
+        "active_poll_heartbeat_age_seconds": (
+            time.monotonic() - last_tick if last_tick is not None else None
+        ),
+    }
+    return {"count": len(out), "tasks": out, "heartbeat": heartbeat}
+
+
+@router.get("/memory")
+def debug_memory(
+    top: int = Query(30, ge=1),
+    census: bool = Query(False),
+) -> Response:
+    """Report the memory of the service process.
+
+    ``top`` sets the number of growth lines while tracing is on. ``census=1``
+    adds the count of live objects of each type. The census walks every
+    tracked object, so it runs only when asked. This is a plain ``def``
+    route: FastAPI runs it in a worker thread, so the snapshot, the compare,
+    the census and the encoding do not stop the event loop.
+    """
+    answer = memory_report.report(top=top, with_census=census)
+    answer["paused_loops"] = loop_switches.paused()
+    return threaded_json.json_response(answer)
+
+
+@router.post("/memory/trace")
+def start_memory_trace() -> Response:
+    """Start tracemalloc and take the baseline for the growth lines.
+
+    Tracing stops by itself after ``memory_report.TRACE_LIMIT_SECONDS``.
+    """
+    return threaded_json.json_response(memory_report.start_trace())
+
+
+@router.delete("/memory/trace")
+def stop_memory_trace() -> Response:
+    """Stop tracemalloc and drop the baseline."""
+    return threaded_json.json_response({"stopped": memory_report.stop_trace()})
+
+
+def _switch(name: str, paused: bool) -> Response:
+    if name not in loop_switches.LOOPS:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={
+                "error": {"message": "No background loop has this name.", "code": "UNKNOWN_LOOP"},
+                "loops": list(loop_switches.LOOPS),
+            },
+        )
+    changed = loop_switches.pause(name) if paused else loop_switches.resume(name)
+    return threaded_json.json_response(
+        {"loop": name, "paused": paused, "changed": changed, "paused_loops": loop_switches.paused()}
+    )
+
+
+@router.post("/loops/{name}/pause")
+def pause_loop(name: str) -> Response:
+    """Pause one background loop before its next tick."""
+    return _switch(name, paused=True)
+
+
+@router.post("/loops/{name}/resume")
+def resume_loop(name: str) -> Response:
+    """Resume one paused background loop."""
+    return _switch(name, paused=False)

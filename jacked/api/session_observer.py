@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from jacked.api.identity_watcher import IdentityWatcher
+from jacked.api.loop_switches import next_tick
 from jacked.credentials.file_store import FileCredentialStore
 from jacked.credentials.models import (
     CapabilityMode,
@@ -366,7 +367,7 @@ async def session_observation_loop(
     refresh = refresh or refresh_resolver_snapshot
     previous_key: tuple | None = None
     seed_failed = False
-    while True:
+    while await next_tick("session_observation"):
         updates: list[SnapshotUpdate] = []
 
         def _refresh(db: SessionObservationDatabase | None) -> SnapshotUpdate:

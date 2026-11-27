@@ -177,6 +177,40 @@ def credential_policy_editable(host: str | None) -> bool:
     return (host.strip().lower() if host else "") in LOOPBACK_HOSTS
 
 
+def is_loopback_address(host: str | None) -> bool:
+    """Whether ``host`` is a loopback IP address, written as an address.
+
+    ``host`` is ``request.client.host`` after uvicorn's proxy step. A name
+    is never loopback here, not even ``localhost``. A socket peer is always
+    an address, so a name can only come from an ``X-Forwarded-For`` header.
+    uvicorn copies the forwarded value of a trusted loopback peer into the
+    client address with no check, so any proxy on loopback can make it a
+    name. A name does not prove where the client is. :data:`LOOPBACK_HOSTS`
+    accepts names: do not use it for a loopback-only gate.
+
+    >>> is_loopback_address('127.0.0.1')
+    True
+    >>> is_loopback_address('::1')
+    True
+    >>> is_loopback_address('::ffff:127.0.0.1')
+    True
+    >>> is_loopback_address('localhost')
+    False
+    >>> is_loopback_address('testclient')
+    False
+    >>> is_loopback_address('100.101.102.103')
+    False
+    >>> is_loopback_address(None)
+    False
+    """
+    try:
+        address = ipaddress.ip_address((host or "").strip())
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    return address.is_loopback or bool(mapped and mapped.is_loopback)
+
+
 def credential_mutation_decision(
     host: str | None, enabled: bool, scope: str
 ) -> tuple[bool, str | None]:

@@ -530,7 +530,9 @@ def test_the_debug_route_reports_the_watcher_and_coverage(tmp_path):
     app.state.db = Database(str(tmp_path / "t.db"))
     app.state.db.create_account("u@test.com", "tok", 9999999999)
 
-    body = TestClient(app).get("/api/admin/debug/identity-watcher").json()
+    # The debug routes answer loopback addresses only.
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    body = client.get("/api/admin/debug/identity-watcher").json()
 
     assert body["watcher"] == {"disabled": False, "accounts": {}}
     assert body["coverage"]["total"] == 1

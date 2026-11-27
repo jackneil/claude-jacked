@@ -1,0 +1,340 @@
+"""The memory report and the loop switches of /api/admin/debug.
+
+The routes run on the service app with a loopback client and no lifespan,
+so no background loop starts and no real home folder is read. A test that
+needs a loop starts the real loop function itself, with fast intervals.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import inspect
+import logging
+import os
+import time
+import tracemalloc
+import uuid
+from contextlib import suppress
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from starlette.testclient import TestClient
+
+from jacked.api import loop_switches, memory_report
+
+MEMORY = "/api/admin/debug/memory"
+TRACE = "/api/admin/debug/memory/trace"
+PACKAGE = Path(__file__).resolve().parents[2] / "jacked"
+
+
+class _RemoteAccessOff:
+    def get_settings(self, keys):
+        return {key: None for key in keys}
+
+
+@pytest.fixture
+def debug_client():
+    """A loopback client of the service app. It stops tracing and resumes loops."""
+    from jacked.api.main import app
+
+    sentinel = object()
+    previous = getattr(app.state, "db", sentinel)
+    was_tracing = tracemalloc.is_tracing()
+    app.state.db = _RemoteAccessOff()
+    try:
+        yield TestClient(app, client=("127.0.0.1", 50000))
+    finally:
+        if previous is sentinel:
+            app.state._state.pop("db", None)
+        else:
+            app.state.db = previous
+        if not was_tracing:
+            memory_report.stop_trace()
+        loop_switches.reset()
+
+
+def _strings(value) -> list[str]:
+    """Every string in a JSON value, keys included."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for key, item in value.items() for s in [key, *_strings(item)]]
+    if isinstance(value, list):
+        return [s for item in value for s in _strings(item)]
+    return []
+
+
+def test_memory_answer_holds_the_named_fields_and_no_environment_value(debug_client, monkeypatch):
+    secret = f"jacked-debug-sentinel-{uuid.uuid4().hex}"
+    monkeypatch.setenv("JACKED_DEBUG_SENTINEL", secret)
+    held = [secret * 2 for _ in range(100)]
+    assert debug_client.post(TRACE).status_code == 200
+
+    response = debug_client.get(MEMORY, params={"census": 1})
+
+    assert response.status_code == 200, response.text
+    assert secret not in response.text
+    body = response.json()
+    assert set(body) == {"process", "python", "tracing", "census", "paused_loops"}
+
+    # The operating system gives both numbers on Windows, macOS and Linux.
+    process = body["process"]
+    assert process["error"] is None
+    assert isinstance(process["resident_bytes"], int) and process["resident_bytes"] > 0
+    assert isinstance(process["private_bytes"], int) and process["private_bytes"] > 0
+
+    python = body["python"]
+    assert python["allocated_blocks"] > 0
+    assert len(python["gc"]["counts"]) == 3
+    assert len(python["gc"]["generations"]) == 3
+
+    tracing = body["tracing"]
+    assert tracing["active"] is True
+    assert tracing["frames"] == memory_report.TRACE_FRAMES
+    assert tracing["traced_bytes"] > 0
+    assert tracing["untraced_private_bytes"] == process["private_bytes"] - tracing["traced_bytes"]
+    assert tracing["started_at"] and tracing["stops_at"]
+    assert body["paused_loops"] == []
+
+    # No string of the answer is the value of an environment variable.
+    environment = {value for value in os.environ.values() if len(value) >= 6}
+    assert not set(_strings(body)) & environment
+    del held
+
+
+def _allocate_for_the_trace():
+    return [bytearray(64 * 1024) for _ in range(256)]
+
+
+ALLOCATING_LINE = inspect.getsourcelines(_allocate_for_the_trace)[1] + 1
+
+
+def test_trace_growth_names_the_line_that_allocated(debug_client):
+    started = debug_client.post(TRACE).json()
+    assert started["active"] is True
+
+    held = _allocate_for_the_trace()
+    growth = debug_client.get(MEMORY, params={"top": 5}).json()["tracing"]["growth"]
+
+    assert 1 <= len(growth) <= 5
+    here = f"{Path(__file__).name}:{ALLOCATING_LINE}"
+    line = next(row for row in growth if row["location"].endswith(here))
+    assert line["size_diff_bytes"] >= 16 * 1024 * 1024
+    assert line["count_diff"] >= 256
+    assert len(debug_client.get(MEMORY).json()["tracing"]["growth"]) <= 30
+    del held
+
+    assert debug_client.delete(TRACE).json() == {"stopped": True}
+    tracing = debug_client.get(MEMORY).json()["tracing"]
+    assert tracing["active"] is False
+    assert tracing["growth"] == []
+    assert tracing["traced_bytes"] is None
+    assert debug_client.delete(TRACE).json() == {"stopped": False}
+
+
+def test_top_is_at_least_one(debug_client):
+    assert debug_client.get(MEMORY, params={"top": 0}).status_code == 422
+
+
+def test_the_census_runs_only_when_asked(debug_client, monkeypatch):
+    calls = []
+    real_get_objects = memory_report.gc.get_objects
+
+    def _spy(*args, **kwargs):
+        try:
+            asyncio.get_running_loop()
+            calls.append("event loop")
+        except RuntimeError:
+            calls.append("worker thread")
+        return real_get_objects(*args, **kwargs)
+
+    monkeypatch.setattr(memory_report.gc, "get_objects", _spy)
+
+    assert debug_client.get(MEMORY).json()["census"] is None
+    assert calls == []
+
+    census = debug_client.get(MEMORY, params={"census": 1}).json()["census"]
+    assert calls == ["worker thread"]
+    counts = {row["type"]: row["count"] for row in census}
+    assert counts["dict"] > 0
+    assert any(name.startswith("pathlib.") for name in counts)
+    assert [row["count"] for row in census] == sorted(counts.values(), reverse=True)
+    assert all(set(row) == {"type", "count"} for row in census)
+
+
+def test_tracing_stops_by_itself_at_the_limit_and_logs_it(debug_client, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="jacked.api.memory_report")
+
+    # A new start makes the timer of the old start stale: the first trace
+    # has a short limit, the second a long one, and the second keeps running.
+    monkeypatch.setattr(memory_report, "TRACE_LIMIT_SECONDS", 0.2)
+    debug_client.post(TRACE)
+    monkeypatch.setattr(memory_report, "TRACE_LIMIT_SECONDS", 60)
+    debug_client.post(TRACE)
+    time.sleep(0.5)
+    assert tracemalloc.is_tracing()
+
+    monkeypatch.setattr(memory_report, "TRACE_LIMIT_SECONDS", 0.2)
+    assert debug_client.post(TRACE).json()["active"] is True
+    deadline = time.monotonic() + 10
+    while tracemalloc.is_tracing() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert not tracemalloc.is_tracing()
+    stops = [r for r in caplog.records if "stopped by itself" in r.getMessage()]
+    assert len(stops) == 1
+    assert stops[0].levelno == logging.WARNING
+    tracing = debug_client.get(MEMORY).json()["tracing"]
+    assert tracing["active"] is False
+    assert tracing["started_at"] is None
+
+
+def test_a_paused_loop_runs_no_tick_until_resumed(debug_client, monkeypatch, caplog):
+    from jacked.api import main
+
+    caplog.set_level(logging.INFO, logger="jacked.api.loop_switches")
+    ticks: list[float] = []
+
+    async def _sync_provider_slots():
+        ticks.append(time.monotonic())
+
+    async def _refresh(buffer_seconds):
+        return {"checked": 0, "refreshed": 0, "skipped": 0, "failed": 0}
+
+    monkeypatch.setattr(main, "sync_provider_slots", _sync_provider_slots)
+    monkeypatch.setattr("jacked.web.auth.refresh_all_expiring_tokens", _refresh)
+    monkeypatch.setattr(main, "TOKEN_REFRESH_INTERVAL", 0.01)
+    monkeypatch.setattr(loop_switches, "PAUSE_POLL_SECONDS", 0.01)
+
+    paused = debug_client.post("/api/admin/debug/loops/token_refresh/pause")
+    assert paused.json()["paused"] is True
+    assert debug_client.get(MEMORY).json()["paused_loops"] == ["token_refresh"]
+
+    async def _scenario():
+        task = asyncio.create_task(main._token_refresh_loop())
+        try:
+            await asyncio.sleep(0.3)
+            assert ticks == [], "a paused loop ran a tick"
+            resumed = await asyncio.to_thread(
+                debug_client.post, "/api/admin/debug/loops/token_refresh/resume"
+            )
+            assert resumed.json()["paused"] is False
+            deadline = time.monotonic() + 5
+            while not ticks and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert ticks, "the resumed loop ran no tick"
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    asyncio.run(_scenario())
+
+    lines = [r.getMessage() for r in caplog.records if r.name == "jacked.api.loop_switches"]
+    assert lines == [
+        "Background loop token_refresh is paused by the debug switch",
+        "Background loop token_refresh is resumed by the debug switch",
+    ]
+    assert debug_client.get(MEMORY).json()["paused_loops"] == []
+
+
+def test_a_second_pause_changes_nothing_and_logs_nothing(debug_client, caplog):
+    caplog.set_level(logging.INFO, logger="jacked.api.loop_switches")
+    first = debug_client.post("/api/admin/debug/loops/logs_watch/pause").json()
+    second = debug_client.post("/api/admin/debug/loops/logs_watch/pause").json()
+
+    assert (first["changed"], second["changed"]) == (True, False)
+    assert len([r for r in caplog.records if r.name == "jacked.api.loop_switches"]) == 1
+
+
+def test_an_unknown_loop_name_is_a_404_that_lists_the_names(debug_client):
+    response = debug_client.post("/api/admin/debug/loops/no_such_loop/pause")
+
+    assert response.status_code == 404
+    assert response.json()["loops"] == list(loop_switches.LOOPS)
+    assert "no_such_loop" not in response.text
+    assert loop_switches.paused() == []
+
+
+def test_the_watchdog_does_not_respawn_a_paused_poll_loop(monkeypatch):
+    from jacked.api import usage_monitor
+
+    state = SimpleNamespace(
+        active_poll_last_tick_at=time.monotonic() - 3600,
+        active_poll_last_respawn_at=0.0,
+        active_poll_task=None,
+    )
+    app = SimpleNamespace(state=state)
+    respawns = []
+    monkeypatch.setattr(usage_monitor, "_respawn_active_poll", lambda a: respawns.append(a) or True)
+    monkeypatch.setattr(usage_monitor, "_WATCHDOG_INTERVAL_SECONDS", 0.01)
+    loop_switches.pause("active_account_poll")
+
+    async def _scenario():
+        task = asyncio.create_task(usage_monitor.active_poll_watchdog_loop(app))
+        try:
+            await asyncio.sleep(0.2)
+            assert respawns == [], "the watchdog respawned a paused loop"
+            assert time.monotonic() - state.active_poll_last_tick_at < 1
+            # Control: once resumed, a stale heartbeat is a dead loop again.
+            loop_switches.resume("active_account_poll")
+            state.active_poll_last_tick_at = time.monotonic() - 3600
+            deadline = time.monotonic() + 5
+            while not respawns and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert respawns == [app]
+        finally:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+
+    try:
+        asyncio.run(_scenario())
+    finally:
+        loop_switches.reset()
+
+
+def _call_name(node: ast.Call) -> str | None:
+    func = node.func
+    return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+
+
+def test_every_loop_that_main_starts_has_a_switch():
+    """main.py's lifespan starts each task. Each has a switch or a reason."""
+    from jacked.api import main
+
+    tree = ast.parse(Path(main.__file__).read_text(encoding="utf-8"))
+    lifespan = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "lifespan"
+    )
+    started = {}
+    for node in ast.walk(lifespan):
+        if isinstance(node, ast.Call) and _call_name(node) == "create_task":
+            function = _call_name(node.args[0])
+            started[function.lstrip("_").removesuffix("_loop")] = function
+    assert set(started) == set(loop_switches.LOOPS) | set(loop_switches.NOT_SWITCHABLE)
+    assert not set(loop_switches.LOOPS) & set(loop_switches.NOT_SWITCHABLE)
+
+    # The function of each switchable loop calls next_tick with its own name.
+    gates: dict[str, set[str]] = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            names = {
+                call.args[0].value
+                for call in ast.walk(node)
+                if isinstance(call, ast.Call)
+                and _call_name(call) == "next_tick"
+                and call.args
+                and isinstance(call.args[0], ast.Constant)
+            }
+            if names:
+                gates.setdefault(node.name, set()).update(names)
+    for name in loop_switches.LOOPS:
+        assert name in gates.get(started[name], set()), (
+            f"{started[name]} does not call next_tick({name!r})"
+        )

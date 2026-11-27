@@ -29,6 +29,7 @@ from jacked.api.usage_monitor import (
     full_sweep_loop,
 )
 from jacked.api.log_capture import server_log_buffer
+from jacked.api.loop_switches import next_tick
 from jacked.api.error_handlers import not_found_handler, value_error_handler
 from jacked.api.provider_slot_sync import sync_provider_slots
 from jacked.api.security import (
@@ -67,8 +68,7 @@ LOG_FILE_BACKUP_COUNT = 3
 
 async def _token_refresh_loop():
     """Background task to refresh tokens every 30 minutes."""
-    while True:
-        await asyncio.sleep(TOKEN_REFRESH_INTERVAL)
+    while await next_tick("token_refresh", TOKEN_REFRESH_INTERVAL):
         await sync_provider_slots()
         try:
             from jacked.web.auth import refresh_all_expiring_tokens
@@ -111,8 +111,7 @@ async def _heal_sweep_loop(app=None):
     would otherwise wait for the next restart. With nothing pending the
     retry returns at once.
     """
-    while True:
-        await asyncio.sleep(HEAL_SWEEP_INTERVAL)
+    while await next_tick("heal_sweep", HEAL_SWEEP_INTERVAL):
         await _retry_pending_switch_recovery(app)
         try:
             from jacked.web.auth import heal_invalid_accounts
@@ -150,7 +149,7 @@ async def _stuck_checking_watchdog_loop(app):
     from jacked.web.auth import reset_stale_checking_accounts
 
     interval = 60
-    while True:
+    while await next_tick("stuck_checking_watchdog"):
         try:
             db = getattr(app.state, "db", None)
             if db is not None:
@@ -215,7 +214,7 @@ async def _profile_backfill_loop(app):
         await asyncio.to_thread(sweep_stale_temp_files, Path.home())
     except Exception as e:  # noqa: BLE001 - a sweep failure must not stop the loop
         logger.warning("Claude config temp sweep failed: %s", type(e).__name__)
-    while True:
+    while await next_tick("profile_backfill"):
         await _profile_backfill_once(app)
         await asyncio.sleep(PROFILE_BACKFILL_RETRY_SECONDS)
 
