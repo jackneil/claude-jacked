@@ -21,7 +21,7 @@ The bytes are the same as the bytes of FastAPI's default path:
 - ``json_response`` is for a route with no ``response_model``. It runs
   ``jsonable_encoder``, then writes the bytes of ``JSONResponse.render``
   (``ensure_ascii=False``, ``allow_nan=False``, separators ``(",", ":")``).
-  It encodes a list one item at a time and joins the parts. One C
+  It encodes a list one item at a time and joins the parts once. One C
   ``json.dumps`` call holds the GIL from start to end, so one call for a
   large list stops the event loop for that full time, even from a worker
   thread. A short call for each item lets the loop run between the items.
@@ -57,31 +57,52 @@ _ENCODE = json.JSONEncoder(
 ).encode
 
 
-def _encode_list(items: list) -> str:
-    return "[" + ",".join(_ENCODE(item) for item in items) + "]"
+def _add_list(parts: list[str], items: list) -> None:
+    parts.append("[")
+    for index, item in enumerate(items):
+        if index:
+            parts.append(",")
+        parts.append(_ENCODE(item))
+    parts.append("]")
 
 
-def _encode_in_parts(value: Any) -> str:
-    """Return the text of ``_ENCODE(value)``, with each large list encoded in parts.
+def _encode_body(value: Any) -> bytes:
+    """Return the bytes of ``_ENCODE(value)``, with each large list encoded in parts.
 
     A list at the top, or a list that is a value of a dict at the top, is
-    encoded one item at a time. A dict with a key that is not a string goes
-    to ``_ENCODE`` whole, because ``json.dumps`` changes such a key to text.
+    encoded one item at a time into one flat list of parts. One ``str`` join
+    and one UTF-8 encode make the body, so the body is copied two times. A
+    ``bytes`` join would copy it one time, but it keeps a buffer record of
+    80 bytes for each part while it runs (about 32 MB more for 200,000 rows).
+    A dict with a key that is not a string goes to ``_ENCODE`` whole,
+    because ``json.dumps`` changes such a key to text.
 
     >>> value = {"rows": [{"n": "é"}, [], None], "total": 1.5}
-    >>> _encode_in_parts(value) == _ENCODE(value)
+    >>> _encode_body(value) == _ENCODE(value).encode("utf-8")
     True
-    >>> _encode_in_parts({1: [True]})
-    '{"1":[true]}'
+    >>> _encode_body({1: [True]})
+    b'{"1":[true]}'
     """
     if isinstance(value, list):
-        return _encode_list(value)
-    if isinstance(value, dict) and all(isinstance(key, str) for key in value):
-        return "{" + ",".join(
-            _ENCODE(key) + ":" + (_encode_list(item) if isinstance(item, list) else _ENCODE(item))
-            for key, item in value.items()
-        ) + "}"
-    return _ENCODE(value)
+        parts: list[str] = []
+        _add_list(parts, value)
+    elif isinstance(value, dict) and all(isinstance(key, str) for key in value):
+        parts = ["{"]
+        for index, (key, item) in enumerate(value.items()):
+            if index:
+                parts.append(",")
+            parts.append(_ENCODE(key))
+            parts.append(":")
+            if isinstance(item, list):
+                _add_list(parts, item)
+            else:
+                parts.append(_ENCODE(item))
+        parts.append("}")
+    else:
+        return _ENCODE(value).encode("utf-8")
+    text = "".join(parts)
+    del parts  # The parts go before the encode makes the second copy.
+    return text.encode("utf-8")
 
 
 def json_response(content: Any) -> Response:
@@ -90,8 +111,7 @@ def json_response(content: Any) -> Response:
     >>> json_response({"name": "café", "rows": [1, None]}).body.decode("utf-8")
     '{"name":"café","rows":[1,null]}'
     """
-    body = _encode_in_parts(jsonable_encoder(content)).encode("utf-8")
-    return Response(body, media_type="application/json")
+    return Response(_encode_body(jsonable_encoder(content)), media_type="application/json")
 
 
 @cache
