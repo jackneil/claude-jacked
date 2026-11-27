@@ -12,6 +12,7 @@ import asyncio
 import inspect
 import logging
 import os
+import sys
 import time
 import tracemalloc
 import uuid
@@ -482,3 +483,35 @@ def test_every_loop_that_main_starts_has_a_switch():
         assert name in gates.get(started[name], set()), (
             f"{started[name]} does not call next_tick({name!r})"
         )
+
+
+# --- The memory read does not grow the process that it measures --------------
+
+
+def test_the_windows_memory_read_defines_no_type_per_call():
+    """A Structure class built in the function body, with ctypes.POINTER of
+    it, stays in ctypes._pointer_type_cache for good: about 7 KB per call."""
+    tree = ast.parse(Path(memory_report.__file__).read_text(encoding="utf-8"))
+    function = next(
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "_windows_memory"
+    )
+    assert not [node for node in ast.walk(function) if isinstance(node, ast.ClassDef)]
+    calls = {
+        node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call)
+    }
+    assert not calls & {"WinDLL", "POINTER"}, "build the library and the pointer type once"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="GetProcessMemoryInfo exists only on Windows")
+def test_repeated_windows_memory_reads_add_no_pointer_type():
+    import ctypes
+
+    memory_report.process_memory()
+    cache = getattr(ctypes, "_pointer_type_cache", None)
+    before = len(cache) if cache is not None else None
+    for _ in range(50):
+        assert memory_report.process_memory()["error"] is None
+    assert (len(cache) if cache is not None else None) == before

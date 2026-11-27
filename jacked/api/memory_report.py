@@ -82,42 +82,54 @@ def _iso(epoch: float | None) -> str | None:
 # --- Process memory ---------------------------------------------------------
 
 
-def _windows_memory() -> tuple[int, int]:
-    from ctypes import wintypes
+class _ProcessMemoryCountersEx(ctypes.Structure):
+    # PROCESS_MEMORY_COUNTERS_EX in <psapi.h>. DWORD is c_uint32, so the type
+    # builds on every platform. It is at module level on purpose: ctypes keeps
+    # each pointer type in a global cache, so a class built in each call would
+    # stay alive for good and grow the process that this module measures.
+    _fields_ = [
+        ("cb", ctypes.c_uint32),
+        ("PageFaultCount", ctypes.c_uint32),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+        ("PrivateUsage", ctypes.c_size_t),
+    ]
 
-    class ProcessMemoryCountersEx(ctypes.Structure):
-        _fields_ = [
-            ("cb", wintypes.DWORD),
-            ("PageFaultCount", wintypes.DWORD),
-            ("PeakWorkingSetSize", ctypes.c_size_t),
-            ("WorkingSetSize", ctypes.c_size_t),
-            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
-            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
-            ("PagefileUsage", ctypes.c_size_t),
-            ("PeakPagefileUsage", ctypes.c_size_t),
-            ("PrivateUsage", ctypes.c_size_t),
-        ]
 
-    # Own library objects with explicit argtypes and restype: the default int
-    # marshalling truncates a 64-bit HANDLE, and the shared ctypes.windll
-    # functions belong to other modules.
+@functools.cache
+def _windows_api():
+    """``(GetCurrentProcess, GetProcessMemoryInfo)``, built once.
+
+    Own library objects with explicit argtypes and restype: the default int
+    marshalling truncates a 64-bit HANDLE, and the shared ``ctypes.windll``
+    functions belong to other modules.
+    """
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     psapi = ctypes.WinDLL("psapi", use_last_error=True)
-    kernel32.GetCurrentProcess.argtypes = []
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    psapi.GetProcessMemoryInfo.argtypes = [
-        wintypes.HANDLE,
-        ctypes.POINTER(ProcessMemoryCountersEx),
-        wintypes.DWORD,
+    get_current_process = kernel32.GetCurrentProcess
+    get_current_process.argtypes = []
+    get_current_process.restype = ctypes.c_void_p
+    get_memory_info = psapi.GetProcessMemoryInfo
+    get_memory_info.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(_ProcessMemoryCountersEx),
+        ctypes.c_uint32,
     ]
-    psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
-    counters = ProcessMemoryCountersEx()
+    get_memory_info.restype = ctypes.c_int
+    return get_current_process, get_memory_info
+
+
+def _windows_memory() -> tuple[int, int]:
+    get_current_process, get_memory_info = _windows_api()
+    counters = _ProcessMemoryCountersEx()
     counters.cb = ctypes.sizeof(counters)
-    if not psapi.GetProcessMemoryInfo(
-        kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb
-    ):
+    if not get_memory_info(get_current_process(), ctypes.byref(counters), counters.cb):
         raise ctypes.WinError(ctypes.get_last_error())
     return counters.WorkingSetSize, counters.PrivateUsage
 
