@@ -45,6 +45,7 @@ from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of 
     is_hex,
     is_link,
     open_no_link,
+    refuse_links,
     row_digest,
 )
 from jacked.testdiet.model import TreeId, emit, error_text, one_line
@@ -84,17 +85,23 @@ def _no_constant(name: str):
     raise ValueError(f"{name} is not a JSON number")
 
 
-def save_ledger(path: Path, ledger: Mapping) -> None:
-    """Write ``ledger`` to ``path`` atomically: sorted keys, one space of indent, ASCII, LF line ends.
+def save_ledger(base: Path, parts: tuple[str, ...], ledger: Mapping) -> None:
+    """Write ``ledger`` to ``base / parts`` atomically: sorted keys, one space of indent, ASCII, LF line ends.
 
-    A ``path`` that is a link raises ``LedgerError``, and the file that it
-    points at does not change.
+    ``base`` is the anchor, as for ``open_no_link``: the top of the work
+    tree, or the folder of a ledger outside it. Each part below ``base``
+    (the folders and the file) must not be a link: a link raises
+    ``LinkError``, and nothing is written. The temporary file is made in
+    the checked folder and renamed over the file. The check runs again
+    immediately before the rename. A folder that does not exist is made.
     """
-    path = Path(path)
-    if is_link(path):
-        raise LinkError("the ledger path is a link")
+    path = refuse_links(base, parts)
+
+    def check_again() -> None:
+        refuse_links(base, parts)
+
     text = json.dumps(ledger, indent=1, sort_keys=True, ensure_ascii=True)
-    atomic_write_bytes(path, (text + "\n").encode("ascii"), new_file_mode=0o644)
+    atomic_write_bytes(path, (text + "\n").encode("ascii"), new_file_mode=0o644, before_replace=check_again)
 
 
 def run_folder(place: LedgerPlace) -> str | None:

@@ -750,14 +750,15 @@ def test_a_ledger_word_named_like_the_host_is_not_a_private_value(monkeypatch):
 
 def test_save_and_load_give_the_same_ledger_and_lf_endings(tmp_path):
     data = make_ledger(None, [make_row("R001", "tests/a.py::t[\u00e9\udcff]", keeper=KEEPER)])
-    path = tmp_path / "ledger.json"
-    ledger.save_ledger(path, data)
+    path = tmp_path / "run" / "ledger.json"
+    ledger.save_ledger(tmp_path, ("run", "ledger.json"), data)
     raw = path.read_bytes()
     assert b"\r" not in raw and raw.endswith(b"\n")
     assert ledger.load_ledger(path) == data
     assert list(json.loads(raw)) == sorted(json.loads(raw))
-    ledger.save_ledger(path, data)
+    ledger.save_ledger(tmp_path, ("run", "ledger.json"), data)
     assert path.read_bytes() == raw
+    assert sorted(p.name for p in path.parent.iterdir()) == ["ledger.json"]
 
 
 def test_load_refuses_a_link_a_duplicate_key_and_a_value_that_is_not_an_object(tmp_path):
@@ -772,9 +773,58 @@ def test_load_refuses_a_link_a_duplicate_key_and_a_value_that_is_not_an_object(t
     _link_or_skip(link, real)
     with pytest.raises(ledger.LedgerError):
         ledger.load_ledger(link)
-    with pytest.raises(ledger.LedgerError):
-        ledger.save_ledger(link, {})
+    with pytest.raises(ledger.LinkError):
+        ledger.save_ledger(tmp_path, ("link.json",), {"rows": []})
     assert real.read_bytes() == b"{}"
+    assert link.is_symlink()
+
+
+def test_save_refuses_a_linked_folder_below_the_anchor_and_writes_nothing_outside(tmp_path):
+    anchor = tmp_path / "top"
+    (anchor / "docs").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    _link_or_skip(anchor / "docs" / "linked", outside)
+    with pytest.raises(ledger.LinkError):
+        ledger.save_ledger(anchor, ("docs", "linked", "run", "ledger.json"), {"rows": []})
+    assert list(outside.iterdir()) == []
+    assert sorted(p.name for p in (anchor / "docs").iterdir()) == ["linked"]
+
+
+def test_save_accepts_a_linked_folder_above_the_anchor(tmp_path):
+    real = tmp_path / "real"
+    (real / "top").mkdir(parents=True)
+    _link_or_skip(tmp_path / "alias", real)
+    ledger.save_ledger(tmp_path / "alias" / "top", ("docs", "ledger.json"), {"rows": []})
+    assert json.loads((real / "top" / "docs" / "ledger.json").read_bytes()) == {"rows": []}
+
+
+@pytest.mark.parametrize("parts", [(), ("..", "ledger.json"), ("a/b", "ledger.json"), ("a\\b",), (".",), ("",)])
+def test_save_refuses_a_part_that_is_not_one_plain_name(tmp_path, parts):
+    with pytest.raises(ledger.LinkError):
+        ledger.save_ledger(tmp_path / "top", parts, {"rows": []})
+    assert not (tmp_path / "ledger.json").exists() and not (tmp_path / "top").exists()
+
+
+def test_save_checks_the_links_again_before_the_rename(tmp_path, monkeypatch):
+    anchor = tmp_path / "top"
+    (anchor / "docs").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    real_write = ledger.atomic_write_bytes
+
+    def swap_then_write(path, data, **kwargs):
+        def swap_then_check():
+            (anchor / "docs").rename(tmp_path / "moved")
+            _link_or_skip(anchor / "docs", outside)
+            kwargs["before_replace"]()
+        return real_write(path, data, **{**kwargs, "before_replace": swap_then_check})
+
+    monkeypatch.setattr(ledger, "atomic_write_bytes", swap_then_write)
+    with pytest.raises(ledger.LinkError):
+        ledger.save_ledger(anchor, ("docs", "ledger.json"), {"rows": []})
+    assert list(outside.iterdir()) == []
+    assert not (tmp_path / "moved" / "ledger.json").exists()
 
 
 # --------------------------------------------------------------------------- the run folder and the chain
@@ -962,9 +1012,8 @@ def test_a_proof_whose_keeper_file_changed_in_a_later_batch_is_refused(repo):
 
 
 def _write_ledger(world: World, data: dict) -> Path:
-    path = world.ledger_dir / "ledger.json"
-    ledger.save_ledger(path, data)
-    return path
+    ledger.save_ledger(world.top, (*RUN_FOLDER.split("/"), "ledger.json"), data)
+    return world.ledger_dir / "ledger.json"
 
 
 def test_cli_ledger_verify_exits_1_and_prints_one_line_for_each_problem(repo, capsys, monkeypatch):

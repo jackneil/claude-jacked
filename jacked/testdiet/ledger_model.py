@@ -170,6 +170,25 @@ def is_link(path) -> bool:
     return bool(junction and junction(path))
 
 
+def refuse_links(base: Path, parts: tuple[str, ...]) -> Path:
+    """Return ``base / parts``. Raise ``LinkError`` when a part below ``base`` is a link, or is not one plain name.
+
+    ``base`` is the anchor: a link above it or at it (for example ``/tmp``
+    on macOS, or a linked home folder) is allowed. A part that does not
+    exist is not a link.
+    """
+    path = Path(base)
+    if not parts:
+        raise LinkError("the path has no name below its anchor")
+    for part in parts:
+        if not isinstance(part, str) or part in ("", ".", "..") or any(ch in part for ch in "/\\:\0"):
+            raise LinkError("a part of the path is not one plain name")
+        path = path / part
+        if is_link(path):
+            raise LinkError("a part of the path is a link")
+    return path
+
+
 def open_no_link(base: Path, parts: tuple[str, ...]) -> int:
     """Open ``base / parts`` read-only and return the descriptor. Each part below ``base`` must not be a link.
 
@@ -179,11 +198,7 @@ def open_no_link(base: Path, parts: tuple[str, ...]) -> int:
     and the opened file must be the file that ``lstat`` saw. The caller
     closes the descriptor.
     """
-    path = Path(base)
-    for part in parts:
-        path = path / part
-        if is_link(path):
-            raise LinkError("a part of the path is a link")
+    path = refuse_links(base, parts)
     info = os.lstat(path)
     if not stat.S_ISREG(info.st_mode):
         raise NotRegularFileError("the path is not a regular file")
