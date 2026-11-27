@@ -18,7 +18,7 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import history, ids, privacy, store, tree
+from jacked.testdiet import history, ids, ledger, privacy, store, tree
 from jacked.testdiet.junit import read_junit
 from jacked.testdiet.idset import IdSet, Sides
 from jacked.testdiet.ledger_model import file_of, resolve_files
@@ -642,6 +642,12 @@ def test_the_after_ref_of_the_last_batch_is_a_valid_before(repo, here):
     assert result.exit_code == 0, result.stderr
     assert set(read_ledger(repo)["batches"]) == {"1", "2"}
     assert read_ledger(repo)["batches"]["2"]["before_ref"] == after
+    # The chain that ids wrote is a chain that ledger verify accepts: no problem of the ledger itself.
+    # (The rows have no proofs, so their own lines are expected.)
+    commit_all(repo.repo, "the ledger of batch 2")
+    problems = ledger.verify_ledger(read_ledger(repo), repo.place)
+    assert [p.text for p in problems if p.row is None] == []
+    assert {p.row for p in problems} <= {"R001", "R002"}
 
 
 def test_ids_writes_only_the_next_batch(repo, here):

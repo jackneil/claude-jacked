@@ -18,7 +18,6 @@ from __future__ import annotations
 import gzip
 import json
 import os
-import re
 import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -27,6 +26,7 @@ from pathlib import Path
 from jacked.atomic_io import atomic_write_bytes
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet import history
+from jacked.testdiet.ledger_model import HEX_RE, SHA256_RE
 from jacked.testdiet.model import RUNNERS, SCHEMA, RunMeta, TreeId
 
 #: The folder of the collections in the store, and the suffixes of their two files.
@@ -34,8 +34,6 @@ COLLECTIONS = history.COLLECTIONS
 IDS_SUFFIX = history.IDS_SUFFIX
 META_SUFFIX = history.META_SUFFIX
 _META_FIELDS = ("id", "created", "schema", "runner", "folder", "command_sha", "tree", "count")
-_SHA256_RE = re.compile(r"[0-9a-f]{64}")
-_HEX_ID_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def read_runs(store: Path) -> list[RunMeta]:
@@ -140,6 +138,7 @@ def collection_ids(store: Path) -> set[str]:
 
 
 def _read(path: Path) -> bytes:
+    """Read a store file with no size limit, as ``history`` reads a run file. A link or a folder raises."""
     with os.fdopen(open_regular_fd(path), "rb") as handle:
         return handle.read()
 
@@ -150,12 +149,12 @@ def _valid_meta(meta, name: str) -> bool:
         return False
     tree_value = meta["tree"]
     tree_ok = (isinstance(tree_value, dict) and set(tree_value) == {"commit", "tree", "clean"}
-               and all(isinstance(tree_value[k], str) and _HEX_ID_RE.fullmatch(tree_value[k])
+               and all(isinstance(tree_value[k], str) and HEX_RE.fullmatch(tree_value[k])
                        for k in ("commit", "tree"))
                and isinstance(tree_value["clean"], bool))
     count = meta["count"]
     return (tree_ok and meta["id"] == name and meta["schema"] == SCHEMA and not isinstance(meta["schema"], bool)
             and meta["runner"] in RUNNERS
             and isinstance(meta["folder"], str) and isinstance(meta["created"], str)
-            and isinstance(meta["command_sha"], str) and _SHA256_RE.fullmatch(meta["command_sha"]) is not None
+            and isinstance(meta["command_sha"], str) and SHA256_RE.fullmatch(meta["command_sha"]) is not None
             and isinstance(count, int) and not isinstance(count, bool))
