@@ -1,0 +1,371 @@
+{
+ "date": "2026-11-28",
+ "pytest": "9.0.3",
+ "python": "3.12.12",
+ "scenarios": {
+  "another-test-with-a-decorator": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "another-test-with-a-decorator.0.xml",
+    "another-test-with-a-decorator.1.xml"
+   ],
+   "sha256": "eca520c0dacf2a17bd223b1f90cd9b769e4d1873a2bd26255f05f7419a44bc55"
+  },
+  "another-test-with-a-default": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "another-test-with-a-default.0.xml",
+    "another-test-with-a-default.1.xml"
+   ],
+   "sha256": "1c4343bb6fb92690017b621d8f6f7c58036491c5caa0f1a0f50cdc0e3de5f255"
+  },
+  "autouse-fixture": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "autouse-fixture.0.xml",
+    "autouse-fixture.1.xml"
+   ],
+   "sha256": "d3af88f351b316d7236a46cbb890a8f07845e18db79b2b16919a0f69a4e74396"
+  },
+  "built-name": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "built-name.0.xml",
+    "built-name.1.xml"
+   ],
+   "sha256": "28fb553814e2bd643312194275c678df5dc95f9b6f472111c0b3dbd6fa614701"
+  },
+  "class-base": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "class-base.0.xml",
+    "class-base.1.xml"
+   ],
+   "sha256": "9b712cce026ae4a121d845200596dfe73ff03ba79721684410b2a3ae89bfb07f"
+  },
+  "class-base-that-is-not-a-test": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "class-base-that-is-not-a-test.0.xml",
+    "class-base-that-is-not-a-test.1.xml"
+   ],
+   "sha256": "f9e6fcbd4ad878e33d81809f981edb54b9c91243b7459ed3891e3e44b2678eed"
+  },
+  "class-base-with-a-skip-mark": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "class-base-with-a-skip-mark.0.xml",
+    "class-base-with-a-skip-mark.1.xml"
+   ],
+   "sha256": "c4f7e81d789115a1df7494a9c08933fd2f02bfb3dc48b33897b1a65340590da4"
+  },
+  "class-pytestmark": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "class-pytestmark.0.xml",
+    "class-pytestmark.1.xml"
+   ],
+   "sha256": "9a08bde660e30518aac7593334c47dca57cfbbdff3377358cbe300812572bfdf"
+  },
+  "class-pytestmark-usefixtures": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "class-pytestmark-usefixtures.0.xml",
+    "class-pytestmark-usefixtures.1.xml"
+   ],
+   "sha256": "48470e4453d3a05042656665a12eb26303c92fd85d87d716f5fe340cac469089"
+  },
+  "class-rename-alone": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "class-rename-alone.0.xml",
+    "class-rename-alone.1.xml"
+   ],
+   "sha256": "83242db452f70550c92db299080d8906a0fc56f7cef4b463e5374cb8f31394d8"
+  },
+  "class-skip": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "class-skip.0.xml",
+    "class-skip.1.xml"
+   ],
+   "sha256": "f74ea9168c54e6bc4e12b1ba85fe7e3b2af8ce63530d8252e769389099e1759b"
+  },
+  "class-xfail": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "class-xfail.0.xml",
+    "class-xfail.1.xml"
+   ],
+   "sha256": "c2a64d47f064da66fc4177804f259e5ed704052e10c0cdda20e6f0d1b35bd73b"
+  },
+  "collection-module-pytestmark": {
+   "exit": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "collection-module-pytestmark.0.xml",
+    "collection-module-pytestmark.1.txt",
+    "collection-module-pytestmark.2.xml",
+    "collection-module-pytestmark.3.txt"
+   ],
+   "sha256": "9ff3326d62036a91784325a9b2fe1a6758e954f6f5f72f85f82697ebb419a5d6"
+  },
+  "collection-no-gate-run": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "collection-no-gate-run.0.xml",
+    "collection-no-gate-run.1.txt",
+    "collection-no-gate-run.2.txt"
+   ],
+   "sha256": "5e4faa2dd0beb9714acaa77d98bb263feb9bffd988abef3cd43bf3f5ed8e0f20"
+  },
+  "collection-plain-rename": {
+   "exit": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "collection-plain-rename.0.xml",
+    "collection-plain-rename.1.txt",
+    "collection-plain-rename.2.xml",
+    "collection-plain-rename.3.txt"
+   ],
+   "sha256": "7a39e3d8e2f34b5f6fdc1e793290c5777c1e8b8ef8f1d226dec556d4abbc388e"
+  },
+  "globals-key": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "globals-key.0.xml",
+    "globals-key.1.xml"
+   ],
+   "sha256": "bc821fa3be9f9a6d7f33f986ee117ae7cc4f40f1b2b31fa6621cf4077f3cdde4"
+  },
+  "harmless-autouse-fixture": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "harmless-autouse-fixture.0.xml",
+    "harmless-autouse-fixture.1.xml"
+   ],
+   "sha256": "4b9a4b15c55594a9a953cff1479447255a4274ded9e249ad62dac94bca9e0df2"
+  },
+  "helper-class": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "helper-class.0.xml",
+    "helper-class.1.xml"
+   ],
+   "sha256": "36140f0f596ad6ec2a2103a25c8d907d854bf370f02d2b06b346d9caefdfef6d"
+  },
+  "helper-def": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "helper-def.0.xml",
+    "helper-def.1.xml"
+   ],
+   "sha256": "8e7a852067b522b55e78581033a5c915541ea1decff09c07066337e0a460a4c0"
+  },
+  "if-branch-that-is-false": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "if-branch-that-is-false.0.xml",
+    "if-branch-that-is-false.1.xml"
+   ],
+   "sha256": "ced9621acc6738b5ce280e8ec61d102e51a6f6aaac80651996c2e44c540c35d8"
+  },
+  "if-branch-that-is-true": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "if-branch-that-is-true.0.xml",
+    "if-branch-that-is-true.1.xml"
+   ],
+   "sha256": "92fd6b4793f9210464cca2ab40041928d07a150bf41c2cb2eabf7f3f528f8d99"
+  },
+  "if-condition": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "if-condition.0.xml",
+    "if-condition.1.xml"
+   ],
+   "sha256": "44e8ffd5dcddea5195544717d70db972a3e877449a3c4ad007d03fbd285afbf7"
+  },
+  "import-alias": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "import-alias.0.xml",
+    "import-alias.1.xml"
+   ],
+   "sha256": "96e5c86ab9cb0ad5be869bc7a1a68aaa8e6541b59475bd298c8d07cccf97a6aa"
+  },
+  "module-pytestmark": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "module-pytestmark.0.xml",
+    "module-pytestmark.1.xml"
+   ],
+   "sha256": "b8ee6a5e56c4bfdb6d7a7561bf399082acb504b175b98879adb921a7bf054502"
+  },
+  "module-pytestmark-added": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "module-pytestmark-added.0.xml",
+    "module-pytestmark-added.1.xml"
+   ],
+   "sha256": "1a9e20b79077f187804fcab2ca4ccac31e48fb9757a16ed2741db07a407e512c"
+  },
+  "module-pytestmark-usefixtures": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "module-pytestmark-usefixtures.0.xml",
+    "module-pytestmark-usefixtures.1.xml"
+   ],
+   "sha256": "57dae9fc22eca57090d9c8aca467e32a7eca2d91492976cc53347f1055619d60"
+  },
+  "new-import": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "new-import.0.xml",
+    "new-import.1.xml"
+   ],
+   "sha256": "603987f0871df6e09f4f1024df8a9f75f95e2cc3471aa155a24fe9a6651faf20"
+  },
+  "parametrize-drop": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "parametrize-drop.0.xml",
+    "parametrize-drop.1.xml"
+   ],
+   "sha256": "f2164beebf12a0e81c4b15dd3571a20523ba245bd2cca68b52bc5bb12d5a7e27"
+  },
+  "plain-rename": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "plain-rename.0.xml",
+    "plain-rename.1.xml"
+   ],
+   "sha256": "2f39f20c36ea3b02100c449ab48d1194f24766b6c85a367f28910296009103a4"
+  },
+  "star-import": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "star-import.0.xml",
+    "star-import.1.xml"
+   ],
+   "sha256": "53c9f263d8ac33f7fb83014f06d19a4a1ba466cc4bc7313518fcb8c3fc84742b"
+  },
+  "tuple-target": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "tuple-target.0.xml",
+    "tuple-target.1.xml"
+   ],
+   "sha256": "231d089ddbe92e82cf6457a1beed512bb8fd22c46e618dc394bfd038087072a3"
+  },
+  "with-block": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "with-block.0.xml",
+    "with-block.1.xml"
+   ],
+   "sha256": "73c0a93c90c76947ed0d5ca3e5532636a820ecfd50d24fff78ebc0d041741250"
+  }
+ },
+ "script": "tests/fixtures/testdiet/capture_runs.py",
+ "system": "Darwin arm64"
+}

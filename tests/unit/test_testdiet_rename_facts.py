@@ -1,12 +1,15 @@
-"""The context of a protected rename, checked by what the runs show: each case through a real run of the gate.
+"""The context of a protected rename, checked by what the runs show: each case through a run of the gate.
 
 The rename gate compares the body of a protected test with its name removed, and then the cases that the runs of the
 batch show for the old ID and for the new ID: the count of the cases and the state of each. The context of a test
 (marks of a class or a module, fixtures, describe blocks) is not parsed; its effect is what the runs show.
 
-Each pytest case runs real pytest twice through ``jacked tests run --kind full`` (the before tree and the after
-tree), reads the two runs with ``id_set`` as ``ids`` does, and runs ``reconcile``. Each case of the review rounds of
-the rename gate is here, in one of three groups:
+Each pytest case replays the captured real pytest runs of its scenario (``CAPTURE_SCENARIOS``,
+tests/fixtures/testdiet/captures/rename_facts) through ``jacked tests run --kind full`` and ``jacked tests
+collect``: the before tree and the after tree. It reads the two refs with ``id_set`` as ``ids`` does, and runs
+``reconcile``. test_the_captures_are_the_runs_of_these_scenarios fails when a scenario or the pytest version is not
+the one of the capture, and the live test runs real pytest on one scenario of each behavior. Each case of the review
+rounds of the rename gate is here, in one of three groups:
 
 - the runs show it (a skip, a test that is not collected): the gate line names the other cases;
 - the ID accounting shows it (a parametrize case that is gone): the line of the removed ID;
@@ -21,19 +24,22 @@ tests/fixtures/testdiet/reports (jest.xml, playwright.xml) on the renamed test.
 
 from __future__ import annotations
 
+import itertools
 import json
-import sys
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
-from jacked.testdiet import history, privacy, renamefacts, store, tree
+from jacked.testdiet import history, listing, privacy, record, renamefacts, store, tree
 from jacked.testdiet.idset import IdSet, Sides, id_set
+from jacked.testdiet.junit import read_junit
 from jacked.testdiet.ledger_model import LedgerPlace
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.reconcile import reconcile
 from tests._testdiet import git, hermetic_git, make_case, make_repo, store_run
+from tests._testdiet_captures import PRINT, REPLAY, Step, captured, live_mismatches, stale_scenarios
 from tests.unit.test_testdiet_collect import invoke
 from tests.unit.test_testdiet_ledger import FAKE_MACHINE, make_ledger, make_row
 from tests.unit.test_testdiet_renamegate import PROTECTED, gate_line, missing_run, other_cases
@@ -56,16 +62,53 @@ def top(tmp_path, monkeypatch) -> Path:
     return found
 
 
-def _run(top: Path, files: dict[str, bytes], runner: str, command: list[str]) -> str:
-    """Write ``files``, commit them, run the gate with ``jacked tests run --kind full``, and return the run ID."""
+#: The command SHAs of the gate runs and of the collections that the tests write straight into the store.
+RUN_SHA, LIST_SHA = "a7" * 32, "b8" * 32
+#: The order of the runs that the tests write: each run is newer than the run before it.
+_ORDER = itertools.count()
+
+
+def _commit(top: Path, files: Mapping[str, bytes]) -> TreeId:
+    """Write ``files``, commit every change, and return the tree identity of the new commit (a clean tree)."""
     for name, data in files.items():
         (top / name).parent.mkdir(parents=True, exist_ok=True)
         (top / name).write_bytes(data)
     git(top, "add", "-A")
     git(top, "commit", "-q", "--allow-empty", "-m", "a side")
-    result = invoke("run", "--kind", "full", "--runner", runner, "--", *command)
-    assert result.exit_code == 0, result.stderr
-    return next(history.iter_runs(tree.store_dir(top))).id
+    commit, tree_hash = git(top, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    return TreeId(commit=commit, tree=tree_hash, clean=True)
+
+
+def _run(top: Path, files: Mapping[str, bytes], runner: str, report: bytes, code: int = 0) -> str:
+    """Commit ``files``, and write the full gate run of that tree with the cases of ``report`` into the store.
+
+    The cases come from ``read_junit``, as in ``jacked tests run``.
+    test_a_direct_record_is_the_record_of_the_command proves that the two records are equal.
+    """
+    at = _commit(top, files)
+    path = top.parent / "report.xml"
+    path.write_bytes(report)
+    order = next(_ORDER)
+    return store_run(tree.store_dir(top), f"20261128T{12 + order // 3600:02d}{order // 60 % 60:02d}{order % 60:02d}",
+                     exit_code=code, tests=read_junit([path], root=top, runner=runner).tests, tree=at.tree,
+                     commit=at.commit, command_sha=RUN_SHA, runner=runner)
+
+
+def _collect(top: Path, files: Mapping[str, bytes], runner: str, text: str) -> str:
+    """Commit ``files`` (when there are some), and write the collection of ``text`` on HEAD into the store.
+
+    The IDs come from ``listing.ids_from_listing``, as in ``jacked tests collect``.
+    """
+    if files:
+        at = _commit(top, files)
+    else:
+        commit, tree_hash = git(top, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+        at = TreeId(commit=commit, tree=tree_hash, clean=True)
+    found = store.Collection(id=history.new_run_id(), created=record.now_utc(), runner=runner, folder=".",
+                             command_sha=LIST_SHA, tree=at,
+                             ids=tuple(sorted(listing.ids_from_listing(runner, text, root=top))))
+    store.write_collection(tree.store_dir(top), found)
+    return found.id
 
 
 def _lines(top: Path, refs: tuple[str, str], old: str, new: str, gate: str | None = None) -> list[tuple[str | None, str]]:
@@ -89,8 +132,6 @@ def _command_of(top: Path, run_id: str) -> str:
 
 # --------------------------------------------------------------------------- pytest
 
-PYTEST = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "--junitxml={junit}",
-          "tests"]
 #: The files of each side beside the test file: a test that always runs (so a side never has no test), a fixture,
 #: and a module that sets a skip mark.
 BESIDE = {
@@ -182,48 +223,93 @@ SAME_CASES = {
 }
 
 
-def _pytest_lines(top: Path, before: bytes, after: bytes, ids: tuple[str, str]):
-    runs = (_run(top, {**BESIDE, "tests/test_auth.py": before}, "pytest", PYTEST),
-            _run(top, {"tests/test_auth.py": after}, "pytest", PYTEST))
-    return _lines(top, runs, *ids)
+PARAMETRIZE_HEAD = IMPORT + CHECK + b"@pytest.mark.parametrize('n', [{cases}])\nclass TestAuth:\n"
+#: The rename of case [1] keeps its cases; case [2] is gone with no row.
+PARAMETRIZE = (PARAMETRIZE_HEAD.replace(b"{cases}", b"1, 2") + b"    def test_login(self, n):\n        assert check('a') is True\n",
+               PARAMETRIZE_HEAD.replace(b"{cases}", b"1") + b"    def test_sign_in(self, n):\n        assert check('a') is True\n")
+RUN_ARGS = ("-q", "-p", "no:cacheprovider", "-p", "no:randomly", "--junitxml={junit}", "tests")
+LIST_ARGS = ("--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "tests")
+
+
+def _pair(before: bytes, after: bytes) -> list[Step]:
+    return [Step({**BESIDE, "tests/test_auth.py": before}, RUN_ARGS), Step({"tests/test_auth.py": after}, RUN_ARGS)]
+
+
+def _collection_pair(before: bytes, after: bytes) -> list[Step]:
+    """A gate run and a collection of each tree."""
+    return [Step({**BESIDE, "tests/test_auth.py": before}, RUN_ARGS), Step({}, LIST_ARGS, "stdout"),
+            Step({"tests/test_auth.py": after}, RUN_ARGS), Step({}, LIST_ARGS, "stdout")]
+
+
+#: name: the steps of its capture (tests/fixtures/testdiet/capture_runs.py).
+CAPTURE_SCENARIOS = {
+    **{name: _pair(before, after) for name, (before, after, _) in
+       {**SKIPPED_BY_CONTEXT, **NOT_RUN_BY_CONTEXT, **SAME_CASES}.items()},
+    "parametrize-drop": _pair(*PARAMETRIZE),
+    "collection-plain-rename": _collection_pair(*SAME_CASES["plain-rename"][:2]),
+    "collection-module-pytestmark": _collection_pair(*SKIPPED_BY_CONTEXT["module-pytestmark"][:2]),
+    # The after tree has a collection and no gate run.
+    "collection-no-gate-run": [Step({**BESIDE, "tests/test_auth.py": SAME_CASES["plain-rename"][0]}, RUN_ARGS),
+                               Step({}, LIST_ARGS, "stdout"),
+                               Step({"tests/test_auth.py": SAME_CASES["plain-rename"][1]}, LIST_ARGS, "stdout")],
+}
+
+
+def _replay(top: Path, name: str) -> list[str]:
+    """Replay each step of the scenario ``name`` from its capture: commit its files, then write the gate run or the
+    collection of that tree into the store. Return the ref of each step."""
+    refs = []
+    for step, (path, code) in zip(CAPTURE_SCENARIOS[name], captured("rename_facts", name)):
+        if step.out == "junit":
+            refs.append(_run(top, step.files, "pytest", path.read_bytes(), code))
+        else:
+            refs.append(_collect(top, step.files, "pytest", path.read_text(encoding="utf-8")))
+    return refs
+
+
+def _pytest_lines(top: Path, name: str, ids: tuple[str, str]):
+    return _lines(top, tuple(_replay(top, name)), *ids)
+
+
+def test_the_captures_are_the_runs_of_these_scenarios():
+    assert stale_scenarios("rename_facts", CAPTURE_SCENARIOS) == []
+
+
+@pytest.mark.parametrize("name", ["class-skip", "if-branch-that-is-false", "class-xfail",
+                                  "collection-module-pytestmark"])
+def test_live_real_pytest_gives_the_captured_cases(tmp_path, name):
+    # The live contract test: one scenario of each behavior (a skip from the context, a test that the context does
+    # not run, the xfail limit, a collection) runs real pytest, and its cases are the cases of the capture.
+    assert live_mismatches("rename_facts", CAPTURE_SCENARIOS, [name], tmp_path) == []
 
 
 @pytest.mark.parametrize("name", sorted(SKIPPED_BY_CONTEXT))
 def test_a_context_that_skips_the_renamed_test_is_a_difference_that_the_runs_show(top, name):
-    before, after, (old, new) = SKIPPED_BY_CONTEXT[name]
-    assert _pytest_lines(top, before, after, (old, new)) == [("R001", gate_line(old, new, other_cases(PASSED,
-                                                                                                    SKIPPED)))]
+    old, new = SKIPPED_BY_CONTEXT[name][2]
+    assert _pytest_lines(top, name, (old, new)) == [("R001", gate_line(old, new, other_cases(PASSED, SKIPPED)))]
 
 
 @pytest.mark.parametrize("name", sorted(NOT_RUN_BY_CONTEXT))
 def test_a_context_that_stops_the_run_of_the_renamed_test_is_a_difference_that_the_runs_show(top, name):
-    before, after, (old, new) = NOT_RUN_BY_CONTEXT[name]
-    found = _pytest_lines(top, before, after, (old, new))
+    old, new = NOT_RUN_BY_CONTEXT[name][2]
+    found = _pytest_lines(top, name, (old, new))
     assert ("R001", gate_line(old, new, other_cases(PASSED, "no case"))) in found, found
 
 
 def test_a_parametrize_case_that_a_class_drops_is_a_removal_of_its_id(top):
     # The rename of case [1] keeps its cases; case [2] is gone with no row, so the ID accounting refuses the batch.
-    head = IMPORT + CHECK + b"@pytest.mark.parametrize('n', [{cases}])\nclass TestAuth:\n"
-    before = head.replace(b"{cases}", b"1, 2") + b"    def test_login(self, n):\n        assert check('a') is True\n"
-    after = head.replace(b"{cases}", b"1") + b"    def test_sign_in(self, n):\n        assert check('a') is True\n"
     old, new = "tests/test_auth.py::TestAuth::test_login[1]", "tests/test_auth.py::TestAuth::test_sign_in[1]"
-    found = _pytest_lines(top, before, after, (old, new))
+    found = _pytest_lines(top, "parametrize-drop", (old, new))
     assert not any("renames the protected test" in text for _, text in found), found
     assert any("tests/test_auth.py::TestAuth::test_login[2]" in text for _, text in found), found
 
 
 @pytest.mark.parametrize("name", sorted(SAME_CASES))
 def test_a_change_beside_the_renamed_test_that_the_runs_do_not_show_passes(top, name):
-    before, after, ids = SAME_CASES[name]
-    assert _pytest_lines(top, before, after, ids) == []
+    assert _pytest_lines(top, name, SAME_CASES[name][2]) == []
 
 
 # --------------------------------------------------------------------------- script runners, from their reports
-
-#: A gate that copies a report to the path of {junit}. The two sides use one command, so one command SHA.
-COPY = [sys.executable, "-c", "import shutil, sys; shutil.copyfile(sys.argv[1], sys.argv[2])"]
-
 
 #: The kept file of each script runner: a gate whose only test is skipped has no data, so each side has a test
 #: that passes beside the renamed test, as a real gate does.
@@ -233,12 +319,7 @@ KEEP = {"vitest": "src/keep.test.js", "jest": "src/keep.test.js", "playwright": 
 def _report_lines(top: Path, runner: str, sides: tuple[tuple[bytes, bytes], tuple[bytes, bytes]],
                   path: str, ids: tuple[str, str]):
     """Each side: (the source of ``path``, the report that the runner wrote for it, with the kept file)."""
-    report = top.parent / "report.xml"
-    runs = []
-    for source, xml in sides:
-        report.write_bytes(xml)
-        files = {path: source, KEEP[runner]: b"// a kept test\n"}
-        runs.append(_run(top, files, runner, [*COPY, str(report), "{junit}"]))
+    runs = [_run(top, {path: source, KEEP[runner]: b"// a kept test\n"}, runner, xml) for source, xml in sides]
     return _lines(top, (runs[0], runs[1]), *ids)
 
 
@@ -351,15 +432,6 @@ def test_a_playwright_describe_skip_of_the_renamed_test_is_a_difference_parser_s
 
 # --------------------------------------------------------------------------- refs that are collections
 
-LIST = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "tests"]
-
-
-def _collect(top: Path, runner: str = "pytest", command: list[str] | None = None) -> str:
-    result = invoke("collect", "--runner", runner, "--", *(command or LIST))
-    assert result.exit_code == 0, result.stderr
-    return result.stdout.splitlines()[-1]
-
-
 def _tree(top: Path) -> str:
     return git(top, "rev-parse", "HEAD^{tree}")
 
@@ -368,31 +440,22 @@ def _tree(top: Path) -> str:
 def test_collection_refs_read_the_facts_from_the_gate_runs_of_both_trees(top, name):
     # The refs of the batch are collections, which have no test states. The facts of each side come from the newest
     # full gate run of exactly that tree, with the gate command of the ledger.
-    before, after, (old, new) = {**SAME_CASES, **SKIPPED_BY_CONTEXT}[name]
-    first = _run(top, {**BESIDE, "tests/test_auth.py": before}, "pytest", PYTEST)
-    refs = [_collect(top)]
-    _run(top, {"tests/test_auth.py": after}, "pytest", PYTEST)
-    refs.append(_collect(top))
-    found = _lines(top, (refs[0], refs[1]), old, new, gate=_command_of(top, first))
+    old, new = {**SAME_CASES, **SKIPPED_BY_CONTEXT}[name][2]
+    first, before, _, after = _replay(top, f"collection-{name}")
+    found = _lines(top, (before, after), old, new, gate=_command_of(top, first))
     expected = [] if name == "plain-rename" else [("R001", gate_line(old, new, other_cases(PASSED, SKIPPED)))]
     assert found == expected, found
 
 
 def test_collection_refs_with_no_gate_run_of_a_tree_fail_closed_and_name_the_fix(top):
-    before, after, (old, new) = SAME_CASES["plain-rename"]
-    first = _run(top, {**BESIDE, "tests/test_auth.py": before}, "pytest", PYTEST)
-    refs = [_collect(top)]
-    for name, data in {"tests/test_auth.py": after}.items():
-        (top / name).write_bytes(data)
-    git(top, "commit", "-q", "-am", "the after tree, with no gate run")
-    refs.append(_collect(top))
-    found = _lines(top, (refs[0], refs[1]), old, new, gate=_command_of(top, first))
+    old, new = SAME_CASES["plain-rename"][2]
+    first, before, after = _replay(top, "collection-no-gate-run")
+    found = _lines(top, (before, after), old, new, gate=_command_of(top, first))
     assert found == [("R001", gate_line(old, new, missing_run("after", _tree(top))))], found
 
 
 # --------------------------------------------------------------------------- nextest, parser shape
 
-JSON_LISTER = "import pathlib, sys\nsys.stdout.write(pathlib.Path(sys.argv[1]).read_text())\n"
 RS = (b'#[cfg(test)]\nmod tests {\n    fn check() -> bool {\n        true\n    }\n\n{tests}}\n')
 RS_TEST = b"    {attrs}#[test]\n    fn {name}() {\n        assert!(check());\n    }\n\n"
 
@@ -445,18 +508,59 @@ def test_nextest_reads_the_facts_from_its_gate_runs_parser_shape(top, name):
     # nextest refs are collections (its JUnit omits each #[ignore] test). The facts come from the gate runs; a test
     # that a run does not show is "no case", which never equals a case that passed.
     then, now, shown, why = NEXTEST[name]
-    listing, report = top.parent / "listing.json", top.parent / "report.xml"
-    refs, gate = [], None
+    refs = []
     for tests, ran in ((then, [f"tests::{n}" for n, ignored in then if not ignored]), (now, shown)):
-        listing.write_bytes(_nextest_listing([(f"tests::{n}", ignored) for n, ignored in tests]))
-        report.write_bytes(_nextest_report(ran))
         source = _rust(*((n, "#[ignore]\n    " if ignored else "") for n, ignored in tests))
-        run_id = _run(top, {"Cargo.toml": TOML, "src/lib.rs": source}, "nextest", [*COPY, str(report), "{junit}"])
-        gate = gate or _command_of(top, run_id)
-        refs.append(_collect(top, "nextest", [sys.executable, "-c", JSON_LISTER, str(listing)]))
-    found = [line for line in _lines(top, (refs[0], refs[1]), *NEXTEST_IDS, gate=gate)
+        _run(top, {"Cargo.toml": TOML, "src/lib.rs": source}, "nextest", _nextest_report(ran))
+        text = _nextest_listing([(f"tests::{n}", ignored) for n, ignored in tests]).decode("ascii")
+        refs.append(_collect(top, {}, "nextest", text))
+    found = [line for line in _lines(top, (refs[0], refs[1]), *NEXTEST_IDS, gate=RUN_SHA)
              if "renames the protected test" in line[1]]
     assert found == ([] if why is None else [("R001", gate_line(*NEXTEST_IDS, why))]), found
+
+
+def _run_fields(top: Path, run_id: str) -> tuple:
+    """The fields of a run that ``ids`` reads: its kind, verdict, runner, tree, counts and cases.
+
+    The report time (``seconds_reported``) is not one of them.
+    """
+    meta = store.run_meta(store.read_runs(tree.store_dir(top)), run_id)
+    return (meta.kind, meta.verdict, meta.runner, meta.tree.tree, meta.counts,
+            history.load_tests(tree.store_dir(top), run_id).tests)
+
+
+def _collection_fields(top: Path, collection_id: str) -> tuple:
+    found = store.read_collection(tree.store_dir(top), collection_id)
+    return found.runner, found.folder, found.tree.tree, found.ids
+
+
+@pytest.mark.parametrize("runner", ["pytest", "nextest"])
+def test_a_direct_record_is_the_record_of_the_command(top, runner):
+    # _run and _collect write the records straight into the store. This pins them to the records of jacked tests
+    # run and jacked tests collect on the same tree: the same IDs, cases, states and files.
+    if runner == "pytest":
+        steps = CAPTURE_SCENARIOS["collection-module-pytestmark"]
+        (report, code), (listed, _) = [(path.read_bytes(), kept) for path, kept in
+                                       captured("rename_facts", "collection-module-pytestmark")[:2]]
+        _commit(top, steps[0].files)
+    else:
+        code = 0
+        report, listed = _nextest_report(["tests::logs_in"]), _nextest_listing([("tests::logs_in", False),
+                                                                                ("tests::keeps", True)])
+        _commit(top, {"Cargo.toml": TOML, "src/lib.rs": _rust(("logs_in", ""), ("keeps", "#[ignore]\n    "))})
+    fixed = top.parent / "captured"
+    fixed.write_bytes(report)
+    ran = invoke("run", "--kind", "full", "--runner", runner, "--", *REPLAY, str(fixed), "{junit}", str(code))
+    assert ran.exit_code == 0, ran.stderr
+    command_run = next(history.iter_runs(tree.store_dir(top))).id
+    first, second = _run_fields(top, command_run), _run_fields(top, _run(top, {}, runner, report, code))
+    assert first == second and first[-1], (first, second)
+    fixed.write_bytes(listed)
+    collected = invoke("collect", "--runner", runner, "--", *PRINT, str(fixed), "0")
+    assert collected.exit_code == 0, collected.stderr
+    first = _collection_fields(top, collected.stdout.splitlines()[-1])
+    second = _collection_fields(top, _collect(top, {}, runner, listed.decode("utf-8")))
+    assert first == second and first[-1], (first, second)
 
 
 # --------------------------------------------------------------------------- the gate run of a collection side
