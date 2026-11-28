@@ -76,7 +76,16 @@ def listing_problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]
     ``files`` are the file parts of the IDs (``id_files``). ``folder`` is
     from the top. The tree ``tree_hash`` is the tree of the listing.
     """
-    line = _problem(top, tree_hash, folder, files)
+    return listing_line(pytest_files.TreeFiles(str(Path(top)), tree_hash), folder, files, str(Path(top)))
+
+
+def listing_line(tree: Mapping, folder: str, files: Iterable[str], top: str) -> str | None:
+    """``listing_problem`` on the files ``tree`` of the tree (each path from the top, and its content). No git.
+
+    ``tree`` can read a file only when it is asked for one
+    (``pytest_files.TreeFiles``); ``top`` is the top of the work tree.
+    """
+    line = _problem(tree, folder, files, top)
     return None if line is None else line.replace(_WHAT, COLLECT)
 
 
@@ -92,8 +101,12 @@ def run_problem(top: Path, tree_hash: str, folder: str, test_ids: Iterable[str])
     file (a doctest text file, ``--pyargs``) stays as it is. Then the check
     of ``listing_problem`` runs on the files.
     """
-    entries = treefiles.tree_entries(top, tree_hash)
-    line = _problem(top, tree_hash, folder, _run_files(entries, test_ids))
+    return run_line(pytest_files.TreeFiles(str(Path(top)), tree_hash), folder, test_ids, str(Path(top)))
+
+
+def run_line(tree: Mapping, folder: str, test_ids: Iterable[str], top: str) -> str | None:
+    """``run_problem`` on the files ``tree`` of the tree (each path from the top, and its content). No git."""
+    line = _problem(tree, folder, _run_files(tree, test_ids), top)
     return None if line is None else line.replace(_WHAT, RUN_REF)
 
 
@@ -187,7 +200,7 @@ class _DottedTree:
         return {rel for rel, count in found if count == longest}
 
 
-def _problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]) -> str | None:
+def _problem(entries: Mapping, folder: str, files: Iterable[str], top: str) -> str | None:
     """The line of ``listing_problem``, with ``_WHAT`` in the place of its consequence."""
     names = sorted(files)
     if not names:
@@ -199,12 +212,11 @@ def _problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]) -> st
         return (f"a pytest ID has a file part that is not a path in the work tree ({shown}): the cause can be the "
                 "option -c or --rootdir (a rootdir that does not hold the file), or a plugin item that has no file; "
                 f"{_WHAT} and never guesses an ID across two rootdirs.")
-    entries = treefiles.tree_entries(top, tree_hash)
     base = "" if folder in ("", ".") else f"{folder}/"
     for name in names:
         if f"{base}{name}" not in entries and name not in entries:
-            return _unresolved_line((top, tree_hash, entries), folder, name)
-    view = (top, tree_hash, entries)
+            return _unresolved_line((entries, top), folder, name)
+    view = (entries, top)
     for home in _candidate_folders(entries, folder):
         # The tree test first: a folder that does not resolve each file costs no git call.
         if not all(f"{home}/{name}" in entries for name in names):
@@ -219,16 +231,16 @@ def _problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]) -> st
     return None
 
 
-def _unresolved_line(tree_view: tuple[Path, str, Mapping], folder: str, name: str) -> str:
+def _unresolved_line(tree_view: tuple[Mapping, str], folder: str, name: str) -> str:
     """The line of a file of an ID that resolves neither from the gate folder nor from the top."""
-    top, tree_hash, entries = tree_view
+    entries, _ = tree_view
     suffix = f"/{name}"
     homes = sorted(path[:-len(suffix)] for path in entries if path.endswith(suffix))
     if not homes:
         return (f"the file {one_line(name)} of a pytest ID is not in the tree, from the gate folder "
                 f"{one_line(folder)} or from any other folder, so {_WHAT}: ids checks only a test "
                 "file that git tracks (a test file in a gitignored folder, for example, is not in the tree).")
-    marked = [(home, _marker((top, tree_hash, entries), home)) for home in homes]
+    marked = [(home, _marker(tree_view, home)) for home in homes]
     home, marker = next(((home, marker) for home, marker in marked if marker is not None), marked[0])
     others = "" if len(homes) == 1 else f" (or {len(homes) - 1} other folder{'' if len(homes) == 2 else 's'})"
     why = (f"pytest took its rootdir from {one_line(marker)}" if marker is not None
@@ -238,15 +250,15 @@ def _unresolved_line(tree_view: tuple[Path, str, Mapping], folder: str, name: st
             "and never guesses an ID across two rootdirs.")
 
 
-def _marker(tree_view: tuple[Path, str, Mapping], home: str) -> str | None:
+def _marker(tree_view: tuple[Mapping, str], home: str) -> str | None:
     """The file that lets pytest take ``home`` as its rootdir: its pytest config, else a marker file, else None.
 
     The pytest config is read (with git) only when the folder holds a file
     with a config name.
     """
-    top, tree_hash, entries = tree_view
+    entries, top = tree_view
     if any(f"{home}/{name}" in entries for name in pytest_files.CONFIG_NAMES):
-        config = pytest_files.folder_config(top, tree_hash, home)
+        config = pytest_files.folder_rule(entries, home, top)
         if config is not None:
             return config[0]
     return next((f"{home}/{name}" for name in MARKER_FILES if f"{home}/{name}" in entries), None)

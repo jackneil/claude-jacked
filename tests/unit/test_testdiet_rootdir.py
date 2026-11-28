@@ -21,9 +21,10 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import store, tree
+from jacked.testdiet import listing, pytest_rootdir, store, tree
 from tests._testdiet import hermetic_git, make_repo
 from tests._testdiet_captures import PRINT, REPLAY, Step, captured, live_mismatches, stale_scenarios
+from tests._testdiet_rules import DATA_TOP, no_processes
 from tests.unit.test_testdiet_ledger import commit_all
 
 TEST = b"def test_one():\n    pass\n"
@@ -184,8 +185,34 @@ def _collect(scratch, monkeypatch, shape, name: str):
     return result, tree.store_dir(tree.work_tree_top(top))
 
 
+def _listing_line(name: str) -> str | None:
+    """The rootdir line of the captured listing ``name`` of ``REFUSED`` or ``STORED``, on its files in memory.
+
+    The listing goes through the parser of collect (``listing.ids_from_listing``) and ``pytest_rootdir.listing_line``
+    reads the files of the shape (with the README.md of ``make_repo``): no git and no process.
+    """
+    folder, files, _, *_ = {**REFUSED, **STORED}[name]
+    text, _ = _captured(f"collect-{name}")
+    found = listing.ids_from_listing("pytest", text.decode("utf-8"), root=DATA_TOP)
+    return pytest_rootdir.listing_line({"README.md": b"sample\n", **files}, folder, pytest_rootdir.id_files(found),
+                                       str(DATA_TOP))
+
+
 @pytest.mark.parametrize("name", sorted(REFUSED))
+def test_the_rootdir_check_refuses_a_listing_that_pytest_named_from_another_rootdir(name, monkeypatch):
+    no_processes(monkeypatch)
+    assert _listing_line(name) == REFUSED[name][3]
+
+
+@pytest.mark.parametrize("name", sorted(STORED))
+def test_the_rootdir_check_accepts_a_listing_that_one_rootdir_names(name, monkeypatch):
+    no_processes(monkeypatch)
+    assert _listing_line(name) is None
+
+
+@pytest.mark.parametrize("name", ["config-below", "ambiguous", "config-option-outside"])
 def test_collect_refuses_a_listing_that_pytest_named_from_another_rootdir(scratch, monkeypatch, name):
+    # The flow of collect on a real tree; the data tests above hold each shape of REFUSED and STORED.
     folder, files, args, line = REFUSED[name]
     result, store_path = _collect(scratch, monkeypatch, (folder, files, args), f"collect-{name}")
     assert result.exit_code == 1, result.stderr
@@ -193,7 +220,7 @@ def test_collect_refuses_a_listing_that_pytest_named_from_another_rootdir(scratc
     assert store.collection_ids(store_path) == set()
 
 
-@pytest.mark.parametrize("name", sorted(STORED))
+@pytest.mark.parametrize("name", ["config-in-the-gate-folder", "dot-folder"])
 def test_collect_stores_a_listing_that_one_rootdir_names(scratch, monkeypatch, name):
     result, store_path = _collect(scratch, monkeypatch, STORED[name], f"collect-{name}")
     assert result.exit_code == 0, result.stderr
@@ -356,10 +383,10 @@ def test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded(scratch,
     assert seen.exit_code == 0, seen.stderr
 
 
-@pytest.mark.parametrize("name", ["shifted", "ambiguous", "shifted-two-folders", "config-option-outside",
-                                  "shifted-dotted-folder", "config-option-outside-functions-only",
-                                  "plugin-item-with-no-file"])
+@pytest.mark.parametrize("name", ["shifted", "plugin-item-with-no-file"])
 def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch, monkeypatch, name):
+    # ids reads the line of the same check as run (test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded
+    # gives the line of each shape of RUNS): one shift and one ID with no file part.
     line = RUNS[name][2]
     _, result = _run_gate(scratch, monkeypatch, name)
     run_id = next(text.split()[3].rstrip(",") for text in result.stderr.splitlines()

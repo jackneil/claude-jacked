@@ -209,10 +209,10 @@ def folder_config(top: Path, tree_hash: str, directory: str) -> tuple[str, FileR
 
 @functools.lru_cache(maxsize=256)
 def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileRule] | None:
-    return folder_rule(_TreeFiles(top, tree_hash), directory, top)
+    return folder_rule(TreeFiles(top, tree_hash), directory, top)
 
 
-class _TreeFiles(Mapping):
+class TreeFiles(Mapping):
     """The files of the tree ``tree_hash`` as a mapping from a path to its content. A file is read only when asked.
 
     R4-6: the one listing of the tree says which config files exist, so no
@@ -247,7 +247,7 @@ def folder_rule(files: Mapping[str, bytes], directory: str, top: str) -> tuple[s
     """The pytest config file of ``directory`` among ``files`` and its rule, or None. No git.
 
     ``files`` maps each path from the top to its content; a mapping can
-    read a file only when it is asked for one (``_TreeFiles``). The file is
+    read a file only when it is asked for one (``TreeFiles``). The file is
     the first of ``CONFIG_NAMES`` in the folder that holds pytest config.
     """
     for name in CONFIG_NAMES:
