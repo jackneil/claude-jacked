@@ -41,6 +41,7 @@ CHANGEABLE_REASONS = frozenset({
     "a path component has a mutating ACL",
     "the binary sits in a shared sticky directory",
     "a directory in a shared sticky directory is a mount point",
+    "candidate is a shared sticky directory",  # anyone may add an entry (review L3)
     *(f"{step} is {why}" for step in ("a directory", "binary")
       for why in ("not owned by the current user", "world-writable", "group-writable")),
 })

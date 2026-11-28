@@ -185,7 +185,7 @@ def c5(rig):
     return cellar, [], ()
 
 
-def _nix(rig, entry_owner=None, in_store_root=False):
+def _nix(rig, entry_owner=None, in_store_root=False, store_mode=0o1775):
     store = rig.dir("nix/store")
     if in_store_root:
         target = rig.binary("nix/store/tailscale", 0o555)
@@ -193,7 +193,7 @@ def _nix(rig, entry_owner=None, in_store_root=False):
         target = rig.binary("nix/store/abc-tailscale/bin/tailscale", 0o555)
         for folder in ("nix/store/abc-tailscale/bin", "nix/store/abc-tailscale"):
             rig.dir(folder, 0o555)
-    rig.dir("nix/store", 0o1775)
+    rig.dir("nix/store", store_mode)
     owners = {store: 0}
     if entry_owner is not None:
         owners[rig.tmp / "nix/store/abc-tailscale"] = entry_owner
@@ -216,6 +216,17 @@ def c6_file_in_store(rig):
 def c6_foreign_entry(rig):
     _nix(rig, entry_owner=os.getuid() + 4242)
     return None, [CHANGE], ()
+
+
+def c6_store_not_sticky(rig, mode=0o775):
+    """Review L10: with no sticky bit, a member of the store's group (or anyone,
+    at 0o777) can rename the entry, so the walk refuses it."""
+    _nix(rig, store_mode=mode)
+    return None, [CHANGE], ()
+
+
+def c6_store_world_writable_not_sticky(rig):
+    return c6_store_not_sticky(rig, 0o777)
 
 
 def c7(rig):
@@ -360,6 +371,8 @@ ROWS = [
     pytest.param(c6, id="C6", marks=posix),
     pytest.param(c6_file_in_store, id="C6-file-in-store", marks=posix),
     pytest.param(c6_foreign_entry, id="C6-foreign-entry", marks=posix),
+    pytest.param(c6_store_not_sticky, id="C6-store-not-sticky", marks=posix),
+    pytest.param(c6_store_world_writable_not_sticky, id="C6-store-0777-not-sticky", marks=posix),
     pytest.param(c7, id="C7", marks=posix),
     pytest.param(c8, id="C8", marks=posix),
     pytest.param(c8_fix_shape, id="C8-fix-shape", marks=posix),

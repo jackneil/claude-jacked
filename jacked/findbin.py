@@ -44,6 +44,8 @@ import stat
 import sys
 from pathlib import Path
 
+from jacked.findbin_acl import _acl_or
+
 logger = logging.getLogger(__name__)
 
 
@@ -117,7 +119,9 @@ _fallback_refusal = trusted_path_refusal
 def trusted_folder_refusal(path: str) -> str | None:
     """Why someone but the user or root can change the absolute, normalized folder ``path``, or None.
 
-    The same walk as :func:`trusted_real_path`. Windows: always None.
+    The same walk as :func:`trusted_real_path`. A shared sticky folder such
+    as /tmp is refused as the last folder: anyone may add an entry to it.
+    Windows: always None.
     """
     if os.name != "posix":
         return None
@@ -293,28 +297,11 @@ def _resolve_trusted(path: str) -> tuple[str | None, str | None]:
         if reason:
             return None, f"binary is {reason}"
         return entry, None
+    if chain[-1][1]:
+        # The last folder is shared sticky (/tmp): anyone may add an entry to
+        # it, so it is not a folder that only the user or root can change (review L3).
+        return None, "candidate is a shared sticky directory"
     return None, "candidate is a directory"
-
-
-def _acl_or(exc: BaseException, fallback: str) -> str:
-    """The ACL verdict in ``exc`` (macOS or Linux) as a refusal reason, else
-    ``fallback``.
-
-    >>> _acl_or(ValueError("runtime_path has a mutating extended ACL"), "x")
-    'a path component has a mutating ACL'
-    >>> _acl_or(ValueError("runtime_path has a mutating POSIX ACL"), "x")
-    'a path component has a mutating ACL'
-    >>> _acl_or(ValueError("runtime_path ACL could not be inspected"), "x")
-    "a path component's ACL cannot be inspected"
-    >>> _acl_or(OSError("boom"), "x")
-    'x'
-    """
-    text = str(exc)
-    if "ACL" in text and "mutating" in text:
-        return "a path component has a mutating ACL"
-    if "ACL" in text and "could not be inspected" in text:
-        return "a path component's ACL cannot be inspected"
-    return fallback
 
 
 def _clean_dir(directory: str | None, label: str) -> str | None:

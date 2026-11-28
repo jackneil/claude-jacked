@@ -87,3 +87,21 @@ def test_trusted_folder_refusal_walks_a_folder_as_trusted_real_path_walks_a_file
         assert fb.trusted_folder_refusal(str(folder)) == "a directory is world-writable"
     finally:
         folder.parent.chmod(0o755)
+
+
+@posix_only
+def test_a_shared_sticky_folder_is_not_a_trusted_final_folder():
+    """Review L3 of PR-2: anyone may add an entry to /tmp (root, mode 1777),
+    so a caller that puts the folder on a PATH must not trust it. A folder
+    of the user inside it stays trusted: the sticky bit pins it."""
+    import stat
+
+    import jacked.findbin as fb
+
+    status = os.stat("/tmp")
+    if status.st_uid != 0 or not status.st_mode & stat.S_ISVTX or not status.st_mode & 0o002:
+        import pytest
+
+        pytest.skip("/tmp on this machine is not a root-owned shared sticky folder")
+    assert fb.trusted_folder_refusal("/tmp") == "candidate is a shared sticky directory"
+    assert fb.trusted_real_path("/tmp") == (None, "candidate is a shared sticky directory")
