@@ -61,6 +61,8 @@ STUCK_SECONDS = 2 * CLI_TIMEOUT_SECONDS
 PENDING = "no check yet"
 # The cause of a forward that the store kept from before a restart.
 KEPT_AFTER_RESTART = "kept after a restart"
+# The cause of a store that did not read (``serve_store``): fail closed.
+STORE_UNREADABLE = "saved state unreadable"
 
 # The words for a kept answer on the remote-access card. No em-dashes.
 _CAUSE_TEXT = {
@@ -69,6 +71,7 @@ _CAUSE_TEXT = {
     "not a JSON object": "the tailscale command gave an answer that jacked cannot read",
     KEPT_AFTER_RESTART: "jacked started again and could not read the config yet",
     NO_DAEMON: "Tailscale is not running",
+    STORE_UNREADABLE: "the saved state could not be read",
 }
 
 
@@ -146,6 +149,7 @@ class ServeForwardProbe:
         self._claimed_at = 0.0
         self._stuck_logged = False
         self._keeping = False
+        self._unreadable_store = False
         self._loaded = False
         self._saved: dict | None = None
         self._note: str | None = None
@@ -160,10 +164,13 @@ class ServeForwardProbe:
         fix = self._store.load(port) if self._store is not None else None
         if fix is None:
             return
+        unreadable = bool(fix.pop("unreadable", False))
         with self._lock:
             self._saved = fix
             if self._answer is None:
-                self._answer, self._keeping, self._cause = ServeAnswer({port: fix}), True, KEPT_AFTER_RESTART
+                self._answer, self._keeping = ServeAnswer({port: fix}), True
+                self._cause = STORE_UNREADABLE if unreadable else KEPT_AFTER_RESTART
+                self._unreadable_store = unreadable
         logger.warning(
             "A raw TCP forward of tailscale serve to port %d was seen before this start. jacked "
             "keeps refusing local-only actions until a check reads the config.",
@@ -171,20 +178,34 @@ class ServeForwardProbe:
         )
 
     def refresh(self) -> None:
-        """Run one check and keep its answer. This call blocks.
+        """Run one check and keep its answer. This call blocks, and it never raises.
 
         After a check found a forward to the service port, a check with no
         answer, or "tailscaled is not running", keeps that forward (fail
         closed). Only a check that reads the config, or no CLI at all,
-        clears it.
+        clears it. An error in a step around the CLI call keeps the answer
+        as it is, and it still counts as a check.
         """
-        port = self._port()
-        self._load(port)
         try:
-            answer, cause = serve_config.read_serve_config(self._run or _run_cli, self._local())
+            port = self._port()
+            self._load(port)
+            answer, cause = self._read()
+            self._apply(port, answer, cause)
         except Exception as exc:  # noqa: BLE001 - a check must never stay "running"
-            answer, cause = None, type(exc).__name__
-        save = new_note = False
+            logger.warning("A tailscale serve check failed (%s). The answer stays as it is.", type(exc).__name__)
+        finally:
+            with self._lock:
+                self._checked_at = self._clock()
+                self._checking = False
+
+    def _read(self) -> tuple[ServeAnswer | None, str | None]:
+        try:
+            return serve_config.read_serve_config(self._run or _run_cli, self._local())
+        except Exception as exc:  # noqa: BLE001 - a CLI step that raises is no answer
+            return None, type(exc).__name__
+
+    def _apply(self, port: int, answer: ServeAnswer | None, cause: str | None) -> None:
+        wanted, save, new_note = None, False, False
         with self._lock:
             previous = self._answer
             seen = previous is not None and port in previous.ports
@@ -196,15 +217,13 @@ class ServeForwardProbe:
             if keep:
                 self._answer, self._cause = ServeAnswer({port: previous.ports[port]}), cause
             else:
-                self._answer, self._cause = answer, cause
+                self._answer, self._cause, self._unreadable_store = answer, cause, False
             if answer is not None:
                 # A read of the config, or no CLI at all, changes the store.
-                if answer.note in (None, NO_CLI) and answer.ports.get(port) != self._saved:
-                    self._saved, save = answer.ports.get(port), True
+                wanted = answer.ports.get(port)
+                save = answer.note in (None, NO_CLI) and wanted != self._saved
                 new_note = answer.note is not None and answer.note != self._note
                 self._note = answer.note
-            self._checked_at = self._clock()
-            self._checking = False
         if start_keeping:
             logger.warning(
                 "Could not re-read the tailscale serve config (%s); keeping the "
@@ -214,8 +233,10 @@ class ServeForwardProbe:
         if new_note:
             note = answer.note[:1].upper() + answer.note[1:]
             logger.info("%s, so no raw TCP forward of tailscale serve can exist.", note)
-        if save and self._store is not None:
-            self._store.save(port, self._saved)
+        # _saved changes only when the disk holds the new state, so a failed save is tried again.
+        if save and (self._store is None or self._store.save(port, wanted)):
+            with self._lock:
+                self._saved = wanted
 
     def _claim(self, *, only_when_old: bool) -> bool:
         """Mark a check as running, unless one runs (or the answer is new).
@@ -241,6 +262,12 @@ class ServeForwardProbe:
                 int(CLI_TIMEOUT_SECONDS),
             )
         return claimed
+
+    def note_stuck(self) -> None:
+        """The caller logged that the running check is stuck: no second line for this stretch."""
+        with self._lock:
+            if self._checking:
+                self._stuck_logged = True
 
     def first_check(self) -> None:
         """Run a check now, in this thread, unless one runs. This call blocks."""
@@ -299,6 +326,11 @@ class ServeForwardProbe:
         """Whether the answer is a kept one, and the cause of the last failed check."""
         with self._lock:
             return self._keeping, (self._cause if self._keeping else None)
+
+    def unreadable_store(self) -> bool:
+        """Whether the kept forward came from a store that did not read (no check read the config since)."""
+        with self._lock:
+            return self._keeping and self._unreadable_store
 
     def _fix_text(self, port: int) -> str:
         fix = self.fix_for(port)
@@ -362,18 +394,53 @@ PROBE = ServeForwardProbe(store=SeenStore())
 async def start() -> None:
     """The app lifespan start: one check before the server serves, then the watch.
 
-    The first check is bounded by :data:`STUCK_SECONDS`. A check that runs
-    longer goes on in the background, and the server starts.
+    The first check runs on a daemon thread, bounded by :data:`STUCK_SECONDS`.
+    A check that runs longer goes on in the background, and no executor
+    thread holds the shutdown of the loop. The server always starts.
     """
     try:
-        await asyncio.wait_for(asyncio.to_thread(PROBE.first_check), timeout=STUCK_SECONDS)
+        await asyncio.wait_for(_first_check_on_a_daemon_thread(), timeout=STUCK_SECONDS)
     except TimeoutError:
+        PROBE.note_stuck()
         logger.warning(
             "The first tailscale serve check did not end in %d s. The server starts, "
             "and the check goes on in the background.",
             int(STUCK_SECONDS),
         )
-    PROBE.watch()
+    except Exception as exc:  # noqa: BLE001 - the server always starts
+        logger.warning("The first tailscale serve check failed (%s). The server starts.", type(exc).__name__)
+    try:
+        PROBE.watch()
+    except Exception as exc:  # noqa: BLE001 - the server always starts
+        logger.warning("The tailscale serve watch did not start (%s).", type(exc).__name__)
+
+
+def _first_check_on_a_daemon_thread() -> asyncio.Future:
+    """Run ``PROBE.first_check`` on a daemon thread. The future ends when it ends."""
+    loop = asyncio.get_running_loop()
+    done = loop.create_future()
+
+    def finish(error: Exception | None) -> None:
+        if done.done():  # start() stopped waiting (its bound passed)
+            return
+        if error is None:
+            done.set_result(None)
+        else:
+            done.set_exception(error)
+
+    def check() -> None:
+        error = None
+        try:
+            PROBE.first_check()
+        except Exception as exc:  # noqa: BLE001 - start() logs it
+            error = exc
+        try:
+            loop.call_soon_threadsafe(finish, error)
+        except RuntimeError:
+            pass  # the loop closed after start() returned
+
+    _spawn_daemon(check)
+    return done
 
 
 def stop_watch() -> None:
@@ -407,6 +474,8 @@ def raw_tcp_forward_fix() -> dict | None:
     says why in the card's words. ``daemon_down`` says that the reason is
     "Tailscale is not running". ``by_name`` says that a forward names a host:
     jacked cannot see how Tailscale resolves it, so it counts the forward.
+    ``unreadable_store`` says that the kept forward came from a saved state
+    that jacked could not read (``serve_store``).
     """
     port = service_port()
     if PROBE.state(port) != FORWARDED:
@@ -414,6 +483,7 @@ def raw_tcp_forward_fix() -> dict | None:
     fix = PROBE.fix_for(port)
     keeping, cause = PROBE.kept()
     return {
+        "unreadable_store": PROBE.unreadable_store(),
         "off": list(fix["off"]),
         "foreground": fix["foreground"],
         "http_mode": f"tailscale serve --bg {port}",

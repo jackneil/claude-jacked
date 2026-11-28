@@ -11,6 +11,7 @@ import json
 import logging
 import subprocess
 import threading
+import time
 
 import pytest
 
@@ -100,6 +101,11 @@ def store(tmp_path):
     return SeenStore(lambda: tmp_path / ".claude" / "jacked-serve-forward.json")
 
 
+def _stored(tmp_path):
+    """The file that the store keeps for the service port."""
+    return tmp_path / ".claude" / f"jacked-serve-forward-{PORT}.json"
+
+
 # --- Review M3: the keep is for the service port only ---------------------------------
 
 
@@ -123,7 +129,7 @@ def test_no_cli_clears_a_kept_forward_and_the_store(store, tmp_path, caplog):
     probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _timeout, _no_cli, _no_cli), clock, store)
 
     assert _reads(probe, clock, 4) == [FORWARDED, FORWARDED, NOT_FORWARDED, NOT_FORWARDED]
-    assert not (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
+    assert not _stored(tmp_path).exists()
     no_cli = [r for r in caplog.records if r.name == LOGGER and "No tailscale CLI" in r.getMessage()]
     assert len(no_cli) == 1 and no_cli[0].levelno == logging.INFO
 
@@ -136,7 +142,7 @@ def test_tailscaled_not_running_keeps_a_seen_forward(store, tmp_path):
 
     assert _reads(probe, clock, 3) == [FORWARDED, FORWARDED, FORWARDED]
     assert probe.kept() == (True, "tailscaled is not running")
-    assert (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
+    assert _stored(tmp_path).exists()
 
 
 def test_tailscaled_not_running_with_no_forward_seen_is_local():
@@ -150,7 +156,7 @@ def test_a_stored_forward_and_a_good_read_with_no_forward_is_local(store, tmp_pa
     probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _daemon_down, _answer({})), clock, store)
 
     assert _reads(probe, clock, 3) == [FORWARDED, FORWARDED, NOT_FORWARDED]
-    assert not (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
+    assert not _stored(tmp_path).exists()
 
 
 def test_a_restart_while_tailscaled_is_stopped_stays_refused(store):
@@ -204,14 +210,13 @@ def test_the_kept_flag_and_its_reason_reach_the_fix(monkeypatch):
 
 
 def test_a_seen_forward_is_stored_and_a_good_read_removes_it(store, tmp_path):
-    path = tmp_path / ".claude" / "jacked-serve-forward.json"
+    path = _stored(tmp_path)
     clock = _Clock()
     probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _timeout, _answer({})), clock, store)
 
     probe.state(PORT)
     assert json.loads(path.read_text()) == {
-        "version": 1,
-        "ports": {str(PORT): {"off": [f"tailscale serve --tcp={PORT} off"], "foreground": False, "by_name": False}},
+        "version": 1, "port": PORT, "off": [f"tailscale serve --tcp={PORT} off"], "foreground": False, "by_name": False,
     }
     clock.now += serve_forward.WINDOW_SECONDS
     probe.state(PORT)
@@ -253,24 +258,14 @@ def test_a_restart_with_a_good_read_clears_the_stored_forward(store, tmp_path):
     restarted = _probe(_answer({}), _Clock(), store)
 
     assert restarted.state(PORT) == NOT_FORWARDED
-    assert not (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
+    assert not _stored(tmp_path).exists()
 
 
 def test_a_machine_with_no_cli_never_writes_the_store(store, tmp_path):
     clock = _Clock()
     _reads(_probe(_no_cli, clock, store), clock, 3)
 
-    assert not (tmp_path / ".claude" / "jacked-serve-forward.json").exists()
-
-
-def test_a_store_that_does_not_read_is_no_record(tmp_path, caplog):
-    path = tmp_path / "state.json"
-    path.write_text("{not json")
-    caplog.set_level(logging.WARNING, logger="jacked.service.serve_store")
-
-    assert SeenStore(lambda: path).load(PORT) is None
-    assert any("Could not read the stored tailscale serve state (JSONDecodeError)" in r.getMessage()
-               for r in caplog.records)
+    assert not _stored(tmp_path).exists()
 
 
 # --- Review M7: a stuck check, the lifespan ----------------------------------------------
@@ -317,6 +312,8 @@ def test_start_runs_one_check_before_serving_then_the_watch(monkeypatch):
 
 
 def test_start_does_not_wait_past_its_bound_for_a_stuck_first_check(monkeypatch, caplog):
+    """S-F11 and L-F4: start() returns at its bound, asyncio.run joins no
+    thread that the stuck check holds, and one stuck stretch logs once."""
     caplog.set_level(logging.WARNING, logger=LOGGER)
     release = threading.Event()
 
@@ -325,18 +322,30 @@ def test_start_does_not_wait_past_its_bound_for_a_stuck_first_check(monkeypatch,
         return _answer({})(args, timeout)
 
     loops = []
-    probe = ServeForwardProbe(run=run, spawn=lambda check: check(), watch_spawn=loops.append,
+    probe = ServeForwardProbe(run=run, spawn=lambda check: None, watch_spawn=loops.append,
                               port=lambda: PORT, local=LocalAddresses)
     monkeypatch.setattr(serve_forward, "PROBE", probe)
     monkeypatch.setattr(serve_forward, "STUCK_SECONDS", 0.05)
 
+    async def timed_start():
+        began = time.monotonic()
+        await serve_forward.start()
+        return time.monotonic() - began
+
+    began = time.monotonic()
     try:
-        asyncio.run(serve_forward.start())
+        elapsed = asyncio.run(timed_start())
+        total = time.monotonic() - began
+        time.sleep(0.1)
+        probe.prime()  # the first check still runs: no second stuck line
+
+        assert elapsed < 1.0
+        assert total < 1.0, f"asyncio.run waited {total:.2f} s for the stuck check"
+        assert len(loops) == 1
+        stuck = [r for r in caplog.records if "did not end in" in r.getMessage() or "has run for" in r.getMessage()]
+        assert len(stuck) == 1, [r.getMessage() for r in stuck]
     finally:
         release.set()
-
-    assert len(loops) == 1
-    assert any("did not end in" in r.getMessage() for r in caplog.records)
     serve_forward.stop_watch()
 
 
