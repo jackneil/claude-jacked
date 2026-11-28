@@ -1345,12 +1345,18 @@ exists proves the same thing (the rule "A test has a cost"):</p>
   removal. The live proof (Task 5.3) shows the install and the uninstall of this skill.</li>
 </ul>
 
-<h3>Task 4b: the test modules of this branch stay under 500 lines</h3>
-<p><b>Files:</b> split <code>tests/unit/test_testdiet_collect.py</code> (2,635 lines at 072f8a2e), <code>tests/unit/test_testdiet_ledger.py</code> (1,449) and <code>tests/unit/test_testdiet_junit.py</code> (384 on the base branch, 522 here) into modules of one concern each.</p>
+<h3>Task 4b: the tests of this branch are fast, and their modules stay under 500 lines</h3>
+<p><b>Measured (2026-11-28, at 0e57df1f plus the Task 2b work).</b> The 18 <code>tests/unit/test_testdiet_*.py</code> files hold 1,705 tests. With <code>-n auto</code> they take 124-142 s of wall time and 1,128 test-seconds. The other 9,800 tests of the repo take about 88 s of wall time. About 270 tests take 1 s or more, and the slowest take 3-7 s. Most of the time is in collect (351 s), ledger (135 s), run (118 s), rename_facts (117 s), rootdir (85 s) and baseline_file (64 s). The cause: most tests check a rule of the accounting through the full path, so each test builds a git repository, commits, and runs a real pytest, vitest or git subprocess.</p>
+<p><b>Files:</b> every <code>tests/unit/test_testdiet_*.py</code> file and its helpers.</p>
 <ul>
-<li>JACKED_GUARDRAILS.md sets 500 lines as the hard maximum for each file. Each new module has 500 lines or fewer.</li>
-<li>Each split is a pure move in its own commit: the count of test functions and the count of collected test IDs are the same before and after. Show both counts in the report. Shared helpers move to one helper module, never into two copies.</li>
-<li>The base branch (jack_20261125_test_diet) owns its own large test modules. They are tracked in their own issue, not here.</li>
+<li>Test each rule at the lowest level that holds it. Rule tests (the ID rules, the reconcile, the ledger rules, the rename gate, the history check) take in-memory inputs: trees as mappings, runs as records. They build no git repository and start no subprocess.</li>
+<li>Each distinct repository shape is built once per session, in a session fixture, and each test gets a fast copy (for example <code>git clone --shared</code> or a file copy). A test never builds the same shape again.</li>
+<li>The output of a real tool (pytest JUnit and collection, vitest and jest reports, nextest, go) is captured once into a fixture file with its tool version. A small set of live contract tests, marked as such, runs the real tool and proves that the capture still matches. Every other test reads the capture.</li>
+<li>Remove duplicate cases: parametrized cases that reach the same branch of the same function with the same kind of input become one case. Keep each case that a mutant needs.</li>
+<li>No coverage loss: run the mutants of every Task 2 and Task 2b report before and after. Each mutant that a test killed before must still be killed. List any test that you removed, with the mutant evidence.</li>
+<li>Targets: the testdiet files run in 20 s of wall time or less with <code>-n auto</code>. No test takes more than 0.5 s, except the named live contract tests (at most one per tool and behavior). Report the before and after <code>--durations</code> tables.</li>
+<li>Split the large modules (<code>test_testdiet_collect.py</code>, <code>test_testdiet_ledger.py</code>, <code>test_testdiet_junit.py</code>) so each module has 500 lines or fewer, as pure moves in their own commits. Do the split after the speed work, so the moves carry the fast tests.</li>
+<li>The base branch (jack_20261125_test_diet) owns its own large test modules (#333i).</li>
 </ul>
 
 <h3>Task 5: the shipped text, the counts, the live proof and the gate</h3>
