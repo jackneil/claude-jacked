@@ -82,7 +82,8 @@ class FileRule:
     config, or the default ``test*.txt`` when it gives none, as in pytest. A glob of the gate
     command is not known (a record holds the SHA-256 of the command, never
     its text), so a file that only such a glob names is in-source: it fails
-    closed.
+    closed. A glob that names a production probe name (``*``, ``?*``) names
+    each file, so it is left out, as a ``python_files`` pattern is (R5-7).
     """
 
     patterns: tuple[str, ...]
@@ -204,6 +205,8 @@ def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileR
                 # pytest: config.getoption("doctestglob") or ["test*.txt"] (_pytest/doctest.py:151 of the pinned 9.0.3),
                 # so a glob of addopts takes the place of the default (R4-6: a default beside it was wider than pytest).
                 globs = _doctest_globs(values.get("addopts"), mode) or DEFAULT_DOCTEST_GLOBS
+                # R5-7, the ruling 41 guard: a glob that names a production probe name names each file, so no test.
+                globs = tuple(glob for glob in globs if not names_production(glob, top))
                 return path, FileRule(_patterns(values.get("python_files"), mode, top), path, globs, top)
         except (_Unreadable, TypeError, AttributeError, ValueError):
             # A config that pytest refuses, or a value of a type that no rule here expects: fail closed
