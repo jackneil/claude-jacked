@@ -920,6 +920,7 @@ def test_a_jsx_apostrophe_gives_no_not_read_line_and_its_tests_pair(repo):
 
 def test_the_blobs_are_views_of_one_batch_output_with_no_copy(repo, monkeypatch):
     # o-L7: one cat-file --batch output; each blob is a slice of it, not a second copy.
+    from jacked.testdiet import gitproc as _gitproc
     from jacked.testdiet import tree as _tree
 
     write(repo, "tests/test_a.py", b"def test_a():\n    assert 1\n")
@@ -928,14 +929,14 @@ def test_the_blobs_are_views_of_one_batch_output_with_no_copy(repo, monkeypatch)
     env = _tree.object_env(repo, repo / ".git" / "objects")
     blobs = [git(repo, "rev-parse", f"HEAD:tests/test_{n}.py") for n in "ab"]
     buffers = []
-    real_all = _tree._All
+    real_all = _gitproc._All  # the git process layer of tree keeps the output buffer
 
     class Recording(real_all):
         def __init__(self):
             super().__init__()
             buffers.append(self.data)
 
-    monkeypatch.setattr(_tree, "_All", Recording)
+    monkeypatch.setattr(_gitproc, "_All", Recording)
     found = loss.read_blobs(repo, blobs, env)
     views = [found[b] for b in blobs]
     assert all(isinstance(v, memoryview) for v in views)

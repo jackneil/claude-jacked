@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from jacked import git_guard
-from jacked.testdiet import cleanup, globs, history, history_prune, machine, tree
+from jacked.testdiet import cleanup, gitproc, globs, history, history_prune, machine, tree
 from jacked.testdiet.model import CaseResult, RunData, RunMeta, TreeId
 from tests._testdiet import git as _git
 from tests._testdiet import tree_of
@@ -1239,7 +1239,7 @@ def test_a_dubious_ownership_refusal_names_safe_directory(repo, monkeypatch):
 
 
 def test_git_that_is_not_installed_is_its_own_error(repo, monkeypatch):
-    monkeypatch.setattr(tree, "find_bin", lambda name: None)
+    monkeypatch.setattr(gitproc, "find_bin", lambda name: None)  # the git process layer of tree
     with pytest.raises(tree.GitMissing) as caught:
         tree.work_tree_top(repo)
     assert "git is not installed" in str(caught.value)

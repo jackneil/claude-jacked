@@ -1,0 +1,131 @@
+"""The git process of ``jacked tests``: one call of git, its errors, and the lines of its output.
+
+``tree`` imports each name of this module and gives it again, so a caller
+reads them from ``tree``. Each call runs through ``git_guard.run_git`` with
+``git_guard.GIT_CONFIG_OVERRIDE_ARGS``.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+from collections.abc import Mapping
+from pathlib import Path
+
+from jacked import git_guard
+from jacked.findbin import find_bin
+from jacked.public_errors import describe
+from jacked.testdiet.model import git_name
+
+# The time that one git call can take. ``git add -A`` hashes each changed file
+# of the work tree, so a large checkout needs minutes, not seconds. The limit
+# only stops a git that hangs; no data is dropped.
+_GIT_TIMEOUT_S = 600.0
+# The longest git error text that a printed line holds (a message, not data).
+DETAIL_CHARS = 300
+
+
+class TreeError(RuntimeError):
+    """Git cannot give the answer (for example, a tree object is not in the repository)."""
+
+
+class GitMissing(TreeError):
+    """No git program is on PATH."""
+
+
+class GitTimeout(TreeError):
+    """A git call did not end within its time limit."""
+
+
+class GitRefused(TreeError):
+    """git refuses the repository because another user owns it (``safe.directory``)."""
+
+
+class NotAWorkTree(TreeError):
+    """The folder is not in the work tree of a git repository."""
+
+
+#: The one text for a folder that is not in a work tree.
+NOT_IN_WORK_TREE = "this folder is not in the work tree of a git repository"
+
+
+class _All:
+    """A git_guard consumer that keeps the whole output."""
+
+    def __init__(self) -> None:
+        self.data = bytearray()
+
+    def feed(self, chunk: bytes) -> bool:
+        self.data += chunk
+        return True
+
+    def close(self) -> None:
+        return None
+
+
+def git(cwd: Path, *args: str, env: Mapping[str, str] | None = None,
+        stderr=None, stdin=None) -> tuple[int, bytes]:
+    """Run git in ``cwd`` and return the exit code and the output.
+
+    Each call has ``GIT_OPTIONAL_LOCKS=0``, so a read never writes the real
+    index. A git that cannot start raises ``TreeError``. ``stderr`` is a
+    binary file for the error text of git; with no value it is discarded.
+    ``stdin`` is a binary file that git reads; with no value it is empty.
+    """
+    code, data = git_buffer(cwd, *args, env=env, stderr=stderr, stdin=stdin)
+    return code, bytes(data)
+
+
+def git_buffer(cwd: Path, *args: str, env: Mapping[str, str] | None = None,
+               stderr=None, stdin=None) -> tuple[int, bytearray]:
+    """``git``, with the output as the one buffer that holds it: no copy, for a large output."""
+    binary = find_bin("git")
+    if binary is None:
+        raise GitMissing("git is not installed: no git program is on PATH")
+    full_env = dict(os.environ)
+    full_env.update(env or {})
+    full_env["GIT_OPTIONAL_LOCKS"] = "0"
+    out = _All()
+    argv = [binary, "-C", str(cwd), *git_guard.GIT_CONFIG_OVERRIDE_ARGS, *args]
+    try:
+        rest = list(args)
+        while rest[:1] == ["-c"]:
+            rest = rest[2:]
+        code = git_guard.run_git(argv, name=rest[0] if rest else "git",
+                                 env=full_env, timeout=_GIT_TIMEOUT_S, consumer=out, stderr=stderr,
+                                 stdin=stdin)
+    except subprocess.TimeoutExpired as exc:
+        raise GitTimeout(f"git did not answer in {int(_GIT_TIMEOUT_S)} seconds") from exc
+    except OSError as exc:
+        raise TreeError(f"git did not run: {describe(exc)}") from exc
+    return code, out.data
+
+
+def git_detail(text: str) -> str:
+    """The one line of git's error text that a message prints, cut at ``DETAIL_CHARS``: the first
+    ``error:`` line, else ``fatal:``, else ``warning:``, else the first line that is not empty. git's
+    error() names the cause (``error: open("a.txt"): Permission denied``), and die() then sums up
+    (``fatal: adding files failed``); a CRLF ``warning:`` notice can come before both."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for tag in ("error:", "fatal:", "warning:"):
+        found = next((line for line in lines if line.startswith(tag)), None)
+        if found is not None:
+            return found[:DETAIL_CHARS]
+    return lines[0][:DETAIL_CHARS] if lines else ""
+
+
+def output_lines(data: bytes, decode=git_name) -> list[str]:
+    """The lines of git output that are not empty, as text (``git_os_path`` for a path that goes to the OS)."""
+    return [decode(line) for line in data.splitlines() if line]
+
+
+def rev(cwd: Path, spec: str) -> str | None:
+    """Return the object name that ``spec`` names, or None when it names no object.
+
+    A spec that starts with "-" (one that a user typed) comes after
+    ``--end-of-options``, so git never reads it as an option.
+    """
+    end = ("--end-of-options",) if spec.startswith("-") else ()
+    code, out = git(cwd, "rev-parse", "--verify", "-q", *end, spec)
+    lines = output_lines(out)
+    return lines[0] if code == 0 and len(lines) == 1 else None
