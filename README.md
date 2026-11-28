@@ -771,7 +771,7 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - So a row that a later commit adds to a batch, edits or removes is a problem.
   - The one change that the history allows is the restore of a cut test. The old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
   - This check reads only git, so it gives one result in each clone that holds the commits of the branch.
-  - `ledger verify` refuses only when it needs an object that the clone does not hold, for example in a shallow clone or after a squash. Each such line names the fix: `git fetch --unshallow`, or `fetch-depth: 0` in `actions/checkout`. A shallow clone that holds the chain passes.
+  - `ledger verify` refuses only when it needs an object that the clone does not hold. A shallow clone or a squash can cause this. Each such line names the fix: `git fetch --unshallow`, or `fetch-depth: 0` in `actions/checkout`. A shallow clone that holds the chain passes.
 - The ledger, its baseline evidence and its proof patches must hold no home path or host name of the machine that runs `ledger verify`.
   - `ids` and `ledger baseline` write the ledger and the evidence, so they also refuse the login of the machine in a path. They check each row and each file in `proofs/` in that way, also a proposed row.
   - `ledger verify` refuses the login too on the machine that recorded the ledger: its history store holds `baseline_run`. A CI runner or a clone with no store checks the home path and the host name only.
@@ -783,7 +783,7 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - So `collect` refuses a listing that pytest named from another folder, and a test file that git does not track.
   - It also refuses an ambiguous listing: one whose files are also in another folder that pytest can take as its rootdir.
   - It refuses an ID with an empty file part too. The cause can be `pytest -c`, `pytest --rootdir`, or a plugin item that has no file.
-  - A test file in a folder whose name starts with a dot (for example `.ci/test_a.py`) is a path of the tree, not an empty file part.
+  - A folder name can start with a dot (for example `.ci/test_a.py`). Such a test file is a path of the tree, not an empty file part.
   - A full pytest run gets the same check: the run is recorded, and `ids` does not accept it as a ref.
 - For nextest, `collect` reads the JSON listing (`cargo nextest list --message-format json`). It is the one listing that shows `#[ignore]` tests, so the refs of a nextest batch are collections.
 
