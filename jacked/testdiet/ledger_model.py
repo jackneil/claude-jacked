@@ -11,7 +11,7 @@ import json
 import os
 import re
 import stat
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -220,7 +220,7 @@ def is_hex(value) -> bool:
     return isinstance(value, str) and HEX_RE.fullmatch(value) is not None
 
 
-def file_of(runner: str, test_id: str) -> str | None:
+def file_of(runner: str, test_id: str, holds: Callable[[str], bool] | None = None) -> str | None:
     """The file that holds the test ``test_id`` of ``runner``, as the recorder names it, or None.
 
     This is the one answer to "the files that hold a test" (ruling 17):
@@ -228,9 +228,10 @@ def file_of(runner: str, test_id: str) -> str | None:
     The rule is the rule of ``ids.normalize``: the ID starts with the file,
     then the separator of the runner. The file of a pytest ID is a ``.py``
     file, or a doctest text file: pytest names its one item with the file
-    name, so the ID is ``<path>::<the file name of path>`` (R4-6). The tree
-    check comes after: a deleted path is in the tree, and the doctest globs
-    decide if such a file can go. The file of a vitest, jest or Playwright ID is a script file. A
+    name, so the ID is ``<path>::<the file name of path>`` (R4-6). Such an
+    ID names a doctest text file only when ``holds`` says that the tree
+    holds that path, a file that is not ``.py`` (R5-4); with no ``holds``,
+    it names no file. The file of a vitest, jest or Playwright ID is a script file. A
     head that is not a relative path inside the root (the recorder then
     gives no file and keeps the class name) gives None. A Go or nextest ID
     holds no file, so it gives None, as does an unknown runner.
@@ -243,9 +244,10 @@ def file_of(runner: str, test_id: str) -> str | None:
     'tests/a.spec.js'
     >>> file_of("pytest", "tests.test_a.TestX::test_y") is None, file_of("go", "example.com/m.TestA") is None
     (True, True)
-    >>> file_of("pytest", "README.md::README.md"), file_of("pytest", "docs/test_a.txt::test_a.txt")
+    >>> tree = {"README.md", "docs/test_a.txt"}.__contains__
+    >>> file_of("pytest", "README.md::README.md", tree), file_of("pytest", "docs/test_a.txt::test_a.txt", tree)
     ('README.md', 'docs/test_a.txt')
-    >>> file_of("pytest", "docs/test_a.txt::other.txt") is None, file_of("pytest", "test_a.TestG::test_y") is None
+    >>> file_of("pytest", "README.md::README.md") is None, file_of("pytest", "test_a::test_a", tree) is None
     (True, True)
     """
     separator = ids.FILE_SEPARATORS.get(runner)
@@ -255,7 +257,9 @@ def file_of(runner: str, test_id: str) -> str | None:
     if treelookup.relative_path(head, root=Path(".")) != head:
         return None
     if runner == "pytest":
-        if head.endswith(".py") or test_id == f"{head}{separator}{PurePosixPath(head).name}":
+        if head.endswith(".py"):
+            return head
+        if holds is not None and test_id == f"{head}{separator}{PurePosixPath(head).name}" and holds(head):
             return head
         return None
     return head if model.SCRIPT_FILE_RE.search(head) else None

@@ -106,9 +106,11 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
     module-level skip gives ``tests/test_mod.py``) resolves as each other ID
     does (R5-1).
 
-    >>> sorted(_run_files({"tests/test_a.py": None, "b/test_c.py": None},
+    >>> sorted(_run_files({"tests/test_a.py": None, "b/test_c.py": None, "README.md": None},
     ...                   ["test_a::test_x", "test_a.TestG::test_y", "b/test_c.py::test_z", "README.md::README.md"]))
     ['README.md', 'b/test_c.py', 'test_a.py']
+    >>> sorted(_run_files({"tests/test_a.py": None}, ["test_a::test_a"]))  # no file test_a: no doctest item (R5-4)
+    ['test_a.py']
     >>> sorted(_run_files({}, ["test_one", ".TestGroup::test_two"]))
     ['']
     >>> sorted(_run_files({"tests/test_imp.py": None}, ["tests/test_imp.py", "test_imp"]))
@@ -122,7 +124,7 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
         if separator in test_id and (not head or head.startswith(".")):
             files.add("")  # R4-3: -c, --rootdir or a plugin item gives an empty file part
             continue
-        found = file_of("pytest", test_id)
+        found = file_of("pytest", test_id, lambda rel: rel in entries or any(path.endswith(f"/{rel}") for path in entries))
         if found is not None:
             files.add(found)
         elif _outside(head):

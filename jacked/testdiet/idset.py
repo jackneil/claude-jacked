@@ -93,8 +93,9 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
                            "of the two gates as the refs (jacked tests run --kind full), from batch 1 on")
         if not found.tree.clean:
             raise RefError("its collection has a tree with changes that are not committed")
-        files = {file_of(found.runner, test_id) for test_id in found.ids} - {None}
-        source = {file_of(found.runner, test_id) for test_id in found.ids if ids.in_source(found.runner, test_id)}
+        files = {file_of(found.runner, test_id, _listed) for test_id in found.ids} - {None}
+        source = {file_of(found.runner, test_id, _listed) for test_id in found.ids
+                  if ids.in_source(found.runner, test_id)}
         return IdSet(ids=Counter(found.ids), tree=found.tree, command_sha=found.command_sha, states=None,
                      files=frozenset(files), folder=found.folder, runner=found.runner,
                      source_files=frozenset(source - {None}))
@@ -140,6 +141,15 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
     return IdSet(ids=counts, tree=meta.tree, command_sha=meta.command_sha,
                  states={test_id: baseline.state_of(found_states) for test_id, found_states in states.items()},
                  files=frozenset(files), folder=meta.folder or ".", runner=runner, source_files=frozenset(source))
+
+
+def _listed(_path: str) -> bool:
+    """A collection names each file from its rootdir, so ``path::<its file name>`` names a doctest text file (R5-4).
+
+    The tree check is ``side_paths``: ``resolve_files`` keeps only the paths
+    that the tree of the side holds.
+    """
+    return True
 
 
 def deleted_paths(top: Path, before: TreeId, after: TreeId) -> list[str]:

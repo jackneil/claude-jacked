@@ -1172,6 +1172,33 @@ def test_a_doctest_text_file_is_a_test_file_only_when_a_doctest_glob_names_it(re
     assert found == ([] if shown is None else [doctest_in_source(gone, shown)])
 
 
+@pytest.mark.parametrize("config,shown", [(None, "test*.txt of the pytest default"),
+                                          ("[pytest]\naddopts = --doctest-glob='*.md'\n", None)])
+def test_a_collection_side_names_the_doctest_text_file_of_its_id(repo, config, shown):
+    # R5-4: the collection ID README.md::README.md names the file README.md, so the deletion rule reads it as a
+    # doctest text file, never as "a file that holds no test".
+    files = {"README.md": b">>> 1 + 1\n2\n", "tests/test_keep2.py": b"def test_k():\n    pass\n"}
+    if config is not None:
+        files["pytest.ini"] = config.encode()
+    for name, data in files.items():
+        (repo.top / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / name).write_bytes(data)
+    commit, tree_hash = commit_all(repo.repo, "a doctest text file")
+    after = commit_without(repo, "README.md")
+    kept = ["tests/test_keep2.py::test_k"]
+    sides = Sides(id_set(repo.store, _collection(repo, TreeId(commit=commit, tree=tree_hash, clean=True),
+                                                 ["README.md::README.md", *kept], "pytest")),
+                  id_set(repo.store, _collection(repo, after, kept, "pytest")))
+    assert sides.before.files == {"README.md", "tests/test_keep2.py"}  # the side itself, with no baseline to help
+    baseline = store_run(repo.store, "20261127T100000", exit_code=0, tree=tree_hash, commit=commit, command_sha=GATE,
+                         runner="pytest", tests=[make_case("README.md::README.md", "README.md", 0.1),
+                                                 make_case(kept[0], "tests/test_keep2.py", 0.1)])
+    row = applied("R001", "README.md::README.md", kind="the-past", keeper=None)
+    ledger = make_ledger(repo, [row], base_tree=tree_hash, baseline_run=baseline)
+    assert texts(reconcile(sides, ledger, 1, repo.place)) == ([] if shown is None else [doctest_in_source("README.md",
+                                                                                                         shown)])
+
+
 def test_the_doctest_glob_of_addopts_names_the_file_that_a_real_pytest_collects(repo):
     # R3-4: a real pytest with --doctest-glob='*.md' in addopts gives README.md::README.md, and the rule names it.
     project = repo.top / "proj"

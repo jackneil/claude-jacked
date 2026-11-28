@@ -273,6 +273,11 @@ RUNS = {
                               ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=RUN_TAIL)),
     "one-rootdir": ({"tests/test_a.py": CLASS_TEST}, ["tests"], None),
     "module-level-skips": (MODULE_SKIPS, ["tests"], None),
+    # R5-4: a function with the name of its module gives the JUnit ID test_a::test_a in a shifted run. It is no
+    # doctest text item (the tree holds no file test_a), so the line is the shift line, not "not in the tree".
+    "shifted-function-named-as-its-module": ({"tests/pytest.ini": b"[pytest]\n",
+                                              "tests/test_a.py": b"def test_a():\n    pass\n"}, ["tests"],
+                                             _shift("tests", ".", "test_a.py", _from("tests/pytest.ini"), RUN_TAIL)),
 }
 
 LEDGER = ('{{"version": 1, "scope": "full", "base_tree": "{tree}", "gate_command_sha": null, "baseline_run": null, '
