@@ -66,10 +66,12 @@ def _parse(data, port: int) -> tuple[dict, int]:
         raise ValueError("not a record of this port")
     if not isinstance(off, list) or not all(isinstance(command, str) for command in off):
         raise ValueError("off is not a list of text")
-    if not isinstance(foreground, bool) or not isinstance(by_name, bool):
+    userspace = data.get("userspace", False)  # a record of an older jacked has no such key
+    if not all(isinstance(flag, bool) for flag in (foreground, by_name, userspace)):
         raise ValueError("a flag is not a bool")
     kept = tuple(command for command in off if _OFF_COMMAND.fullmatch(command))
-    return {"off": kept, "foreground": foreground, "by_name": by_name}, len(off) - len(kept)
+    fix = {"off": kept, "foreground": foreground, "by_name": by_name}
+    return ({**fix, "userspace": True} if userspace else fix), len(off) - len(kept)
 
 
 # The record of a store that does not read: a forward with no off commands.
@@ -146,6 +148,8 @@ class SeenStore:
                     "foreground": bool(fix["foreground"]),
                     "by_name": bool(fix["by_name"]),
                 }
+                if fix.get("userspace"):
+                    record["userspace"] = True  # tailscaled in userspace-networking mode (review V1)
                 atomic_io.atomic_write_text(path, json.dumps(record, indent=2) + "\n")
         except OSError as exc:
             if not self._save_failing:

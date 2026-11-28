@@ -22,6 +22,7 @@ from tests.unit.api.test_local_request import (
     settings_writes,  # noqa: F401 - fixture
     started_flows,  # noqa: F401 - fixture
 )
+from tests._tailscale_fixtures import with_status
 
 
 # --- A raw TCP forward of tailscale serve (jacked.service.serve_forward) ----
@@ -54,22 +55,27 @@ STILL_LOCAL = {
 }
 
 
+@with_status
 def _no_cli(args, timeout):
     raise FileNotFoundError(2, "No such file or directory", "tailscale")
 
 
+@with_status
 def _cli_exit_one(args, timeout):
     return subprocess.CompletedProcess(["tailscale", *args], 1, "", "")
 
 
+@with_status
 def _cli_time_out(args, timeout):
     raise subprocess.TimeoutExpired(["tailscale", *args], timeout)
 
 
+@with_status
 def _cli_bad_json(args, timeout):
     return subprocess.CompletedProcess(["tailscale", *args], 0, "{not json", "")
 
 
+@with_status
 def _cli_no_daemon(args, timeout):
     return subprocess.CompletedProcess(
         ["tailscale", *args], 1, "", "failed to connect to local tailscaled; it doesn't appear to be running\n"
@@ -200,6 +206,7 @@ def test_a_forward_stays_refused_when_the_cli_then_times_out(
     """Fail closed at a site: the forward was seen, then the CLI times out."""
     answers = [RAW_TCP_FORWARDS["top level"], _cli_time_out]
 
+    @with_status
     def run(args, timeout):
         answer = answers.pop(0) if len(answers) > 1 else answers[0]
         if callable(answer):
@@ -347,6 +354,7 @@ def test_the_remote_access_put_says_the_forward_to_a_relayed_request(db, tailsca
 def test_the_status_says_when_the_answer_is_a_kept_one(db, tailscale_serve_config):  # noqa: F811
     answers = [RAW_TCP_FORWARDS["top level"], _cli_time_out]
 
+    @with_status
     def run(args, timeout):
         answer = answers.pop(0) if len(answers) > 1 else answers[0]
         if callable(answer):

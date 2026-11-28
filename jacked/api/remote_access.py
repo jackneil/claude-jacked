@@ -61,16 +61,18 @@ REASON_OUTSIDE_SCOPE = "outside_scope"
 REASON_RAW_TCP_FORWARD = "raw_tcp_forward"
 
 # The copy of a raw_tcp_forward denial, for every action: the fix is the same.
-# It claims only a forward that jacked counts, so it is true in each state (a
+# It names both relays that jacked counts (a --tcp forward of tailscale serve,
+# and userspace-networking mode, review V1). It claims only a forward that
+# jacked counts, so it is true in each state (a
 # read, tailscaled down, a store that did not read). Its first step is the card,
 # because the steps differ by state: with no CLI found, turning off the forward
 # does not lift the lock (ruling R4-e). HTTP mode is a second step: it does not
 # lift the lock. No em-dash: the text is user-facing.
 RAW_TCP_FORWARD_MESSAGE = (
-    "jacked counts a raw TCP forward of tailscale serve to this dashboard, so it "
-    "cannot tell where this change comes from and refuses it. Settings > Advanced "
-    "shows the steps that remove the lock in this state. Then, to keep remote "
-    "access, use HTTP mode."
+    "jacked counts a raw TCP forward to this dashboard (tailscale serve in TCP mode, "
+    "or tailscaled in userspace-networking mode), so it cannot tell where this change "
+    "comes from and refuses it. Settings > Advanced shows the steps that remove the "
+    "lock in this state. Then, to keep remote access, use HTTP mode."
 )
 
 

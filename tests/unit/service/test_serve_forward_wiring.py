@@ -14,6 +14,7 @@ import pytest
 from jacked.service import bind, serve_fix, serve_forward, tailscale_cli, tailscale_locate
 from jacked.service.serve_config import ServeAnswer
 from jacked.service.tailscale_locate import Located
+from tests._tailscale_fixtures import status_text
 from jacked.service.serve_forward import (
     FORWARDED,
     NOT_FORWARDED,
@@ -34,22 +35,27 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
     path as found, a time limit, and its own process group (``proctree.run_tree``, review
     V10), which also gives no console window on Windows."""
     monkeypatch.setattr(tailscale_cli, "locate_cli", lambda: Located("/opt/example/bin/tailscale", "/opt/example/real/tailscale"))
-    result = subprocess.CompletedProcess([], 0, "{}", "")
-    with mock.patch("jacked.service.tailscale_cli.run_tree", return_value=result) as run:
+    answers = [subprocess.CompletedProcess([], 0, "{}", ""), subprocess.CompletedProcess([], 0, status_text(True), "")]
+    with mock.patch("jacked.service.tailscale_cli.run_tree", side_effect=answers) as run:
         assert serve_forward.read_serve_config() == (ServeAnswer(), None)
 
+    # Each check runs the serve status and the TUN mode (review V1), with the same flags.
     # Never compare or print the whole call: its env holds every variable of the process.
-    assert run.call_count == 1
-    kwargs = dict(run.call_args.kwargs)
-    env = kwargs.pop("env")
-    assert run.call_args.args == (["/opt/example/bin/tailscale", "serve", "status", "--json"],)
-    assert kwargs == {
-        "executable": "/opt/example/real/tailscale",
-        "capture": True,
-        "timeout": serve_forward.CLI_TIMEOUT_SECONDS,
-    }
-    be_cli = env.get("TAILSCALE_BE_CLI")  # bound first: a failed assert then prints no env (L11)
-    assert be_cli == "1"
+    assert run.call_count == 2
+    assert [call.args for call in run.call_args_list] == [
+        (["/opt/example/bin/tailscale", "serve", "status", "--json"],),
+        (["/opt/example/bin/tailscale", "status", "--json", "--peers=false"],),
+    ]
+    for call in run.call_args_list:
+        kwargs = dict(call.kwargs)
+        env = kwargs.pop("env")
+        assert kwargs == {
+            "executable": "/opt/example/real/tailscale",
+            "capture": True,
+            "timeout": serve_forward.CLI_TIMEOUT_SECONDS,
+        }
+        be_cli = env.get("TAILSCALE_BE_CLI")  # bound first: a failed assert then prints no env (L11)
+        assert be_cli == "1"
 
 
 def test_the_service_port_is_the_bound_port_else_jacked_port(monkeypatch):
@@ -70,6 +76,7 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
         "foreground": False,
         "http_mode": f"tailscale serve --bg {PORT}",
         "by_name": False,
+        "userspace": False,
         "kept": False,
         "kept_reason": None,
         "daemon_down": False,

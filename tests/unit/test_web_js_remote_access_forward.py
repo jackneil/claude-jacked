@@ -254,7 +254,7 @@ def test_the_toggle_title_is_true_in_every_state():
     source = FORWARD_JS.read_text(encoding="utf-8")
     title = re.search(r"const REMOTE_ACCESS_TCP_FORWARD_TITLE = '([^']*)';", source).group(1)
 
-    assert title == "jacked counts a raw TCP forward of tailscale serve, so this setting is locked. The note below shows the fix."
+    assert title == "jacked counts a raw TCP forward to this dashboard, so this setting is locked. The note below shows the fix."
 
 
 # --- Every state at once (L-4 test) ---------------------------------------------------
@@ -353,7 +353,8 @@ def test_the_403_copy_and_the_switch_hint_point_to_the_steps_of_the_state():
 
     for text in (RAW_TCP_FORWARD_MESSAGE, _TCP_FORWARD_MESSAGE, hint):
         assert "holds a raw TCP forward" not in text
-        assert "counts a raw TCP forward of tailscale serve to this dashboard" in text
+        # Both relays that the lock counts (review V1 of PR-2).
+        assert "counts a raw TCP forward to this dashboard (tailscale serve in TCP mode, or tailscaled in userspace-networking mode)" in text
         assert "Turn off the raw TCP forward" not in text
         assert "Settings > Advanced shows the steps that remove the lock in this state." in text
         assert text.endswith("Then, to keep remote access, use HTTP mode.")

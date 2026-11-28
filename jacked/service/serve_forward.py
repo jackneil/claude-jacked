@@ -19,7 +19,9 @@ check before the server serves, then a watch thread checks once per
 
 The three answers for the service port:
 
-- ``forwarded``: a raw TCP forward reaches it. A WARNING line names the fix.
+- ``forwarded``: a raw TCP forward reaches it, or tailscaled runs in
+  userspace-networking mode and relays every port from 127.0.0.1
+  (``jacked.service.tun_mode``). A WARNING line names the fix.
 - ``not_forwarded``: no such forward. No CLI with no sign of tailscaled is
   this answer too (nothing can relay), and so is no tailscaled when no
   forward was seen.
@@ -56,6 +58,7 @@ from jacked.service.serve_config import (
     LocalAddresses,
     ServeAnswer,
 )
+from jacked.service.serve_forward_text import forwarded_warning
 from jacked.service.serve_store import SeenStore  # noqa: F401 - re-exported
 
 logger = logging.getLogger(__name__)
@@ -77,6 +80,8 @@ STORE_UNREADABLE = "saved state unreadable"
 _LOADED = "loaded"
 # The disk state of a store that holds text that jacked did not write: no fix equals it.
 _REWRITE = object()
+# The fix of a port with no forward.
+_NO_FIX = {"off": (), "foreground": False, "by_name": False}
 
 # The INFO line of a good answer with no config read (L-F2, L-F5).
 _NOTE_TEXT = {
@@ -316,7 +321,7 @@ class ServeForwardProbe:
         self._log_change(port, state, cause)
         return {
             "state": state,
-            "fix": ports.get(port, {"off": (), "foreground": False, "by_name": False}),
+            "fix": ports.get(port) or dict(_NO_FIX),
             "keeping": keeping,
             "cause": cause if keeping else None,
             "found": tuple(s for s in signs if not s.error),
@@ -413,24 +418,12 @@ class ServeForwardProbe:
         """The fix for the raw TCP forwards to ``port`` (last answer)."""
         with self._lock:
             ports = self._answer.ports if self._answer else {}
-        return ports.get(port, {"off": (), "foreground": False, "by_name": False})
+        return ports.get(port) or dict(_NO_FIX)
 
     def kept(self) -> tuple[bool, str | None]:
         """Whether the answer is a kept one, and the cause of the last failed check."""
         with self._lock:
             return self._keeping, (self._cause if self._keeping else None)
-
-    def _fix_text(self, port: int) -> str:
-        fix = self.fix_for(port)
-        steps = []
-        if fix["off"]:
-            steps.append("run " + " and ".join(f"`{command}`" for command in fix["off"]))
-        if fix["foreground"]:
-            steps.append("stop the `tailscale serve` command that runs in the foreground")
-        # A store that did not read has no commands: `tailscale serve status` shows them.
-        text = ", and ".join(steps) or "run `tailscale serve status` and turn off each raw TCP forward to this port"
-        # An off command fails while tailscaled is down: start it first.
-        return f"start Tailscale, then {text}" if self.kept() == (True, NO_DAEMON) else text
 
     def _log_change(self, port: int, state: str, cause: str | None) -> None:
         if state == UNKNOWN and cause == PENDING:
@@ -442,15 +435,8 @@ class ServeForwardProbe:
                 return
             self._logged[port] = state
         if state == FORWARDED:
-            logger.warning(
-                "jacked counts a raw TCP forward of tailscale serve to port %d. Tailnet devices "
-                "then connect through this machine, so jacked refuses every change that "
-                "comes in through this machine. Fix: %s. Then, to keep remote access, "
-                "use HTTP mode: `tailscale serve --bg %d`.",
-                port,
-                self._fix_text(port),
-                port,
-            )
+            # An off command fails while tailscaled is down: the text says to start it first.
+            logger.warning("%s", forwarded_warning(port, self.fix_for(port), self.kept() == (True, NO_DAEMON)))
         elif state == NOT_FORWARDED and before in (FORWARDED, _LOADED):
             logger.warning(
                 "The raw TCP forward of tailscale serve to port %d is gone. "

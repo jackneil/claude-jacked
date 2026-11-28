@@ -1,12 +1,61 @@
-"""The fake ``tailscale serve`` config of every test, and the fixture that installs one.
+"""The fake tailscale CLI of every test, and the fixture that installs a serve config.
 
 ``tests/conftest.py`` imports both fixtures, so pytest finds them for every
 test. Moved from tests/conftest.py.
 """
 
+import json
 import subprocess
 
 import pytest
+
+STATUS_ARGS = ["status", "--json", "--peers=false"]
+
+
+def status_text(tun: bool | None = True) -> str:
+    """The answer of ``tailscale status --json --peers=false``, in the shape of the real CLI.
+
+    The keys are those of ``ipnstate.Status`` that tailscale 1.9x prints
+    (read on this Mac, 2026-11-28), with example values. ``tun=None`` drops
+    the ``TUN`` key, as a CLI older than 1.36 does.
+    """
+    status = {
+        "Version": "1.90.6-example",
+        "TUN": tun,
+        "BackendState": "Running",
+        "HaveNodeKey": True,
+        "AuthURL": "",
+        "TailscaleIPs": ["100.64.12.7", "fd7a:115c:a1e0::7"],
+        "Self": {"ID": "nExample", "HostName": "studio", "DNSName": "studio.tailnet-example.ts.net.",
+                 "OS": "linux", "TailscaleIPs": ["100.64.12.7", "fd7a:115c:a1e0::7"], "Online": True},
+        "Health": [],
+        "MagicDNSSuffix": "tailnet-example.ts.net",
+        "CurrentTailnet": {"Name": "example.github", "MagicDNSSuffix": "tailnet-example.ts.net", "MagicDNSEnabled": True},
+        "CertDomains": None,
+        "Peer": None,
+        "User": None,
+        "ClientVersion": None,
+        "ExtraRecords": None,
+    }
+    if tun is None:
+        del status["TUN"]
+    return json.dumps(status)
+
+
+def with_status(run, tun: bool | None = True):
+    """``run`` for ``tailscale serve status``, and a status answer (:func:`status_text`) for ``tailscale status``.
+
+    ``run`` never sees the status call, so a fake that counts its calls
+    counts one call for each check.
+    """
+    text = status_text(tun)
+
+    def answer(args, timeout):
+        if list(args) == STATUS_ARGS:
+            return subprocess.CompletedProcess(["tailscale", *args], 0, text, "")
+        return run(args, timeout)
+
+    return answer
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +80,7 @@ def _fake_tailscale_serve_status(request, monkeypatch):
         real_calls.append(list(args))
         raise RuntimeError("test tripwire: the real tailscale CLI")
 
+    @with_status
     def _no_serve_config(args, timeout):
         return subprocess.CompletedProcess(["tailscale", *args], 0, "{}\n", "")
 
@@ -60,14 +110,14 @@ def tailscale_serve_config(monkeypatch):
     """Install a fake ``tailscale serve status --json`` answer.
 
     Call it with the config (a dict, dumped as JSON) or with a callable that
-    stands in for the CLI. Keyword arguments go to the probe (``local``,
-    ``store``). The service port is 8321 and no bind plan is
+    stands in for the CLI. ``tun`` sets the TUN mode that ``tailscale status``
+    reports (:func:`with_status`): False is userspace-networking mode, None a
+    CLI that does not report it. The callable never sees that call. Other
+    keyword arguments go to the probe (``local``, ``store``). The service port is 8321 and no bind plan is
     active, so ``serve_forward.service_port()`` is 8321. The address test
     (``serve_config.is_own_address``) is a loopback-only fake, so no answer
     depends on the addresses of the host. Returns the probe.
     """
-    import json
-
     from jacked.api.remote_access import is_loopback_address
     from jacked.service import bind, serve_config, serve_forward
     from jacked.service.serve_config import LocalAddresses
@@ -80,7 +130,7 @@ def tailscale_serve_config(monkeypatch):
     # A test that needs another answer patches serve_config.is_own_address.
     monkeypatch.setattr(serve_config, "is_own_address", is_loopback_address)
 
-    def install(config, **options):
+    def install(config, *, tun=True, **options):
         if callable(config):
             run = config
         else:
@@ -91,7 +141,7 @@ def tailscale_serve_config(monkeypatch):
 
         options = {"local": LocalAddresses, **options}
         probe = serve_forward.ServeForwardProbe(
-            run=run, spawn=lambda check: check(), watch_spawn=lambda loop: None, **options
+            run=with_status(run, tun), spawn=lambda check: check(), watch_spawn=lambda loop: None, **options
         )
         monkeypatch.setattr(serve_forward, "PROBE", probe)
         return probe

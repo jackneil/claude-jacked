@@ -41,6 +41,7 @@ from tests.unit.service.serve_fakes import (  # noqa: F401 - shared fakes
     _stored,
     _timeout,
 )
+from tests._tailscale_fixtures import with_status
 
 
 @pytest.fixture
@@ -241,6 +242,7 @@ def test_a_check_that_runs_past_twice_its_time_out_logs_once(caplog):
 def test_start_runs_one_check_before_serving_then_the_watch(monkeypatch):
     calls, loops = [], []
 
+    @with_status
     def run(args, timeout):
         calls.append(1)
         return _answer(TOP_LEVEL_TCP)(args, timeout)
@@ -264,6 +266,7 @@ def test_start_does_not_wait_past_its_bound_for_a_stuck_first_check(monkeypatch,
     caplog.set_level(logging.WARNING, logger=LOGGER)
     release = threading.Event()
 
+    @with_status
     def run(args, timeout):
         release.wait(5)
         return _answer({})(args, timeout)

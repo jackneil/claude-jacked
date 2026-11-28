@@ -15,7 +15,7 @@
 const CREDENTIAL_SWITCH_HINTS = {
     remote_access_off: "Account switching from this browser is off. Turn on remote access under Settings > Advanced on the host machine.",
     outside_scope: "This browser's address is outside the remote access scope. Widen the scope under Settings > Advanced on the host machine.",
-    raw_tcp_forward: "Account switching is off while jacked counts a raw TCP forward of tailscale serve to this dashboard. Settings > Advanced shows the steps that remove the lock in this state. Then, to keep remote access, use HTTP mode.",
+    raw_tcp_forward: "Account switching is off while jacked counts a raw TCP forward to this dashboard (tailscale serve in TCP mode, or tailscaled in userspace-networking mode). Settings > Advanced shows the steps that remove the lock in this state. Then, to keep remote access, use HTTP mode.",
 };
 
 // An older server sends no reason with the denial; the toggle is the likelier

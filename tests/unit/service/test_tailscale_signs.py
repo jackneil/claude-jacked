@@ -22,6 +22,7 @@ from jacked.service.tailscale_locate import Located
 from jacked.service.tailscale_paths import CHANGEABLE, MISSING, REFUSED_KINDS, SCRIPT
 
 from tests.unit.service.serve_fakes import PORT, TOP_LEVEL_TCP, _answer, _Clock, _no_cli, _probe, _reads, _stored
+from tests._tailscale_fixtures import with_status
 
 _REAL_SIGNS = tailscale_cli.tailscaled_signs  # conftest fakes it for every other test
 
@@ -288,6 +289,7 @@ def _real_signs_on_linux(monkeypatch, present: set):
 def _seen_then_no_cli():
     calls = []
 
+    @with_status
     def run(args, timeout):
         calls.append(1)
         return (_answer(TOP_LEVEL_TCP) if len(calls) == 1 else _no_cli)(args, timeout)

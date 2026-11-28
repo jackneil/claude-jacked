@@ -40,9 +40,10 @@ HINT_OUTSIDE = (
 # Review M2: under a raw TCP forward, the owner on the host gets the fix,
 # never "turn on remote access" or "widen the scope".
 HINT_RAW_TCP_FORWARD = (
-    "Account switching is off while jacked counts a raw TCP forward of tailscale "
-    "serve to this dashboard. Settings > Advanced shows the steps that remove the "
-    "lock in this state. Then, to keep remote access, use HTTP mode."
+    "Account switching is off while jacked counts a raw TCP forward to this "
+    "dashboard (tailscale serve in TCP mode, or tailscaled in userspace-networking "
+    "mode). Settings > Advanced shows the steps that remove the lock in this state. "
+    "Then, to keep remote access, use HTTP mode."
 )
 SETTINGS_LOCAL_ONLY = (
     "Remote access settings can only be changed from the machine running "

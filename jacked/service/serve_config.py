@@ -31,6 +31,11 @@ good answer only when no forward was seen: jacked cannot read the config
 then, and a background forward (``--bg``) can come back when tailscaled
 starts (ruling V1, ``serve_forward``). A time-out,
 an error exit and JSON that does not read are no answer.
+
+The check also reads the TUN mode (``jacked.service.tun_mode``). In
+userspace-networking mode, tailscaled relays every port of this machine from
+127.0.0.1, so the service port counts as forwarded (review V1 of PR-2). A
+status answer that does not say the mode is no answer.
 """
 
 from __future__ import annotations
@@ -47,6 +52,8 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from jacked.service.tun_mode import read_userspace
 
 logger = logging.getLogger(__name__)
 
@@ -250,11 +257,15 @@ class ServeAnswer:
 
     ``ports``: the fix of each port that a raw TCP forward reaches (see
     :func:`forwarded_ports`). ``note``: why no config was read
-    (:data:`NO_CLI`, :data:`NO_DAEMON`), else None.
+    (:data:`NO_CLI`, :data:`NO_DAEMON`), else None. ``userspace``: tailscaled
+    runs in userspace-networking mode, so it relays every port of this
+    machine from 127.0.0.1 (``jacked.service.tun_mode``). The fix of the
+    service port then has ``"userspace": True``.
     """
 
     ports: dict[int, dict] = field(default_factory=dict)
     note: str | None = None
+    userspace: bool = False
 
 
 def _forwards(node, scope: str = "top", key: str | None = None) -> list[tuple[str, str | None, str, bool]]:
@@ -439,4 +450,11 @@ def read_serve_config(
         config = {}
     if not isinstance(config, dict):
         return None, "not a JSON object"
-    return ServeAnswer(forwarded_ports(config, local)), None
+    ports = forwarded_ports(config, local)
+    # Userspace-networking mode relays every port from 127.0.0.1 (review V1, tun_mode).
+    userspace, cause = read_userspace(run, CLI_TIMEOUT_SECONDS)
+    if cause is not None:
+        return None, cause
+    if userspace and local.port is not None:
+        ports[local.port] = {**ports.get(local.port, {"off": (), "foreground": False, "by_name": False}), "userspace": True}
+    return ServeAnswer(ports, userspace=bool(userspace)), None

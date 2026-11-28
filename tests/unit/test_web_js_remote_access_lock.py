@@ -57,7 +57,7 @@ class TestRawTcpForward:
         assert "or use HTTP mode" not in html
         # The owner is on the host: "open the dashboard on the host" is wrong here.
         assert "Open the dashboard on the host" not in html
-        assert ('title="jacked counts a raw TCP forward of tailscale serve, so this setting is locked. '
+        assert ('title="jacked counts a raw TCP forward to this dashboard, so this setting is locked. '
                 'The note below shows the fix."') in html
         assert 'disabled aria-disabled="true"' in html
         assert EM_DASH not in html

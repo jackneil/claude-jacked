@@ -20,6 +20,7 @@ from jacked.service.serve_config import (
     read_serve_config,
     target_reach,
 )
+from tests._tailscale_fixtures import with_status
 
 PORT = 8321
 OWN_TAILNET = "100.64.12.7"
@@ -212,7 +213,7 @@ def test_a_named_port_counts_as_a_forward_to_the_service_port():
 
     config = {"TCP": {"443": {"TCPForward": "127.0.0.1:http-alt"}}}
     probe = serve_forward.ServeForwardProbe(
-        run=lambda args, timeout: subprocess.CompletedProcess(args, 0, json.dumps(config), ""),
+        run=with_status(lambda args, timeout: subprocess.CompletedProcess(args, 0, json.dumps(config), "")),
         spawn=lambda check: check(), watch_spawn=lambda loop: None,
         port=lambda: PORT, local=LocalAddresses,
     )
@@ -233,6 +234,7 @@ def test_a_zoned_address_reaches_the_address_test_with_its_zone():
 
 
 def _run(returncode=0, stdout="", stderr="", raises=None):
+    @with_status
     def run(args, timeout):
         if raises is not None:
             raise raises

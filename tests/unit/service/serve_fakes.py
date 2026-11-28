@@ -11,6 +11,7 @@ import subprocess
 from jacked.service import serve_forward
 from jacked.service.serve_config import LocalAddresses
 from jacked.service.serve_forward import ServeForwardProbe
+from tests._tailscale_fixtures import STATUS_ARGS, status_text, with_status  # noqa: F401 - shared fakes
 
 PORT = 8321
 TOP_LEVEL_TCP = {"TCP": {str(PORT): {"TCPForward": f"127.0.0.1:{PORT}"}}}
@@ -30,7 +31,7 @@ def _answer(config):
     def run(args, timeout):
         return subprocess.CompletedProcess(["tailscale", *args], 0, json.dumps(config), "")
 
-    return run
+    return with_status(run)
 
 
 def _timeout(args, timeout):
@@ -55,7 +56,7 @@ def _sequence(*runs):
         calls.append(1)
         return current(args, timeout)
 
-    return run
+    return with_status(run)
 
 
 def _probe(run, clock=None, store=None):

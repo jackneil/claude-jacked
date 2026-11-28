@@ -75,7 +75,9 @@ def raw_tcp_forward_fix() -> dict | None:
     says why in the card's words. ``daemon_down`` says that the reason is
     "Tailscale is not running". ``by_name`` says that a forward names a host:
     jacked cannot see how Tailscale resolves it, so it counts the forward.
-    ``unreadable_store`` says that the kept forward came from a saved state
+    ``userspace`` says that tailscaled runs in userspace-networking mode, so
+    it relays every port of this machine from 127.0.0.1 (review V1): the fix
+    is a TUN device. ``unreadable_store`` says that the kept forward came from a saved state
     that jacked could not read (``serve_store``). ``cli_not_found`` says that
     the reason is "no CLI found, and a sign of Tailscale". Then
     ``cli_signs`` names the signs that jacked found, ``cli_unchecked`` the
@@ -106,6 +108,7 @@ def raw_tcp_forward_fix() -> dict | None:
         "foreground": fix["foreground"],
         "http_mode": f"tailscale serve --bg {port}",
         "by_name": fix["by_name"],
+        "userspace": bool(fix.get("userspace")),
         "kept": keeping,
         "kept_reason": describe_cause(cause) if keeping else None,
         "daemon_down": keeping and cause == NO_DAEMON,

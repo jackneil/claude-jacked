@@ -6,7 +6,7 @@
 // The toggle tooltip while a raw TCP forward of tailscale serve goes to this
 // port, for a browser that came in through this machine. It is true in each
 // state: the note below names the fix for the state.
-const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'jacked counts a raw TCP forward of tailscale serve, so this setting is locked. The note below shows the fix.';
+const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'jacked counts a raw TCP forward to this dashboard, so this setting is locked. The note below shows the fix.';
 
 // Why jacked does not run a CLI that it found, for each category of the
 // refusal (rulings R5-b and PR2-A rule 6). The card names only the categories
@@ -33,13 +33,18 @@ function _remoteAccessRefusedWhy(fix) {
 function _remoteAccessTcpForwardLead(fix) {
     const refused = 'every change that comes in through this machine, also from the browser on this machine.';
     const byName = 'a raw TCP forward to a host name on the dashboard port. jacked does not look up that name, so it counts the forward as one to this dashboard.';
+    // Userspace-networking mode relays every port from 127.0.0.1 (review V1).
+    const userspace = 'tailscaled in userspace-networking mode, which relays each tailnet connection to this dashboard from 127.0.0.1.';
+    if (!fix.kept && fix.userspace) {
+        return `tailscaled runs in userspace-networking mode on this machine. It relays each tailnet connection to this dashboard from 127.0.0.1. jacked cannot tell those devices from this machine. So it refuses ${refused}`;
+    }
     if (!fix.kept && fix.by_name) {
         return `The tailscale serve config has ${byName} Because of this, jacked refuses ${refused}`;
     }
     if (!fix.kept) {
         return `Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine. So it refuses ${refused}`;
     }
-    const found = fix.by_name ? byName : 'a raw TCP forward of tailscale serve to this dashboard.';
+    const found = fix.userspace ? userspace : (fix.by_name ? byName : 'a raw TCP forward of tailscale serve to this dashboard.');
     const lastRead = `The last check that read the Tailscale config found ${found}`;
     // A CLI that the trust check refused (ruling R5-b) is not a missing CLI.
     const why = _remoteAccessRefusedWhy(fix);
@@ -137,6 +142,9 @@ function _remoteAccessTcpForwardHTML(fix) {
     const code = _remoteAccessCode;
     const off = (Array.isArray(fix.off) ? fix.off : []).map(code);
     const steps = [];
+    if (fix.userspace) {
+        steps.push(`run tailscaled with a TUN device: remove ${code('--tun=userspace-networking')}, or set ${code('TS_USERSPACE=false')} in the Tailscale container`);
+    }
     if (off.length) steps.push(`run ${off.join(' and ')}`);
     if (fix.foreground) {
         // A kept answer was read before: the foreground command may have ended since.
@@ -156,7 +164,7 @@ function _remoteAccessTcpForwardHTML(fix) {
     } else if (fix.kept) {
         fixText = ` To fix this, make sure that ${code('tailscale serve status --json')} works on this machine.${then}`;
     } else {
-        fixText = steps.length ? ` To fix this, ${steps[0]} on this machine.${steps.length > 1 ? ` Also ${steps[1]}.` : ''}` : '';
+        fixText = steps.length ? ` To fix this, ${steps[0]} on this machine.${steps.slice(1).map((step) => ` Also ${step}.`).join('')}` : '';
     }
     const httpMode = fix.http_mode
         ? ` Then, to keep remote access, use HTTP mode: ${code(fix.http_mode)}.`

@@ -22,6 +22,7 @@ from jacked.service.serve_forward import (
     UNKNOWN,
     ServeForwardProbe,
 )
+from tests._tailscale_fixtures import with_status
 
 PORT = 8321
 HOST = "studio.tailnet-example.ts.net"
@@ -53,6 +54,7 @@ class _Clock:
 def _cli(config, calls=None):
     text = config if isinstance(config, str) else json.dumps(config)
 
+    @with_status
     def run(args, timeout):
         if calls is not None:
             calls.append((list(args), timeout))
@@ -149,14 +151,17 @@ def test_a_foreground_forward_has_no_off_command():
 # --- No answer: the old rule stays --------------------------------------------
 
 
+@with_status
 def _missing(args, timeout):
     raise FileNotFoundError(2, "No such file or directory", "tailscale")
 
 
+@with_status
 def _timeout(args, timeout):
     raise subprocess.TimeoutExpired(["tailscale", *args], timeout)
 
 
+@with_status
 def _exit_one(args, timeout):
     return subprocess.CompletedProcess(["tailscale", *args], 1, "", f"error for {HOST}\n")
 
@@ -187,12 +192,14 @@ def test_no_answer_is_unknown_and_logs_the_cause_once(caplog, run, cause):
 
 
 def test_a_check_that_raises_anything_is_unknown_and_never_stays_running():
+    @with_status
     def broken(args, timeout):
         raise ValueError("boom")
 
     clock = _Clock()
     calls = []
 
+    @with_status
     def counting(args, timeout):
         calls.append(1)
         return broken(args, timeout)
@@ -294,6 +301,7 @@ def test_the_watch_sees_a_new_forward_with_no_request_in_between():
     answers = [{}, {}, TOP_LEVEL_TCP]
     calls = []
 
+    @with_status
     def run(args, timeout):
         calls.append(1)
         return _cli(answers[min(len(calls), len(answers)) - 1])(args, timeout)
@@ -366,6 +374,7 @@ def test_one_warning_per_state_change_that_names_the_fix(caplog):
     answers = [FOREGROUND_TLS, FOREGROUND_TLS, HTTP_MODE, TOP_LEVEL_TCP]
     calls = []
 
+    @with_status
     def run(args, timeout):
         calls.append(1)
         return _cli(answers[len(calls) - 1])(args, timeout)
@@ -391,6 +400,7 @@ def _sequence(*answers):
     """A fake CLI that gives each answer in turn: a config dict or a failing CLI."""
     calls = []
 
+    @with_status
     def run(args, timeout):
         answer = answers[min(len(calls), len(answers) - 1)]
         calls.append(1)

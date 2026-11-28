@@ -22,6 +22,7 @@ import pytest
 from jacked.service import serve_fix, serve_forward, serve_lifespan
 from jacked.service.serve_config import LocalAddresses
 from jacked.service.serve_forward import FORWARDED, NOT_FORWARDED, SeenStore, ServeForwardProbe
+from tests._tailscale_fixtures import with_status
 
 PORT = 8321
 TOP_LEVEL_TCP = {"TCP": {str(PORT): {"TCPForward": f"127.0.0.1:{PORT}"}}}
@@ -38,12 +39,14 @@ class _Clock:
 
 
 def _answer(config):
+    @with_status
     def run(args, timeout):
         return subprocess.CompletedProcess(["tailscale", *args], 0, json.dumps(config), "")
 
     return run
 
 
+@with_status
 def _timeout(args, timeout):
     raise subprocess.TimeoutExpired(["tailscale", *args], timeout)
 
@@ -111,6 +114,7 @@ def test_a_store_that_does_not_read_keeps_the_lock_and_never_crashes(store, tmp_
     clock = _Clock()
     calls = []
 
+    @with_status
     def run(args, timeout):
         calls.append(1)
         return _timeout(args, timeout)
@@ -148,6 +152,7 @@ def test_an_unreadable_store_and_then_a_good_read_removes_the_file(store, tmp_pa
     clock = _Clock()
     calls = []
 
+    @with_status
     def run(args, timeout):
         calls.append(1)
         return (_timeout if len(calls) == 1 else _answer({}))(args, timeout)
