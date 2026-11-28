@@ -30,7 +30,7 @@ from pathlib import Path
 import click
 
 from jacked.regular_file import open_regular_fd
-from jacked.testdiet import junit, store, tree, treefiles
+from jacked.testdiet import junit, privacy, store, tree, treefiles
 from jacked.testdiet.baseline import load_baseline
 from jacked.testdiet.ledger import parse_batches, print_problems, save_ledger
 from jacked.testdiet.ledger_command import open_run_ledger
@@ -42,6 +42,7 @@ from jacked.testdiet.ledger_model import (
     baseline_files,
     is_hex,
     outside_paths,
+    private_fields,
 )
 from jacked.testdiet.model import JUnitError, error_text, one_line
 
@@ -217,7 +218,9 @@ def resolve_cobertura(cob: Cobertura, holds: Container[str], root: str | tuple[s
     gives a folder from the top; a relative source is a folder from the
     top; with no source, a name is a path from the top. A name that gives
     one path of the tree takes the covered lines of that path. A name that
-    gives two paths, or none, is in ``not_read`` with its reason.
+    gives two paths, or none, is in ``not_read`` with its reason. An
+    absolute name outside ``root`` is in ``not_read`` by its last part only,
+    because the ledger is a tracked file.
 
     >>> cob = Cobertura(("/ci/app/src", "/ci/app/lib"), {"a.py": frozenset({3}), "b.py": frozenset({1})}, "")
     >>> found = resolve_cobertura(cob, {"src/a.py", "src/b.py", "lib/b.py"}, "/ci/app")
@@ -230,9 +233,12 @@ def resolve_cobertura(cob: Cobertura, holds: Container[str], root: str | tuple[s
     lines: dict[str, frozenset[int]] = {}
     not_read: dict[str, str] = {}
     for name, covered in sorted(cob.covered.items()):
+        shown = name
         if posixpath.isabs(name):
             below = _below(name, roots)
             candidates = [] if below is None else [_inside(below)]
+            # A path of another machine (a home folder) never goes into the ledger: only its last part does.
+            shown = below if below is not None else posixpath.basename(name.rstrip("/")) or "/"
         else:
             candidates = [_inside(posixpath.join(folder, name)) for folder in folders]
         found = {path for path in candidates if path is not None and path in holds}
@@ -240,7 +246,7 @@ def resolve_cobertura(cob: Cobertura, holds: Container[str], root: str | tuple[s
             path = found.pop()
             lines[path] = lines.get(path, frozenset()) | covered
         else:
-            not_read[name] = "two-files" if found else "not-in-tree"
+            not_read[shown] = "two-files" if found else "not-in-tree"
     return Resolved(lines=lines, not_read=not_read)
 
 
@@ -358,6 +364,10 @@ def covdiff_command(options: CovdiffOptions) -> int:
             return 1
         tests = frozenset(baseline_files(place.top, value["base_tree"], base).values())
         block = coverage_block(options.before, options.after, place, tests)
+        if private_fields(block, privacy.check_values(True)):
+            print_problems([Problem(None, "the coverage block holds a private value of this machine (a file name of a "
+                                          "Cobertura file); nothing is written")])
+            return 1
         value["coverage"] = block
         save_ledger(place.top, (*folder.split("/"), "ledger.json"), value)
     except MissingObject:

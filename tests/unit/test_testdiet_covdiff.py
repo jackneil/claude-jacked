@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from jacked.testdiet import covdiff, ledger_rows
+from jacked.testdiet import covdiff, ledger_rows, privacy
 from tests._testdiet import git
 from tests._testdiet_coverage import (
     AFTER_XML,
@@ -28,6 +28,7 @@ from tests._testdiet_coverage import (
 )
 from tests._testdiet_rules import no_processes
 from tests.unit.test_testdiet_collect import invoke
+from tests.unit.test_testdiet_ledger import FAKE_MACHINE
 
 #: The test files of the baseline of the sample project.
 TEST_FILES = frozenset({CALC_TESTS, DIVIDE})
@@ -107,6 +108,16 @@ def test_the_root_of_the_machine_that_wrote_the_report_maps_its_sources_to_the_t
     path = _xml(tmp_path, body)
     assert _side(path, root="/home/runner/work/app/app").lines == {"src/calc.py": frozenset({4})}
     assert _side(path, root="/work").not_read == {"calc.py": "not-in-tree"}
+
+
+def test_an_absolute_file_name_outside_the_root_keeps_only_its_last_part(tmp_path, monkeypatch):
+    # The ledger is a tracked file: a path of another machine (a home folder, for example) never goes into it.
+    no_processes(monkeypatch)
+    body = "<packages><package><classes>" + _class("/home/zed9/venv/lib/site.py", {1: 1}) \
+        + _class("/work/src/calc.py", {4: 1}) + "</classes></package></packages>"
+    side = _side(_xml(tmp_path, body))
+    assert side.lines == {"src/calc.py": frozenset({4})}
+    assert side.not_read == {"site.py": "not-in-tree"}
 
 
 def test_the_reader_keeps_the_sha_of_the_bytes_that_it_read(monkeypatch):
@@ -234,3 +245,19 @@ def test_covdiff_refuses_a_before_commit_that_does_not_match_base_tree(tmp_path,
     assert result.stderr.splitlines() == [
         f"jacked tests: the before commit does not match base_tree outside the run files: 1 path, such as {DIVIDE}"]
     assert git(world.top, "status", "--porcelain") == ""
+
+
+def test_covdiff_refuses_a_block_that_holds_a_private_value_and_writes_nothing(tmp_path, monkeypatch):
+    world = coverage_world(tmp_path, monkeypatch)
+    monkeypatch.setattr(privacy, "machine_values", lambda: FAKE_MACHINE)
+    body = "<sources><source>/work</source></sources><packages><package><classes>" \
+        + _class(f"src/{FAKE_MACHINE.login}/notes.py", {1: 1}) + "</classes></package></packages>"
+    xml = _xml(tmp_path, body, name="private.xml")
+    kept = world.ledger_path.read_bytes()
+    result = invoke("covdiff", "--before", str(xml), "--before-commit", world.base_commit, "--after", str(AFTER_XML),
+                    "--after-commit", world.after_commit, "--report-root", "/work", "--ledger", str(world.ledger_path))
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == ["jacked tests: the coverage block holds a private value of this machine (a "
+                                          "file name of a Cobertura file); nothing is written"]
+    assert FAKE_MACHINE.login not in result.stderr and world.ledger_path.read_bytes() == kept
+
