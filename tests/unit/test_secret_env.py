@@ -62,6 +62,7 @@ SECRET_NAMES = [
     "PGPASSWORD",
     "OPENAI_APIKEY",
     "npm_config__authToken",
+    "npm_config__dbPass",
     "SSH_AUTH_SOCK",
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
     # The lead's widening of round 4: three more words, and names that end with DSN.
@@ -197,8 +198,15 @@ def test_a_test_that_prints_the_environment_prints_no_secret():
         "JACKED_CANARY_JWT": "eyJ." + secret,
         "JACKED_CANARY_BEARER": secret + "-bearer",
         "JACKED_CANARY_REPO": f"https://{secret}-token@git.example.invalid/org/repo.git",
+        # Only the suffix rule catches APIKEY, and only the plural rule catches COOKIES.
+        "JACKED_CANARY_APIKEY": secret + "-apikey",
+        "JACKED_CANARY_COOKIES": secret + "-cookies",
     }
-    plain = {"JACKED_CANARY_AUTHOR": kept, "JACKED_CANARY_HOMEPAGE": f"https://example.invalid/{kept}-url"}
+    if os.name != "nt":
+        # Only the camelCase split catches dbPass (the segments DB and PASS).
+        # Windows gives each name in capitals, so it has no camelCase name.
+        fakes["JACKED_CANARY_dbPass"] = secret + "-camel"
+    plain ={"JACKED_CANARY_AUTHOR": kept, "JACKED_CANARY_HOMEPAGE": f"https://example.invalid/{kept}-url"}
     env = {**os.environ, **fakes, **plain, PROBE_FLAG: "1"}
 
     result = subprocess.run(
