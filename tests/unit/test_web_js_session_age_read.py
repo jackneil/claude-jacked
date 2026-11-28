@@ -113,3 +113,30 @@ out({ reads: take().filter((p) => p.startsWith('/api/auth/session-states')).leng
 """)
     assert result == {"reads": 0}
     assert SESSIONS == "/api/auth/session-states?staleness=60"
+
+
+def test_the_read_moves_a_session_that_became_the_newest_to_the_top(tmp_path):
+    """With the sessions grouped by repo, the groups sort by the newest
+    activity. A heartbeat with no push moves the older session past the
+    other one; the read one floor after its shown activity puts it first."""
+    result = _run(tmp_path, r"""
+accountRows = [account()];
+window.jackedState.sessionGroupByRepo = true;
+const alpha = (at) => session(at, { session_id: 'aaaa1111', repo_path: '/work/alpha' });
+const beta = (at) => session(at, { session_id: 'bbbb2222', repo_path: '/work/beta' });
+sessionRows = [alpha(now - 60000), beta(now - 2 * 60000)];
+await mount();
+const order = () => (html.indexOf('>alpha<') < html.indexOf('>beta<') ? ['alpha', 'beta'] : ['beta', 'alpha']);
+const before = order();
+sessionRows = [alpha(now - 60000), beta(now + 60000)];   // beta stays active: no push
+await advance(2 * 60000);
+const early = { order: order(), writes };
+await advance(1 * 60000 + 2000);                         // beta's shown activity + 5 min passes
+out({ before, early, after: order(), writes,
+      reads: take().filter((p) => p === '/api/auth/session-states?staleness=60').length });
+""")
+    assert result["before"] == ["alpha", "beta"]
+    assert result["early"] == {"order": ["alpha", "beta"], "writes": 0}, "no read before the floor"
+    assert result["after"] == ["beta", "alpha"]
+    assert result["writes"] == 1, "one rebuild for the new order"
+    assert result["reads"] == 1
