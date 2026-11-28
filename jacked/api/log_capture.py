@@ -8,14 +8,19 @@ but does not broadcast until ``set_loop``/``set_registry`` are called
 from the async lifespan.
 
 The buffer reaches every dashboard client, remote ones too, so an entry
-names each exception by its type only. The host's log file keeps the full
-text.
+names each exception by its type only, and it shows the home folder of this
+user as "~" (ruling R5-f of Task 7b fix round 5: under a raw TCP forward a
+relayed tailnet device reads the buffer as 127.0.0.1). The host's log file
+keeps the full text.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
+import os
+import re
 import threading
 from collections import deque
 from collections.abc import Mapping
@@ -303,6 +308,37 @@ def _client_message(record: logging.LogRecord) -> str:
         return f"{template} [message did not format]"
 
 
+@functools.lru_cache(maxsize=8)
+def _home_forms(*values: str) -> tuple[str, ...]:
+    """The home folder values and their real paths, the longest first."""
+    forms = set()
+    for value in values:
+        value = value.rstrip("\\/")
+        if len(value) > 1:
+            forms.add(value)
+            if os.path.isabs(value):
+                forms.add(os.path.realpath(value).rstrip("\\/"))
+    return tuple(sorted((form for form in forms if len(form) > 1), key=len, reverse=True))
+
+
+def _hide_home(text: str, homes: tuple[str, ...] | None = None) -> str:
+    """``text`` with the home folder of this user shown as "~".
+
+    The homes are HOME and USERPROFILE (and their real paths), unless
+    ``homes`` gives them. A longer folder name is not the home folder. A
+    Windows path matches in any case.
+
+    >>> _hide_home("open /home/a/x and /home/ab/y", ("/home/a",))
+    'open ~/x and /home/ab/y'
+    """
+    if homes is None:
+        homes = _home_forms(os.environ.get("HOME") or "", os.environ.get("USERPROFILE") or "")
+    for home in homes:
+        flags = re.IGNORECASE if "\\" in home else 0
+        text = re.sub(re.escape(home) + r"(?![\w.-])", "~", text, flags=flags)
+    return text
+
+
 def _format_entry(record: logging.LogRecord) -> dict:
     """Convert a LogRecord into a JSON-serialisable dict.
 
@@ -310,8 +346,9 @@ def _format_entry(record: logging.LogRecord) -> dict:
     names each exception it formats by its type only (see
     :func:`_client_message`). A record with ``exc_info`` gives its message
     and the exception type only: the traceback contains the exception text,
-    which can name a path or a response body. The host's log file keeps the
-    full text and the traceback (#289i).
+    which can name a path or a response body. A home path in the text shows
+    as "~" (:func:`_hide_home`). The host's log file keeps the full text and
+    the traceback (#289i).
 
     >>> import sys
     >>> try:
@@ -324,6 +361,7 @@ def _format_entry(record: logging.LogRecord) -> dict:
     msg = _client_message(record)
     if record.exc_info and record.exc_info[1] is not None:
         msg = f"{msg} [{describe(record.exc_info[1])}]"
+    msg = _hide_home(msg)
     if len(msg) > MAX_MSG_LENGTH:
         msg = msg[:MAX_MSG_LENGTH] + "…"
     return {

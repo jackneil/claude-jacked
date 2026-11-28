@@ -297,3 +297,62 @@ def test_codex_app_server_error_carries_the_code_only():
         asyncio.run(scenario())
     assert str(caught.value) == "codex app-server returned JSON-RPC error -32603"
     assert TOKEN not in str(caught.value)
+
+
+# --- R5-f (F6, LOG-EXCEPTION-HOME-PATH): the home folder shows as "~" ------------
+#
+# Under a raw TCP forward of tailscale serve, a relayed tailnet device reads the
+# log viewer as 127.0.0.1. Exception arguments are already described by type;
+# a home path can still come in plain text (str(exc), a path argument).
+
+HOME = "/home/owner"
+
+
+def _home(monkeypatch, home=HOME):
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
+
+
+def _denied(home=HOME, sep="/"):
+    return PermissionError(13, "Permission denied", sep.join([home, ".claude", "jacked-server.log"]))
+
+
+def test_a_home_path_in_the_text_of_an_entry_shows_as_a_tilde(monkeypatch):
+    _home(monkeypatch)
+
+    entry = _format_entry(_record("File logging unavailable: %s", (str(_denied()),)))
+
+    assert entry["msg"] == "File logging unavailable: [Errno 13] Permission denied: '~/.claude/jacked-server.log'"
+
+
+def test_a_longer_folder_name_is_not_the_home_folder(monkeypatch):
+    _home(monkeypatch)
+
+    assert _format_entry(_record("in %s", (f"{HOME}x/data",)))["msg"] == f"in {HOME}x/data"
+
+
+def test_a_windows_home_path_shows_as_a_tilde_in_any_case(monkeypatch):
+    home = r"C:\Users\owner"
+    monkeypatch.setenv("USERPROFILE", home)
+
+    entry = _format_entry(_record("open %s", (r"c:\users\OWNER\.claude\x.log",)))
+
+    assert entry["msg"] == r"open ~\.claude\x.log"
+
+
+def test_the_logs_route_serves_no_home_path_to_any_viewer(monkeypatch):
+    from jacked.api.log_capture import ServerLogBuffer
+    from jacked.api.routes import logs
+
+    _home(monkeypatch)
+    buf = ServerLogBuffer()
+    monkeypatch.setattr(logs, "server_log_buffer", buf)
+    buf._handle_record(_record("File logging unavailable: %s", (str(_denied()),)))
+    buf._handle_record(_record("File logging unavailable: %s", (_denied(),)))
+    app = FastAPI()
+    app.include_router(logs.router, prefix="/api")
+
+    text = TestClient(app, client=("127.0.0.1", 50000)).get("/api/logs/server").text
+
+    assert HOME not in text
+    assert "~/.claude/jacked-server.log" in text and "PermissionError(EACCES)" in text
