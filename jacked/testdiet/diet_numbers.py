@@ -134,7 +134,7 @@ def saving(runs: tuple[RunData, RunData], ctl: Control, noise: float | None) -> 
         verdict, why = "not measurable", "noise not measured"
     elif ratio < ctl.ratio * (1 - noise) and not totals[1] < totals[0] * (1 - noise):
         verdict, why = "not measurable", ("the touched tests got faster, but the run total did not fall by more than "
-                                          "the noise: the cost moved to other tests")
+                                          "the noise")
     elif ratio < ctl.ratio * (1 - noise):
         verdict, why = "saving", ("the touched tests got faster than the control, and the run total fell, each by "
                                   "more than the noise")

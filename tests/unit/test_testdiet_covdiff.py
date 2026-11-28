@@ -337,3 +337,32 @@ def test_each_reason_of_a_file_not_compared_has_its_text_in_the_report():
     from jacked.testdiet.ledger_model import NOT_COMPARED_REASONS
 
     assert set(REASON_TEXT) == set(NOT_COMPARED_REASONS)
+
+
+NAMES_NOT_IN_TREE = ["src/a:b.py", "webpack:///./src/a.ts", "C:foo.py", "/work/../../u/d.py", "/work//home/u/e.py",
+                     "C:\\Users\\u\\b.py", "..\\..\\x\\y.py", "lib/./g.py", "/work/C:\\x\\z.py", "/home/u/100%.py"]
+
+
+def test_each_name_that_covdiff_keeps_passes_the_shape_check_of_ledger_verify(tmp_path, monkeypatch):
+    # covdiff must never write a block that ledger verify then refuses: one path rule for both.
+    no_processes(monkeypatch)
+    body = "<packages><package><classes>" + "".join(_class(name, {1: 1}) for name in NAMES_NOT_IN_TREE) \
+        + _class("src/calc.py", {4: 1}) + "</classes></package></packages>"
+    side = _side(_xml(tmp_path, body))
+    lost, not_compared = covdiff.compare(side, side, {})
+    block = {"before": {"xml_sha256": "ab" * 32, "tree": "cd" * 20}, "after": {"xml_sha256": "ab" * 32, "tree": "cd" * 20},
+             "lost": lost, "not_compared": not_compared}
+    assert len(not_compared) == len(NAMES_NOT_IN_TREE) and lost == []
+    assert ledger_rows.coverage_problems(block, Path("/work")) == [], not_compared
+
+
+def test_covdiff_refuses_a_block_that_ledger_verify_would_refuse_and_writes_nothing(tmp_path, monkeypatch):
+    world = coverage_world(tmp_path, monkeypatch)
+    kept = world.ledger_path.read_bytes()
+    bad = {"before": {"xml_sha256": "ab" * 32, "tree": world.base_tree},
+           "after": {"xml_sha256": "ab" * 32, "tree": world.after_tree},
+           "lost": [], "not_compared": [{"file": "src/a:b.py", "reason": "not-in-tree"}]}
+    monkeypatch.setattr(covdiff, "coverage_block", lambda *args: bad)
+    result = _covdiff(world, world.base_commit, world.after_commit)
+    assert result.exit_code == 1 and len(result.stderr.splitlines()) == 1, result.stderr
+    assert "ledger verify refuses" in result.stderr and world.ledger_path.read_bytes() == kept

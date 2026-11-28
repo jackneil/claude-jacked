@@ -36,6 +36,7 @@ from jacked.testdiet.covresolve import Cobertura, CoverageError, Resolved, RootC
 from jacked.testdiet.deletions import in_source_files
 from jacked.testdiet.ledger import parse_batches, print_problems, save_ledger
 from jacked.testdiet.ledger_command import open_run_ledger
+from jacked.testdiet.ledger_rows import coverage_problems
 from jacked.testdiet.ledger_model import (
     LedgerError,
     LedgerPlace,
@@ -325,6 +326,11 @@ def covdiff_command(options: CovdiffOptions) -> int:
             return 1
         held = held_files(Path(place.top), value["base_tree"], base)
         block = coverage_block(options.before, options.after, place, held)
+        shape = coverage_problems(block, Path(place.top))
+        if shape:
+            print_problems([Problem(None, f"covdiff made a coverage block that ledger verify refuses ({shape[0]}); "
+                                          "nothing is written")])
+            return 1
         if private_fields(block, privacy.check_values(True)):
             print_problems([Problem(None, "the coverage block holds a private value of this machine (a file name of a "
                                           "Cobertura file); nothing is written")])

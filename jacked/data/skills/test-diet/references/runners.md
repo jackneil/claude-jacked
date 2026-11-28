@@ -13,7 +13,7 @@ For each runner:
 - the related-test feature;
 - the coverage command that writes Cobertura XML (for `jacked tests covdiff`).
 
-Each coverage command writes its output into the coverage folder of the run, outside the work tree (step 9 of the skill): `<coverage folder>` below. Give that folder to the tool as an absolute path. Use a folder of its own: vitest deletes its output folder before a run (`coverage.clean`).
+Each coverage command writes its output into the coverage folder of the run, outside the work tree (step 9 of the skill): `<coverage folder>` below. Give that folder to the tool as an absolute path. `<side>` is `base` for the run on the base commit and `final` for the run on the last commit. Each side writes its own files: vitest and jest write a file with a fixed name, and vitest deletes its output folder before a run (`coverage.clean`), so the two sides never share a folder.
 
 ## pytest
 
@@ -25,7 +25,7 @@ Each coverage command writes its output into the coverage folder of the run, out
 - Setup, call and teardown: `--durations=0 --durations-min=0` prints each phase of each test.
 - Collection and import time: `python -X importtime -m pytest --collect-only -q`, and the time of `--collect-only` itself.
 - Related tests: none built in. pytest-testmon (`--testmon`) when the repository has it.
-- Coverage: `COVERAGE_FILE=<coverage folder>/.coverage python -m pytest --cov=<package> --cov-report=xml:<coverage folder>/base.xml` (pytest-cov), or `coverage run -m pytest` then `coverage xml -o <coverage folder>/base.xml`, with the same `COVERAGE_FILE`. Without `COVERAGE_FILE`, the data file `.coverage` goes into the work tree.
+- Coverage: `COVERAGE_FILE=<coverage folder>/.coverage-<side> python -m pytest --cov=<package> --cov-report=xml:<coverage folder>/<side>.xml` (pytest-cov), or `coverage run -m pytest` then `coverage xml -o <coverage folder>/<side>.xml`, with the same `COVERAGE_FILE`. Without `COVERAGE_FILE`, the data file `.coverage` goes into the work tree.
 - The test files are the files that the pytest config names (`python_files`, from the gate folder down), and the doctest files that a doctest glob of the config names. A test in any other file is in-source: a batch edits that file and never deletes it.
 
 ## vitest
@@ -38,7 +38,7 @@ Each coverage command writes its output into the coverage folder of the run, out
 - Setup, call and teardown: the duration line of the run gives transform, setup, collect, tests, environment and prepare.
 - Collection and import time: the collect and transform parts of that line.
 - Related tests: `npx vitest related <source files> --run`, or `npx vitest run --changed`.
-- Coverage: `npx vitest run --coverage.enabled --coverage.reporter=cobertura --coverage.reportsDirectory=<coverage folder>/base`. It writes `cobertura-coverage.xml` in that folder, and it deletes that folder first.
+- Coverage: `npx vitest run --coverage.enabled --coverage.reporter=cobertura --coverage.reportsDirectory=<coverage folder>/<side>`. It writes `<coverage folder>/<side>/cobertura-coverage.xml`, and it deletes that folder first.
 
 ## jest
 
@@ -50,7 +50,7 @@ Each coverage command writes its output into the coverage folder of the run, out
 - Setup, call and teardown: the time of each file in the default reporter, and `--verbose` for each test.
 - Collection and import time: none of its own. Time one file with an empty filter.
 - Related tests: `npx jest --findRelatedTests <source files>`.
-- Coverage: `npx jest --coverage --coverageReporters=cobertura --coverageDirectory=<coverage folder>/base`. It writes `cobertura-coverage.xml` in that folder.
+- Coverage: `npx jest --coverage --coverageReporters=cobertura --coverageDirectory=<coverage folder>/<side>`. It writes `<coverage folder>/<side>/cobertura-coverage.xml`.
 
 ## Playwright
 
@@ -74,7 +74,7 @@ Each coverage command writes its output into the coverage folder of the run, out
 - Setup, call and teardown: the JUnit file gives the time of each test. A `TestMain` is the setup of its package.
 - Collection and import time: the build time. Time `go test -run '^$' ./...`.
 - Related tests: none. The tests of a changed file are the tests of its package.
-- Coverage: `go test -coverprofile=<coverage folder>/base.txt ./...`, then `gocover-cobertura < <coverage folder>/base.txt > <coverage folder>/base.xml`.
+- Coverage: `go test -coverprofile=<coverage folder>/<side>.txt ./...`, then `gocover-cobertura < <coverage folder>/<side>.txt > <coverage folder>/<side>.xml`.
 
 ## cargo-nextest
 
@@ -86,5 +86,5 @@ Each coverage command writes its output into the coverage folder of the run, out
 - Setup, call and teardown: the JUnit file gives the time of each test. A setup script of the profile is the setup.
 - Collection and import time: the build time. Time `cargo nextest list`.
 - Related tests: a filterset such as `-E 'rdeps(<crate>)'` runs the tests of the crates that depend on a crate.
-- Coverage: `cargo llvm-cov nextest --cobertura --output-path <coverage folder>/base.xml`.
+- Coverage: `cargo llvm-cov nextest --cobertura --output-path <coverage folder>/<side>.xml`.
 - A Rust unit-test module in `src/` is in-source: a batch edits that file and never deletes it.

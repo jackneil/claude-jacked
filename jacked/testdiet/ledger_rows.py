@@ -15,6 +15,7 @@ from pathlib import Path
 
 from jacked.testdiet import deadtarget, privacy, treelookup
 from jacked.testdiet.ledger_model import (
+    LedgerPlace,
     AREA_STATES,
     COVERAGE_FIELDS,
     COVERAGE_SIDE_FIELDS,
@@ -299,6 +300,14 @@ def _failing_sets(check: Check) -> None:
             check.add(None, "a brittle failing set names no fix row or cut row")
         if item.get("base") not in RESULTS:
             check.add(None, "the base of a failing set is not passed or failed")
+
+
+def coverage_problems(block, top: Path) -> list[str]:
+    """The lines of the shape check of the coverage ``block`` (ruling 32). ``covdiff`` runs it before it writes."""
+    value = {"coverage": block}
+    check = Check(ledger=value, place=LedgerPlace(store=top, ledger_dir=top, top=top))
+    _coverage(check, top)
+    return [problem.text for problem in check.problems]
 
 
 def _coverage(check: Check, top: Path) -> None:

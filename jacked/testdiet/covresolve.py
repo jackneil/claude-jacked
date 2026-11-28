@@ -19,7 +19,13 @@ import re
 from collections.abc import Container, Iterable
 from dataclasses import dataclass
 
+from pathlib import Path
+
 from jacked.testdiet.model import one_line
+from jacked.testdiet.treelookup import relative_path
+
+#: The root of ``relative_path`` for a relative name: the rule reads no root for it.
+_NO_ROOT = Path("/")
 
 
 class CoverageError(ValueError):
@@ -101,17 +107,24 @@ def shown_name(name: str, below: str | None) -> str:
     folder, a Windows drive, a share, a name that climbs out of the top)
     never goes into it: only its last part does. ``below`` is the part of
     an absolute name below the root: it is normalized before the check
-    too, so ``..`` and ``//`` after the root cannot pass.
+    too, so ``..`` and ``//`` after the root cannot pass. The check is the
+    path rule of the ledger (``treelookup.relative_path``), so each name
+    passes ``ledger verify``: a ``%`` and a ``:`` of the last part are
+    percent-escaped.
 
     >>> shown_name("src/./a.py", None), shown_name("C:\\Users\\u\\b.py", None), shown_name("../../home/u/c.py", None)
     ('src/a.py', 'b.py', 'c.py')
     >>> shown_name("/w/../../u/d.py", "../../u/d.py"), shown_name("/w//home/u/e.py", "/home/u/e.py")
     ('d.py', 'e.py')
+    >>> shown_name("src/a:b.py", None), shown_name("webpack:///./src/a.ts", None), shown_name("C:foo.py", None)
+    ('a%3Ab.py', 'a.ts', 'C%3Afoo.py')
     """
     inside = _inside(name if below is None else below)
-    if inside is not None and inside != ".":
+    if inside is not None and relative_path(inside, root=_NO_ROOT) == inside:
         return inside
-    return re.split(r"[\\/]", name.rstrip("/\\"))[-1] or "unnamed"
+    last = re.split(r"[\\/]", name.rstrip("/\\"))[-1]
+    last = last.replace("%", "%25").replace(":", "%3A")  # a ":" part is no path of the ledger (a Windows drive)
+    return last if last not in ("", ".", "..") else "unnamed"
 
 
 def resolve_cobertura(cob: Cobertura, holds: Container[str], root: str | tuple[str, ...]) -> Resolved:

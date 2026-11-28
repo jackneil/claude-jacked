@@ -262,3 +262,27 @@ def test_prefetch_sends_a_name_that_is_not_utf8_as_its_bytes(tmp_path, monkeypat
         tree.prefetch(top, [f"{head}:tests/test_\udcff.py", f"{head}^{{tree}}"])
         assert tree.rev(top, f"{head}^{{tree}}") == head
         assert tree.rev(top, f"{head}:tests/test_\udcff.py") is None
+
+
+def test_the_held_files_of_a_large_baseline_run_at_most_two_git_processes(tmp_path, monkeypatch):
+    # covdiff classifies each test file of the baseline (in-source or not): the cost must not grow per file.
+    from jacked.testdiet import covdiff
+    from jacked.testdiet.baseline import Baseline
+
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    (top / "pytest.ini").write_text("[pytest]\n", encoding="ascii")
+    cases = []
+    for n in range(60):
+        path = top / f"tests/f{n % 6}/test_{n}.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("def test_x():\n    assert True\n", encoding="ascii")
+        cases.append((f"tests/f{n % 6}/test_{n}.py::test_x", "passed", f"tests/f{n % 6}/test_{n}.py"))
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "sixty test files")
+    tree_hash = git(top, "rev-parse", "HEAD^{tree}")
+    base = Baseline(run_id="20261128T090000000000Z-0a0b0c0d", runner="pytest", folder=".", commit="c", cases=tuple(cases))
+    seen = _git_processes(monkeypatch)
+    tests, in_source = covdiff.held_files(top, tree_hash, base)
+    assert len(tests) == 60 and in_source == frozenset()
+    assert len(seen) <= 2, "; ".join(_names(seen))

@@ -125,8 +125,8 @@ A separate read-only reviewer compares the deleted tests with the kept tests, an
 Where the runner has a coverage tool, compare the coverage after the last batch, on the final tree:
 
 1. Make a folder of its own for the coverage files, outside the work tree: `<git common dir>/jacked-test-diet/<date>-<slug>/coverage/`. An untracked file changes the tree identity, and some tools delete their output folder before a run.
-2. In the run's own worktree, check out the base commit (`git checkout --detach <base commit>`). Run the coverage command of `references/runners.md` there, with its output in that folder. Then check out the branch of the run again.
-3. Run the coverage command on the last commit, in the same worktree, with its output in that folder.
+2. In the run's own worktree, check out the base commit (`git checkout --detach <base commit>`). Run the coverage command of `references/runners.md` there, with the side `base`. Then check out the branch of the run again.
+3. Run the coverage command on the last commit, in the same worktree, with the side `final`. The two sides never share an output file or folder: one file as both sides compares nothing.
 4. Run `jacked tests covdiff --before <base xml> --before-commit <base commit> --after <final xml> --after-commit <final commit> --ledger <ledger>`. Commit the ledger.
 
 `covdiff` refuses a side that resolves no file of its tree, because an empty side finds no lost line. Read its line. When another machine or another folder wrote a file, give `--before-report-root` or `--after-report-root` with the root of the work tree that wrote it. A file that is "not compared" has a coverage that is not known: it does not show that nothing was lost.
