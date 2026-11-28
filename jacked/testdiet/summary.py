@@ -32,12 +32,15 @@ def failing_signature(cases: Iterable[CaseResult]) -> str | None:
 def counts_of(data: RunData | None) -> dict[str, int] | None:
     """Return the number of tests in each state, or None for a run with no report.
 
+    A case counts ``case.count`` tests (ruling 38), so the counts match the
+    total that the runner prints: two vitest tests with one title are two.
+
     >>> counts_of(None) is None
     True
     """
     if data is None:
         return None
-    return {state: sum(1 for case in data.tests if case.state == state) for state in STATES}
+    return {state: sum(case.count for case in data.tests if case.state == state) for state in STATES}
 
 
 def failing_of(data: RunData | None) -> tuple[str, ...]:

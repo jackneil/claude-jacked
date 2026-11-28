@@ -135,7 +135,8 @@ def _file_rows(tests: tuple[CaseResult, ...]) -> list[dict]:
     by_file: dict[str | None, list[CaseResult]] = {}
     for case in tests:
         by_file.setdefault(case.file, []).append(case)
-    rows = [{"file": name, "seconds": _sum(c.seconds for c in cases), "tests": len(cases)}
+    # "tests" counts tests, as the run counts do: a case counts ``case.count`` (ruling 38).
+    rows = [{"file": name, "seconds": _sum(c.seconds for c in cases), "tests": sum(c.count for c in cases)}
             for name, cases in by_file.items()]
     rows.sort(key=lambda r: _seconds_order(r["seconds"], r["file"]))
     return rows

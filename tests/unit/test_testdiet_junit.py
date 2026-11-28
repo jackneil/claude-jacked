@@ -449,3 +449,15 @@ def test_a_partial_capture_that_fails_a_check_changes_no_file(tmp_path, monkeypa
         capture._write_partial({"pytest"}, captured, {"host": "sample-host", "login": "sample-login", "home": home})
     assert {path.name: path.read_bytes() for path in reports.iterdir()} == before
     assert json.loads(provenance_file.read_bytes()) == old
+
+
+@pytest.mark.parametrize("project", ["vitest_duplicate", "jest_duplicate"])
+def test_the_run_counts_and_the_file_column_count_tests_as_the_runner_does(project):
+    # R2-12: the captured total says 3 passed; two of the three tests have one title (count 2).
+    from jacked.testdiet import summary, views
+
+    data = read_junit(fixture_reports(project), root=fixture_project(project), report_root=REPORT_ROOT)
+    total = (Path(__file__).resolve().parents[1] / "fixtures" / "testdiet" / "reports" / f"{project}.total.txt")
+    assert "3 passed" in total.read_text(encoding="utf-8")
+    assert summary.counts_of(data)["passed"] == 3
+    assert {row["file"]: row["tests"] for row in views._file_rows(data.tests)} == {"src/duplicate.test.js": 3}
