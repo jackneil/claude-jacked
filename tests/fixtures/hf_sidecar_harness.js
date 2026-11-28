@@ -186,18 +186,21 @@ const scenarios = {
   async firstFrameReplacedAndRedacted() {
     document.readyState = 'loading';
     const status = h('p', {}, 'Checking your sign-in');
-    body.append(h('main', {}, '', [status]));
+    const ta = field('textarea', 'Notes for Jane Example', 'x');
+    body.append(h('main', {}, '', [status, ta])); document.activeElement = ta;
     install();
     document.dispatchEvent(new Event('DOMContentLoaded'));
     emitPerf('paint', [{ name: 'first-contentful-paint' }]);
     await wait(320); status.ownText = 'Welcome back';
     await wait(300);
     window.__hf.settle();
+    window.__hf.mark(); const p = window.__hf.away(50); await p;
     const r = window.__hf.report();
     const red = window.__hf.report({ redact: true });
     out({
       replaced: r.verdicts.firstFrameReplaced, timeline: r.firstFrameTimeline,
-      redactedLeaks: JSON.stringify(red).includes('Checking') || JSON.stringify(red).includes('Welcome'),
+      plainHasAll: ['Checking', 'Welcome', 'Jane'].every((w) => JSON.stringify(r).includes(w)),
+      redactedLeaks: ['Checking', 'Welcome', 'Jane'].some((w) => JSON.stringify(red).includes(w)),
       redactedShape: red.firstFrameVanished && red.firstFrameVanished[0],
     });
   },
@@ -210,8 +213,8 @@ const scenarios = {
     body.append(h('main', {}, '', [otp, cc, pin, note]));
     install();
     const hashOf = (el) => { document.activeElement = el; return window.__hf.field().valueHash; };
-    let plain = 0x811c9dc5; for (const ch of '482913') { plain ^= ch.charCodeAt(0); plain = Math.imul(plain, 0x01000193); }
-    out({ otp: hashOf(otp), cc: hashOf(cc), pin: hashOf(pin), note: hashOf(note), unsalted: (plain >>> 0).toString(16) });
+    const unkeyed = require('crypto').createHash('sha256').update('482913').digest('hex').slice(0, 16);
+    out({ otp: hashOf(otp), cc: hashOf(cc), pin: hashOf(pin), note: hashOf(note), unsalted: unkeyed });
   },
   // window.__hf cannot be replaced or patched by a page script after install.
   async apiIsLocked() {

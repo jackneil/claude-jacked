@@ -63,8 +63,49 @@
   const styleOf = window.getComputedStyle.bind(window);
   const defineProp = Object.defineProperty;
   const now = () => Math.round(perfNow());
-  // Per-install salt: fingerprints compare within one run but cannot be brute-forced offline.
-  const SALT = (() => { const a = new Uint32Array(2); crypto.getRandomValues(a); return `${a[0].toString(16)}${a[1].toString(16)}`; })();
+  // Per-install 128-bit key: fingerprints compare within one run, and nobody holding a report
+  // can brute-force them without the key, which never leaves this closure.
+  const KEY = (() => { const a = new Uint32Array(4); crypto.getRandomValues(a); return [...a].map((x) => x.toString(16).padStart(8, '0')).join(''); })();
+  const utf8 = new TextEncoder();
+  // sha256:begin (synchronous SHA-256, FIPS 180-4; report() and field() must stay synchronous)
+  const K256 = new Uint32Array([
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ]);
+  const sha256 = (bytes) => {
+    const H = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+    const len = bytes.length, size = ((len + 9 + 63) >> 6) << 6;
+    const m = new Uint8Array(size); m.set(bytes); m[len] = 0x80;
+    const dv = new DataView(m.buffer);
+    dv.setUint32(size - 8, Math.floor(len / 0x20000000)); dv.setUint32(size - 4, (len * 8) >>> 0);
+    const w = new Uint32Array(64);
+    for (let o = 0; o < size; o += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(o + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const x = w[i - 15], y = w[i - 2];
+        const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+        const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+      }
+      let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (let i = 0; i < 64; i++) {
+        const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+        const t1 = (h + S1 + ((e & f) ^ (~e & g)) + K256[i] + w[i]) | 0;
+        const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+        const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+    return [...H].map((x) => x.toString(16).padStart(8, '0')).join('');
+  };
+  // sha256:end
   const S = {
     events: [], shifts: [], removals: [], marks: [], firstFrame: null, settled: null,
     restoreFrame: null, preLeaveFrame: null, injectedAt: document.readyState, away: [],
@@ -97,8 +138,8 @@
       || el.getAttribute('placeholder') || el.name || el.type || '';
     return `[${el.tagName.toLowerCase()}${el.type && el.tagName === 'INPUT' ? ':' + el.type : ''} ${clean(label).slice(0, 60)}]`;
   };
-  const fnv = (str) => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); };
-  const hashText = (str) => fnv(SALT + str);
+  // Keyed fingerprint: SHA-256 of key, separator, text, cut to 64 bits.
+  const hashText = (str) => sha256(utf8.encode(`${KEY}\u0000${str}`)).slice(0, 16);
   const SECRET_TOKENS = new Set(['one-time-code', 'current-password', 'new-password']);
   const SECRET_NAME = /pass(word|wd)?|otp|one.?time|code|pin|cvc|cvv|csc|ssn|secret|token/i;
   // A field whose value must never be fingerprinted: short secrets are guessable from a hash.
@@ -317,8 +358,10 @@
     },
     report(opts = {}) {
       // Redacted reports carry text as { len, h }: lengths and salted fingerprints still compare.
-      const T = (l) => (opts.redact ? { len: l.length, h: hashText(l) } : l);
+      const T = (l) => (opts.redact && typeof l === 'string' ? { len: l.length, h: hashText(l) } : l);
       const TL = (arr) => (arr ? arr.map(T) : arr);
+      // A field key carries its label text, and a DOM descriptor can carry an id: redact both.
+      const TF = (f) => (f && opts.redact ? { ...f, key: T(f.key) } : f);
       // When did the page come back? A simulated away() records it; a real tab switch
       // shows as visibilitychange hidden followed by visibilitychange visible.
       let realReturn = null, sawHidden = false;
@@ -383,7 +426,7 @@
         hide: realHide ? 'real' : (simulated != null ? S.away[S.away.length - 1].how : 'none'),
         events: S.events.slice(-60),
         continuity: c ? { ...c, remounted: TL(c.remounted), removed: TL(c.removed) } : c,
-        field: { before: fb, atReturn: S.fieldAtReturn, at1500: f15, frozenAtCapture: S.fieldSnap, keysTypedAfterReturn: typed, liveNow: valueNow },
+        field: { before: TF(fb), atReturn: TF(S.fieldAtReturn), at1500: TF(f15), frozenAtCapture: TF(S.fieldSnap), keysTypedAfterReturn: typed, liveNow: TF(valueNow) },
         returnFrames: rf ? {
           busyAtReturn: rf.busy, indicatorsAtReturn: TL(rf.indicators), missingAtReturn: TL(missingAtReturn.slice(0, 20)),
           popIn: popIn ? TL(popIn.slice(0, 20)) : null, vanishedAfterReturn: vanishedAfterReturn ? TL(vanishedAfterReturn.slice(0, 20)) : null,
@@ -391,8 +434,12 @@
           dippedAt300: dippedAt300 ? TL(dippedAt300.slice(0, 20)) : null,
           at300: rf300 ? rf300.lines.length : null,
         } : null,
-        shifts: { unexpectedTotal: +unexpected.reduce((a, s) => a + s.value, 0).toFixed(4), afterReturn, all: S.shifts.slice(-30) },
-        removalsAfterReturn: removalsAfterReturn.slice(0, 20).map((r) => ({ ...r, text: T(r.text) })),
+        shifts: {
+          unexpectedTotal: +unexpected.reduce((a, s) => a + s.value, 0).toFixed(4),
+          afterReturn: afterReturn.map((x) => ({ ...x, sources: TL(x.sources) })),
+          all: S.shifts.slice(-30).map((x) => ({ ...x, sources: TL(x.sources) })),
+        },
+        removalsAfterReturn: removalsAfterReturn.slice(0, 20).map((r) => ({ ...r, node: T(r.node), parent: T(r.parent), text: T(r.text) })),
         firstFrame: ff ? { t: ff.t, busy: ff.busy, lines: TL(ff.lines.slice(0, 40)) } : null,
         firstFrameVanished: vanished ? TL(vanished.slice(0, 30)) : null,
         firstFrameMissing: appeared ? TL(appeared.slice(0, 30)) : null,

@@ -137,6 +137,7 @@ def test_sidecar_never_copies_field_values():
     assert "current-password" in js and "one-time-code" in js
     # Fingerprints carry a per-install salt, and redacted reports carry no page text.
     assert "crypto.getRandomValues" in js and "opts.redact" in js
+    assert "fnv(" not in js  # an unkeyed 32-bit hash reduces any prefix salt to a 32-bit state
 
 
 NODE = shutil.which("node")
@@ -242,6 +243,7 @@ def test_sidecar_measures_a_replaced_first_frame_and_redacts_on_request():
     assert out["replaced"] is True
     [entry] = out["timeline"]
     assert entry["line"] == "Checking your sign-in" and 250 <= entry["shownMs"] <= 1500
+    assert out["plainHasAll"] is True  # the unredacted report does carry the text, so the check below is real
     assert out["redactedLeaks"] is False
     assert set(out["redactedShape"]) == {"len", "h"} and out["redactedShape"]["len"] == 21
 
@@ -250,7 +252,7 @@ def test_sidecar_measures_a_replaced_first_frame_and_redacts_on_request():
 def test_sidecar_never_fingerprints_secret_fields_and_salts_the_rest():
     out = _run_scenario("secretFieldsHaveNoFingerprint")
     assert out["otp"] is None and out["cc"] is None and out["pin"] is None
-    assert out["note"] and out["note"] != out["unsalted"]
+    assert out["note"] and len(out["note"]) == 16 and out["note"] != out["unsalted"]
 
 
 @pytest.mark.skipif(NODE is None, reason="node not installed")
@@ -297,3 +299,21 @@ def test_jacked_setup_seed_examples_name_their_database_and_copy_the_sidecar():
     text = (ENGINES / "commands" / "jacked-setup.md").read_text(encoding="utf-8")
     assert text.count("its database target named explicitly (host, port and database)") == 2
     assert "When you generate the qa or ux target, also copy the human-factors sidecar" in text
+
+
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_sidecar_sha256_matches_node_crypto():
+    # The fingerprint is a keyed SHA-256; a wrong constant or padding bug would weaken it silently.
+    js = SIDECAR.read_text(encoding="utf-8")
+    block = js[js.index("// sha256:begin"):js.index("// sha256:end")]
+    check = block + r"""
+const { createHash } = require('crypto');
+const enc = new TextEncoder();
+const inputs = ['', 'abc', 'a'.repeat(55), 'a'.repeat(56), 'a'.repeat(63), 'a'.repeat(64), 'a'.repeat(119),
+  'abcdbcdecdefdefgefghfghighijhijkijkljklmjklmnklmnomnopnopq', 'é漢字🙂 dose 5 mg', 'x'.repeat(5000)];
+const bad = inputs.filter((s) => sha256(enc.encode(s)) !== createHash('sha256').update(s).digest('hex'));
+console.log(JSON.stringify({ bad: bad.map((s) => s.length) }));
+"""
+    proc = subprocess.run([NODE, "-e", check], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout.strip()) == {"bad": []}
