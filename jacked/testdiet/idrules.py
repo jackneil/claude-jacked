@@ -22,7 +22,8 @@ and 47, and ruling 52).
   one test at least, and the claims add up to the loss.
 - A cut row (delete or consolidate) takes the tests of its ID that the
   batch removed, after the claims of the rename rows of that ID; each cut
-  row must take one at least. A consolidate row merges: each
+  row must take one at least. A delete row with ``renamed_to`` keeps the
+  count, as a rename row does (R5-3). A consolidate row merges: each
   of its new IDs gains exactly one test, and two or more consolidate rows
   that name one new ID share that test.
 - A restore row (retain, with ``restore_reason``) claims the arrivals of
@@ -103,13 +104,13 @@ class _Flow:
 
     def read(self, current: Sequence[tuple[str, Mapping]]) -> None:
         renames = []
-        self.renamed_away = {row["id"] for _, row in current if row["mark"] not in CUTS and _renames_away(row)}
+        self.renamed_away = {row["id"] for _, row in current if row["mark"] != "consolidate" and _renames_away(row)}
         for label, row in current:
             test_id = row["id"]
-            if row["mark"] in CUTS:
+            if row["mark"] == "consolidate" or (row["mark"] in CUTS and not _renames_away(row)):
                 self.cuts.setdefault(test_id, []).append((label, row["mark"]))
                 self.merged.update(new for new in row.get("renamed_to") or [] if new != test_id)
-            elif _renames_away(row):
+            elif _renames_away(row):  # R5-3: a delete row with renamed_to keeps the count, as a rename row does
                 renames.append((label, row))
             elif _restores(row):
                 self.restores.setdefault(test_id, []).append(label)

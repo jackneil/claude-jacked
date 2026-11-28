@@ -166,6 +166,16 @@ CASES = {
     "R5-2d-two-batches-rename-onto-one-new-id": (
         lambda: [_rename("R001", A, [X]), dict(_rename("R002", B, [X]), batch=3)],
         [*_without(BASE, A), X], [*_without(BASE, A, B), X, X], 3, set()),
+    # R5-3: a delete row with renamed_to keeps the count, as a rename row does. Only consolidate merges.
+    "R5-3-a-delete-with-renamed-to-of-two-a-to-one-x": (
+        lambda: [applied("R001", A, kind="shape", keeper=None, renamed_to=[X])], [*BASE, A], [*_without(BASE, A), X],
+        1, {("R001", _count_line(2, A, X, 1))}),
+    "R5-3-a-delete-with-renamed-to-of-two-a-to-two-x": (
+        lambda: [applied("R001", A, kind="shape", keeper=None, renamed_to=[X])], [*BASE, A],
+        [*_without(BASE, A), X, X], 1, set()),
+    "T2-two-speed-rows-merge-into-one-test": (
+        lambda: [_rename("R001", A, [X], "speed"), _rename("R002", B, [X], "speed")],
+        BASE, [*_without(BASE, A, B), X], 1, {("R001", static_merge_line(X)), ("R002", static_merge_line(X))}),
     # The implementer's readings (labelled in the report; the lead rules). Each fails closed.
     # Reading 2: a cut and a restore of one ID in one batch.
     "reading2-a-cut-and-a-restore-of-one-id": (
