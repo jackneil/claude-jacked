@@ -26,12 +26,12 @@ from jacked.api.main import app
 from jacked.api.serving import SERVER_SETTINGS
 from tests.unit.api.test_local_request import (  # noqa: F401 - fixtures
     HOOK,
-    RAW_TCP_FORWARDS,
     TAILNET_IP,
     _remote_access,
     db,
     settings_writes,
 )
+from tests.unit.api.test_local_request_forward import RAW_TCP_FORWARDS
 from tests.unit.service.test_multi_socket_serving import (  # noqa: F401 - fixture
     _bind_ephemeral_loopback,
     _isolate_home,

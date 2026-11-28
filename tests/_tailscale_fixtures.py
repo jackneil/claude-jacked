@@ -1,0 +1,99 @@
+"""The fake ``tailscale serve`` config of every test, and the fixture that installs one.
+
+``tests/conftest.py`` imports both fixtures, so pytest finds them for every
+test. Moved from tests/conftest.py.
+"""
+
+import subprocess
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fake_tailscale_serve_status(request, monkeypatch):
+    """No test reads the real ``tailscale serve`` config.
+
+    ``request_is_local`` asks ``jacked.service.serve_forward`` whether a raw
+    TCP forward exists, so almost every route test reaches it. Each test
+    gets a fresh probe (no cache leaks from one test to the next) whose fake
+    CLI reports no serve config, which checks at once instead of in a
+    thread, and which starts no watch thread. A call of the real CLI (a
+    probe built with no ``run``) fails the test. A test that needs a
+    forward installs its own probe. A test marked ``real_tailscale_seam``
+    keeps the real ``_run_cli`` and must mock ``subprocess.run`` itself.
+    """
+    from jacked.service import serve_config, serve_forward, tailscale_cli
+    from jacked.service.serve_config import LocalAddresses
+
+    real_calls: list[list[str]] = []
+
+    def _real_cli(args, timeout):
+        real_calls.append(list(args))
+        raise RuntimeError("test tripwire: the real tailscale CLI")
+
+    def _no_serve_config(args, timeout):
+        return subprocess.CompletedProcess(["tailscale", *args], 0, "{}\n", "")
+
+    if request.node.get_closest_marker("real_tailscale_seam") is None:
+        monkeypatch.setattr(serve_forward, "_run_cli", _real_cli)
+    # No sign of tailscaled (serve_config asks when no CLI is found): the
+    # answer never depends on the paths of the host. A test sets its own.
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: ())
+    # No bind error is logged yet, so no log test depends on the test order.
+    monkeypatch.setattr(serve_config, "_bind_warnings", {})
+    monkeypatch.setattr(
+        serve_forward,
+        "PROBE",
+        serve_forward.ServeForwardProbe(
+            run=_no_serve_config,
+            spawn=lambda check: check(),
+            watch_spawn=lambda loop: None,
+            local=LocalAddresses,
+        ),
+    )
+    yield
+    assert not real_calls, f"a test ran the real tailscale CLI: {real_calls}"
+
+
+@pytest.fixture
+def tailscale_serve_config(monkeypatch):
+    """Install a fake ``tailscale serve status --json`` answer.
+
+    Call it with the config (a dict, dumped as JSON) or with a callable that
+    stands in for the CLI. Keyword arguments go to the probe (``local``,
+    ``store``). The service port is 8321 and no bind plan is
+    active, so ``serve_forward.service_port()`` is 8321. The address test
+    (``serve_config.is_own_address``) is a loopback-only fake, so no answer
+    depends on the addresses of the host. Returns the probe.
+    """
+    import json
+
+    from jacked.api.remote_access import is_loopback_address
+    from jacked.service import bind, serve_config, serve_forward
+    from jacked.service.serve_config import LocalAddresses
+
+    monkeypatch.setattr(bind, "_active_plan", None)
+    monkeypatch.setenv("JACKED_PORT", "8321")
+    # With no plan, serve_forward.plan_addresses reads JACKED_HOST.
+    monkeypatch.delenv("JACKED_HOST", raising=False)
+    # Never the host's own interfaces: only loopback is "this machine" here.
+    # A test that needs another answer patches serve_config.is_own_address.
+    monkeypatch.setattr(serve_config, "is_own_address", is_loopback_address)
+
+    def install(config, **options):
+        if callable(config):
+            run = config
+        else:
+            text = json.dumps(config)
+
+            def run(args, timeout):
+                return subprocess.CompletedProcess(["tailscale", *args], 0, text, "")
+
+        options = {"local": LocalAddresses, **options}
+        probe = serve_forward.ServeForwardProbe(
+            run=run, spawn=lambda check: check(), watch_spawn=lambda loop: None, **options
+        )
+        monkeypatch.setattr(serve_forward, "PROBE", probe)
+        return probe
+
+    return install

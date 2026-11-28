@@ -26,13 +26,16 @@ import pytest
 _PROBE_TEST_FILES = frozenset({
     "test_serve_config.py",
     "test_serve_config_bind_fold.py",
+    "test_serve_config_bind_lines.py",
     "test_serve_forward.py",
     "test_serve_forward_log.py",
     "test_serve_forward_no_cli.py",
     "test_serve_forward_state.py",
+    "test_serve_forward_wiring.py",
     "test_serve_store.py",
     "test_tailscale_cli_fix.py",
     "test_tailscale_cli_trust.py",
+    "test_tailscale_cli_trust_reasons.py",
     "test_tailscale_signs.py",
 })
 _FAILED_CHECK = "tailscale serve check failed"

@@ -91,51 +91,8 @@ assert (
     is _REAL_SUBPROCESS_RUN
 ), "the Keychain backend default bound to a patched subprocess.run"
 
-# Starlette's TestClient connects as the host NAME "testclient" by default.
-# jacked.api.remote_access.request_is_local accepts only a loopback ADDRESS,
-# so a test that passes no ``client`` connects as LOCAL_TEST_PEER, which is
-# what a browser on the host sends. A test that passes ``client`` keeps it,
-# so a test can still connect as a tailnet peer or as "testclient". This runs
-# at import, before a test module builds a client at module level.
-#
-# Starlette also adds its own headers (user-agent, and the websocket upgrade
-# headers) to the headers dict that a test passes, in place. A test that
-# passes a shared table then changes it for every later test. The two
-# wrappers below give Starlette a copy, so no test can change a shared dict.
-# tests/unit/api/test_local_request.py pins it.
-from starlette.testclient import TestClient as _TestClient  # noqa: E402
-
-LOCAL_TEST_PEER = ("127.0.0.1", 50000)
-# The index of each parameter in the signature, self included. The
-# positional arguments after self reach a parameter only when there are
-# at least that many.
-_INIT_PARAMETERS = list(inspect.signature(_TestClient.__init__).parameters)
-_CLIENT_POSITION = _INIT_PARAMETERS.index("client")
-_HEADERS_POSITION = _INIT_PARAMETERS.index("headers")
-_TESTCLIENT_INIT = _TestClient.__init__
-_TESTCLIENT_WEBSOCKET_CONNECT = _TestClient.websocket_connect
-
-
-def _testclient_init_as_local_peer(self, *args, **kwargs):
-    if "client" not in kwargs and len(args) < _CLIENT_POSITION:
-        kwargs["client"] = LOCAL_TEST_PEER
-    if isinstance(kwargs.get("headers"), dict):
-        kwargs["headers"] = dict(kwargs["headers"])
-    elif len(args) >= _HEADERS_POSITION and isinstance(args[_HEADERS_POSITION - 1], dict):
-        args = list(args)
-        args[_HEADERS_POSITION - 1] = dict(args[_HEADERS_POSITION - 1])
-    _TESTCLIENT_INIT(self, *args, **kwargs)
-
-
-def _testclient_websocket_connect_with_a_copy(self, *args, **kwargs):
-    if isinstance(kwargs.get("headers"), dict):
-        kwargs["headers"] = dict(kwargs["headers"])
-    return _TESTCLIENT_WEBSOCKET_CONNECT(self, *args, **kwargs)
-
-
-_TestClient.__init__ = _testclient_init_as_local_peer
-_TestClient.websocket_connect = _testclient_websocket_connect_with_a_copy
-
+import tests._local_test_client  # noqa: E402, F401 - every TestClient connects as 127.0.0.1
+from tests._tailscale_fixtures import _fake_tailscale_serve_status, tailscale_serve_config  # noqa: E402, F401
 
 # --------------------------------------------------------------------------- #
 # Tripwire: nothing may replace the pytest process.
@@ -411,96 +368,6 @@ class _InertIdentityWatcher:
 
     def status(self):
         return {"disabled": False, "accounts": {}}
-
-
-@pytest.fixture(autouse=True)
-def _fake_tailscale_serve_status(request, monkeypatch):
-    """No test reads the real ``tailscale serve`` config.
-
-    ``request_is_local`` asks ``jacked.service.serve_forward`` whether a raw
-    TCP forward exists, so almost every route test reaches it. Each test
-    gets a fresh probe (no cache leaks from one test to the next) whose fake
-    CLI reports no serve config, which checks at once instead of in a
-    thread, and which starts no watch thread. A call of the real CLI (a
-    probe built with no ``run``) fails the test. A test that needs a
-    forward installs its own probe. A test marked ``real_tailscale_seam``
-    keeps the real ``_run_cli`` and must mock ``subprocess.run`` itself.
-    """
-    from jacked.service import serve_config, serve_forward, tailscale_cli
-    from jacked.service.serve_config import LocalAddresses
-
-    real_calls: list[list[str]] = []
-
-    def _real_cli(args, timeout):
-        real_calls.append(list(args))
-        raise RuntimeError("test tripwire: the real tailscale CLI")
-
-    def _no_serve_config(args, timeout):
-        return subprocess.CompletedProcess(["tailscale", *args], 0, "{}\n", "")
-
-    if request.node.get_closest_marker("real_tailscale_seam") is None:
-        monkeypatch.setattr(serve_forward, "_run_cli", _real_cli)
-    # No sign of tailscaled (serve_config asks when no CLI is found): the
-    # answer never depends on the paths of the host. A test sets its own.
-    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: ())
-    # No bind error is logged yet, so no log test depends on the test order.
-    monkeypatch.setattr(serve_config, "_bind_warnings", {})
-    monkeypatch.setattr(
-        serve_forward,
-        "PROBE",
-        serve_forward.ServeForwardProbe(
-            run=_no_serve_config,
-            spawn=lambda check: check(),
-            watch_spawn=lambda loop: None,
-            local=LocalAddresses,
-        ),
-    )
-    yield
-    assert not real_calls, f"a test ran the real tailscale CLI: {real_calls}"
-
-
-@pytest.fixture
-def tailscale_serve_config(monkeypatch):
-    """Install a fake ``tailscale serve status --json`` answer.
-
-    Call it with the config (a dict, dumped as JSON) or with a callable that
-    stands in for the CLI. Keyword arguments go to the probe (``local``,
-    ``store``). The service port is 8321 and no bind plan is
-    active, so ``serve_forward.service_port()`` is 8321. The address test
-    (``serve_config.is_own_address``) is a loopback-only fake, so no answer
-    depends on the addresses of the host. Returns the probe.
-    """
-    import json
-
-    from jacked.api.remote_access import is_loopback_address
-    from jacked.service import bind, serve_config, serve_forward
-    from jacked.service.serve_config import LocalAddresses
-
-    monkeypatch.setattr(bind, "_active_plan", None)
-    monkeypatch.setenv("JACKED_PORT", "8321")
-    # With no plan, serve_forward.plan_addresses reads JACKED_HOST.
-    monkeypatch.delenv("JACKED_HOST", raising=False)
-    # Never the host's own interfaces: only loopback is "this machine" here.
-    # A test that needs another answer patches serve_config.is_own_address.
-    monkeypatch.setattr(serve_config, "is_own_address", is_loopback_address)
-
-    def install(config, **options):
-        if callable(config):
-            run = config
-        else:
-            text = json.dumps(config)
-
-            def run(args, timeout):
-                return subprocess.CompletedProcess(["tailscale", *args], 0, text, "")
-
-        options = {"local": LocalAddresses, **options}
-        probe = serve_forward.ServeForwardProbe(
-            run=run, spawn=lambda check: check(), watch_spawn=lambda loop: None, **options
-        )
-        monkeypatch.setattr(serve_forward, "PROBE", probe)
-        return probe
-
-    return install
 
 
 @pytest.fixture(autouse=True)
