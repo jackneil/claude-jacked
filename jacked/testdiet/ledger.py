@@ -240,7 +240,7 @@ def _chain(check: Check) -> None:
         _links(check, base)
     if is_hex(check.final_tree) and tree.rev(check.place.top, f"{check.final_tree}^{{tree}}") is None:
         check.add(None, "the final tree of the chain is not in the repository")
-    elif check.batches and is_hex(check.final_tree):
+    elif not outside and is_hex(check.final_tree):
         _head_link(check)
 
 
@@ -266,20 +266,27 @@ def _head_link(check: Check) -> None:
 
     So a commit after the last ``jacked tests ids`` cannot change a test,
     or any other file, with no check. The ledger commit changes only run
-    files, so it passes.
+    files, so it passes. A ledger with no batch entry ties HEAD to
+    ``base_tree`` in the same way (R4-2): with no batch, no change of the
+    work has a check, so a ledger cannot pass by having no entry.
     """
-    last = max(check.batches)
+    last = max(check.batches) if check.batches else None
+    final = check.final_tree
+    expected = f"the after tree of batch {last}" if last is not None else "base_tree"
     head = tree.rev(check.place.top, "HEAD^{tree}")
     if head is None:
-        check.add(None, f"HEAD names no commit, so ledger verify cannot check it against the after tree of "
-                        f"batch {last}")
+        check.add(None, f"HEAD names no commit, so ledger verify cannot check it against {expected}")
         return
-    final = check.final_tree
     text, _ = link_problem(Path(check.place.top), check.folder, (final, head),
-                           (f"the after tree of batch {last} ({final[:12]})", f"the tree of HEAD ({head[:12]})"))
-    if text is not None:
+                           (f"{expected} ({final[:12]})", f"the tree of HEAD ({head[:12]})"))
+    if text is None:
+        return
+    if last is not None:
         check.add(None, f"{text}: a commit after the last batch changed the work, so check that change in a "
                         "batch of its own (jacked tests ids)")
+    else:
+        check.add(None, f"{text}: the ledger has no batch, so no change of the work has a check; check each change "
+                        "in a batch (jacked tests ids)")
 
 
 def _entries(check: Check, raw: Mapping) -> dict[int, dict]:

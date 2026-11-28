@@ -1676,6 +1676,32 @@ def test_ledger_verify_refuses_a_commit_after_the_last_batch(repo, here, change)
     assert result.exit_code == 1 and has_line(result, "differs from the after tree of batch 1"), result.stderr
 
 
+def test_ledger_verify_refuses_a_ledger_with_no_batch_whose_head_is_not_base_tree(repo, here):
+    # R4-2, probe P1b: ids passes batch 1, then one commit drops a test and empties batches and rows. With no batch
+    # entry, verify ran no HEAD link and said "the ledger is ready: 0 rows". Now HEAD must be base_tree outside the
+    # run files, and one line names both trees.
+    _batch_1_done(repo)
+    drop_subtracts(repo)()
+    value = read_ledger(repo)
+    value.update(batches={}, rows=[], id_command_sha=None)
+    write_ledger(repo, value)
+    commit_all(repo.repo, "drop a test and the batches")
+    head = tree.rev(repo.top, "HEAD^{tree}")
+    expected = (f"the tree of HEAD ({head[:12]}) differs from base_tree ({value['base_tree'][:12]}) outside the run "
+                "files: 2 paths, such as tests/test_calc.py: the ledger has no batch, so no change of the work has a "
+                "check; check each change in a batch (jacked tests ids)")
+    assert [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place)] == [expected]
+    result = invoke("ledger", "verify", str(ledger_file(repo)))
+    assert result.exit_code == 1 and result.stderr.splitlines() == [f"jacked tests: {expected}"], result.stderr
+
+
+def test_ledger_verify_accepts_a_ledger_with_no_batch_whose_head_is_base_tree(repo, here):
+    # The control of R4-2: a fresh ledger, committed alone, changes only run files.
+    write_ledger(repo, make_ledger(repo, []))
+    commit_all(repo.repo, "the ledger")
+    assert ledger.verify_ledger(read_ledger(repo), repo.place) == []
+
+
 # --------------------------------------------------------------------------- R2-1: earlier batches are history
 
 ADDS_BODY = b"def test_adds():\n    assert add(1, 2) == 3\n"
