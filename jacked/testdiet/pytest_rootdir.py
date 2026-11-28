@@ -109,7 +109,12 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
 
 
 def _named_below(dotted: str, by_name: Mapping[str, list[str]]) -> str | None:
-    """The longest dotted prefix of ``dotted`` that is a ``.py`` file below a folder (not at the top), or None."""
+    """The longest dotted prefix of ``dotted`` that is a ``.py`` file below a folder (not at the top), or None.
+
+    >>> names = {"pkg.py": ["tests/pkg.py"], "test_x.py": ["tests/pkg/test_x.py", "xpkg/test_x.py"], "a.py": ["a.py"]}
+    >>> _named_below("pkg.test_x.TestG", names), _named_below("a", names), _named_below("kg.test_x", names)
+    ('pkg/test_x.py', None, None)
+    """
     parts = dotted.split(".")
     for end in range(len(parts), 0, -1):
         rel = "/".join(parts[:end]) + ".py"

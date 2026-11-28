@@ -248,7 +248,7 @@ LEDGER = ('{{"version": 1, "scope": "full", "base_tree": "{tree}", "gate_command
           '"id_command_sha": null, "coverage": null, "areas": {{}}, "failing_sets": [], "batches": {{}}, "rows": []}}\n')
 
 
-def _run_gate(scratch, monkeypatch, files: dict, args: list[str]):
+def _run_gate(scratch, monkeypatch, files: dict, args: list[str], kind: tuple = ("--kind", "full")):
     """Commit ``files`` and a ledger, then run a real pytest gate through jacked tests run --kind full."""
     top, tree_hash = _tree_of(scratch, files)
     (top / "docs" / "test-diet" / "r1").mkdir(parents=True)
@@ -257,7 +257,7 @@ def _run_gate(scratch, monkeypatch, files: dict, args: list[str]):
     monkeypatch.chdir(top)
     argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", *args,
             "--junitxml={junit}"]
-    result = CliRunner().invoke(main, ["tests", "run", "--kind", "full", "--runner", "pytest", "--", *argv],
+    result = CliRunner().invoke(main, ["tests", "run", *kind, "--runner", "pytest", "--", *argv],
                                 catch_exceptions=False)
     return top, result
 
@@ -285,3 +285,11 @@ def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch
     assert ids.exit_code == 1, ids.stderr
     for flag in ("--before", "--after"):
         assert f"jacked tests: {flag} {run_id}: {line}" in ids.stderr.splitlines(), ids.stderr
+
+
+def test_a_pytest_run_that_is_not_full_gets_no_rootdir_line(scratch, monkeypatch):
+    # Only a full run can be a ref of ids, so only a full run gets the check (ruling 51).
+    files, args, _ = RUNS["shifted"]
+    _, result = _run_gate(scratch, monkeypatch, files, args, kind=())
+    assert result.exit_code == 0, result.stderr
+    assert not [text for text in result.stderr.splitlines() if "rootdir" in text], result.stderr
