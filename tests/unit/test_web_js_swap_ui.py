@@ -139,7 +139,10 @@ const SRC = fs.readFileSync(TARGET, 'utf8');
 if (TARGET.endsWith('websocket.js')) {
     eval(SRC + '\n;global.__jackedWS = jackedWS;');
 } else {
-    eval(TARGET.endsWith('auto-swap.js') ? SRC + '\n;\n' + fs.readFileSync(TARGET.replace(/auto-swap\.js$/, 'auto-swap-pause.js'), 'utf8') : SRC);  // with its split pause block, as on the page
+    // auto-swap.js with its split scripts (the pause block and the decision
+    // detail row), as on the page.
+    const split = (name) => fs.readFileSync(TARGET.replace(/auto-swap\.js$/, name), 'utf8');
+    eval(TARGET.endsWith('auto-swap.js') ? [SRC, split('auto-swap-pause.js'), split('decision-detail.js')].join('\n;\n') : SRC);
 }
 """
 
@@ -159,7 +162,8 @@ def _run_js(tmp_path, snippet, js_file=AUTO_SWAP_JS):
 
 @pytest.mark.parametrize(
     "js_file",
-    [AUTO_SWAP_JS, AUTO_SWAP_JS.with_name("auto-swap-pause.js"), ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, WEBSOCKET_JS, UTILS_JS],
+    [AUTO_SWAP_JS, AUTO_SWAP_JS.with_name("auto-swap-pause.js"), AUTO_SWAP_JS.with_name("decision-detail.js"),
+     ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, WEBSOCKET_JS, UTILS_JS],
     ids=lambda p: p.name,
 )
 def test_node_syntax_check(js_file):

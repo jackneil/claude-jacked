@@ -10,8 +10,9 @@ the elements with an id).
 
 The tests that use it: test_web_js_accounts_rerender_gate.py (the write and
 the skip), test_web_js_accounts_gate_boundaries.py (the time boundaries and
-the elapsed marker) and test_web_js_accounts_gate_patch.py (a usage patch
-keeps the gate in step).
+the elapsed marker), test_web_js_accounts_gate_patch.py (a usage patch
+keeps the gate in step) and test_web_js_decision_log_rerender.py (the
+decision log writes only when its markup changes).
 """
 
 import json
@@ -28,6 +29,7 @@ SOURCES = [
     WEB_JS / "components" / "token-pills.js",
     WEB_JS / "components" / "auto-swap.js",
     WEB_JS / "components" / "auto-swap-pause.js",
+    WEB_JS / "components" / "decision-detail.js",
     WEB_JS / "components" / "accounts.js",
     WEB_JS / "components" / "account-status.js",
     WEB_JS / "components" / "sessions.js",
@@ -140,6 +142,7 @@ function makeEl(id) {
         classList: { add() {}, remove() {}, contains: () => false, toggle() {} },
         appendChild(child) { this.children.push(child); return child; },
         prepend(child) { this.children.unshift(child); },
+        replaceChildren(...nodes) { this.children = nodes; },
         remove() {}, addEventListener() {},
         setAttribute(n, v) { if (n.startsWith('data-')) this.dataset[camel(n.slice(5))] = String(v); },
         getAttribute(n) { return n.startsWith('data-') ? (this.dataset[camel(n.slice(5))] ?? null) : null; },
@@ -243,6 +246,7 @@ let accountRows = [];
 let sessionRows = [];
 let swapSettings = { auto_swap_enabled: true };
 let swapsLast24hCount = 0;
+let decisionRows = [];
 const fetches = [];
 global.fetch = async (path) => {
     fetches.push(path);
@@ -252,7 +256,13 @@ global.fetch = async (path) => {
     else if (path.startsWith('/api/auth/active-credential')) body = { account_id: 1, allow_credential_activation: true };
     else if (path.startsWith('/api/settings/swap-settings')) body = swapSettings;
     else if (path.startsWith('/api/settings/swap-log')) body = { swaps: [], swaps_last_24h: swapsLast24hCount };
-    else if (path.startsWith('/api/settings/decision-log')) body = [];
+    else if (path.startsWith('/api/settings/decision-log')) {
+        // As the server does: the default view asks for swaps and manual
+        // switches only, and "show all checks" asks for each entry.
+        body = path.includes('action=')
+            ? decisionRows.filter((r) => r.action === 'swap' || r.action === 'manual_switch')
+            : decisionRows;
+    }
     else if (path.startsWith('/api/version')) body = { current: '1', latest: '1', outdated: false };
     return { ok: true, status: 200, json: async () => body };
 };
