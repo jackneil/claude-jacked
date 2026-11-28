@@ -186,6 +186,24 @@ def test_a_websocket_handshake_keeps_its_peer_too():
     assert seen == [(("127.0.0.1", 1), (TAILNET_IP, 0))]
 
 
+def test_a_forged_header_on_a_websocket_from_a_peer_that_is_not_trusted_is_not_applied():
+    """R5-e: the WebSocket origin gate and the scope decisions read
+    websocket.client, so a LAN peer must not choose it with X-Forwarded-For."""
+    import asyncio
+
+    from jacked.api.security import SOCKET_PEER_KEY, SocketPeerMiddleware
+
+    seen = []
+
+    async def inner(scope, receive, send):
+        seen.append((scope.get(SOCKET_PEER_KEY), scope.get("client")))
+
+    scope = {"type": "websocket", "client": (LAN_PEER, 1), "headers": [(b"x-forwarded-for", TAILNET_IP.encode())]}
+    asyncio.run(SocketPeerMiddleware(inner)(scope, None, None))
+
+    assert seen == [((LAN_PEER, 1), (LAN_PEER, 1))]
+
+
 # --- The real server ---------------------------------------------------------------
 
 uvicorn = pytest.importorskip("uvicorn")
