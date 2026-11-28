@@ -416,9 +416,16 @@ function usageBarOpts(acct, windowKey, base) {
 
 /**
  * Label and hover text for a provider-reported usage block (acct.usage_block),
- * shared by the dashboard badge and the panel marker. The server drops a block
- * whose reset time has passed. A reading older than the stale threshold adds
- * when it was read, because the verdict is only as new as that reading.
+ * shared by the dashboard badge and the panel marker. A reading older than the
+ * stale threshold adds when it was read, because the verdict is only as new
+ * as that reading.
+ *
+ * The page drops a block at the time that the server drops it
+ * (service/usage_block.py usage_block_of_row): a block with a reset time at
+ * that time, and a block with no reset time when its reading is more than
+ * USAGE_STALE_SECS old. Both times are boundaries, so the badge goes with no
+ * accounts read. A block with no reset time and no read time cannot be dated:
+ * it stays.
  * @param {object} acct - Account payload.
  * @param {number} [nowMs] - Current time in ms (tests).
  * @returns {{label: string, title: string}|null}
@@ -426,16 +433,19 @@ function usageBarOpts(acct, windowKey, base) {
 function usageBlockText(acct, nowMs) {
     const block = acct && acct.usage_block;
     if (!block) return null;
+    const now = (nowMs === undefined || nowMs === null) ? Date.now() : nowMs;
+    const readAt = Number(block.read_at) || 0;
+    const resetMs = block.resets_at ? new Date(block.resets_at).getTime() : NaN;
+    if (Number.isFinite(resetMs) && now >= resetMs) return null;
+    if (!block.resets_at && readAt > 0 && (now / 1000 - readAt) > USAGE_STALE_SECS) return null;
     const label = block.reason === 'spend_limit' ? 'Spend limit reached'
         : block.reason === 'limit_reached' ? 'Limit reached' : 'Usage blocked';
     const provider = usageReporterName(acct);
     const reset = block.resets_at ? formatResetTime(block.resets_at) : '';
     let title = label + '. ' + provider + ' blocks new requests for this account.';
     if (/^resets\s+/i.test(reset)) title += ' The limit ' + reset + '.';
-    const now = (nowMs === undefined || nowMs === null) ? Date.now() : nowMs;
-    const readAt = Number(block.read_at) || 0;
     if (readAt > 0) _usageNoteBoundary((readAt + USAGE_STALE_SECS) * 1000 + 1000);
-    if (block.resets_at) _usageNoteBoundary(new Date(block.resets_at).getTime());
+    if (block.resets_at) _usageNoteBoundary(resetMs);
     if (readAt > 0 && (now / 1000 - readAt) > USAGE_STALE_SECS) {
         title += ' Last usage read ' + _keeperReadDate(readAt) + '.';
     }
