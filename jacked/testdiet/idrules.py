@@ -14,6 +14,10 @@ a batch. The rules:
   of the count of an ID.
 - Each test that the batch added is a new ID of a row of batch N, or the
   test of a retain row of batch N that restores it (``restore_reason``).
+  The rows of batch N give one test to each new ID (a merge of rows gives
+  one test), and each restore row gives one test of its ID (R3-11).
+- A merge is a cut (ruling 46): a row that is not consolidate, whose new
+  ID more than one test has after the batch, is refused.
   Each new ID of a row of batch N is on the after side, and it is new: not
   a test before the batch, unless a row of the batch renames that test away
   too. The rows of earlier batches are history: a later batch can cut a
@@ -72,19 +76,25 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
             problems.append(Problem(None, f"{_gone(test_id, before[test_id], after[test_id])} after batch {batch}, "
                                           f"and its newest applied row (batch {rows_of[0]['batch']}) does not cut "
                                           "it or give it a new ID"))
-    targets = {new for _, row in current for new in row.get("renamed_to") or []}
-    restored = {row["id"] for _, row in current if _restores(row)}
+    # R3-11: the rows give a count of tests to each ID: one for a new ID (a merge gives one test), one per restore.
+    gives = Counter({new: 1 for _, row in current for new in row.get("renamed_to") or [] if new != row["id"]})
+    gives.update(row["id"] for _, row in current if _restores(row))
     for test_id in sorted(added):
-        if test_id not in targets and test_id not in restored:
+        if not gives[test_id]:
             problems.append(Problem(None, f"{_new(test_id, before[test_id], after[test_id])} after batch {batch}, "
                                           f"and no applied row of batch {batch} names it in renamed_to or restores "
                                           "it"))
+        elif added[test_id] > gives[test_id]:
+            extra = added[test_id] - gives[test_id]
+            problems.append(Problem(None, f"{_new(test_id, before[test_id], after[test_id])} after batch {batch}, "
+                                          f"and the rows of batch {batch} give that ID {gives[test_id]}: {extra} "
+                                          f"more {'test has' if extra == 1 else 'tests have'} no row"))
     renames = [row for _, row in current if row.get("renamed_to")]
     context = _Batch(number=batch, before=before, after=after, removed=removed,
                      # A row renames its test away only when it names other IDs: X -> [X] renames nothing.
                      departures=Counter(row["id"] for row in renames if _renames_away(row)))
-    # A new ID of a retain row that another row also gives is refused by the static rule of ledger verify
-    # (ledger_rows._renames), which ids runs (R2-3). Two consolidate rows can merge two tests into one (R2-2).
+    # Two rows that give one new ID are a merge: the static rule of ledger verify (ledger_rows._renames), which ids
+    # runs (R2-3), refuses each such row that is not consolidate (ruling 46). Two consolidate rows can merge (R2-2).
     for label, row in current:
         problems += _row_of_the_batch(label, row, context)
     for label, row in counted:
@@ -142,6 +152,10 @@ def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem
         if before[new] > context.departures[new]:
             problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to was already a test before "
                                            f"batch {batch}: a rename gives a test a new ID"))
+        if row["mark"] != "consolidate" and after[new] > 1:
+            problems.append(Problem(label, f"the row is a part of a merge: {after[new]} tests have its new ID "
+                                           f"{one_line(new)} after batch {batch}, and a merge is a cut, so only "
+                                           "a consolidate row can merge tests"))
     if _restores(row) and test_id not in after:
         problems.append(Problem(label, f"the row restores the test {one_line(test_id)}, and it is not in the tests "
                                        f"after batch {batch}"))

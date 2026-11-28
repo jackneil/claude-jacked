@@ -634,11 +634,40 @@ def test_two_consolidate_rows_can_merge_two_tests_into_one_new_test(world):
 
 
 def test_a_retain_rename_and_a_consolidate_onto_one_new_id_are_refused(world):
-    # A target of a retain row counts against the targets of every row (ledger_rows._renames).
+    # Ruling 46: the retain row is a part of a merge, which only consolidate rows can make.
     rows = [applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[NEW]),
             applied("R002", SUBTRACTS, mark="consolidate", kind="shape", renamed_to=[NEW])]
     problems = check(world, BASE_IDS, (BASE_IDS - {SUBJECT, SUBTRACTS}) | {NEW}, rows)
-    assert texts(problems, None) == [f"the new ID {NEW} of a rename is the target of two rows"]
+    assert texts(problems, None) == [] and texts(problems, "R001") == [static_merge_line(NEW)]
+    assert texts(problems, "R002") == []
+
+
+def static_merge_line(new: str, count: int = 2) -> str:
+    return (f"the row is a part of a merge: {count} rows name the new ID {new} in renamed_to, and a merge is a cut, "
+            "so only consolidate rows can merge tests")
+
+
+def test_two_speed_rows_cannot_merge_two_protected_tests(world):
+    # R3-3, the reviewer's probe at 101132cf: two applied speed rows of protected tests name one NEW, and the after
+    # side holds one NEW. reconcile and the static rules gave no problem, so a protected test left with no proposal.
+    rows = [applied(f"R00{i}", test_id, mark="speed", kind=None, renamed_to=[NEW], protected="security")
+            for i, test_id in ((1, SUBJECT), (2, SUBTRACTS))]
+    problems = check(world, BASE_IDS, (BASE_IDS - {SUBJECT, SUBTRACTS}) | {NEW}, rows)
+    assert static_merge_line(NEW) in texts(problems, "R001") and static_merge_line(NEW) in texts(problems, "R002")
+
+
+@pytest.mark.parametrize("mark", ["retain", "consolidate"])
+def test_one_row_whose_new_id_has_two_tests_after_the_batch(world, mark):
+    # Ruling 46 (one row whose new ID more than one test has after the batch merges tests) and R3-11 (the rows give
+    # one test to a new ID, so the second test of that ID has no row; before, only membership was checked).
+    kind = "shape" if mark == "consolidate" else None
+    row = applied("R001", SUBJECT, mark=mark, kind=kind, renamed_to=[NEW])
+    problems = check(world, BASE_IDS, [*(BASE_IDS - {SUBJECT}), NEW, NEW], [row])
+    assert (f"2 tests with the ID {NEW} are new after batch 1, and the rows of batch 1 give that ID 1: 1 more test "
+            "has no row") in texts(problems, None)
+    dynamic = (f"the row is a part of a merge: 2 tests have its new ID {NEW} after batch 1, and a merge is a cut, so "
+               "only a consolidate row can merge tests")
+    assert (dynamic in texts(problems, "R001")) == (mark != "consolidate")
 
 
 def test_a_self_rename_does_not_explain_a_removal(world):
@@ -653,10 +682,12 @@ def test_two_renames_onto_one_new_id_are_refused_as_ledger_verify_refuses_them(w
     first = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[NEW])
     second = applied("R002", SUBTRACTS, mark="retain", kind=None, renamed_to=[NEW])
     after = BASE_IDS - {SUBJECT, SUBTRACTS} | {NEW}
-    line = f"the new ID {NEW} of a rename is the target of two rows"
-    assert texts(check(world, BASE_IDS, after, [first, second]), None) == [line]
-    assert texts(check(world, BASE_IDS, [*after, NEW], [first, second]), None) == [line]
-    assert line in texts(ledger_rows.static_problems(make_ledger(world, [first, second]), world.top))
+    line = static_merge_line(NEW)
+    for after_side in (after, [*after, NEW]):
+        problems = check(world, BASE_IDS, after_side, [first, second])
+        assert line in texts(problems, "R001") and line in texts(problems, "R002")
+    static = ledger_rows.static_problems(make_ledger(world, [first, second]), world.top)
+    assert line in texts(static, "R001") and line in texts(static, "R002")
 
 
 def test_a_consolidate_row_whose_test_is_still_there_is_a_problem(world):

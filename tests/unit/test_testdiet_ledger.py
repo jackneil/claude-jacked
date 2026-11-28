@@ -295,19 +295,37 @@ def test_a_tier_row_needs_a_runner_and_a_cadence(store):
     assert ledger.verify_ledger(make_ledger(store, [row]), store.place) == []
 
 
-def test_a_new_id_that_is_the_target_of_two_renames_is_refused():
+def merge_line(new: str, count: int = 2) -> str:
+    """The line of ruling 46 for a row of a mark that is not consolidate in a merge of ``count`` rows."""
+    return (f"the row is a part of a merge: {count} rows name the new ID {new} in renamed_to, and a merge is a cut, "
+            "so only consolidate rows can merge tests")
+
+
+@pytest.mark.parametrize("mark", ["retain", "speed", "fix", "tier", "delete"])
+def test_a_row_that_is_not_consolidate_in_a_merge_is_refused(mark):
+    # Ruling 46: two rows that name one new ID merge tests, and a merge is a cut. At 101132cf two speed rows (or any
+    # mark that is not a cut) could merge two tests with no problem; only a consolidate row has the cut gates.
     new = "tests/test_calc.py::test_adds[small]"
-    rows = [make_row("R001", SUBJECT, mark="retain", kind=None, renamed_to=[new]),
-            make_row("R002", "tests/test_calc.py::test_subtracts", mark="retain", kind=None, renamed_to=[new])]
+    extra = {"tier_runner": "nightly job", "tier_cadence": "each night"} if mark == "tier" else {}
+    kind = "covered" if mark == "delete" else None
+    rows = [make_row("R001", SUBJECT, mark=mark, kind=kind, renamed_to=[new], **extra),
+            make_row("R002", "tests/test_calc.py::test_subtracts", mark="consolidate", kind="shape",
+                     renamed_to=[new])]
     problems = ledger_rows.static_problems(make_ledger(None, rows), Path("/x"))
-    assert f"the new ID {new} of a rename is the target of two rows" in texts(problems)
-    rows[1] = make_row("R002", "tests/test_calc.py::test_subtracts", mark="consolidate", kind="shape",
-                       renamed_to=[new])
+    assert merge_line(new) in texts(problems, "R001") and merge_line(new) not in texts(problems, "R002")
+    rows[1] = make_row("R002", "tests/test_calc.py::test_subtracts", mark="retain", kind=None, renamed_to=[new])
     problems = ledger_rows.static_problems(make_ledger(None, rows), Path("/x"))
-    assert f"the new ID {new} of a rename is the target of two rows" in texts(problems)
+    assert merge_line(new) in texts(problems, "R001") and merge_line(new) in texts(problems, "R002")
+
+
+def test_two_consolidate_rows_can_merge_and_one_row_can_split_for_each_mark():
+    # Ruling 46: a merge of consolidate rows has the cut gates; a split (one row, many new IDs) is no merge.
+    new = "tests/test_calc.py::test_adds[small]"
     merge = [make_row(f"R00{i}", test_id, mark="consolidate", kind="shape", renamed_to=[new])
              for i, test_id in ((1, SUBJECT), (2, "tests/test_calc.py::test_subtracts"))]
     assert ledger_rows.static_problems(make_ledger(None, merge), Path("/x")) == []
+    split = [make_row("R001", SUBJECT, mark="retain", kind=None, renamed_to=[new, f"{new}2"])]
+    assert ledger_rows.static_problems(make_ledger(None, split), Path("/x")) == []
 
 
 def test_a_file_in_two_areas_or_an_unknown_area_state_is_refused():

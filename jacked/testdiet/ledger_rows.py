@@ -194,16 +194,23 @@ def _row_rules(check: Check, label: str, row: Mapping, top: Path) -> None:
 
 
 def _renames(check: Check) -> None:
-    """Each new ID of a retain row (a pure rename) is the target of that one row only, of any mark.
+    """Ruling 46: two or more rows that name one new ID merge tests, and a merge is a cut.
 
-    Two consolidate rows can merge two tests into one new test: only a
-    target of a retain row is counted against the targets of every row.
+    Only a consolidate row can be a part of a merge, so each cut gate
+    applies to it (the evidence fields, and proposed for a protected test).
+    Each row of another mark that is a part of a merge is refused. A split
+    (one row, many new IDs) is allowed for each mark. A row that names its
+    own test renames nothing, so it is left out.
     """
-    targets = Counter(new for _, row in check.rows for new in row.get("renamed_to") or [])
-    renamed = {new for _, row in check.rows if row["mark"] == "retain" for new in row.get("renamed_to") or []}
-    for new in sorted(renamed):
-        if targets[new] > 1:
-            check.add(None, f"the new ID {one_line(new)} of a rename is the target of two rows")
+    targets = Counter(new for _, row in check.rows for new in set(row.get("renamed_to") or []) if new != row["id"])
+    for label, row in check.rows:
+        if row["mark"] == "consolidate":
+            continue
+        for new in sorted(set(row.get("renamed_to") or [])):
+            if new != row["id"] and targets[new] > 1:
+                check.add(label, f"the row is a part of a merge: {targets[new]} rows name the new ID "
+                                 f"{one_line(new)} in renamed_to, and a merge is a cut, so only consolidate rows "
+                                 "can merge tests")
 
 
 def _areas(check: Check, top: Path) -> None:
