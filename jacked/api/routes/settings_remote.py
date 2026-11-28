@@ -114,10 +114,12 @@ def _settings_local_only(request: Request) -> JSONResponse:
 
 
 def _fix_for_viewer(fix: dict | None, relayed: bool) -> dict | None:
-    """The fix with the paths of this machine only for a browser that came in through it.
+    """The fix with the paths of this machine only for a browser that came in through this machine.
 
-    A direct tailnet browser can read the GET, and it never sees the forward
-    note, so it gets no sign paths, no folders and no CLI fix (ruling R4-h).
+    That is the browser on this machine, and also each tailnet device that the
+    raw TCP forward relays: jacked cannot tell them apart. A direct tailnet
+    browser can read the GET, and it never sees the forward note, so it gets
+    no sign paths, no folders and no CLI fix (ruling R4-h).
     """
     if fix is None or relayed:
         return fix

@@ -206,7 +206,8 @@ def test_a_path_that_jacked_could_not_check_is_not_named_as_found(store, monkeyp
 
 def test_a_viewer_that_did_not_come_through_this_machine_gets_no_paths(store, monkeypatch):
     """The GET is readable from the tailnet. The paths of this machine go only
-    to a browser that came in through this machine (the owner's)."""
+    to a browser that came in through this machine. Under a raw TCP forward that
+    is also each relayed tailnet device: jacked cannot tell them from the owner."""
     from fastapi.testclient import TestClient
 
     from jacked.api.main import app

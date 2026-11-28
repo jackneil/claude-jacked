@@ -78,8 +78,9 @@ def test_no_cli_clears_a_kept_forward_and_the_store(store, tmp_path, caplog):
 
 
 def test_tailscaled_not_running_keeps_a_seen_forward(store, tmp_path):
-    """Ruling V1: tailscaled keeps its serve config, so a seen forward comes
-    back when it starts. "Not running" changes nothing until a check reads."""
+    """Ruling V1: no check can read the config while tailscaled is down, and a
+    background forward can come back when it starts. "Not running" changes
+    nothing until a check reads."""
     clock = _Clock()
     probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _daemon_down, _daemon_down), clock, store)
 

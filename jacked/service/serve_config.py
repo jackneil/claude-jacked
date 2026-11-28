@@ -27,8 +27,9 @@ answer can give tailscaled another address than jacked would see.
 No CLI and no sign of tailscaled (``tailscale_cli.tailscaled_signs``) is a
 good answer: nothing can relay. No CLI with a sign is no answer: the CLI
 exists, but this process does not find it. "tailscaled is not running" is a
-good answer only when no forward was seen: tailscaled keeps its serve config,
-so a seen forward comes back when it starts (``serve_forward``). A time-out,
+good answer only when no forward was seen: jacked cannot read the config
+then, and a background forward (``--bg``) can come back when tailscaled
+starts (ruling V1, ``serve_forward``). A time-out,
 an error exit and JSON that does not read are no answer.
 """
 

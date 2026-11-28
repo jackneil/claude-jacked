@@ -28,8 +28,9 @@ The three answers for the service port:
 
 After a check found a forward to the service port, a check with no answer
 keeps it (fail closed), and one WARNING says so. "tailscaled is not running"
-keeps it too: tailscaled keeps its serve config, so the forward comes back
-when it starts. The forward is also stored on disk (:class:`SeenStore`), so a
+keeps it too: jacked cannot read the config, and a background forward
+(``--bg``) can come back when tailscaled starts (ruling V1). The forward is
+also stored on disk (:class:`SeenStore`), so a
 restart keeps it. Only a check that reads the config clears it, or no
 tailscale CLI and no sign of tailscaled on two checks one window apart
 (Tailscale is not installed), which is logged once.
@@ -264,7 +265,7 @@ class ServeForwardProbe:
     def _hold(self, seen: bool, answer: ServeAnswer | None, cause: str | None):
         """A good answer that does not clear a seen forward (rulings V1 and F3).
 
-        "tailscaled is not running" keeps it: tailscaled keeps its config.
+        "tailscaled is not running" keeps it: no check can read the config.
         No CLI clears it only when the miss holds on two checks one window
         apart (with no sign of tailscaled on each, see ``serve_config``). One
         locator miss is not evidence. Call it with the lock held.

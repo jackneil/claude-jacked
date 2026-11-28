@@ -292,9 +292,9 @@ class TestRawTcpForward:
         assert EM_DASH not in html
 
     def test_tailscale_not_running_says_start_it_and_remove_the_forward(self, tmp_path):
-        """Ruling V1 and L-F3 (a): tailscaled keeps the forward in its saved
-        config. Nothing sends raw TCP now, so the card does not say so (R3-c:
-        the card names only what the last read found)."""
+        """Ruling V1 and L-F3 (a): with Tailscale down, no check can read the
+        config, so the lock stays. Nothing sends raw TCP now, so the card does
+        not say so (R3-c, R4-c: the card names only what the last read found)."""
         html = self._render(tmp_path, {
             "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
             "raw_tcp_forward": True, "raw_tcp_forward_kept": True, "raw_tcp_forward_relayed": True,

@@ -466,16 +466,18 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
     with mock.patch("jacked.service.tailscale_cli.subprocess.run", return_value=result) as run:
         assert serve_forward.read_serve_config() == (ServeAnswer(), None)
 
-    run.assert_called_once_with(
-        ["/opt/example/tailscale", "serve", "status", "--json"],
-        capture_output=True,
-        text=True,
-        timeout=serve_forward.CLI_TIMEOUT_SECONDS,
-        creationflags=tailscale_cli.NO_WINDOW,
-        env=mock.ANY,
-    )
-    # Compare one key only: a failed compare of the whole env would print every variable.
-    assert run.call_args.kwargs["env"].get("TAILSCALE_BE_CLI") == "1"
+    # Never compare or print the whole call: its env holds every variable of the process.
+    assert run.call_count == 1
+    kwargs = dict(run.call_args.kwargs)
+    env = kwargs.pop("env")
+    assert run.call_args.args == (["/opt/example/tailscale", "serve", "status", "--json"],)
+    assert kwargs == {
+        "capture_output": True,
+        "text": True,
+        "timeout": serve_forward.CLI_TIMEOUT_SECONDS,
+        "creationflags": tailscale_cli.NO_WINDOW,
+    }
+    assert env.get("TAILSCALE_BE_CLI") == "1"
 
 
 def test_the_service_port_is_the_bound_port_else_jacked_port(monkeypatch):
@@ -658,4 +660,4 @@ def test_with_no_cli_found_nothing_runs(monkeypatch, platform):
         with pytest.raises(FileNotFoundError):
             tailscale_cli.run_tailscale(["serve", "status", "--json"], 3)
 
-    run.assert_not_called()
+    assert run.call_count == 0  # not assert_not_called: its message would print the env of a call

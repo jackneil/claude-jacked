@@ -89,6 +89,35 @@ def test_with_no_usr_local_bin_the_darwin_fix_names_a_searched_folder(monkeypatc
     assert "shell script named tailscale in /opt/x/bin" in fix
 
 
+def test_the_darwin_fix_never_names_a_protected_folder_or_the_app(monkeypatch):
+    """System Integrity Protection: no script can go in /usr/bin or /bin. The
+    app folder is no place for a script either."""
+    _on(monkeypatch, "darwin", ["/usr/bin", "/bin"])
+
+    fix = tailscale_cli.cli_fix()
+
+    assert not _FOLDER.findall(fix), fix
+    assert "add a folder that you can write to the PATH of jacked" in fix
+
+
+def test_a_home_folder_on_the_path_is_named_in_its_short_form(monkeypatch):
+    _on(monkeypatch, "darwin", ["/home/owner/bin", "/usr/bin"])
+
+    fix = tailscale_cli.cli_fix()
+
+    assert "shell script named tailscale in ~/bin" in fix
+    assert "/home/owner" not in fix
+
+
+def test_with_no_usable_folder_the_linux_fix_names_none(monkeypatch):
+    _on(monkeypatch, "linux", ["relative/bin"])
+
+    fix = tailscale_cli.cli_fix()
+
+    assert not _FOLDER.findall(fix), fix  # never an installer folder such as /snap/bin
+    assert "add a folder to the PATH of jacked" in fix
+
+
 @pytest.mark.parametrize("platform", ["linux", "freebsd14"])
 def test_a_link_works_on_linux_and_bsd(monkeypatch, platform):
     _on(monkeypatch, platform, _service_path(platform))
@@ -179,6 +208,7 @@ def test_the_cli_runs_as_a_cli_with_no_terminal(monkeypatch):
     with mock.patch("jacked.service.tailscale_cli.subprocess.run") as run:
         tailscale_cli.run_tailscale(["serve", "status", "--json"], 3)
 
-    env = run.call_args.kwargs["env"]
-    assert env["TAILSCALE_BE_CLI"] == "1"
-    assert env["PATH"] == "/usr/bin"
+    assert run.call_count == 1
+    env = run.call_args.kwargs["env"]  # compare single keys only: never print the whole env
+    assert env.get("TAILSCALE_BE_CLI") == "1"
+    assert env.get("PATH") == "/usr/bin"

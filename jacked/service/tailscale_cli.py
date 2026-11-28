@@ -177,29 +177,55 @@ def cli_folders() -> list[str]:
     return list(dict.fromkeys(_shown(folder) for folder in folders))
 
 
+def _protected(folder: str) -> bool:
+    """Whether macOS System Integrity Protection stops a new file in ``folder``.
+
+    >>> _protected("/usr/bin"), _protected("/usr/local/bin")
+    (True, False)
+    """
+    return folder in ("/bin", "/sbin", "/usr") or folder.startswith("/System/") or (
+        folder.startswith("/usr/") and not folder.startswith("/usr/local")
+    )
+
+
+def _fix_folder(folders: list[str]) -> str | None:
+    """The folder that the fix names: /usr/local/bin when it is searched, else the
+    first searched PATH folder that can take a file. Never an installer folder."""
+    windows = sys.platform == "win32"
+    installed = {_shown((ntpath if windows else posixpath).dirname(path)) for path in _tailscale_install_paths()}
+    usable = [
+        folder for folder in folders
+        if folder not in installed and folder.startswith(("/", "~/"))
+        and not (sys.platform == "darwin" and _protected(folder))
+    ]
+    return "/usr/local/bin" if "/usr/local/bin" in usable else next(iter(usable), None)
+
+
 def cli_fix(folders: list[str] | None = None) -> str:
     """How to make the tailscale CLI findable, in the words of the card and the log.
 
-    The text names only a folder in ``folders`` (by default :func:`cli_folders`):
-    /usr/local/bin when this process searches it, else the first absolute
-    folder that it searches (ruling R4-a). On macOS a link to the app binary
-    does not work (tailscale/tailscale#11510), so the fix is the CLI
-    integration of the app (Tailscale CLI docs, macOS tab: it puts a launcher
-    in /usr/local/bin) or a shell script.
+    The text names only a PATH folder in ``folders`` (by default
+    :func:`cli_folders`) that can take a file (:func:`_fix_folder`), so each
+    folder that it names is one that this process searches (ruling R4-a). On
+    macOS a link to the app binary does not work (tailscale/tailscale#11510),
+    so the fix is the CLI integration of the app (Tailscale CLI docs, macOS
+    tab: it puts a launcher in /usr/local/bin) or a shell script.
 
     >>> "tailscale" in cli_fix()
     True
     """
     if sys.platform == "win32":
         return "reinstall Tailscale, so that its CLI is in Program Files"
-    folders = cli_folders() if folders is None else folders
-    target = "/usr/local/bin" if "/usr/local/bin" in folders else next(
-        (folder for folder in folders if folder.startswith("/")), "/usr/local/bin"
+    target = _fix_folder(cli_folders() if folders is None else folders)
+    where = f"in {target}" if target else "in it"
+    prefix = "" if target else (
+        "add a folder that you can write to the PATH of jacked, and "
+        if sys.platform == "darwin" else "add a folder to the PATH of jacked, and "
     )
     if sys.platform != "darwin":
-        return f"put the tailscale CLI, or a link to it, in {target}"
+        return f"{prefix}put the tailscale CLI, or a link to it, {where}"
     script = (
-        f"put a shell script named tailscale in {target} that runs the app binary {_MAC_APP_BINARY}. "
+        f"{prefix}put a shell script named tailscale {where} that runs the app binary {_MAC_APP_BINARY}. "
         "Do not use a link to the app binary, because it does not work"
     )
     if target != "/usr/local/bin":
