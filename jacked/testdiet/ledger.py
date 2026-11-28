@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
-from jacked.testdiet import baseline, checkrecord, deadtarget, ledger_proofs, ledger_rows, privacy, tree
+from jacked.testdiet import baseline, batch_history, deadtarget, ledger_proofs, ledger_rows, privacy, tree
 from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of the ledger
     AREA_STATES,
     BATCH_FIELDS,
@@ -54,6 +54,7 @@ from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of 
     refuse_links,
     row_digest,
 )
+from jacked.testdiet.ledger_json import parse_ledger
 from jacked.testdiet.model import emit, error_text, one_line
 
 logger = logging.getLogger(__name__)
@@ -74,36 +75,6 @@ def read_ledger_bytes(path: Path) -> bytes:
     fd = open_no_link(path.parent, (path.name,))
     with os.fdopen(fd, "rb") as handle:
         return handle.read()
-
-
-def parse_ledger(data: bytes) -> dict:
-    """The ledger in ``data``, with the rules of ``load_ledger``: ``LedgerError`` for bytes that are not a ledger.
-
-    ``jacked tests ids`` reads the ledger of the after tree of a batch with it.
-
-    >>> parse_ledger(b'{"rows": []}')
-    {'rows': []}
-    """
-    try:
-        value = json.loads(data.decode("utf-8"), object_pairs_hook=_no_twin_keys, parse_constant=_no_constant)
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise LedgerError(f"the ledger is not valid JSON ({one_line(str(exc))[:200]})") from None
-    if not isinstance(value, dict):
-        raise LedgerError("the ledger is not a JSON object")
-    return value
-
-
-def _no_twin_keys(pairs: list[tuple[str, object]]) -> dict:
-    found: dict = {}
-    for key, value in pairs:
-        if key in found:
-            raise ValueError("a key is in one object two times")
-        found[key] = value
-    return found
-
-
-def _no_constant(name: str):
-    raise ValueError(f"{name} is not a JSON number")
 
 
 def save_ledger(base: Path, parts: tuple[str, ...], ledger: Mapping) -> None:
@@ -205,8 +176,7 @@ def verify_ledger(ledger, place: LedgerPlace, *, folder: str | None | object = _
     try:
         ledger_rows.check_static(check, Path(place.top))
         _chain(check, folder)
-        if _history(check):
-            return check.problems  # ruling 50: the checks below read the same store, so they add no new cause
+        _history(check)
         baseline.check_baseline(check)
         deadtarget.check_dead_targets(check)
         ledger_proofs.check_proofs(check)
@@ -257,21 +227,17 @@ def _chain(check: Check, folder: str | None | object) -> None:
         _head_link(check)
 
 
-def _history(check: Check) -> bool:
-    """Ruling 45: each batch, the last one too, against the check record that ids wrote when it passed it.
+def _history(check: Check) -> None:
+    """Each batch, the last one too, against the ledger of its after tree (``batch_history.history_problems``).
 
     So a row that is removed or edited after the last ids is refused: the
-    ledger is a run file, so ruling 43 does not see it. True when the store
-    of this clone holds no check record of the run (ruling 50): verify then
-    gives that one line, because each later check reads the same store.
+    ledger is a run file, so the HEAD link does not see it. The check reads
+    only git, so it gives one result in each clone of the branch.
     """
-    if not check.batches or check.folder is None:
-        return False
-    found = checkrecord.history_problems(check.ledger, check.batches, (Path(check.place.store), check.folder),
-                                         max(check.batches))
-    for problem in found:
-        check.add(problem.row, problem.text)
-    return len(found) == 1 and found[0].text == checkrecord.OTHER_CLONE.format(folder=one_line(check.folder))
+    if check.batches and check.folder is not None:
+        for problem in batch_history.history_problems(check.ledger, check.batches,
+                                                      (Path(check.place.top), check.folder), max(check.batches)):
+            check.add(problem.row, problem.text)
 
 
 def _head_link(check: Check) -> None:

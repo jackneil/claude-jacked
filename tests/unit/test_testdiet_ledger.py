@@ -7,10 +7,12 @@ names the problem line that it expects.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1010,15 +1012,24 @@ def _entry(before: str, after: str) -> dict:
             "after_ref": "20261127T110000000000Z-0a0b0c0d"}
 
 
-def checked(world: World, value: dict) -> dict:
-    """Write the check record of each batch of ``value``, as ids does when it passes the batch (ruling 45).
+def with_history(world: World, value: dict) -> dict:
+    """Give the after tree of each batch of ``value`` a ledger.json that holds the rows of ``value``.
 
-    These tests build the chain by hand, so no ids ran: the record stands in for it.
+    The real flow commits the rows of a batch with its edits, so the ledger in
+    the after tree of a batch is the history of that batch
+    (``batch_history.history_problems``). These tests build the chain by hand:
+    the after tree of each entry becomes that tree with this ledger in the run
+    folder. Only a run file differs, so each link of the chain still holds.
     """
-    from jacked.testdiet import checkrecord
-
-    for key, entry in (value.get("batches") or {}).items():
-        checkrecord.record_batch(world.place.store, (RUN_FOLDER, value), int(key), (entry["before"], entry["after"]))
+    data = (json.dumps(value, indent=1, sort_keys=True) + "\n").encode("ascii")
+    run = functools.partial(subprocess.run, check=True, capture_output=True)
+    blob_id = run(["git", "-C", str(world.repo), "hash-object", "-w", "--stdin"], input=data).stdout.decode().strip()
+    index = {**os.environ, "GIT_INDEX_FILE": str(world.top.parent / "history.index")}
+    for entry in (value.get("batches") or {}).values():
+        for args in (["read-tree", entry["after"]],
+                     ["update-index", "--add", "--cacheinfo", f"100644,{blob_id},{RUN_FOLDER}/ledger.json"]):
+            run(["git", "-C", str(world.repo), *args], env=index)
+        entry["after"] = run(["git", "-C", str(world.repo), "write-tree"], env=index).stdout.decode().strip()
     return value
 
 
@@ -1026,7 +1037,7 @@ def test_a_batch_1_before_that_differs_from_base_tree_only_in_the_run_folder_pas
     _, before = _ledger_commit(repo)
     _write(repo.repo, {"tests/test_shape.py": b"def test_shape_one():\n    assert 1\n"})
     _, after = commit_all(repo.repo, "batch 1")
-    data = checked(repo, make_ledger(repo, [_tier(1)], batches={"1": _entry(before, after)}))
+    data = with_history(repo, make_ledger(repo, [_tier(1)], batches={"1": _entry(before, after)}))
     assert ledger.verify_ledger(data, repo.place) == []
 
 
@@ -1053,7 +1064,7 @@ def _two_batches(world: World, link_change: dict[str, bytes]) -> dict:
 
 
 def test_a_chain_link_that_differs_only_in_the_run_folder_passes(repo):
-    data = checked(repo, _two_batches(repo, {f"{RUN_FOLDER}/ledger.json": b'{"batches": 1}\n'}))
+    data = with_history(repo, _two_batches(repo, {f"{RUN_FOLDER}/ledger.json": b'{"batches": 1}\n'}))
     assert ledger.verify_ledger(data, repo.place) == []
 
 
@@ -1078,7 +1089,7 @@ def test_a_chain_link_that_differs_only_by_the_three_run_files_passes(repo):
                        f"{RUN_FOLDER}/proofs/R001.patch": b"--- a\n+++ b\n"})
     _, before = commit_all(repo.repo, "the three run files")
     assert ledger.outside_run_folder(repo.place, repo.base_tree, before) == []
-    data = checked(repo, make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)}))
+    data = with_history(repo, make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)}))
     assert ledger.verify_ledger(data, repo.place) == []
     _write(repo.repo, {f"{RUN_FOLDER}/proofs/notes.patch": b"x\n", f"{RUN_FOLDER}/proofs/R1.patch": b"x\n"})
     _, after = commit_all(repo.repo, "two names that are not run files")
@@ -1147,7 +1158,7 @@ def _speed_chain(world: World) -> tuple[dict, str, str, str, str]:
           blobs={"subject": {"path": "tests/test_calc.py", "blob": old_blob},
                  "after": {"path": "tests/test_calc.py", "blob": blob(world.repo, after, "tests/test_calc.py")}})
     row["proof"]["commits"] = {"subject": before_commit, "after": after_commit}
-    return checked(world, make_ledger(world, [row], batches={"1": _entry(before, after)})), old_blob, mid_blob, before, after
+    return with_history(world, make_ledger(world, [row], batches={"1": _entry(before, after)})), old_blob, mid_blob, before, after
 
 
 def test_a_proof_of_an_older_body_of_the_new_form_is_refused(repo):
@@ -1188,7 +1199,7 @@ def test_a_proof_whose_keeper_file_changed_in_a_later_batch_is_refused(repo):
           blobs={"subject": {"path": "tests/test_calc.py", "blob": blob(repo.repo, before1, "tests/test_calc.py")},
                  "keeper": {"path": "tests/test_keep.py", "blob": blob(repo.repo, after1, "tests/test_keep.py")}})
     batches = {"1": _entry(before1, after1)}
-    assert ledger.verify_ledger(checked(repo, make_ledger(repo, [row], batches=batches)), repo.place) == []
+    assert ledger.verify_ledger(with_history(repo, make_ledger(repo, [row], batches=batches)), repo.place) == []
     _write(repo.repo, {"tests/test_keep.py": FILES["tests/test_keep.py"] + b"\n# changed\n"})
     _, after2 = commit_all(repo.repo, "batch 2: edit the keeper file")
     batches["2"] = _entry(after1, after2)

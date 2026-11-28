@@ -763,10 +763,10 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - For each other kind, the test must pass in the baseline.
   - Each keeper must pass in the baseline.
 - The tree of HEAD must be the after tree of the last batch, except for the files of the run. So a commit after the last batch cannot change a test with no check. With no batch entry, HEAD must be `base_tree` in the same way.
-- Each batch must have the check record that `jacked tests ids` wrote when it passed that batch:
-  - The record is in the history store of this clone, so run `ledger verify` in the clone where `ids` ran. In a clone with no check record of the run, `ledger verify` gives one line that says this.
-  - The trees and the applied rows of each batch must agree with its record. The one change that a record allows is the restore of a cut test.
-  - In a restore, the old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
+- Each batch is history: its applied rows must be the rows of that batch in the ledger of its after tree.
+  - So a row that a later commit adds to a batch, edits or removes is a problem.
+  - The one change that the history allows is the restore of a cut test. The old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
+  - The check reads only git, so `ledger verify` gives one result in each clone that holds the commits of the branch.
 - The ledger and its proof patches must hold no home path, host name or login of this machine.
 - `ledger verify` reads the ledger and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.
 
