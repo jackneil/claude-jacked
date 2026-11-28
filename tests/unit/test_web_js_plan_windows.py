@@ -120,8 +120,7 @@ _WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS, WEBSOCKET_JS, WEB_JS 
 
 def _run(tmp_path, files, snippet):
     # usage.js draws each bar with the window helpers of usage-windows.js, and
-    # accounts.js draws each card with account-status.js and
-    # account-switch-hint.js, as on each page.
+    # accounts.js draws each card with account-status.js and account-switch-hint.js, as on each page.
     split = {USAGE_JS: (USAGE_WINDOWS_JS,), ACCOUNTS_JS: (ACCOUNT_STATUS_JS, ACCOUNT_SWITCH_HINT_JS)}
     files = [g for f in files for g in (f, *split.get(f, ()))]
     program = (
