@@ -48,17 +48,22 @@ def _from(config: str) -> str:
 MONOREPO = {"pytest.ini": b"[pytest]\n", "tests/test_x.py": TEST, "packages/a/pyproject.toml": BARE,
             "packages/a/tests/test_x.py": TEST}
 
-#: R4-3: the line of an ID whose file part is empty (-c or --rootdir outside the file).
-EMPTY = ("a pytest ID has a file part that is not a path in the work tree (it is empty): pytest named the file from a "
-         "rootdir that does not hold it (the options --rootdir and -c can do this), so run the gate with no such "
-         "option{tail}")
+#: R4-3: the line of an ID whose file part is empty. R5-8: it names each cause, with no blame (a plugin item too).
+EMPTY = ("a pytest ID has a file part that is not a path in the work tree (it is empty): the cause can be the option -c "
+         "or --rootdir (a rootdir that does not hold the file), or a plugin item that has no file{tail}")
 OUTSIDE = {"a/pytest.ini": b"[pytest]\n", "b/test_x.py": TEST}
+#: R5-8: a plugin item of the session has no file, so pytest lists it as ::plugin_item.
+PLUGIN_ITEM = {"tests/test_ok.py": TEST, "tests/conftest.py": (
+    b"import pytest\n\n\nclass SessionItem(pytest.Item):\n    def runtest(self):\n        pass\n\n\n"
+    b"def pytest_collection_modifyitems(session, config, items):\n"
+    b"    items.append(SessionItem.from_parent(session, name='plugin_item'))\n")}
 
 #: name: (the gate folder, the files of the tree, the pytest arguments, the line of collect)
 REFUSED = {
     # R4-3, the reviewer's probe: -c or --rootdir names a rootdir that does not hold the file, so the ID is ::test_one.
     "config-option-outside": (".", OUTSIDE, ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=TAIL)),
     "rootdir-option-outside": (".", OUTSIDE, ["--rootdir=a", "b/test_x.py"], EMPTY.format(tail=TAIL)),
+    "plugin-item-with-no-file": (".", PLUGIN_ITEM, ["tests"], EMPTY.format(tail=TAIL)),
     "config-below": (".", {"tests/pytest.ini": b"[pytest]\n", "tests/test_a.py": TEST}, ["tests"],
                      _shift("tests", ".", "test_a.py", _from("tests/pytest.ini"))),
     "bare-pyproject-below": (".", {"tests/pyproject.toml": BARE, "tests/test_a.py": TEST}, ["tests"],

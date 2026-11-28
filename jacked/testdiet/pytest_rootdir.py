@@ -184,9 +184,10 @@ def _problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]) -> st
     outside = next((name for name in names if _outside(name)), None)
     if outside is not None:
         shown = "it is empty" if not outside else f"such as {one_line(outside)}"
-        return (f"a pytest ID has a file part that is not a path in the work tree ({shown}): pytest named the file "
-                "from a rootdir that does not hold it (the options --rootdir and -c can do this), so run the gate "
-                f"with no such option; {_WHAT} and never guesses an ID across two rootdirs.")
+        # R5-8: each cause, with no blame. A plugin item of the session has no file either (::plugin_item).
+        return (f"a pytest ID has a file part that is not a path in the work tree ({shown}): the cause can be the "
+                "option -c or --rootdir (a rootdir that does not hold the file), or a plugin item that has no file; "
+                f"{_WHAT} and never guesses an ID across two rootdirs.")
     entries = treefiles.tree_entries(top, tree_hash)
     base = "" if folder in ("", ".") else f"{folder}/"
     for name in names:
