@@ -1,11 +1,17 @@
 """Remove each environment variable whose name looks like a secret, for the tests.
 
 A failed assertion can print a whole environment: a mock call with ``env=``,
-a dict compare, the output of a child process. On 2026-11-28 one did (Task 7b
-fix round 4). The root ``conftest.py``
-calls :func:`scrub_secret_env` before any test module loads, and the session
-fixture of ``tests/conftest.py`` calls it again before the first test. Child
-processes of the tests get the scrubbed environment.
+a dict compare, or the output of a child process. A real secret in that
+output goes to the terminal, to the CI log and to each tool that reads them.
+So no test environment holds a real secret:
+
+- The root ``conftest.py`` calls :func:`scrub_secret_env` before any test
+  module loads.
+- The session fixture :func:`_no_secret_env` calls it again before the first
+  test. It removes a variable that a plugin or a test module set during
+  collection. ``tests/conftest.py`` imports the fixture.
+
+Child processes of the tests get the scrubbed environment.
 
 A variable is a secret (:func:`is_secret`) when its name looks like one, or
 when its value holds a URL with credentials:
@@ -40,7 +46,8 @@ import pytest
 SECRET_WORDS = frozenset({
     "KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PAT", "AUTH",
     "PASSPHRASE", "COOKIE", "AUTHORIZATION",
-    # Ruling R5-j. Not PWD: it is the working-folder variable.
+    # Short forms and carriers of a secret. PWD is not here: it is the
+    # working-folder variable.
     "PASS", "CREDS", "WEBHOOK", "JWT", "BEARER",
 })
 # A segment that ends with one of these is a secret word too: APIKEY, AUTHTOKEN,
@@ -48,8 +55,9 @@ SECRET_WORDS = frozenset({
 # and PASSTHROUGH must stay.
 SUFFIX_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD")
 _SEGMENT = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
-# scheme://userinfo@: a user, a user and a password, or a token as the user
-# (ruling R5-j). The userinfo has no "/", "?", "#", "@" or space, as in a URL.
+# scheme://userinfo@: a user, a user and a password, or a token as the user.
+# A token as the user is a credential too (https://token@host). The userinfo
+# has no "/", "?", "#", "@" or space, as in a URL.
 _CREDENTIAL_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/?#@\s]+@")
 
 

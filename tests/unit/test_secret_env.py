@@ -1,15 +1,15 @@
 """No test can print or forward a secret-named variable of the environment.
 
-On 2026-11-28 a failed pin of a mocked ``subprocess.run`` printed the whole
-process environment (Task 7b fix round 4). Now the root ``conftest.py`` and
-the session fixture of ``tests/conftest.py`` remove each variable whose name
-looks like a secret (``tests/secret_env.py``) before the first test. A test
-that needs such a variable sets a fake value itself.
+A failed assertion can print the whole process environment, for example the
+``env=`` of a mocked ``subprocess.run`` call. So the root ``conftest.py`` and
+the session fixture ``_no_secret_env`` (``tests/secret_env.py``, imported by
+``tests/conftest.py``) remove each secret variable before the first test. A
+test that needs such a variable sets a fake value itself.
 
 The canary runs a probe test in a second pytest process. At its import, the
 probe module keeps a copy of the environment (after the root scrub) and sets
 a late secret-named variable (before the session fixture). The probe prints
-the copy and the whole environment, as the failed pin did. The canary secret
+the copy and the whole environment, as a failed assertion can. The canary secret
 must not be in that output, the late variable must be gone, and a variable
 with a name that only looks close must be there.
 """
@@ -65,7 +65,7 @@ SECRET_NAMES = [
     "npm_config__dbPass",
     "SSH_AUTH_SOCK",
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
-    # The lead's widening of round 4: three more words, and names that end with DSN.
+    # Three more secret words, and names that end with DSN.
     "GPG_PASSPHRASE",
     "SESSION_COOKIE",
     "SITE_COOKIES",
@@ -73,7 +73,7 @@ SECRET_NAMES = [
     "DATABASE_DSN",
     "SENTRY_DSN",
     "PGDSN",
-    # Ruling R5-j: PASS, CREDS, WEBHOOK, JWT and BEARER, as whole segments.
+    # The short forms and carriers PASS, CREDS, WEBHOOK, JWT and BEARER, as whole segments.
     "DB_PASS",
     "REDIS_PASS",
     "SMTP_PASS",
@@ -102,7 +102,7 @@ KEPT_NAMES = [
     "PYTEST_XDIST_AUTO_NUM_WORKERS",
     "COOKIECUTTER_CONFIG",
     "DSN_TIMEOUT",
-    # PWD is the working folder (ruling R5-j), and PASS inside a word stays.
+    # PWD is the working folder, and PASS inside a word stays.
     "PWD",
     "OLDPWD",
     "PASSTHROUGH_MODE",
@@ -118,7 +118,7 @@ CREDENTIAL_VALUES = [
     "https://user:fake@host.example.invalid",
     "amqp://guest:guest@localhost//",
     "first=1 second=mysql://root:fake@127.0.0.1/db",
-    # Ruling R5-j: any userinfo, also a token as the user name.
+    # Any userinfo is a credential, also a token as the user name.
     "https://fake-token@git.example.invalid/org/repo.git",
     "ssh://git@host.example.invalid/repo",
 ]
@@ -182,8 +182,8 @@ def test_probe_prints_the_whole_environment():
 def test_a_test_that_prints_the_environment_prints_no_secret():
     secret = "leakcheck-" + uuid.uuid4().hex
     kept = "kept-" + uuid.uuid4().hex
-    # One fake secret for each rule: a secret word, each word of the widening,
-    # a name that ends with DSN, and a credential URL under a plain name.
+    # One fake secret for each rule: a secret word, the three more words, a
+    # name that ends with DSN, and a credential URL under a plain name.
     fakes = {
         "JACKED_CANARY_API_KEY": secret,
         "JACKED_CANARY_PASSPHRASE": secret + "-passphrase",
@@ -191,7 +191,7 @@ def test_a_test_that_prints_the_environment_prints_no_secret():
         "JACKED_CANARY_AUTHORIZATION": "Bearer " + secret + "-authorization",
         "JACKED_CANARYDSN": "dsn-" + secret,
         "JACKED_CANARY_ENDPOINT": f"postgres://canary:{secret}-url@db.example.invalid/app",
-        # Ruling R5-j: each new word, and a token as the user name of a URL.
+        # Each short form or carrier, and a token as the user name of a URL.
         "JACKED_CANARY_DB_PASS": secret + "-pass",
         "JACKED_CANARY_CREDS": secret + "-creds",
         "JACKED_CANARY_WEBHOOK": "https://hooks.example.invalid/" + secret,

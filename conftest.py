@@ -34,8 +34,8 @@ if not (REAL_HOME.is_absolute() and REAL_HOME.is_dir()):
     )
 
 # No test can print or forward a real secret: remove each variable whose name
-# looks like a secret before any test module loads (tests/secret_env.py). The
-# session fixture of tests/conftest.py does it again before the first test.
+# looks like a secret before any test module loads (tests/secret_env.py). Its
+# session fixture _no_secret_env does it again before the first test.
 from tests.secret_env import scrub_secret_env  # noqa: E402
 
 scrub_secret_env()
