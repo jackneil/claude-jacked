@@ -16,7 +16,9 @@
  *                      NEW nodes (remounted) or not at all (removed). The only signal on a soft
  *                      (in-app) navigation, where no return frames exist.
  *   field()            the focused element now: tag, a stable key (name, label, aria-label or
- *                      placeholder, never a generated id), value length, caret, inert.
+ *                      placeholder, never a generated id), value length, a value fingerprint
+ *                      (never the value; none for password, hidden or one-time-code fields),
+ *                      caret, inert.
  *   away(ms, how)      hide the page and bring it back. how = "simulate" (the only mode that works
  *                      in automated Chrome: a second tab in front does NOT hide the first page
  *                      there) shadows document.visibilityState and fires blur/visibilitychange,
@@ -79,13 +81,18 @@
       || el.getAttribute('placeholder') || el.name || el.type || '';
     return `[${el.tagName.toLowerCase()}${el.type && el.tagName === 'INPUT' ? ':' + el.type : ''} ${clean(label).slice(0, 60)}]`;
   };
+  const fnv = (str) => { let h = 0x811c9dc5; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16); };
   const fieldState = (el = document.activeElement) => {
     const key = fieldKey(el);
     if (!key) return { tag: el ? el.tagName : null, key: null };
     const val = el.isContentEditable ? textOf(el) : (el.type === 'checkbox' || el.type === 'radio' ? String(el.checked) : (el.value || ''));
     let selStart = null, selEnd = null;
     try { selStart = el.selectionStart ?? null; selEnd = el.selectionEnd ?? null; } catch (_) { /* not a text field */ }
-    return { tag: el.tagName, key, valueLength: val.length, value: val.slice(0, 200), selStart, selEnd, inert: !!el.closest('[inert]') };
+    // Never copy the value itself into the report: fields hold passwords, codes and health
+    // details. Length plus a short non-reversible fingerprint is enough to compare.
+    const secret = el.type === 'password' || el.type === 'hidden'
+      || /^(cc-|one-time-code|current-password|new-password)/.test(el.getAttribute('autocomplete') || '');
+    return { tag: el.tagName, key, valueLength: val.length, valueHash: secret ? null : fnv(val), selStart, selEnd, inert: !!el.closest('[inert]') };
   };
   const findField = (key) => key ? [...document.querySelectorAll(FIELD)].find((el) => fieldKey(el) === key) || null : null;
   const isHidden = (el) => {

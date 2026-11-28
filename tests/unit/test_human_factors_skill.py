@@ -120,6 +120,13 @@ def test_sidecar_verdict_names_match_the_skill():
         assert name in SKILL, name
 
 
+def test_sidecar_never_copies_field_values():
+    js = SIDECAR.read_text(encoding="utf-8")
+    assert "value: val" not in js
+    assert "valueHash: secret ? null" in js
+    assert "current-password" in js and "one-time-code" in js
+
+
 NODE = shutil.which("node")
 
 
