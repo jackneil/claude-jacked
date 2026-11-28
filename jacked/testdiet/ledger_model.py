@@ -57,7 +57,7 @@ COVERAGE_FIELDS = ("before", "after", "lost", "not_compared")
 COVERAGE_SIDE_FIELDS = ("xml_sha256", "tree")
 LOST_FIELDS = ("file", "lines")
 NOT_COMPARED_FIELDS = ("file", "reason")
-NOT_COMPARED_REASONS = ("changed", "two-files", "not-in-tree")
+NOT_COMPARED_REASONS = ("changed", "two-files", "not-in-tree", "in-source-test")
 BLOB_NAMES = ("subject", "keeper", "after")
 #: The fields of a row that ``row_digest`` reads: the claim of the row. ``protected`` is a part of it (ruling 54), so a
 #: row that gets protected after its ids is a row that changed, and a new ids applies the rename gate to it.

@@ -55,7 +55,7 @@ def _side(path, holds=TREE_FILES, root="/work"):
 def test_a_production_line_that_lost_its_only_test_is_listed(monkeypatch):
     no_processes(monkeypatch)
     before, after = _side(BEFORE_XML), _side(AFTER_XML, TREE_FILES - {DIVIDE})
-    lost, not_compared = covdiff.compare(before, after, frozenset({DIVIDE}), TEST_FILES)
+    lost, not_compared = covdiff.compare(before, after, covdiff.left_out(TEST_FILES, (), {DIVIDE}))
     assert lost == [{"file": "src/calc.py", "lines": LOST}]
     assert not_compared == []
 
@@ -64,7 +64,7 @@ def test_a_line_of_a_test_file_is_not_a_lost_line(monkeypatch):
     # The divide tests are gone after the batch: their own lines are not covered, and they are no lost lines.
     no_processes(monkeypatch)
     before, after = _side(BEFORE_XML), _side(AFTER_XML, TREE_FILES - {DIVIDE})
-    lost, _ = covdiff.compare(before, after, frozenset(), TEST_FILES)
+    lost, _ = covdiff.compare(before, after, covdiff.left_out(TEST_FILES, (), ()))
     assert [entry["file"] for entry in lost] == ["src/calc.py"]
 
 
@@ -72,7 +72,7 @@ def test_a_line_shift_in_a_changed_file_is_not_a_lost_line(monkeypatch):
     no_processes(monkeypatch)
     before = covdiff.Resolved(lines={"src/calc.py": frozenset({4, 5, 13})}, not_read={})
     after = covdiff.Resolved(lines={"src/calc.py": frozenset({5, 6, 14})}, not_read={})
-    lost, not_compared = covdiff.compare(before, after, frozenset({"src/calc.py"}), frozenset())
+    lost, not_compared = covdiff.compare(before, after, covdiff.left_out((), (), {"src/calc.py"}))
     assert lost == []
     assert not_compared == [{"file": "src/calc.py", "reason": "changed"}]
 
@@ -81,7 +81,7 @@ def test_a_changed_file_is_listed_as_not_compared_and_each_other_file_is_compare
     no_processes(monkeypatch)
     before = covdiff.Resolved(lines={"src/a.py": frozenset({1, 2}), "src/b.py": frozenset({7})}, not_read={})
     after = covdiff.Resolved(lines={"src/a.py": frozenset({1})}, not_read={})
-    lost, not_compared = covdiff.compare(before, after, frozenset({"src/a.py"}), frozenset())
+    lost, not_compared = covdiff.compare(before, after, covdiff.left_out((), (), {"src/a.py"}))
     # A file that the after report does not hold covers no line: each line it covered before is lost.
     assert lost == [{"file": "src/b.py", "lines": [7]}]
     assert not_compared == [{"file": "src/a.py", "reason": "changed"}]
@@ -95,13 +95,13 @@ def test_a_filename_that_two_sources_resolve_to_two_files_is_not_compared(tmp_pa
     side = _side(_xml(tmp_path, body), frozenset({"src/util.py", "lib/util.py", "src/calc.py"}))
     assert side.lines == {"src/calc.py": frozenset({4})}
     assert side.not_read == {"util.py": "two-files", "gone.py": "not-in-tree"}
-    lost, not_compared = covdiff.compare(side, side, frozenset(), frozenset())
+    lost, not_compared = covdiff.compare(side, side, {})
     assert lost == [] and not_compared == [{"file": "gone.py", "reason": "not-in-tree"},
                                            {"file": "util.py", "reason": "two-files"}]
 
 
 def test_the_root_of_the_machine_that_wrote_the_report_maps_its_sources_to_the_top(tmp_path, monkeypatch):
-    # A hosted runner writes its own absolute path: --report-root names it (ruling 11).
+    # A hosted runner writes its own absolute path: the report root of the side names it (ruling 11).
     no_processes(monkeypatch)
     body = "<sources><source>/home/runner/work/app/app/src</source></sources><packages><package><classes>" \
         + _class("calc.py", {4: 2, 5: 0}) + "</classes></package></packages>"
@@ -126,7 +126,11 @@ def test_an_absolute_file_name_outside_the_root_keeps_only_its_last_part(tmp_pat
     ("..\\..\\zed9\\back.py", "back.py"),
     ("../../home/zed9/up.py", "up.py"),
     ("lib/./gone.py", "lib/gone.py"),
-], ids=["windows", "unc", "windows-relative", "climbs-out", "relative"])
+    ("/work/../../../../Users/alice/clients/acme/deploy.py", "deploy.py"),
+    ("/work//home/alice/.ssh/notes.py", "notes.py"),
+    ("/work/C:\\Users\\zed9\\x.py", "x.py"),
+], ids=["windows", "unc", "windows-relative", "climbs-out", "relative", "below-root-climbs", "below-root-absolute",
+        "below-root-windows"])
 def test_a_file_name_that_is_not_a_path_inside_the_top_keeps_only_its_last_part(tmp_path, monkeypatch, name, shown):
     no_processes(monkeypatch)
     body = "<packages><package><classes>" + _class(name, {1: 1}) + "</classes></package></packages>"
@@ -194,13 +198,61 @@ def _static(block) -> list[str]:
     (_block(lost=[{"file": "src/calc.py", "lines": [14, 13]}]), "a lost entry of the coverage block"),
     (_block(lost=[{"file": "/abs.py", "lines": [1]}]), "a lost entry of the coverage block"),
     (_block(not_compared=[{"file": "a.py", "reason": "later"}]), "a not_compared entry of the coverage block"),
+    (_block(not_compared=[{"file": "site.py", "reason": "not-in-tree"}]), None),
+    (_block(not_compared=[{"file": "src/calc.py", "reason": "in-source-test"}]), None),
+    (_block(not_compared=[{"file": "../../home/zed9/up.py", "reason": "not-in-tree"}]),
+     "a not_compared entry of the coverage block"),
+    (_block(not_compared=[{"file": "/home/zed9/x.py", "reason": "not-in-tree"}]),
+     "a not_compared entry of the coverage block"),
+    (_block(not_compared=[{"file": "C:\\Users\\zed9\\x.py", "reason": "not-in-tree"}]),
+     "a not_compared entry of the coverage block"),
     ([], "the field coverage is not an object"),
 ], ids=["none", "valid", "unknown-key", "bad-sha", "side-field", "side-unknown-key", "unsorted-lines",
-        "absolute-file", "bad-reason", "not-object"])
+        "absolute-file", "bad-reason", "last-part", "in-source-reason", "climbing-file", "posix-file", "windows-file",
+        "not-object"])
 def test_ledger_verify_checks_the_shape_of_the_coverage_block(monkeypatch, block, line):
     no_processes(monkeypatch)
     found = _static(block)
     assert found == [] if line is None else any(line in text for text in found), found
+
+
+def test_a_name_below_the_root_that_normalizes_inside_the_top_still_resolves(tmp_path, monkeypatch):
+    no_processes(monkeypatch)
+    body = "<packages><package><classes>" + _class("/work/build/../src/calc.py", {4: 1}) \
+        + "</classes></package></packages>"
+    assert _side(_xml(tmp_path, body)).lines == {"src/calc.py": frozenset({4})}
+
+
+@pytest.mark.parametrize("attrs", ['number="\u00b2" hits="1"', 'number="4" hits="\u0662"', f'number="{"9" * 5000}" hits="1"'],
+                         ids=["superscript-number", "arabic-hits", "too-many-digits"])
+def test_a_number_that_is_not_ascii_digits_is_refused_with_one_line(tmp_path, monkeypatch, attrs):
+    no_processes(monkeypatch)
+    body = f'<packages><package><classes><class name="c" filename="a.py"><lines><line {attrs}/></lines></class>' \
+        "</classes></package></packages>"
+    with pytest.raises(covdiff.CoverageError) as caught:
+        covdiff.parse_cobertura(_xml(tmp_path, body))
+    assert "\n" not in str(caught.value)
+
+
+def test_a_production_file_with_an_in_source_test_is_listed_and_a_test_file_is_left_out(monkeypatch):
+    # A doctest or a test function in a production module: its file is listed with its reason, never silently out.
+    no_processes(monkeypatch)
+    before = covdiff.Resolved({"src/calc.py": frozenset({4, 13}), DIVIDE: frozenset({1})}, {})
+    after = covdiff.Resolved({"src/calc.py": frozenset({4})}, {})
+    lost, not_compared = covdiff.compare(before, after, covdiff.left_out({"src/calc.py", DIVIDE}, {"src/calc.py"}, ()))
+    assert lost == [] and not_compared == [{"file": "src/calc.py", "reason": "in-source-test"}]
+
+
+def test_the_held_files_of_a_baseline_name_its_in_source_files(tmp_path, monkeypatch):
+    # The deletion rules decide what is in-source (rulings 39 and 41); covdiff calls them, with no copy.
+    from jacked.testdiet.baseline import Baseline
+
+    world = coverage_world(tmp_path, monkeypatch)
+    value = Baseline(run_id=world.baseline, runner="pytest", folder=".", commit=world.base_commit,
+                     cases=(("src/calc.py::calc.add", "passed", "src/calc.py"),
+                            ("tests/test_calc.py::test_add", "passed", "tests/test_calc.py")))
+    tests, in_source = covdiff.held_files(world.top, world.base_tree, value)
+    assert tests == {"src/calc.py", "tests/test_calc.py"} and in_source == {"src/calc.py"}
 
 
 # --------------------------------------------------------------------------- covdiff, the command
@@ -208,7 +260,8 @@ def test_ledger_verify_checks_the_shape_of_the_coverage_block(monkeypatch, block
 
 def _covdiff(world, before_commit: str, after_commit: str):
     return invoke("covdiff", "--before", str(BEFORE_XML), "--before-commit", before_commit, "--after", str(AFTER_XML),
-                  "--after-commit", after_commit, "--report-root", "/work", "--ledger", str(world.ledger_path))
+                  "--after-commit", after_commit, "--before-report-root", "/work", "--after-report-root", "/work",
+                  "--ledger", str(world.ledger_path))
 
 
 def test_the_coverage_block_holds_the_sha_of_each_file_and_both_trees(tmp_path, monkeypatch):
@@ -264,13 +317,23 @@ def test_covdiff_refuses_a_block_that_holds_a_private_value_and_writes_nothing(t
     world = coverage_world(tmp_path, monkeypatch)
     monkeypatch.setattr(privacy, "machine_values", lambda: FAKE_MACHINE)
     body = "<sources><source>/work</source></sources><packages><package><classes>" \
-        + _class(f"src/{FAKE_MACHINE.login}/notes.py", {1: 1}) + "</classes></package></packages>"
+        + _class("src/calc.py", {4: 1}) + _class(f"src/{FAKE_MACHINE.login}/notes.py", {1: 1}) \
+        + "</classes></package></packages>"
     xml = _xml(tmp_path, body, name="private.xml")
     kept = world.ledger_path.read_bytes()
     result = invoke("covdiff", "--before", str(xml), "--before-commit", world.base_commit, "--after", str(AFTER_XML),
-                    "--after-commit", world.after_commit, "--report-root", "/work", "--ledger", str(world.ledger_path))
+                    "--after-commit", world.after_commit, "--before-report-root", "/work", "--after-report-root",
+                    "/work", "--ledger", str(world.ledger_path))
     assert result.exit_code == 1
     assert result.stderr.splitlines() == ["jacked tests: the coverage block holds a private value of this machine (a "
                                           "file name of a Cobertura file); nothing is written"]
     assert FAKE_MACHINE.login not in result.stderr and world.ledger_path.read_bytes() == kept
 
+
+
+def test_each_reason_of_a_file_not_compared_has_its_text_in_the_report():
+    # A new reason must reach the reader of the report as a sentence, never as a bare code.
+    from jacked.testdiet.diet_report import REASON_TEXT
+    from jacked.testdiet.ledger_model import NOT_COMPARED_REASONS
+
+    assert set(REASON_TEXT) == set(NOT_COMPARED_REASONS)

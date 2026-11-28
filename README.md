@@ -806,8 +806,9 @@ jacked tests report --ledger docs/test-diet/2026-11-27-trim/ledger.json --after 
 
 `jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH` compares two Cobertura files: the coverage of the base tree and of the final tree of a /test-diet run. It writes the coverage block into the ledger. The tree of `covdiff --before-commit` must be `base_tree`, and the tree of `covdiff --after-commit` must be the after tree of the last batch. Only the files of the run can differ.
 
-- `covdiff` compares only a file whose blob is the same in the two trees. A changed file is "not compared", and a file that holds a test is left out. A lost line is a production line that a test ran before the batches and that no test runs after them.
-- Give `covdiff --report-root PATH` when another machine (for example a hosted runner) wrote the files. It is the root folder of the work tree on that machine.
+- `covdiff` compares only a file whose blob is the same in the two trees. A changed file is "not compared". A production file with an in-source test (a doctest, or a test in the module) is "not compared" too. A test file is left out. A lost line is a production line that a test ran before the batches and that no test runs after them.
+- Each side takes its root from its own sources: the top of this work tree, or the one folder of the path of a source that gives files of the tree. When another machine (for example a hosted runner) wrote a file, give `covdiff --before-report-root PATH` or `covdiff --after-report-root PATH`: the root folder of the work tree on that machine.
+- `covdiff` refuses a side that resolves no file of its tree. It gives exit 1 and writes nothing, because an empty side finds no lost line and proves nothing.
 
 `jacked tests report --ledger PATH [--after RUN_ID] --out PATH` writes the HTML report of a /test-diet run. It shows the evidence and the proof of each cut, the lines of loss, the coverage block and the numbers. It holds no failure text, and it loads nothing from the network.
 

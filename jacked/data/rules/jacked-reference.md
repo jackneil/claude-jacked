@@ -188,7 +188,7 @@ jacked tests loss [--base REF] [--json]
 jacked tests ledger verify|baseline PATH
 jacked tests collect --runner NAME -- LISTCMD...
 jacked tests ids --before REF --after REF --ledger PATH --batch N
-jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH [--report-root PATH]
+jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH [--before-report-root PATH] [--after-report-root PATH]
 jacked tests report --ledger PATH [--after RUN_ID] --out PATH
 ```
 
@@ -351,9 +351,11 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
   - The order of a batch: commit the ledger, run `collect` (the before side), make the edits of the batch and set its rows to `applied`, commit, run `collect` again (the after side), run `ids`, and commit the ledger.
 - `jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH` compares the coverage of the base tree and of the final tree of a /test-diet run, and writes the coverage block into the ledger. Each XML is a Cobertura file (for example `pytest --cov --cov-report=xml`). Run it after the last batch, on the final tree. Then commit the ledger.
   - The tree of `--before-commit` must be `base_tree`, and the tree of `--after-commit` must be the after tree of the last batch. Only the files of the run can differ. Else `covdiff` gives exit 1, prints one line that names a path that differs, and writes nothing.
-  - `covdiff` compares only a file whose blob is the same in the two trees. A file that the branch changed is "not compared", because a line number of one body means nothing in another body. A file that holds a test of the baseline is not compared: its lines are test code.
+  - `covdiff` compares only a file whose blob is the same in the two trees. A file that the branch changed is "not compared", because a line number of one body means nothing in another body. A test file of the baseline is left out: its lines are test code. A production file with an in-source test (a doctest, a test in the module, a vitest or nextest unit test) is "not compared", with the reason `in-source-test`.
   - A lost line is a line of a production file that a test ran before the batches and that no test runs after them. The last line on standard output gives the count of lost lines, of their files and of the files that are not compared.
-  - Each file name of a Cobertura file resolves through each `source` of the file. A name that two sources give as two files of the tree is not compared. `--report-root PATH` is the root folder of the work tree on the machine that wrote the files, for example a hosted runner. With no `--report-root`, the top of this work tree is the root.
+  - Each file name of a Cobertura file resolves through each `source` of the file. A name that two sources give as two files of the tree is not compared.
+  - Each side has its own root. `--before-report-root PATH` and `--after-report-root PATH` give the root folder of the work tree that wrote each file, for example on a hosted runner. With no flag, the root is the top of this work tree, or the one folder of the path of a source that gives files of the tree (another checkout of the base commit, for example). When two such folders give files, `covdiff` refuses the side and names its flag.
+  - `covdiff` refuses a side that resolves no file of its tree. It gives exit 1, prints one line that names the flag of the side, and writes nothing: an empty side finds no lost line and proves nothing.
   - The reader refuses an XML file with an internal DTD subset or an entity declaration. It reads a DOCTYPE with a system ID and never loads that DTD.
   - `ledger verify` checks the fields of the coverage block. `covdiff` and `report` check its two trees against the chain.
 - `jacked tests report --ledger PATH [--after RUN_ID] --out PATH` writes the HTML report of a /test-diet run to the file `--out` (or `-o`). The last line on standard output is that path. The report holds test IDs, numbers and evidence text. It holds no failure text, no failure type and no machine identity, and it loads nothing from the network.

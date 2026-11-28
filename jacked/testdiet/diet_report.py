@@ -25,7 +25,8 @@ from jacked.testdiet.model import RunData, RunMeta
 
 #: The words of each reason of a file that the coverage block does not compare.
 REASON_TEXT = {"changed": "changed in the branch", "two-files": "two sources give two files of the tree",
-               "not-in-tree": "no source gives a file of the tree"}
+               "not-in-tree": "no source gives a file of the tree",
+               "in-source-test": "a production file with an in-source test (a doctest or a test in the module)"}
 NO_FINAL = "no final gate: this report compares no times"
 #: The marks of the rows that the report shows with their evidence and proof.
 SHOWN_MARKS = ("delete", "consolidate", "speed", "fix")

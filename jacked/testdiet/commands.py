@@ -406,20 +406,23 @@ def ids_command(ctx, before, after, ledger_path, batch):
               help="The commit of the after file. Its tree is the after tree of the last batch.")
 @click.option("--ledger", "ledger_path", required=True, type=click.Path(path_type=Path), metavar="PATH",
               help="The ledger.json of the /test-diet run.")
-@click.option("--report-root", "report_root", default=None, metavar="PATH",
-              help="The root folder of the work tree on the machine that wrote the two files.")
+@click.option("--before-report-root", "before_root", default=None, metavar="PATH",
+              help="The root folder of the work tree that wrote the before file, when its sources do not show it.")
+@click.option("--after-report-root", "after_root", default=None, metavar="PATH",
+              help="The root folder of the work tree that wrote the after file, when its sources do not show it.")
 @click.pass_context
-def covdiff_command(ctx, before, before_commit, after, after_commit, ledger_path, report_root):
+def covdiff_command(ctx, before, before_commit, after, after_commit, ledger_path, before_root, after_root):
     """Compare the coverage of the base tree and of the final tree, and write the coverage block into the ledger.
 
     Only a file whose blob is the same in the two trees is compared. Exit 1
     and print one line for each problem when a commit does not match the
-    chain of the ledger or a file cannot be read.
+    chain of the ledger, a file cannot be read, or a side resolves no file
+    of its tree.
     """
     from jacked.testdiet import covdiff as _covdiff
 
-    sides = [_covdiff.CoverageSide(xml=xml, commit=commit, report_root=report_root)
-             for xml, commit in ((before, before_commit), (after, after_commit))]
+    sides = [_covdiff.CoverageSide(xml=xml, commit=commit, report_root=root)
+             for xml, commit, root in ((before, before_commit, before_root), (after, after_commit, after_root))]
     ctx.exit(_covdiff.covdiff_command(_covdiff.CovdiffOptions(before=sides[0], after=sides[1], ledger=ledger_path)))
 
 

@@ -9,23 +9,21 @@ coverage block into the ledger::
      "lost": [{"file", "lines"}], "not_compared": [{"file", "reason"}]}
 
 A lost line is a line of a production file that a test ran before the
-batches and that no test runs after them. A file that holds a test of the
-baseline is not compared: its own lines are test code. A file that the
-branch changed is not compared, because a line number of one body means
-nothing in another body. The rules are pure functions (``compare``,
-``resolve_cobertura``); ``coverage_block`` and ``covdiff_command`` are the
-thin shell that reads git and the ledger.
+batches and that no test runs after them. A test file of the baseline is
+left out: its own lines are test code. A production file with an
+in-source test, and a file that the branch changed, are listed as not
+compared, because a line number of one body means nothing in another
+body. The rules are pure functions (``compare``, ``left_out`` and the
+rules of ``covresolve``); ``coverage_block`` and ``covdiff_command`` are
+the thin shell that reads git and the ledger.
 """
 
 from __future__ import annotations
 
 import hashlib
-import ntpath
 import os
-import posixpath
-import re
 import xml.parsers.expat
-from collections.abc import Container
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,7 +31,9 @@ import click
 
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet import junit, privacy, store, tree, treefiles
-from jacked.testdiet.baseline import load_baseline
+from jacked.testdiet.baseline import Baseline, load_baseline
+from jacked.testdiet.covresolve import Cobertura, CoverageError, Resolved, RootChoice, resolve_cobertura, resolve_side
+from jacked.testdiet.deletions import in_source_files
 from jacked.testdiet.ledger import parse_batches, print_problems, save_ledger
 from jacked.testdiet.ledger_command import open_run_ledger
 from jacked.testdiet.ledger_model import (
@@ -48,11 +48,10 @@ from jacked.testdiet.ledger_model import (
 )
 from jacked.testdiet.model import JUnitError, error_text, one_line
 
+__all__ = ["Cobertura", "CoverageError", "CoverageSide", "CovdiffOptions", "Resolved", "compare", "coverage_block",
+           "covdiff_command", "held_files", "left_out", "parse_cobertura", "resolve_cobertura"]
+
 _BLOCK = 1 << 16
-
-
-class CoverageError(ValueError):
-    """A Cobertura file or a commit of ``covdiff`` cannot be used. The message is one line."""
 
 
 @dataclass(frozen=True)
@@ -60,39 +59,14 @@ class CoverageSide:
     """One side of ``covdiff``: the Cobertura file, the commit that it covers, and the root of its machine.
 
     ``report_root`` is the absolute folder of the work tree on the machine
-    that wrote the file (a hosted runner, for example). With no value, the
-    top of this work tree is the root.
+    that wrote the file (a hosted runner, or another checkout). With no
+    value, the root is the top of this work tree, or the one folder of the
+    sources of the file that gives files of the tree.
     """
 
     xml: Path
     commit: str
     report_root: str | None = None
-
-
-@dataclass(frozen=True)
-class Cobertura:
-    """What the reader keeps of one Cobertura file: its sources, the covered lines of each file name, its SHA-256.
-
-    ``covered`` maps each ``filename`` of a ``class`` element, as the file
-    writes it, to the numbers of its lines with one hit or more.
-    """
-
-    sources: tuple[str, ...]
-    covered: dict[str, frozenset[int]]
-    sha256: str
-
-
-@dataclass(frozen=True)
-class Resolved:
-    """One side with its files resolved: the covered lines of each path from the top, and the names that no path holds.
-
-    ``not_read`` maps a file name, as the Cobertura file writes it, to the
-    reason: ``two-files`` (two sources give two files of the tree) or
-    ``not-in-tree`` (no source gives a file of the tree).
-    """
-
-    lines: dict[str, frozenset[int]]
-    not_read: dict[str, str]
 
 
 class _Reader:
@@ -136,8 +110,18 @@ class _Reader:
 
 
 def _number(value: str | None) -> int | None:
-    """The whole number of an attribute, or None. A hit count can be large; a sign or a fraction is not a count."""
-    return int(value) if isinstance(value, str) and value.strip().isdigit() else None
+    """The whole number of an attribute in ASCII digits, or None. A sign, a fraction, another digit set is no count.
+
+    >>> _number(" 12 "), _number("\u00b2"), _number("9" * 5000), _number("-1")
+    (12, None, None, None)
+    """
+    text = value.strip() if isinstance(value, str) else ""
+    if not (text.isascii() and text.isdigit()):
+        return None
+    try:
+        return int(text)
+    except ValueError:  # more digits than int() reads (sys.get_int_max_str_digits)
+        return None
 
 
 def _refuse(what: str):
@@ -195,100 +179,46 @@ def parse_cobertura(path: Path) -> Cobertura:
                      covered={file: frozenset(lines) for file, lines in reader.covered.items()})
 
 
-def _below(path: str, roots: tuple[str, ...]) -> str | None:
-    """The part of the absolute ``path`` below one of ``roots``, as a path from the top, or None."""
-    for root in roots:
-        root = root.rstrip("/") or "/"
-        if path == root:
-            return "."
-        if path.startswith(root + "/"):
-            return path[len(root) + 1:]
-    return None
+def left_out(tests: Iterable[str], in_source: Container[str], changed: Iterable[str]) -> dict[str, str | None]:
+    """The files that ``compare`` does not compare, each with its reason, or None for a file that it leaves out.
 
+    A test file (it holds a test, and no in-source test) is left out with
+    no entry: its lines are test code. A file that the branch changed is
+    ``changed``. A production file with an in-source test (a doctest, a
+    test function in a module, a vitest or nextest unit test, rulings 39
+    and 41) is ``in-source-test``: its coverage is listed as not compared,
+    never left out with no trace.
 
-def _inside(path: str) -> str | None:
-    """``path`` as a normal path from the top, or None when it leaves the top."""
-    path = posixpath.normpath(path)
-    return None if path == ".." or path.startswith("../") or posixpath.isabs(path) else path
-
-
-def _shown(name: str, below: str | None) -> str:
-    r"""The name of a file of a Cobertura file as the ledger keeps it: a normal path inside the top, or the last part.
-
-    The ledger is a tracked file, so a path of another machine (a home
-    folder, a Windows drive, a share, a name that climbs out of the top)
-    never goes into it: only its last part does.
-
-    >>> _shown("src/./a.py", None), _shown("C:\\Users\\u\\b.py", None), _shown("../../home/u/c.py", None)
-    ('src/a.py', 'b.py', 'c.py')
+    >>> left_out({"tests/t.py", "src/a.py"}, {"src/a.py"}, {"src/b.py"})
+    {'src/a.py': 'in-source-test', 'src/b.py': 'changed', 'tests/t.py': None}
     """
-    if below is not None:
-        return below
-    if "\\" not in name and not posixpath.isabs(name) and not ntpath.isabs(name):
-        inside = _inside(name)
-        if inside is not None:
-            return inside
-    return re.split(r"[\\/]", name.rstrip("/\\"))[-1] or "unnamed"
+    tests = set(tests)
+    reasons: dict[str, str | None] = {path: "in-source-test" for path in tests if path in in_source}
+    reasons.update({path: "changed" for path in changed})
+    reasons.update({path: None for path in tests if path not in in_source})
+    return dict(sorted(reasons.items()))
 
 
-def resolve_cobertura(cob: Cobertura, holds: Container[str], root: str | tuple[str, ...]) -> Resolved:
-    """Resolve each file name of ``cob`` through each of its sources to a path of the tree whose files are ``holds``.
+def compare(before: Resolved, after: Resolved, left: Mapping[str, str | None]) -> tuple[list[dict], list[dict]]:
+    """The lost lines and the files that are not compared, from two resolved sides and the files ``left`` out.
 
-    ``root`` is the absolute folder of the work tree on the machine that
-    wrote the file (one value or several). An absolute source below it
-    gives a folder from the top; a relative source is a folder from the
-    top; with no source, a name is a path from the top. A name that gives
-    one path of the tree takes the covered lines of that path. A name that
-    gives two paths, or none, is in ``not_read`` with its reason, by the
-    name that ``_shown`` gives.
-
-    >>> cob = Cobertura(("/ci/app/src", "/ci/app/lib"), {"a.py": frozenset({3}), "b.py": frozenset({1})}, "")
-    >>> found = resolve_cobertura(cob, {"src/a.py", "src/b.py", "lib/b.py"}, "/ci/app")
-    >>> found.lines, found.not_read
-    ({'src/a.py': frozenset({3})}, {'b.py': 'two-files'})
-    """
-    roots = (root,) if isinstance(root, str) else tuple(root)
-    folders = [_below(source, roots) if posixpath.isabs(source) else _inside(source) for source in cob.sources]
-    folders = [folder for folder in folders if folder is not None] if cob.sources else ["."]
-    lines: dict[str, frozenset[int]] = {}
-    not_read: dict[str, str] = {}
-    for name, covered in sorted(cob.covered.items()):
-        below = _below(name, roots) if posixpath.isabs(name) else None
-        if posixpath.isabs(name):
-            candidates = [] if below is None else [_inside(below)]
-        else:
-            candidates = [_inside(posixpath.join(folder, name)) for folder in folders]
-        shown = _shown(name, below)
-        found = {path for path in candidates if path is not None and path in holds}
-        if len(found) == 1:
-            path = found.pop()
-            lines[path] = lines.get(path, frozenset()) | covered
-        else:
-            not_read[shown] = "two-files" if found else "not-in-tree"
-    return Resolved(lines=lines, not_read=not_read)
-
-
-def compare(before: Resolved, after: Resolved, changed: frozenset[str],
-            test_files: frozenset[str]) -> tuple[list[dict], list[dict]]:
-    """The lost lines and the files that are not compared, from two resolved sides.
-
-    A file that holds a test (``test_files``) is left out: its lines are
-    test code. A file in ``changed`` is not compared. Each other file loses
-    each line that it covered before and does not cover after; a file that
-    the after side does not hold covers no line. A name of ``not_read`` on
-    either side is not compared, with its reason.
+    ``left`` comes from ``left_out``. Each other file loses each line that
+    it covered before and does not cover after; a file that the after side
+    does not hold covers no line. A name of ``not_read`` on either side is
+    not compared, with its reason, and it is no lost file.
 
     >>> a = Resolved({"src/a.py": frozenset({1, 2}), "src/b.py": frozenset({5})}, {})
-    >>> compare(a, Resolved({"src/a.py": frozenset({1})}, {}), frozenset({"src/b.py"}), frozenset())
+    >>> compare(a, Resolved({"src/a.py": frozenset({1})}, {}), {"src/b.py": "changed"})
     ([{'file': 'src/a.py', 'lines': [2]}], [{'file': 'src/b.py', 'reason': 'changed'}])
     """
     not_compared = {**after.not_read, **before.not_read}
     lost = []
     for path in sorted(set(before.lines) | set(after.lines)):
-        if path in test_files:
+        if path in not_compared:
             continue
-        if path in changed:
-            not_compared.setdefault(path, "changed")
+        if path in left:
+            if left[path] is not None:
+                not_compared[path] = left[path]
             continue
         gone = before.lines.get(path, frozenset()) - after.lines.get(path, frozenset())
         if gone:
@@ -303,27 +233,40 @@ def _tree_of(top: Path, commit: str, side: str) -> str:
     return found
 
 
-def _roots(side: CoverageSide, top: Path) -> tuple[str, ...]:
+def _choice(side: CoverageSide, which: str, top: Path) -> RootChoice:
     if side.report_root:
-        return (side.report_root,)
-    return tuple(dict.fromkeys((os.path.abspath(top), os.path.realpath(top))))
+        return RootChoice(side=which, roots=(side.report_root,), given=True)
+    return RootChoice(side=which, roots=tuple(dict.fromkeys((os.path.abspath(top), os.path.realpath(top)))),
+                      given=False)
 
 
-def coverage_block(before: CoverageSide, after: CoverageSide, place: LedgerPlace, tests: frozenset[str]) -> dict:
+def held_files(top: Path, base_tree: str, base: Baseline) -> tuple[frozenset[str], frozenset[str]]:
+    """The files that hold a test of the baseline (ruling 17), and those of them that hold production code.
+
+    The second set comes from the deletion rules (``deletions.in_source_files``,
+    rulings 39 and 41): a file whose tests are in-source tests.
+    """
+    by_id = baseline_files(top, base_tree, base)
+    return frozenset(by_id.values()), frozenset(in_source_files(top, base_tree, base, by_id))
+
+
+def coverage_block(before: CoverageSide, after: CoverageSide, place: LedgerPlace,
+                   held: tuple[frozenset[str], frozenset[str]]) -> dict:
     """The coverage block of the two sides: the SHA-256 and the tree of each, the lost lines, the files not compared.
 
-    ``tests`` holds the paths from the top of the files that hold a test of
-    the baseline (``ledger_model.baseline_files``). The changed files are
-    the paths that differ between the two trees. A commit that is not in
-    the repository, and a file that cannot be read, raise ``CoverageError``.
+    ``held`` comes from ``held_files``. The changed files are the paths
+    that differ between the two trees. Each side takes its own root
+    (``covresolve.resolve_side``). A commit that is not in the repository,
+    a file that cannot be read, and a side that resolves no file of its
+    tree raise ``CoverageError``.
     """
     top = Path(place.top)
     trees = (_tree_of(top, before.commit, "before"), _tree_of(top, after.commit, "after"))
     reads = (parse_cobertura(before.xml), parse_cobertura(after.xml))
-    sides = [resolve_cobertura(read, treefiles.tree_paths(top, tree_hash), _roots(side, top))
-             for read, tree_hash, side in zip(reads, trees, (before, after))]
+    sides = [resolve_side(read, treefiles.tree_paths(top, tree_hash), _choice(side, which, top))
+             for read, tree_hash, side, which in zip(reads, trees, (before, after), ("before", "after"))]
     changed = frozenset(outside_paths(top, None, trees[0], trees[1]))
-    lost, not_compared = compare(sides[0], sides[1], changed, tests)
+    lost, not_compared = compare(sides[0], sides[1], left_out(held[0], held[1], changed))
     return {"before": {"xml_sha256": reads[0].sha256, "tree": trees[0]},
             "after": {"xml_sha256": reads[1].sha256, "tree": trees[1]},
             "lost": lost, "not_compared": not_compared}
@@ -380,8 +323,8 @@ def covdiff_command(options: CovdiffOptions) -> int:
         if problems:
             print_problems([Problem(None, line) for line in problems])
             return 1
-        tests = frozenset(baseline_files(place.top, value["base_tree"], base).values())
-        block = coverage_block(options.before, options.after, place, tests)
+        held = held_files(Path(place.top), value["base_tree"], base)
+        block = coverage_block(options.before, options.after, place, held)
         if private_fields(block, privacy.check_values(True)):
             print_problems([Problem(None, "the coverage block holds a private value of this machine (a file name of a "
                                           "Cobertura file); nothing is written")])

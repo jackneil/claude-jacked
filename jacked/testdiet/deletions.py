@@ -9,7 +9,7 @@ its tests and removed (ruling 34).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
 from jacked.testdiet import baseline, ids, loss, pytest_files, tree, treefiles
@@ -89,6 +89,26 @@ def _pytest_in_source(check: Check, sides: Sides, deleted: Sequence[str], batch:
                  for rule in pytest_files.path_rules(top, tree_hash, folder, path)]
         problems += in_source_problems(path, rules, batch)
     return problems
+
+
+def in_source_files(top: Path, tree_hash: str, value: baseline.Baseline, by_id: Mapping[str, str]) -> set[str]:
+    """The files of ``by_id`` (a test ID to its path from the top) whose tests are in-source tests: production code.
+
+    The rules of ``deleted_problems``, on the tree ``tree_hash`` and the
+    gate folder of the baseline ``value``: a nextest unit test
+    (``ids.in_source``), a script file with ``ids.VITEST_IN_SOURCE`` in its
+    body, and a pytest file that a ``python_files`` pattern or a doctest
+    glob of a config on its path does not name (rulings 39, 41 and 48 (a)).
+    ``covdiff`` lists these files as not compared.
+    """
+    source = {path for test_id, path in by_id.items() if ids.in_source(value.runner or "", test_id)}
+    paths = sorted(set(by_id.values()) - source)
+    source |= _vitest_in_source(top, tree_hash, paths)
+    if value.runner == "pytest":
+        folder = value.folder or "."
+        source |= {path for path in paths if path not in source
+                   and not all(rule.names(path) for rule in pytest_files.path_rules(top, tree_hash, folder, path))}
+    return source
 
 
 def in_source_problems(path: str, rules: Sequence[tuple[pytest_files.FileRule, str]], batch: int) -> list[Problem]:

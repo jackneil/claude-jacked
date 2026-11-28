@@ -324,7 +324,8 @@ def _coverage(check: Check, top: Path) -> None:
     for name, fields, valid, what in (
             ("lost", LOST_FIELDS, lambda e: _lost_entry(e, top), "a relative file and its sorted line numbers"),
             ("not_compared", NOT_COMPARED_FIELDS,
-             lambda e: has_text(e.get("file")) and e.get("reason") in NOT_COMPARED_REASONS, "a file and a known reason")):
+             lambda e: _tracked(e.get("file"), top) and e.get("reason") in NOT_COMPARED_REASONS,
+             "a relative file and a known reason")):
         entries = block.get(name)
         if not isinstance(entries, list):
             check.add(None, f"the field {name} of the coverage block is not a list")
@@ -336,9 +337,14 @@ def _coverage(check: Check, top: Path) -> None:
                 check.add(None, f"a {name} entry of the coverage block is not {what}")
 
 
+def _tracked(path, top: Path) -> bool:
+    """True when ``path`` is a normal relative path inside the top: the only file name that the ledger keeps."""
+    return isinstance(path, str) and treelookup.relative_path(path, root=top) == path
+
+
 def _lost_entry(entry: Mapping, top: Path) -> bool:
     lines, path = entry.get("lines"), entry.get("file")
-    return (isinstance(path, str) and treelookup.relative_path(path, root=top) == path and isinstance(lines, list)
+    return (_tracked(path, top) and isinstance(lines, list)
             and bool(lines) and all(type(n) is int and n > 0 for n in lines) and lines == sorted(set(lines)))
 
 
