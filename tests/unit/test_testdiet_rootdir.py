@@ -257,6 +257,10 @@ RUNS = {
                             "the pytest IDs name their files from tests (or 1 other folder), not from the gate "
                             "folder . (such as test_a.py): pytest took its rootdir from tests/pytest.ini, so run the "
                             f"gate from tests{RUN_TAIL}"),
+    # R4-4: every test file is in a folder with a dot in its name. The class name api.v2.test_x is found again with
+    # the R2-19 rule (treefiles.dotted_paths): before, a plain "/" join looked for api/v2/test_x.py and found nothing.
+    "shifted-dotted-folder": ({"tests/pytest.ini": b"[pytest]\n", "tests/api.v2/test_x.py": CLASS_TEST}, ["tests"],
+                              _shift("tests", ".", "api.v2/test_x.py", _from("tests/pytest.ini"), RUN_TAIL)),
     # R4-3: JUnit gives an empty class name (test_one) and ".TestGroup" for a class.
     "config-option-outside": ({"a/pytest.ini": b"[pytest]\n", "b/test_x.py": CLASS_TEST},
                               ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=RUN_TAIL)),
@@ -296,7 +300,8 @@ def test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded(scratch,
     assert seen.exit_code == 0, seen.stderr
 
 
-@pytest.mark.parametrize("name", ["shifted", "ambiguous", "shifted-two-folders", "config-option-outside"])
+@pytest.mark.parametrize("name", ["shifted", "ambiguous", "shifted-two-folders", "config-option-outside",
+                                  "shifted-dotted-folder"])
 def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch, monkeypatch, name):
     files, args, line = RUNS[name]
     _, result = _run_gate(scratch, monkeypatch, files, args)

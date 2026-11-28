@@ -106,36 +106,63 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
     >>> sorted(_run_files({}, ["test_one", ".TestGroup::test_two"]))
     ['']
     """
-    by_name: dict[str, list[str]] = {}
-    for path in entries:
-        by_name.setdefault(path.rsplit("/", 1)[-1], []).append(path)
-    files = set()
+    tree: _DottedTree | None = None  # built on the first ID that needs it
+    files: set[str] = set()
     separator = ids.FILE_SEPARATORS["pytest"]
     for test_id in test_ids:
         head = test_id.split(separator, 1)[0] if separator in test_id else ""
         found = file_of("pytest", test_id) if head else None
-        if found is None:
-            # R4-3: -c or --rootdir outside the file gives an empty path part: an ID with no separator (an empty
-            # class name), or a dotted class name that starts with a dot (".TestGroup").
-            found = "" if not head or head.startswith(".") else _named_below(head, by_name)
         if found is not None:
             files.add(found)
+        elif not head or head.startswith("."):
+            # R4-3: -c or --rootdir outside the file gives an empty path part: an ID with no separator (an empty
+            # class name), or a dotted class name that starts with a dot (".TestGroup").
+            files.add("")
+        else:
+            tree = tree or _DottedTree(entries)
+            files |= tree.named_below(head)
     return files
 
 
-def _named_below(dotted: str, by_name: Mapping[str, list[str]]) -> str | None:
-    """The longest dotted prefix of ``dotted`` that is a ``.py`` file below a folder (not at the top), or None.
+class _DottedTree:
+    """The folders of a tree, kept by the first dotted part of each name in them, for ``named_below``."""
 
-    >>> names = {"pkg.py": ["tests/pkg.py"], "test_x.py": ["tests/pkg/test_x.py", "xpkg/test_x.py"], "a.py": ["a.py"]}
-    >>> _named_below("pkg.test_x.TestG", names), _named_below("a", names), _named_below("kg.test_x", names)
-    ('pkg/test_x.py', None, None)
-    """
-    parts = dotted.split(".")
-    for end in range(len(parts), 0, -1):
-        rel = "/".join(parts[:end]) + ".py"
-        if any(path.endswith(f"/{rel}") for path in by_name.get(f"{parts[end - 1]}.py", ())):
-            return rel
-    return None
+    def __init__(self, entries: Mapping) -> None:
+        self.entries = entries
+        self.folders: set[str] = set()
+        self.by_first: dict[str, set[str]] = {}
+        for path in entries:
+            parts = path.split("/")
+            for index, name in enumerate(parts):
+                parent = "/".join(parts[:index])
+                if index < len(parts) - 1:
+                    self.folders.add("/".join(parts[:index + 1]))
+                if parent:  # the top is not "below a folder"
+                    self.by_first.setdefault(name.split(".", 1)[0], set()).add(parent)
+
+    def named_below(self, dotted: str) -> set[str]:
+        """The file (as pytest named it) of the longest dotted prefix of ``dotted`` below another folder, or none.
+
+        It is the R2-19 rule of ``treefiles.dotted_paths``, from each folder
+        that holds a name that starts with the first part, so a dot can be a
+        folder separator or a dot in a folder name. Two files at the longest
+        prefix (in two folders, or ``a/b.c/t.py`` and ``a/b/c/t.py``) give
+        each one: the check then refuses the run, and never picks one.
+
+        >>> tree = _DottedTree({"tests/pkg.py": None, "tests/pkg/test_x.py": None, "a.py": None,
+        ...                     "t2/api.v2/test_y.py": None, "xpkg/test_x.py": None})
+        >>> tree.named_below("pkg.test_x.TestG"), tree.named_below("a"), tree.named_below("api.v2.test_y")
+        ({'pkg/test_x.py'}, set(), {'api.v2/test_y.py'})
+        """
+        parts = dotted.split(".")
+        found: list[tuple[str, int]] = []
+        for home in sorted(self.by_first.get(parts[0], ())):
+            found += treefiles.dotted_paths(parts, lambda rel, home=home: f"{home}/{rel}" in self.entries,
+                                            lambda rel, home=home: f"{home}/{rel}" in self.folders)
+        if not found:
+            return set()
+        longest = max(count for _, count in found)
+        return {rel for rel, count in found if count == longest}
 
 
 def _problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]) -> str | None:
