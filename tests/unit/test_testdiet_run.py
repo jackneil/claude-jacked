@@ -528,6 +528,20 @@ def test_a_gate_that_writes_a_file_into_the_tree_is_named_and_never_seen(repo, c
 
 
 _OTHER_TREE = TreeId(commit="c" * 40, tree="d" * 40, clean=True)
+#: The record of the green gate of test_seen_rejects_a_run_that_differs_in_one_field, one for each process.
+_GREEN_RECORD: dict = {}
+
+
+def _green_record(repo: Path):
+    """The record of a real green gate run on the run shape. The first call runs the gate; each later call gives
+    that record, because each ``repo`` is a copy of one shape, with the same commit and tree. The machine ID of a
+    test is in its own home folder, so the record gets the machine ID of the current test, as a run of it would."""
+    if "meta" not in _GREEN_RECORD:
+        run.run_gate(junit_gate(0, GREEN), cwd=repo)
+        _GREEN_RECORD["meta"] = _last(repo)
+    found = _GREEN_RECORD["meta"]
+    assert found.tree == tree_of(repo) and found.machine_id is not None
+    return dataclasses.replace(found, machine_id=machine.machine_id())
 
 
 @pytest.mark.parametrize("field, value", [
@@ -552,9 +566,7 @@ _OTHER_TREE = TreeId(commit="c" * 40, tree="d" * 40, clean=True)
     ("interrupted", True),
 ])
 def test_seen_rejects_a_run_that_differs_in_one_field(repo, tmp_path, field, value):
-    argv = junit_gate(0, GREEN)
-    run.run_gate(argv, cwd=repo)
-    real = _last(repo)
+    real = _green_record(repo)
     control, twin = tmp_path / "control", tmp_path / "twin"
     history.write_run(control, real, None)
     history.write_run(twin, dataclasses.replace(real, **{field: value}), None)
