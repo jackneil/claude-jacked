@@ -570,8 +570,13 @@ def _onto_line(old: str, new: str) -> str:
 def test_a_rename_onto_a_test_that_already_exists_is_a_problem(world, protected):
     # Spec F2: a retain "rename" onto a test that is there removes the subject past every gate of a cut. R5-2: the
     # count rule refuses it (the new ID gains nothing); a rename onto an ID that gains its test is allowed.
+    # Ruling 54: the protected form is also a rename onto another body (test_adds_again), so it needs the approval.
     row = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[KEEPER], protected=protected)
-    assert texts(check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [row]), "R001") == [_onto_line(SUBJECT, KEEPER)]
+    gate = (f"the row renames the protected test {SUBJECT} to {KEEPER}, and the body of the new test is not the body "
+            "of the old test apart from its name: a rename of a protected test with another body needs the approval "
+            "of a cut, so give the row the status proposed and keep the test as it is")
+    expected = [_onto_line(SUBJECT, KEEPER)] + ([gate] if protected else [])
+    assert texts(check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [row]), "R001") == expected
 
 
 @pytest.mark.parametrize("mark", ["fix", "speed", "consolidate"])

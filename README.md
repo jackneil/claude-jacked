@@ -766,7 +766,8 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
 - Each batch is history: its applied rows must be the rows of that batch in the ledger of its after tree.
   - So a row that a later commit adds to a batch, edits or removes is a problem.
   - The one change that the history allows is the restore of a cut test. The old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
-  - The check reads only git, so `ledger verify` gives one result in each clone that holds the commits of the branch.
+  - This check reads only git, so it gives one result in each clone that holds the commits of the branch. A shallow clone does not hold them.
+  - The baseline of a cut, speed or fix row is in the history store of the clone that recorded it, so another clone cannot prove that row.
 - The ledger and its proof patches must hold no home path, host name or login of this machine.
 - `ledger verify` reads the ledger and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.
 
@@ -782,6 +783,8 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
 `jacked tests ids --before REF --after REF --ledger PATH --batch N` checks one batch of a /test-diet run. Each REF is a collection ID or a run ID. A run ref must be a run of the kind full (`jacked tests run --kind full`), of a known runner. When the batch passes, `ids` writes its entry into the ledger.
 
 - Each test that the batch removed or added must match an applied row of that batch, and a proposed row keeps its test. A rename keeps the count of its tests, and only a `consolidate` row merges tests.
+- A rename of a protected test needs the approval of a cut, unless the new test has the body of the old test apart from its name.
+  - `ids` refuses such a row when the bodies differ, or when it cannot read both bodies. Give the row the status `proposed`, and keep the test.
 - A batch never deletes production code. Each file that it deletes must hold a test. The exceptions are the `__init__.py` and the `conftest.py` of a test folder that the batch removes.
   - A file whose tests are in-source unit tests is production code, so a batch never deletes it. Examples are a Rust unit-test module and a vitest in-source file.
   - A `.py` file of pytest tests that no `python_files` pattern names is in-source too. It is a test file only when each pytest config from the gate folder down to its folder names it.

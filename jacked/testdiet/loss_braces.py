@@ -13,7 +13,7 @@ import functools
 import re
 
 from jacked.testdiet.braces import PAIRS, BraceIndex, skip_quoted
-from jacked.testdiet.model import BODY_NOT_READ, COMPUTED_CASES, Declaration, code_print
+from jacked.testdiet.model import BODY_NOT_READ, COMPUTED_CASES, Declaration, body_print, code_print
 
 def _count(pattern: re.Pattern[str], text: str, start: int, end: int) -> int | None:
     return None if end < 0 else len(pattern.findall(text, start, end))
@@ -83,6 +83,31 @@ def _print(text: str, index: BraceIndex, start: int, end: int) -> str | None:
     return code_print(text[start:end], spans)
 
 
+def _item(text: str, index: BraceIndex, head: tuple[int, int], tail: tuple[int, int]) -> str | None:
+    """The print of a whole test with its name removed: the code of ``head`` and of ``tail``, or None.
+
+    Each part is (start, end). The name or the title is between the two
+    parts. A part that is not read (a body that does not close) gives None.
+    """
+    first, second = _print(text, index, *head), _print(text, index, *tail)
+    return None if first is None or second is None else body_print(f"{first}:{second}")
+
+
+def _attributes_start(text: str, opens: dict[int, int], start: int) -> int:
+    """The start of the run of attributes (``#[...]``) that ends at ``start``, so an attribute above ``#[test]`` counts.
+
+    ``opens`` maps the index of each close bracket to the index of its open bracket.
+    """
+    while True:
+        k = start - 1
+        while k >= 0 and text[k].isspace():
+            k -= 1
+        open_ = opens.get(k) if k >= 0 and text[k] == "]" else None
+        if open_ is None or open_ == 0 or text[open_ - 1] != "#":
+            return start
+        start = open_ - 1
+
+
 def script(text: str) -> tuple[list[Declaration], str | None]:
     index = BraceIndex(text, _JS_QUOTES, "`", chars=False, script=True)
     found: list[Declaration] = []
@@ -115,7 +140,8 @@ def script(text: str) -> tuple[list[Declaration], str | None]:
         end = index.body(i)
         skipped = head["fn"].startswith("x") or bool(_JS_SKIPS & set(mods))
         found.append(Declaration(text[start + 1:name_end - 1], _count(_JS_ASSERT, text, name_end, end),
-                                 skipped, cases, _unread(end, cases), _print(text, index, name_end, end)))
+                                 skipped, cases, _unread(end, cases), _print(text, index, name_end, end),
+                                 _item(text, index, (head.start(), start), (name_end, end))))
     return found, index.damage_reason(text)
 
 
@@ -270,12 +296,14 @@ def go(text: str) -> tuple[list[Declaration], str | None]:
         cases = None if end < 0 else _go_cases(text, index, brace, end, runs)
         found.append(Declaration(head["name"], _count(asserts, text, brace, end), skipped, cases,
                                  _unread(end, cases) if end >= 0 else (BODY_NOT_READ,),
-                                 _print(text, index, brace, end)))
+                                 _print(text, index, brace, end),
+                                 _item(text, index, (head.start(), head.start("name")), (head.end("name"), end))))
     return found, index.damage_reason(text)
 
 
 def rust(text: str) -> tuple[list[Declaration], str | None]:
     index = BraceIndex(text, "\"", "\"", chars=True)
+    opens = {close - 1: open_ for open_, close in index.closes.items()}
     found: list[Declaration] = []
     for head in _RUST_TEST.finditer(text):
         j = index.closes.get(head.start() + 1, -1)
@@ -301,6 +329,8 @@ def rust(text: str) -> tuple[list[Declaration], str | None]:
             continue
         brace = text.find("{", fn.end())
         end = -1 if brace < 0 else index.body(brace)
+        first = _attributes_start(text, opens, head.start())
         found.append(Declaration(fn["name"], _count(_RUST_ASSERT, text, brace, end), ignored, 1, _unread(end, 1),
-                                 _print(text, index, brace, end)))
+                                 _print(text, index, brace, end),
+                                 _item(text, index, (first, fn.start("name")), (fn.end("name"), end))))
     return found, index.damage_reason(text)

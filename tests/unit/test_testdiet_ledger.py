@@ -389,7 +389,8 @@ def test_a_proposed_row_with_a_batch_or_with_no_proof_is_refused(store):
     assert "the row needs a proof by the method defect" in texts(problems, "R002")
     tier = make_row("R003", SUBJECT, mark="tier", kind=None, status="proposed", tier_runner="a", tier_cadence="b")
     problems = ledger.verify_ledger(make_ledger(store, [tier]), store.place)
-    assert "only a delete or a consolidate row can be proposed" in texts(problems, "R003")
+    assert ("only a delete or a consolidate row, or a row that renames a protected test, can be proposed"
+            in texts(problems, "R003"))
 
 
 # --------------------------------------------------------------------------- the baseline

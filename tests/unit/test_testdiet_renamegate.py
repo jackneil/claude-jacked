@@ -1,0 +1,279 @@
+"""The rename gate of a protected test (ruling 54): one truth table, each runner, through the real ID check.
+
+A row that is not a cut row and that renames a protected test needs the
+approval of a cut (the status proposed), unless the body of the new test is
+the body of the old test apart from its name. Each case makes a real git
+repository with the before and the after tree of a batch, the two sides of
+the batch with the ID shapes of the captured reports of each runner
+(tests/fixtures/testdiet), and runs ``reconcile``, the ID check of
+``jacked tests ids``.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from jacked.testdiet import ledger_rows, loss_scan, privacy, tree
+from jacked.testdiet.idset import IdSet, Sides
+from jacked.testdiet.ledger_model import LedgerPlace, file_of
+from jacked.testdiet.model import TreeId
+from jacked.testdiet.reconcile import reconcile
+from tests._testdiet import git, hermetic_git, make_repo
+from tests.unit.test_testdiet_collect import (
+    SUBTRACTS,
+    apply_batch,
+    check_ids,
+    collect_id,
+    commit_all,
+    invoke,
+    ledger_file,
+    read_ledger,
+    start,
+    write_ledger,
+)
+from tests.unit.test_testdiet_ledger import FAKE_MACHINE, make_ledger, make_row, make_world, prove
+
+APPROVAL = ("a rename of a protected test with another body needs the approval of a cut, so give the row the status "
+            "proposed and keep the test as it is")
+
+
+@pytest.fixture(autouse=True)
+def _fixed_machine(monkeypatch):
+    monkeypatch.setattr(privacy, "machine_values", lambda: FAKE_MACHINE)
+
+
+# --------------------------------------------------------------------------- the sources of each runner
+
+PY_OLD = b"def test_login():\n    assert check('a') is True\n"
+PY = {
+    "same": b"def test_sign_in():\n    assert check('a') is True\n",
+    # The change is outside the body: a skip decorator, which the function AST holds.
+    "other": b"import pytest\n\n\n@pytest.mark.skip\ndef test_sign_in():\n    assert check('a') is True\n",
+    "unreadable": b"def test_sign_in(:\n    assert check('a') is True\n",
+}
+
+JS_OLD = b'test("logs in", () => {\n  expect(check("a")).toBe(true);\n});\n'
+JS = {
+    "same": b'test("signs in", () => {\n  expect(check("a")).toBe(true);\n});\n',
+    # The change is outside the callback for vitest (a .skip) and inside it for jest.
+    "other-vitest": b'test.skip("signs in", () => {\n  expect(check("a")).toBe(true);\n});\n',
+    "other-jest": b'test("signs in", () => {\n  expect(check("a")).toBe(false);\n});\n',
+    # Two tests with the new title: the tool cannot say which one is the new test.
+    "unreadable": (b'describe("a", () => {\n  test("signs in", () => {\n    expect(check("a")).toBe(true);\n  });\n'
+                   b'});\ndescribe("b", () => {\n  test("signs in", () => {\n    expect(check("a")).toBe(true);\n'
+                   b'  });\n});\n'),
+}
+
+PW_OLD = b"test('logs in', async ({ page }) => {\n  await expect(page).toHaveTitle('a');\n});\n"
+PW = {
+    "same": b"test('signs in', async ({ page }) => {\n  await expect(page).toHaveTitle('a');\n});\n",
+    "other": b"test.fixme('signs in', async ({ page }) => {\n  await expect(page).toHaveTitle('a');\n});\n",
+    # A block comment that does not close: the scan of the file is not sure.
+    "unreadable": b"test('signs in', async ({ page }) => {\n  await expect(page).toHaveTitle('a');\n});\n/* open\n",
+}
+
+GO_MOD = b"module example.com/sample\n\ngo 1.22\n"
+GO_OLD = (b'package calc\n\nimport "testing"\n\nfunc TestLogin(t *testing.T) {\n\tif !check("a") {\n'
+          b'\t\tt.Fatal("no")\n\t}\n}\n')
+GO = {
+    "same": GO_OLD.replace(b"TestLogin", b"TestSignIn"),
+    "other": GO_OLD.replace(b"TestLogin", b"TestSignIn").replace(b'check("a")', b'check("b")'),
+}
+
+RS_TOML = b'[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n'
+RS_OLD = b"#[cfg(test)]\nmod tests {\n    #[test]\n    fn logs_in() {\n        assert!(check(\"a\"));\n    }\n}\n"
+RS = {
+    "same": RS_OLD.replace(b"logs_in", b"signs_in"),
+    # The change is outside the body: an #[ignore] attribute.
+    "other": RS_OLD.replace(b"logs_in", b"signs_in").replace(b"#[test]\n", b"#[test]\n    #[ignore]\n"),
+    # Two functions with the new name in two modules: the tool cannot say which one is the new test.
+    "unreadable": RS_OLD.replace(b"logs_in", b"signs_in") + (
+        b"#[cfg(test)]\nmod more {\n    #[test]\n    fn signs_in() {\n        assert!(check(\"a\"));\n    }\n}\n"),
+}
+
+#: runner: (the file, the extra files of the tree, the old ID, the new ID, the source before)
+RUNNERS = {
+    "pytest": ("tests/test_auth.py", {}, "tests/test_auth.py::test_login", "tests/test_auth.py::test_sign_in", PY_OLD),
+    "vitest": ("src/auth.test.js", {}, "src/auth.test.js > logs in", "src/auth.test.js > signs in", JS_OLD),
+    "jest": ("src/auth.test.js", {}, "src/auth.test.js > logs in", "src/auth.test.js > signs in", JS_OLD),
+    "playwright": ("tests/auth.spec.js", {}, "tests/auth.spec.js › logs in", "tests/auth.spec.js › signs in",
+                   PW_OLD),
+    "go": ("calc/calc_test.go", {"go.mod": GO_MOD}, "example.com/sample/calc.TestLogin",
+           "example.com/sample/calc.TestSignIn", GO_OLD),
+    "nextest": ("src/lib.rs", {"Cargo.toml": RS_TOML}, "sample tests::logs_in", "sample tests::signs_in", RS_OLD),
+}
+
+
+def _after(runner: str, case: str) -> bytes:
+    sources = {"pytest": PY, "vitest": JS, "jest": JS, "playwright": PW, "go": GO, "nextest": RS}[runner]
+    key = case
+    if case == "other" and runner in ("vitest", "jest"):
+        key = f"other-{runner}"
+    return sources[key]
+
+
+NEEDS = "needs approval"
+PASSES = "passes"
+#: (runner, case, protected, expected). Each NEEDS row is new: with no rename gate it passed with no line.
+TABLE = [(runner, case, protected, expected)
+         for runner in RUNNERS
+         for case, protected, expected in (("same", True, PASSES), ("other", True, NEEDS),
+                                           ("unreadable", True, NEEDS), ("other", False, PASSES))]
+
+
+def _repo(tmp_path, monkeypatch, runner: str, after: bytes):
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    path, extra, _, _, before = RUNNERS[runner]
+    for name, data in {**extra, path: before}.items():
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_bytes(data)
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "before")
+    trees = [git(top, "rev-parse", "HEAD"), git(top, "rev-parse", "HEAD^{tree}")]
+    (top / path).write_bytes(after)
+    git(top, "add", "-A")
+    git(top, "commit", "-q", "-m", "after")
+    trees += [git(top, "rev-parse", "HEAD"), git(top, "rev-parse", "HEAD^{tree}")]
+    return tree.work_tree_top(top), trees
+
+
+def _side(runner: str, test_id: str, commit: str, tree_hash: str) -> IdSet:
+    files = frozenset({file_of(runner, test_id)} - {None})
+    return IdSet(ids=Counter([test_id]), tree=TreeId(commit=commit, tree=tree_hash, clean=True),
+                 command_sha="f0" * 32, states=None, files=files, folder=".", runner=runner)
+
+
+@pytest.mark.parametrize("runner,case,protected,expected", TABLE)
+def test_the_rename_gate_of_a_protected_test(tmp_path, monkeypatch, runner, case, protected, expected):
+    path, _, old, new, _ = RUNNERS[runner]
+    if runner == "go" and case == "unreadable":
+        # A Go subtest: the ID names one case of a function, so the tool cannot read its body alone.
+        old, new = "example.com/sample/calc.TestLogin/one", "example.com/sample/calc.TestLogin/uno"
+        after = GO_OLD.replace(b"\n}\n", b"\n\t_ = 1\n}\n")
+    else:
+        after = _after(runner, case)
+    top, (c1, t1, c2, t2) = _repo(tmp_path, monkeypatch, runner, after)
+    row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2, renamed_to=[new],
+                   protected="security and access control" if protected else None)
+    sides = Sides(before=_side(runner, old, c1, t1), after=_side(runner, new, c2, t2), runs=())
+    store = tree.store_dir(top)
+    place = LedgerPlace(store=store, ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+    found = [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
+    if expected == PASSES:
+        assert found == [], found
+    else:
+        why = ("the tool cannot read both bodies, so it cannot show that the body is the same"
+               if case == "unreadable" else "the body of the new test is not the body of the old test apart from its "
+                                            "name")
+        assert found == [("R001", f"the row renames the protected test {old} to {new}, and {why}: {APPROVAL}")], found
+
+
+# --------------------------------------------------------------------------- the approval: the status proposed
+
+PROTECTED = "security and access control"
+
+
+@pytest.mark.parametrize("over,ok", [
+    ({"protected": PROTECTED, "renamed_to": ["tests/test_auth.py::test_sign_in"]}, True),
+    ({"protected": None, "renamed_to": ["tests/test_auth.py::test_sign_in"]}, False),   # not protected
+    ({"protected": PROTECTED, "renamed_to": []}, False),                                # renames nothing
+    ({"protected": PROTECTED, "renamed_to": ["tests/test_auth.py::test_login"]}, False),  # names its own test
+])
+def test_only_a_rename_of_a_protected_test_can_be_proposed_beside_a_cut(over, ok):
+    # The gate line says to give the row the status proposed, so the static rules must accept that status for it,
+    # as they do for a protected cut. Any other row that is not a cut stays refused.
+    row = make_row("R001", "tests/test_auth.py::test_login", mark="retain", kind=None, status="proposed", **over)
+    texts = [p.text for p in ledger_rows.static_problems(make_ledger(None, [row]), Path("/x"))]
+    refused = "only a delete or a consolidate row, or a row that renames a protected test, can be proposed"
+    assert (texts == []) if ok else (refused in texts), texts
+
+
+def test_a_proposed_protected_rename_keeps_its_test_and_passes_the_id_check(tmp_path, monkeypatch):
+    # The approval path: the row is proposed, so it counts as no row, and the batch keeps the test as it is.
+    top, (c1, t1, _, _) = _repo(tmp_path, monkeypatch, "pytest", PY["other"])
+    old, new = RUNNERS["pytest"][2], RUNNERS["pytest"][3]
+    row = make_row("R001", old, mark="retain", kind=None, status="proposed", renamed_to=[new], protected=PROTECTED)
+    sides = Sides(before=_side("pytest", old, c1, t1), after=_side("pytest", old, c1, t1), runs=())
+    place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+    assert reconcile(sides, make_ledger(None, [row]), 2, place) == []
+
+
+# --------------------------------------------------------------------------- the print of one test item
+
+def _items(path: str, text: str) -> dict[str, str | None]:
+    found, _ = loss_scan.scan_file(path, text)
+    return {item.name: item.item for item in found}
+
+
+@pytest.mark.parametrize("path,old,same,other", [
+    # Rust: an attribute above #[test] is a part of the item.
+    ("src/lib.rs", "#[test]\nfn a() {\n    assert!(f());\n}\n", "#[test]\nfn b() {\n    assert!(f());\n}\n",
+     "#[should_panic]\n#[test]\nfn b() {\n    assert!(f());\n}\n"),
+    # Python: a method of a class, async; a new default of an argument changes the item.
+    ("tests/test_a.py", "class TestX:\n    async def test_a(self, n=1):\n        assert n\n",
+     "class TestX:\n    async def test_b(self, n=1):\n        assert n\n",
+     "class TestX:\n    async def test_b(self, n=2):\n        assert n\n"),
+    # JavaScript: the table of .each is a part of the item, and the title is not.
+    ("src/a.test.js", "test.each([[1], [2]])('a %i', (n) => {\n  expect(n).toBeTruthy();\n});\n",
+     "test.each([[1], [2]])('b %i', (n) => {\n  expect(n).toBeTruthy();\n});\n",
+     "test.each([[1]])('b %i', (n) => {\n  expect(n).toBeTruthy();\n});\n"),
+    # Go: the parameters are a part of the item; white space is not.
+    ("x_test.go", "func TestA(t *testing.T) {\n\tt.Log(1)\n}\n", "func TestB(t   *testing.T) {\n  t.Log(1)\n}\n",
+     "func TestB(tt *testing.T) {\n\ttt.Log(1)\n}\n"),
+])
+def test_the_item_print_holds_the_whole_test_apart_from_its_name(path, old, same, other):
+    (first,), (second,), (third,) = (list(_items(path, text).values()) for text in (old, same, other))
+    assert first is not None and first == second
+    assert third is not None and third != first
+
+
+# --------------------------------------------------------------------------- the remedy, through the real commands
+
+@pytest.fixture
+def run_world(tmp_path, monkeypatch):
+    found = make_world(tmp_path, monkeypatch)
+    monkeypatch.chdir(found.top)
+    return found
+
+
+def _minus(world, body: bytes):
+    def edit():
+        path = world.top / "tests" / "test_calc.py"
+        path.write_bytes(path.read_bytes().replace(b"def test_subtracts():\n    assert sub(3, 2) == 1\n",
+                                                   b"def test_minus():\n" + body))
+    return edit
+
+
+@pytest.mark.parametrize("mark", ["retain", "speed", "fix"])
+def test_the_remedy_of_the_gate_is_a_proposed_row_and_a_kept_test(run_world, mark):
+    # ids refuses a protected rename with another body. The remedy that its line gives (the status proposed, the test
+    # kept) then passes ids, and ledger verify reads the ledger as ready, for each mark that is not a cut.
+    world = run_world
+    new = "tests/test_calc.py::test_minus"
+    row = make_row("R001", SUBTRACTS, mark=mark, kind=None, batch=1, renamed_to=[new], protected=PROTECTED)
+    before = start(world, [row])
+    after = apply_batch(world, 1, _minus(world, b"    assert sub(5, 2) == 3\n"))
+    refused = check_ids(before, after, ledger_file(world))
+    assert refused.exit_code == 1 and APPROVAL in refused.stderr, refused.stderr
+    git(world.top, "checkout", world.base_commit, "--", "tests/test_calc.py")
+    value = read_ledger(world)
+    value["rows"][0].update(status="proposed", batch=None)
+    if mark != "retain":
+        prove(world, value["rows"][0], subject="failed", after="failed",
+              blobs={"subject": {"path": "tests/test_calc.py",
+                                 "blob": git(world.top, "rev-parse", f"{world.base_tree}:tests/test_calc.py")},
+                     "after": {"path": "tests/test_calc.py",
+                               "blob": git(world.top, "rev-parse", f"{world.base_tree}:tests/test_calc.py")}})
+    write_ledger(world, value)
+    commit_all(world.repo, "the row is proposed, and the test stays")
+    kept = collect_id()
+    passed = check_ids(before, kept, ledger_file(world))
+    assert passed.exit_code == 0, passed.stderr
+    commit_all(world.repo, "the ledger of batch 1")
+    verify = invoke("ledger", "verify", str(ledger_file(world)))
+    assert verify.exit_code == 0, verify.stderr
+    assert verify.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], verify.stderr

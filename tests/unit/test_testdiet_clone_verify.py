@@ -1,11 +1,14 @@
-"""Tests for ``jacked tests ledger verify`` in a clone that did not run ``ids``: the checks read only git.
+"""Tests for ``jacked tests ledger verify`` in a clone that did not run ``ids``: the history check reads only git.
 
 Each earlier batch is history: the applied rows of a batch must be the rows of
 that batch in the ledger of its after tree (``batch_history.history_problems``).
 The trees of the batch entries and the ledger blobs in those trees are in git,
-so ``ledger verify`` gives one result in each clone that holds the history of
-the branch, a CI checkout too. Each test makes a real run (real ``collect`` and
-``ids``) in clone A and runs ``ledger verify`` in a real ``git clone`` of it.
+so the history check gives one result in each clone that holds the commits of
+the branch. The baseline check is not git-only: a delete, consolidate, speed or
+fix row needs the baseline run, which is in the history store of the clone that
+recorded it. A shallow clone lacks the trees of the chain. Each test makes a
+real run (real ``collect`` and ``ids``) in clone A and runs ``ledger verify``
+in a real ``git clone`` of it.
 """
 
 from __future__ import annotations
@@ -170,3 +173,34 @@ def test_a_rootdir_shift_is_refused_by_collect_in_a_fresh_clone(world, tmp_path,
     line = _shift("pkg", ".", "test_one.py", _from("pkg/pytest.ini"))
     assert result.stderr.splitlines() == [f"jacked tests: {line}"], result.stderr
     assert store.collection_ids(tree.store_dir(tree.work_tree_top(second))) == set()
+
+
+def test_a_ready_cut_ledger_needs_its_baseline_run_so_a_fresh_clone_gives_the_baseline_lines(world, tmp_path,
+                                                                                             monkeypatch):
+    # The limit of the threat-model change: the baseline run of a cut is a record of the history store, not of git.
+    from tests.unit.test_testdiet_ledger import covered_row, make_ledger
+
+    row = covered_row(world)
+    path = ledger_file(world)
+    path.write_bytes((json.dumps(make_ledger(world, [row]), indent=1, sort_keys=True) + "\n").encode("ascii"))
+    commit_all(world.repo, "a ready ledger with one cut row")
+    first = invoke("ledger", "verify", str(path))
+    assert first.exit_code == 0 and first.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], \
+        first.stderr
+    result = verify_in(clone(world, tmp_path / "second-clone"), monkeypatch)
+    assert result.exit_code == 1, result.stderr
+    assert result.stderr.splitlines() == [
+        "jacked tests: the baseline run is not in the history of this clone",
+        "jacked tests: R001: a delete row needs a baseline that proves the base tree"], result.stderr
+
+
+def test_a_shallow_clone_lacks_the_trees_of_the_chain(world, tmp_path, monkeypatch):
+    # A CI checkout with a depth of 1 holds only the newest commit, so verify needs the full history of the branch.
+    ready_run(world)
+    result = verify_in(clone(world, tmp_path / "shallow", "--depth", "1"), monkeypatch)
+    assert result.exit_code == 1, result.stderr
+    assert result.stderr.splitlines() == [
+        "jacked tests: a tree of the chain is not in the repository (the before tree of batch 1 or base_tree)",
+        "jacked tests: the final tree of the chain is not in the repository",
+        "jacked tests: batch 1: the after tree of its entry is not in the repository, so ids and ledger verify cannot "
+        "read the rows that ids checked for that batch"], result.stderr

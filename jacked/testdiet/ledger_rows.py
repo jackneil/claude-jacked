@@ -40,6 +40,7 @@ from jacked.testdiet.ledger_model import (
     has_text,
     is_hex,
     private_fields,
+    protected_renames,
     unknown_fields,
 )
 from jacked.testdiet.model import one_line
@@ -183,8 +184,10 @@ def _row_rules(check: Check, label: str, row: Mapping, top: Path) -> None:
     if kind == "dead-target" and deadtarget.parse_form(row.get("dead_target"), top) is None:
         check.add(label, "a dead-target row needs dead_target: skip, a path, or path::name")
     if status == "proposed":
-        if mark not in CUTS:
-            check.add(label, "only a delete or a consolidate row can be proposed")
+        # Ruling 54: a rename of a protected test needs the approval of a cut, so it can be proposed too.
+        if mark not in CUTS and not protected_renames(row):
+            check.add(label, "only a delete or a consolidate row, or a row that renames a protected test, can be "
+                             "proposed")
         if row.get("batch") is not None:
             check.add(label, "a proposed row has no batch")
     if mark == "tier" and not (has_text(row.get("tier_runner")) and has_text(row.get("tier_cadence"))):

@@ -220,6 +220,23 @@ def is_hex(value) -> bool:
     return isinstance(value, str) and HEX_RE.fullmatch(value) is not None
 
 
+def protected_renames(row: Mapping) -> list[str]:
+    """The new IDs of a row that renames a protected test (ruling 54): no cut row, ``protected``, and ``renamed_to``.
+
+    Such a row needs the approval of a cut (the status proposed) unless the
+    new test has the body of the old test (``renamegate``). A new ID that is
+    the test of the row renames nothing, so it is left out.
+
+    >>> protected_renames({"id": "a", "mark": "retain", "protected": "security", "renamed_to": ["a", "b"]})
+    ['b']
+    >>> protected_renames({"id": "a", "mark": "delete", "protected": "security", "renamed_to": ["b"]})
+    []
+    """
+    if row.get("mark") in CUTS or row.get("protected") is None:
+        return []
+    return [new for new in dict.fromkeys(row.get("renamed_to") or []) if new != row.get("id")]
+
+
 def file_of(runner: str, test_id: str, holds: Callable[[str], bool] | None = None) -> str | None:
     """The file that holds the test ``test_id`` of ``runner``, as the recorder names it, or None.
 

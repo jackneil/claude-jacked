@@ -308,7 +308,8 @@ class Declaration:
 
     ``asserts``, ``skipped`` and ``cases`` are None when the source cannot
     give them. ``unread`` holds the reason of each None value. ``body`` is
-    the ``body_print`` of the body, or None when the body is not read.
+    the ``body_print`` of the body, or None when the body is not read. ``item``
+    is the print of the whole test with its name removed (``renamegate``), or None.
     """
 
     name: str
@@ -317,6 +318,7 @@ class Declaration:
     cases: int | None = 1
     unread: tuple[str, ...] = ()
     body: str | None = None
+    item: str | None = None
 
 
 def body_print(text: str) -> str:

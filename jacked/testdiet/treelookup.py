@@ -8,14 +8,18 @@ round 3 of the Task 2 fixes, when ``ids`` passed 400 lines).
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import tomllib
 from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
+from jacked.testdiet import tree
 from jacked.testdiet.model import emit, one_line
-from jacked.testdiet.treefiles import TreeView, dotted_paths
+from jacked.testdiet.treefiles import TreeView, blob_at, dotted_paths, tree_paths
+
+logger = logging.getLogger(__name__)
 
 _SKIP_DIRS = {".git", "node_modules", "target", "vendor", "__pycache__"}
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:/")
@@ -304,3 +308,52 @@ class TreeLookup:
             return None
         declares = re.compile(rb"\bfn\s+" + re.escape(leaf.encode()) + rb"\b")
         return found if declares.search(self._text(found) or b"") else None
+
+
+class GitTreeLookup(TreeLookup):
+    """The lookups of ``TreeLookup`` in a git tree, not in the work tree: the same rules, read from git objects.
+
+    The rename gate (``renamegate``) finds the file of a Go or nextest test
+    in the before tree and in the after tree of a batch with it. The paths
+    of the tree are read one time. A tree that git cannot list holds no
+    file, so each lookup gives None.
+    """
+
+    def __init__(self, top: Path, tree_hash: str) -> None:
+        super().__init__(Path(top))
+        self.tree_hash = tree_hash
+        self._paths: frozenset[str] | None = None
+
+    @property
+    def paths(self) -> frozenset[str]:
+        if self._paths is None:
+            try:
+                self._paths = tree_paths(self.root, self.tree_hash)
+            except tree.TreeError:
+                logger.debug("GitTreeLookup: the tree cannot be listed", exc_info=True)
+                self._paths = frozenset()
+        return self._paths
+
+    def _in_root(self, rel: str) -> bool:
+        return rel in self.paths
+
+    def _holds_folder(self, rel: str) -> bool:
+        return any(path.startswith(f"{rel}/") for path in self.paths)
+
+    def _listing(self, folder: str) -> list[str] | None:
+        prefix = f"{folder}/" if folder else ""
+        names = {path[len(prefix):].split("/", 1)[0] for path in self.paths if path.startswith(prefix)}
+        return sorted(names) or None
+
+    def _text(self, rel: str) -> bytes | None:
+        if rel not in self._texts:
+            self._texts[rel] = blob_at(self.root, self.tree_hash, rel) if rel in self.paths else None
+        return self._texts[rel]
+
+    def manifests(self, name: str) -> list[str]:
+        """The paths of each file called ``name``, in the order and with the folders that ``TreeLookup`` walks."""
+        if name not in self._manifests:
+            found = [path for path in self.paths if path.rsplit("/", 1)[-1] == name
+                     and not any(part in _SKIP_DIRS or part.startswith(".") for part in path.split("/")[:-1])]
+            self._manifests[name] = sorted(found, key=lambda path: path.split("/")[:-1])
+        return self._manifests[name]
