@@ -62,20 +62,31 @@ def check_batch(sides: Sides, ledger: Mapping, batch: int,
     found: list[Problem] = []
     base = _Baseline(place, ledger, sides.runs)
     try:
-        ledger_rows.check_static(check, Path(place.top))
-        found += _static_problems(check, batch)
+        found += rule_problems(check, sides, batch, Path(place.top))
         # The full privacy check of every proof patch, on the machine that records them.
         found += ledger_proofs.patch_privacy_problems(Path(place.ledger_dir), privacy.machine_values())
-        found += _unread_rows(ledger, check.rows) + _baseline_coverage(sides, batch, base)
-        dead = _dead_target_problems(sides, check, batch, base)
-        found += id_problems(sides, check.rows, batch)
-        found += dead + deleted_problems(sides, check, batch, base.get)
+        found += _baseline_coverage(sides, batch, base)
+        found += _dead_target_problems(sides, check, batch, base) + deleted_problems(sides, check, batch, base.get)
         found += renamegate.rename_problems(renamegate.GateRun(place, ledger, sides, batch), check.rows)
     except Exception as exc:  # noqa: BLE001 -- a check that cannot run fails the batch, never a traceback
         logger.debug("reconcile: a check stopped", exc_info=True)
         found.append(Problem(None, f"a check of the batch stopped ({error_text(exc)}), so batch {batch} "
                                    "is not checked"))
     return base.problems + found, base.value
+
+
+def rule_problems(check: Check, sides: Sides, batch: int, top: Path) -> list[Problem]:
+    """The rules of batch ``batch`` that read only the ledger and the two sides: no git and no history store.
+
+    They are the static rules of ``ledger verify`` for the rows that count
+    at the batch (``_static_problems``), one line for each row that cannot
+    be read, and the accounting of the test IDs (``idrules.id_problems``).
+    ``top`` is the top of the work tree, for the path rules of the static
+    check. The call adds the valid rows to ``check.rows``.
+    """
+    ledger_rows.check_static(check, top)
+    return _static_problems(check, batch) + _unread_rows(check.ledger, check.rows) + id_problems(sides, check.rows,
+                                                                                                 batch)
 
 
 class _Baseline:

@@ -28,7 +28,6 @@ from tests._testdiet import (
 from tests.unit.test_testdiet_ledger import (
     BASE_TESTS,
     GATE,
-    KEEPER,
     OLD,
     SUBJECT,
     commit_all,
@@ -39,21 +38,18 @@ from tests.unit.test_testdiet_ledger import (
 from tests.unit import test_testdiet_collect as _base
 from tests.unit.test_testdiet_collect import (
     BASE_IDS,
-    NEW,
     SHAPE,
     SUBTRACTS,
     _batch_1_done,
     _batch_with_run_refs,
     _run_ref,
     _shapes_cases,
-    applied,
     apply_batch,
     check,
     check_ids,
     collect_id,
     drop_shape,
     drop_subtracts,
-    has,
     has_line,
     ledger_file,
     read_ledger,
@@ -337,30 +333,6 @@ def test_ids_refuses_a_batch_2_before_that_differs_from_the_after_of_batch_1(rep
     assert result.exit_code == 1
     assert has_line(result, "the tree of --before differs from the after tree of batch 1 outside the run files: "
                             "1 path, such as tests/test_keep.py")
-
-
-def test_an_added_id_that_only_an_earlier_batch_names_is_a_problem(world):
-    # Ruling 3, its added-ID half: the renamed_to of a row of batch 1 is history at batch 2.
-    early = applied("R001", SUBTRACTS, mark="retain", kind=None, renamed_to=[NEW], batch=1)
-    assert has(check(world, BASE_IDS, BASE_IDS | {NEW}, [early], batch=2), None, f"the test {NEW} is new after batch 2")
-
-
-def test_a_batch_that_removes_the_keeper_of_an_earlier_row_is_a_problem(world):
-    # Quality F8 (b): the keeper of a covered cut of batch 1 must stay after batch 2. This also kills the
-    # mutant "counted_rows reads only batch N".
-    first = applied("R001", SUBTRACTS, kind="covered", keeper=KEEPER, batch=1)
-    second = applied("R002", KEEPER, kind="shape", keeper=None, batch=2)
-    problems = check(world, BASE_IDS - {SUBTRACTS}, BASE_IDS - {SUBTRACTS, KEEPER}, [first, second], batch=2)
-    assert texts(problems, "R001") == [f"the keeper {KEEPER} is not in the tests after batch 2"]
-
-
-@pytest.mark.parametrize("case", ["planned", "earlier", "not-retain"])
-def test_a_restore_needs_an_applied_retain_row_of_the_batch(world, case):
-    over = {"planned": {"status": "planned", "batch": 2}, "earlier": {"status": "applied", "batch": 1},
-            "not-retain": {"status": "applied", "batch": 2}}[case]
-    row = make_row("R001", SHAPE, "fix" if case == "not-retain" else "retain", None,
-                   restore_reason="it guards a real bug", **over)
-    assert has(check(world, BASE_IDS - {SHAPE}, BASE_IDS, [row], batch=2), None, f"the test {SHAPE} is new after batch 2")
 
 
 @pytest.mark.parametrize("case", ["failed", "no-data", "tree-changed"])

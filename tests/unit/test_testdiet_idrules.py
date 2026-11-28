@@ -1,7 +1,8 @@
 """The exact two-way accounting of the ID rules of a batch: the truth table of round 4 (rulings 38, 46, 47 and 52).
 
 Each case is one batch: the before and after sides (multisets, ruling 38),
-the rows, and the full set of lines that ``reconcile`` must give. An empty
+the rows, and the full set of lines that the rules of the batch must give
+(``reconcile.rule_problems``, in memory: no git and no process). An empty
 set is a batch that passes. The rules:
 
 - Each removal and each arrival of a test is explained, exactly.
@@ -21,8 +22,9 @@ from __future__ import annotations
 
 import pytest
 
-from tests.unit.test_testdiet_collect import BASE_IDS, NEW, SUBTRACTS, applied, check, static_merge_line
-from tests.unit.test_testdiet_ledger import SUBJECT, World, make_row, make_world
+from tests._testdiet_rules import no_processes, rules
+from tests.unit.test_testdiet_collect import BASE_IDS, NEW, SUBTRACTS, applied, static_merge_line
+from tests.unit.test_testdiet_ledger import SUBJECT, make_ledger, make_row
 
 A, B, X = SUBJECT, SUBTRACTS, NEW
 Y = "tests/test_calc.py::test_math_two"
@@ -33,9 +35,9 @@ BASE = sorted(BASE_IDS)
 REASON = "the coverage diff showed that it guards a real bug"
 
 
-@pytest.fixture
-def world(tmp_path, monkeypatch) -> World:
-    return make_world(tmp_path, monkeypatch)
+@pytest.fixture(autouse=True)
+def _no_processes(monkeypatch):
+    no_processes(monkeypatch)
 
 
 def _without(ids, *gone):
@@ -231,7 +233,7 @@ CASES = {
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
-def test_the_id_rules_explain_each_removal_and_each_arrival_exactly(world, name):
+def test_the_id_rules_explain_each_removal_and_each_arrival_exactly(name):
     rows, before, after, batch, expected = CASES[name]
-    problems = check(world, before, after, rows(), batch=batch)
+    problems = rules(make_ledger(None, rows()), before, after, batch)
     assert {(problem.row, problem.text) for problem in problems} == expected
