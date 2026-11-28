@@ -80,6 +80,33 @@ out({ before, early, after, atThreshold, writes });
     assert result["writes"] == 1, "the status changes once"
 
 
+def test_a_cc_token_with_no_refresh_token_changes_at_its_warning_and_at_its_expiry(tmp_path):
+    """The CC branch of accountTokenClock (utils.js), the copy of the server
+    rule in routes/auth.py: a CC access token with no CC refresh token and no
+    primary refresh token needs auth from cc_expires_at on. Both of its
+    thresholds are boundaries, and nothing writes between them."""
+    result = _run(tmp_path, r"""
+const ccAt = Math.floor(now / 1000) + 3600 + 300;      // warning in 5 minutes
+accountRows = [account({ expires_at: Math.floor(now / 1000) + 10 * 86400, expires_in_seconds: 10 * 86400,
+                         has_cc_refresh_token: false, cc_expires_at: ccAt })];
+await mount();
+const before = { valid: html.includes('status-dot valid'), needsAuth: html.includes('Re-auth') };
+await advance(6 * 60000);              // the CC warning threshold passes
+const atWarning = writes;
+const warning = html.includes('status-dot warning');
+await advance(58 * 60000);             // still before cc_expires_at
+const between = writes - atWarning;
+await advance(2 * 60000);              // cc_expires_at passes
+out({ before, atWarning, warning, between, atExpiry: writes - atWarning - between,
+      clock: accountTokenClock(window.jackedState.accounts[0]).ccNeedsAuth });
+""")
+    assert result["before"]["valid"] is True
+    assert result["atWarning"] == 1 and result["warning"] is True
+    assert result["between"] == 0, "no write between the two thresholds"
+    assert result["atExpiry"] == 1, "cc_expires_at changes the CC pill once"
+    assert result["clock"] is True, "the CC token needs auth from cc_expires_at on"
+
+
 def test_midnight_changes_the_reset_text(tmp_path):
     # 23:50 local time on the start day.
     start = "(() => { const d = new Date(2026, 10, 26, 23, 50, 0, 0); return d.getTime(); })()"

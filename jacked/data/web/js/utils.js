@@ -65,11 +65,6 @@ function formatUnixResetTime(unixSeconds) {
     return formatResetTime(new Date(unixSeconds * 1000).toISOString());
 }
 
-function timeAgoFromUnix(unixSeconds) {
-    if (unixSeconds === null || unixSeconds === undefined) return 'never';
-    return timeAgo(new Date(unixSeconds * 1000).toISOString());
-}
-
 // ---------------------------------------------------------------------------
 // Token expiry time remaining (used by token pills)
 // ---------------------------------------------------------------------------

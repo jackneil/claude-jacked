@@ -58,15 +58,17 @@ global.windowElapsed = () => 0;
 global.renderModelBar = () => '<div data-stub="model-bar"></div>';
 global.usageBarOpts = () => undefined;
 global.renderUsageBlockBadge = () => '';
-global.timeAgoFromUnix = () => '1m ago';
 global.usageTextClass = () => 'text-green-400';
 const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
-for (const f of __TARGET__) eval(require('fs').readFileSync(f, 'utf8'));
+eval(__TARGET__.map((f) => require('fs').readFileSync(f, 'utf8')).join('\n;\n'));
+escapeHtml = global.escapeHtml;
 """
 
 
 def _run_render(tmp_path, snippet):
-    program = _RENDER_HARNESS.replace("__TARGET__", json.dumps([str(ACCOUNTS_JS), str(ACCOUNTS_JS.with_name("account-status.js"))])) + snippet
+    # utils.js, accounts.js and account-status.js in page order, in one scope.
+    files = [WEB / "js" / "utils.js", ACCOUNTS_JS, ACCOUNTS_JS.with_name("account-status.js")]
+    program = _RENDER_HARNESS.replace("__TARGET__", json.dumps([str(f) for f in files])) + snippet
     script = tmp_path / "render.js"
     script.write_text(program, encoding="utf-8")
     proc = subprocess.run(

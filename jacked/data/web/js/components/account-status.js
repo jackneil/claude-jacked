@@ -7,21 +7,6 @@
  */
 
 /**
- * The token times of an account now (accountTokenClock, utils.js). The
- * server fields apply when utils.js is not loaded.
- */
-function _accountClock(acct) {
-    if (typeof accountTokenClock === 'function') return accountTokenClock(acct);
-    const ccRemaining = acct.cc_expires_at ? acct.cc_expires_at - Math.floor(Date.now() / 1000) : null;
-    return {
-        isExpired: !!acct.is_expired,
-        expiresInSecs: acct.expires_in_seconds === undefined ? null : acct.expires_in_seconds,
-        ccNeedsAuth: !!acct.cc_needs_auth,
-        ccExpiresInSecs: ccRemaining,
-    };
-}
-
-/**
  * Determine visual status for an account (worst-of-two: primary + CC).
  * Reads the token times from the absolute expiry times (accountTokenClock),
  * so the status changes at its threshold on an open page with no event.
@@ -29,7 +14,7 @@ function _accountClock(acct) {
  */
 function getAccountStatus(acct) {
     if (!acct.is_active) return 'disabled';
-    const clock = _accountClock(acct);
+    const clock = accountTokenClock(acct);
     // Only flag expired for non-refreshable accounts (API keys); OAuth tokens
     // renew automatically so the card should not show an expired state.
     if (clock.isExpired && !acct.has_refresh_token) return 'expired';

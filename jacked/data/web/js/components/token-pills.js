@@ -66,9 +66,8 @@ function _renderSinglePill(cfg) {
             return `<span class="token-pill"><span class="pill-dot filled green"></span><span class="pill-label">${label}</span></span>`;
         }
         dotClass = expiresInSecs < TOKEN_EXPIRY_WARN_SECS ? 'filled yellow' : 'filled green';
-        statusText = (Number.isFinite(expiresAtMs) && typeof timeValueSpan === 'function')
-            ? timeValueSpan(expiresAtMs, 'remaining')
-            : timeStr;
+        // An older server sends no absolute expiry: the text of the answer.
+        statusText = Number.isFinite(expiresAtMs) ? timeValueSpan(expiresAtMs, 'remaining') : timeStr;
     }
 
     const statusHtml = statusText
@@ -124,18 +123,17 @@ function renderTokenPills(acct) {
     if (provider !== 'claude') {
         return _renderManagedCliPill(acct, provider === 'codex' ? 'Codex' : (provider === 'grok' ? 'Grok' : provider));
     }
-    // The token times from the absolute expiry times (utils.js), else the
-    // server-computed fields of the answer.
-    const clock = typeof accountTokenClock === 'function' ? accountTokenClock(acct) : null;
+    // The token times from the absolute expiry times (utils.js accountTokenClock).
+    const clock = accountTokenClock(acct);
     const primaryPill = _renderSinglePill({
         label: PRIMARY_LABEL,
         isPrimary: true,
-        expiresInSecs: clock ? clock.expiresInSecs : acct.expires_in_seconds,
-        expiresAtMs: clock ? clock.expiresAtMs : null,
+        expiresInSecs: clock.expiresInSecs,
+        expiresAtMs: clock.expiresAtMs,
         hasToken: true,
         needsAuth: false,
         validationStatus: acct.validation_status,
-        isExpired: clock ? clock.isExpired : acct.is_expired,
+        isExpired: clock.isExpired,
         accountId: acct.id,
         email: acct.email || '',
         hasRefreshToken: !!acct.has_refresh_token,
@@ -149,7 +147,7 @@ function renderTokenPills(acct) {
     let ccIsExpired = false;
     let ccExpiresAtMs = null;
     if (acct.has_cc_token && acct.cc_expires_at) {
-        ccExpiresInSecs = clock ? clock.ccExpiresInSecs : acct.cc_expires_at - Math.floor(Date.now() / 1000);
+        ccExpiresInSecs = clock.ccExpiresInSecs;
         ccIsExpired = ccExpiresInSecs <= 0;
         ccExpiresAtMs = acct.cc_expires_at * 1000;
     }
@@ -160,7 +158,7 @@ function renderTokenPills(acct) {
         expiresInSecs: ccExpiresInSecs,
         expiresAtMs: ccExpiresAtMs,
         hasToken: acct.has_cc_token,
-        needsAuth: clock ? clock.ccNeedsAuth : acct.cc_needs_auth,
+        needsAuth: clock.ccNeedsAuth,
         validationStatus: null,
         isExpired: ccIsExpired,
         accountId: acct.id,

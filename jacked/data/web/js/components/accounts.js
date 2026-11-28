@@ -83,9 +83,7 @@ function renderCacheAge(usageCachedAt, acctId) {
     if (usageCachedAt === null || usageCachedAt === undefined) {
         return '<span class="text-xs text-slate-500" data-cache-age>Usage: never fetched</span>';
     }
-    const ago = typeof timeValueSpan === 'function'
-        ? timeValueSpan(usageCachedAt * 1000, 'updated')
-        : escapeHtml(timeAgoFromUnix(usageCachedAt));
+    const ago = timeValueSpan(usageCachedAt * 1000, 'updated');
     let checkHtml = '';
     const ss = window.jackedState.swapSettings || {};
     if (ss.auto_swap_enabled && acctId === window.jackedState.activeCredentialAccountId) {
@@ -100,9 +98,7 @@ function renderCacheAge(usageCachedAt, acctId) {
         var pollInterval = Number.isFinite(published) && published > 0 ? published : USAGE_POLL_DEFAULT_SECS;
         var lastPollAt = (acctObj && acctObj._last_poll_at) || usageCachedAt;
         var tier = (acctObj && acctObj._poll_tier) || '';
-        var countdown = typeof timeValueSpan === 'function'
-            ? timeValueSpan(lastPollAt * 1000, 'countdown', { 'next-check': ' ', interval: pollInterval, tier: tier }, 'text-teal-500')
-            : '';
+        var countdown = timeValueSpan(lastPollAt * 1000, 'countdown', { 'next-check': ' ', interval: pollInterval, tier: tier }, 'text-teal-500');
         checkHtml = ' \u00b7 ' + countdown;
     }
     return '<span class="text-xs text-slate-500" data-cache-age>Usage updated ' + ago + checkHtml + '</span>';
