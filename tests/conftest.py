@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 from unittest.mock import patch
-
 from tests.secret_env import _no_secret_env  # noqa: F401 -- an autouse session fixture
 
 # The developer's real home, captured before anything can move HOME. The
@@ -91,7 +90,6 @@ assert (
     inspect.signature(_macos_store.SecurityCliBackend.__init__).parameters["run"].default
     is _REAL_SUBPROCESS_RUN
 ), "the Keychain backend default bound to a patched subprocess.run"
-
 
 
 # --------------------------------------------------------------------------- #
