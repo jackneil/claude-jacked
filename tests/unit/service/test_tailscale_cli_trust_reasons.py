@@ -5,9 +5,14 @@ Moved from test_tailscale_cli_trust.py.
 
 from __future__ import annotations
 
+import logging
+import os
 
+import pytest
 
 from jacked import findbin
+from jacked.service import tailscale_cli
+from tests.unit.service.test_tailscale_cli_trust import posix, rig  # noqa: F401 - fixture
 
 # --- Rule 6: each reason of the walk has one category ------------------------------
 
@@ -69,3 +74,70 @@ def test_each_reason_of_the_walk_has_one_category():
     assert reasons - CHANGEABLE_REASONS - _NOT_READ_REASONS == set()
     assert CHANGEABLE_REASONS & _NOT_READ_REASONS == set()
     assert CHANGEABLE_REASONS <= reasons  # no stale entry
+
+
+# --- V4 of the PR-2 review: the refusal reason reaches the log -----------------------
+
+
+@posix
+def test_a_refused_candidate_logs_its_reason_once_per_stretch(rig, caplog, monkeypatch):  # noqa: F811
+    """A refusal keeps the reason of the walk (values-free), and one WARNING
+    names the shown form of the candidate and that reason, also when a later
+    candidate runs. The next search with the same refusal logs nothing new,
+    and a refusal that returns after a clean search logs again."""
+    from tests.unit.service.test_tailscale_cli_trust import c3
+
+    monkeypatch.setattr(tailscale_cli, "_logged_refusals", frozenset())
+    runs, _refused, _words = c3(rig)
+    rig.install()
+    caplog.set_level(logging.WARNING, logger="jacked.service.tailscale_cli")
+
+    located = tailscale_cli.locate_cli()
+    assert located.program == os.path.realpath(runs)
+    assert located.reasons == ("a directory is world-writable",)
+    lines = [r.getMessage() for r in caplog.records if r.name == "jacked.service.tailscale_cli"]
+    assert lines == [
+        "jacked does not run the tailscale CLI tailscale in a folder of the PATH of jacked: a directory is world-writable."
+    ]
+    assert str(rig.tmp) not in lines[0]
+
+    tailscale_cli.locate_cli()
+    assert len([r for r in caplog.records if r.name == "jacked.service.tailscale_cli"]) == 1
+    real_first_trusted = tailscale_cli.first_trusted
+    monkeypatch.setattr(tailscale_cli, "first_trusted", lambda candidates: tailscale_cli.Located())
+    tailscale_cli.locate_cli()  # a search with no refusal ends the stretch
+    monkeypatch.setattr(tailscale_cli, "first_trusted", real_first_trusted)
+    tailscale_cli.locate_cli()
+    assert len([r for r in caplog.records if r.name == "jacked.service.tailscale_cli"]) == 2
+
+
+@posix
+def test_no_cli_that_runs_raises_a_text_that_counts_the_refusals(rig):  # noqa: F811
+    from tests.unit.service.test_tailscale_cli_trust import c2
+
+    c2(rig)
+    rig.install()
+    with pytest.raises(FileNotFoundError) as error:
+        tailscale_cli.run_tailscale(["version"], 1)
+    assert "jacked refused 1 tailscale CLI" in str(error.value)
+
+
+# --- V5: argv[0] is the path as found, through the real locator ---------------------
+
+
+@posix
+@pytest.mark.parametrize("row", ["c5", "c6", "c15"])
+def test_argv0_is_the_path_as_found_and_the_program_is_the_checked_real_path(rig, row):  # noqa: F811
+    """PR2-A rule 2: snap and the multicall tailscaled pick the program by
+    argv[0], so it stays the link as found on PATH. The program that runs is
+    the checked real path."""
+    from tests.unit.service import test_tailscale_cli_trust as rows
+
+    result = getattr(rows, row)(rig)
+    runs = result[0] if isinstance(result, tuple) else result
+    rig.install()
+
+    located = tailscale_cli.locate_cli()
+    assert located.name == os.path.join(rig.path_dirs[0], "tailscale")
+    assert located.name != located.program
+    assert located.program == os.path.realpath(runs)

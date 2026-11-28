@@ -8,12 +8,14 @@ so each call finds the CLI the same way and has the same flags.
 from __future__ import annotations
 
 import errno
+import logging
 import ntpath
 import os
 import posixpath
 import stat
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from typing import NamedTuple
 
@@ -38,6 +40,8 @@ from jacked.service.tailscale_paths import (  # noqa: F401 - names that the test
 )
 from jacked.proctree import run_tree
 from jacked.service.tailscale_locate import Located, first_trusted
+
+logger = logging.getLogger(__name__)
 
 
 class Sign(NamedTuple):
@@ -214,9 +218,30 @@ def _cli_candidates() -> list[tuple[str, str]]:
     return [(where, path) for path, where in first.items()]
 
 
+# The (shown candidate, reason) pairs of the last search, so each refusal is
+# logged once for each stretch of searches that refuse it (review V4).
+_logged_refusals: frozenset[tuple[str, str]] = frozenset()
+_refusals_lock = threading.Lock()
+
+
 def locate_cli() -> Located:
-    """The CLI that jacked runs and each candidate that it refused (``tailscale_locate.first_trusted``)."""
-    return first_trusted(_cli_candidates())
+    """The CLI that jacked runs and each candidate that it refused (``tailscale_locate.first_trusted``).
+
+    Each refusal writes one values-free WARNING for each stretch of searches
+    that refuse it: the shown form of the candidate (:func:`_refused_shown`,
+    ruling R5-h) and the reason of the walk, which never holds a path. The
+    card and the other lines name only the category (PR2-A rule 6), so this
+    line is where an owner reads the reason, also when a later candidate runs.
+    """
+    global _logged_refusals
+    found = first_trusted(_cli_candidates())
+    pairs = [(_refused_shown(where, path), reason) for (where, path, _c), reason in zip(found.refused, found.reasons)]
+    with _refusals_lock:
+        new = [pair for pair in dict.fromkeys(pairs) if pair not in _logged_refusals]
+        _logged_refusals = frozenset(pairs)
+    for shown, reason in new:
+        logger.warning("jacked does not run the tailscale CLI %s: %s.", shown, reason)
+    return found
 
 
 def tailscale_program() -> str | None:
@@ -261,7 +286,9 @@ def run_tailscale(args: list[str], timeout: float) -> subprocess.CompletedProces
     """
     found = locate_cli()
     if found.program is None:
-        raise FileNotFoundError(errno.ENOENT, "no tailscale CLI found", TAILSCALE_CLI)
+        # A refused CLI is not a missing one (review V4): the text counts them.
+        text = f"jacked refused {len(found.refused)} tailscale CLI candidates" if found.refused else "no tailscale CLI found"
+        raise FileNotFoundError(errno.ENOENT, text, TAILSCALE_CLI)
     return run_tree(
         # The checked real path runs (PR2-A rule 2). argv[0] stays the path as found.
         [found.name, *args],

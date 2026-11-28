@@ -69,11 +69,14 @@ class Located(NamedTuple):
     ``name`` is the path as found (``argv[0]``: the multicall tailscaled and
     snap choose the program by that name), ``program`` is the checked real
     path that runs, and ``refused`` holds ``(where, path as found, category)``.
+    ``reasons`` holds the reason of the walk for each refusal, in the same
+    order. A reason never holds a path, so the log can name it (review V4).
     """
 
     name: str | None = None
     program: str | None = None
     refused: tuple[tuple[str, str, str], ...] = ()
+    reasons: tuple[str, ...] = ()
 
 
 def category(reason: str) -> str:
@@ -205,10 +208,11 @@ def first_trusted(candidates) -> Located:
 
     A refused candidate never ends the search.
     """
-    refused = []
+    refused, reasons = [], []
     for where, path in candidates:
         real, reason = check(path)
         if reason is None:
-            return Located(path, real, tuple(refused))
+            return Located(path, real, tuple(refused), tuple(reasons))
         refused.append((where, path, category(reason)))
-    return Located(refused=tuple(refused))
+        reasons.append(reason)
+    return Located(refused=tuple(refused), reasons=tuple(reasons))

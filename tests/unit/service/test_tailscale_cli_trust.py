@@ -417,18 +417,21 @@ def test_t_a_c12_the_checked_real_path_runs_when_the_link_changes(rig):
     link = rig.link("p12/tailscale", first)
     rig.path_dirs = [str(link.parent)]
     rig.install()
-    ran = []
+    ran, names = [], []
 
     def run(argv, **kwargs):
         link.unlink()
         link.symlink_to(other)
         ran.append(os.path.realpath(kwargs.get("executable") or argv[0]))
+        names.append(argv[0])
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
     with mock.patch("jacked.service.tailscale_cli.run_tree", side_effect=run):
         tailscale_cli.run_tailscale(["version"], 1)
 
     assert ran == [os.path.realpath(first)]
+    # V5: argv[0] stays the path as found (PR2-A rule 2), not the checked real path.
+    assert names == [str(link)]
 
 
 @windows
