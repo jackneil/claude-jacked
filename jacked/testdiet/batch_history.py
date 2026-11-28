@@ -1,35 +1,27 @@
-"""The committed rows of a batch, and the earlier batches of a ledger as history (ruling 40, R2-1).
+"""The committed rows of a batch (ruling 40).
 
 ``jacked tests ids`` checks batch N on its committed rows: the rows of the
 ledger file must be the rows of the ledger in the tree of ``--after``
-(``committed_problems``). At batch N it also checks each earlier batch k
-(``history_problems``):
+(``committed_problems``). Rows compare by ``row_claims``: ``row_digest``
+and the status, batch and restore_reason, the fields that the ID rules
+read, so an edit of an evidence field passes.
 
-- The trees of the entry of batch k are the trees of the store records of
-  its refs (``before_ref`` and ``after_ref``). The chain check reads trees
-  modulo the run files, so an after tree with another ledger passes it;
-  this tie does not.
-- The applied rows of batch k are the applied rows of batch k in the ledger
-  of its after tree: the rows that ``ids`` checked at batch k. So a later
-  commit cannot add, edit or remove one, and a row with an earlier batch
-  number cannot explain a removal at batch N.
-
-Rows compare by ``row_claims``: ``row_digest`` and the status, batch and
-restore_reason, the fields that the ID rules read. An edit of an evidence
-field of an old row passes. The limit: the store is a folder of this clone,
-so a forged store record defeats the tie of the refs.
+The earlier batches are checked against their check records
+(``checkrecord.history_problems``, ruling 45), not against the ledger of
+an after tree: a commit can hold a forged ledger, and a real collect of
+that commit gives a valid ref.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
-from jacked.testdiet import history, store, tree
-from jacked.testdiet.ledger import parse_batches, parse_ledger
-from jacked.testdiet.ledger_model import LedgerError, LedgerPlace, Problem, row_digest
-from jacked.testdiet.model import RunMeta, error_text, one_line
+from jacked.testdiet import tree
+from jacked.testdiet.ledger import parse_ledger
+from jacked.testdiet.ledger_model import LedgerError, Problem, row_digest
+from jacked.testdiet.model import error_text
 
 #: The name of the ledger file in its run folder.
 LEDGER_NAME = "ledger.json"
@@ -83,48 +75,3 @@ def committed_problems(ledger: Mapping, top: Path, folder: str, after_tree: str)
                               "checks the committed batch, so commit the rows with the edits of the batch and "
                               "collect the after side again")]
     return []
-
-
-def history_problems(ledger: Mapping, place: LedgerPlace, folder: str, runs: Sequence[RunMeta]) -> list[Problem]:
-    """R2-1: each earlier batch (each entry of ``ledger``) is history; see the module docstring.
-
-    ``runs`` is the one read of the store. The entries are read with
-    ``parse_batches``; an entry that it leaves out has its own line.
-    """
-    raw = ledger.get("batches")
-    entries, _ = parse_batches(raw if isinstance(raw, Mapping) else {})
-    problems: list[Problem] = []
-    for number in sorted(entries):
-        entry = entries[number]
-        for side in ("before", "after"):
-            ref = entry[f"{side}_ref"]
-            found = _ref_tree(Path(place.store), runs, ref)
-            if found is None:
-                problems.append(Problem(None, f"batch {number}: its {side}_ref {one_line(ref)} is not a collection "
-                                              f"or a run in the history of this clone, so ids cannot prove the "
-                                              f"{side} tree of batch {number}"))
-            elif found != entry[side]:
-                problems.append(Problem(None, f"batch {number}: the {side} tree of its entry is not the tree of its "
-                                              f"{side}_ref {one_line(ref)}: the entry of an earlier batch is history"))
-        committed, reason = ledger_at(Path(place.top), entry["after"], folder)
-        if committed is None:
-            problems.append(Problem(None, f"the after tree of batch {number} {reason}"))
-        elif row_claims(committed, number) != row_claims(ledger, number):
-            problems.append(Problem(None, f"the applied rows of batch {number} are not the rows of batch {number} in "
-                                          "the ledger of its after tree: the rows of an earlier batch are history, "
-                                          "so a later commit cannot add, edit or remove one"))
-    return problems
-
-
-def _ref_tree(store_path: Path, runs: Sequence[RunMeta], ref: str) -> str | None:
-    """The tree of the collection or the run ``ref`` of the store, or None when the store holds neither."""
-    if not history.is_run_id(ref):
-        return None
-    try:
-        found = store.read_collection(store_path, ref)
-    except (history.DamagedRecordError, OSError):
-        found = None
-    if found is not None:
-        return found.tree.tree
-    meta = store.run_meta(runs, ref)
-    return None if meta is None else meta.tree.tree

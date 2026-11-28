@@ -25,7 +25,7 @@ from pathlib import Path
 
 import click
 
-from jacked.testdiet import history, ids, listing, process, record, store, tree
+from jacked.testdiet import checkrecord, history, ids, listing, process, record, store, tree
 from jacked.testdiet.ledger import (
     link_problem,
     load_ledger,
@@ -42,7 +42,7 @@ from jacked.testdiet.ledger_model import (
     is_run_folder,
 )
 from jacked.testdiet.model import ListingError, emit, error_text, git_name, one_line
-from jacked.testdiet.batch_history import LEDGER_NAME, committed_problems, history_problems
+from jacked.testdiet.batch_history import LEDGER_NAME, committed_problems
 from jacked.testdiet.idset import RefError, Sides, id_set
 from jacked.testdiet.reconcile import reconcile
 
@@ -263,6 +263,13 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
     if problems:
         print_problems(problems)
         return 1
+    try:
+        # Ruling 45: the anchor of the history of this batch, written only by an ids that passed it.
+        checkrecord.record_batch(Path(place.store), (folder, value), batch,
+                                 (sides.before.tree.tree, sides.after.tree.tree))
+    except OSError as exc:
+        print_problems([Problem(None, f"the check record of batch {batch} cannot be written: {error_text(exc)}")])
+        return 1
     batches = dict(value.get("batches") or {})
     batches[str(batch)] = {"before": sides.before.tree.tree, "after": sides.after.tree.tree,
                            "before_ref": request.before, "after_ref": request.after}
@@ -314,7 +321,9 @@ def _check_refs(request: IdsRequest, led: _Ledger) -> tuple[list[Problem], Sides
     if not problems:
         top = Path(led.place.top)
         problems += committed_problems(led.value, top, led.folder, sides.after.tree.tree)
-        problems += history_problems(led.value, led.place, led.folder, runs)
+        # Ruling 45: each earlier batch against the check record that ids wrote when it passed that batch.
+        problems += checkrecord.history_problems(led.value, entries, (Path(led.place.store), led.folder),
+                                                 request.batch)
     return problems, sides
 
 

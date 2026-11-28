@@ -1531,8 +1531,12 @@ def test_ledger_verify_refuses_a_commit_after_the_last_batch(repo, here, change)
 # --------------------------------------------------------------------------- R2-1: earlier batches are history
 
 ADDS_BODY = b"def test_adds():\n    assert add(1, 2) == 3\n"
-HISTORY_LINE = ("the applied rows of batch 1 are not the rows of batch 1 in the ledger of its after tree: the rows of "
-                "an earlier batch are history, so a later commit cannot add, edit or remove one")
+#: The start of the line of a checked batch whose rows changed (ruling 45: the check record is the anchor).
+HISTORY_LINE = "batch 1: its applied rows are not the rows that ids checked"
+#: The start of the line of a checked batch whose entry trees changed.
+TREES_LINE = "batch 1: the trees of its entry are not the trees that ids checked"
+#: The start of the line of a batch that ids did not pass in this clone.
+NO_RECORD_LINE = "batch 1 has no check record in the history store of this clone"
 
 
 def drop_adds(world: World):
@@ -1655,7 +1659,116 @@ def test_an_entry_whose_after_tree_is_not_the_tree_of_its_ref_is_refused(repo, h
 
     _, result = later_batch(repo, 2, first, both(drop_subtracts(repo), drop_adds(repo)), forge)
     assert result.exit_code == 1
-    assert has_line(result, "batch 1: the after tree of its entry is not the tree of its after_ref")
+    assert has_line(result, TREES_LINE)
+
+
+def _run_folder(world: World) -> str:
+    return ledger_file(world).parent.relative_to(world.top).as_posix()
+
+
+def test_ids_writes_the_check_record_of_the_batch_that_it_passes(repo, here):
+    # Ruling 45: the record holds the trees of the batch and each applied row of the batch, with its claim.
+    from jacked.testdiet import checkrecord
+
+    _batch_1_done(repo)
+    value = read_ledger(repo)
+    records = checkrecord.read_records(repo.place.store, _run_folder(repo), value["base_tree"])
+    entry = value["batches"]["1"]
+    assert list(records) == [1] and len(records[1]) == 1
+    record = records[1][0]
+    assert (record.before, record.after) == (entry["before"], entry["after"])
+    assert [(row.key, row.claim, row.test_id, row.cut) for row in record.rows] == [
+        ("R001", checkrecord.claim_of(value["rows"][0]), SHAPE, True)]
+
+
+def test_a_real_collect_of_a_forged_commit_cannot_rewrite_the_entry_of_batch_1(repo, here):
+    # R3-1, the reviewer's probe at 101132cf: commit a ledger that adds R009 (a retain rename of batch 1, protected),
+    # make a real collection of that commit, and point batches.1 at it. Batch 2 then removes test_adds and
+    # test_subtracts. Before ruling 45, ids gave "batch 2 checked" and ledger verify gave no problem.
+    first = _batch_1_done(repo)
+    value = read_ledger(repo)
+    _add_rename(value)
+    write_ledger(repo, value)
+    commit_all(repo.repo, "a forged ledger of batch 1")
+    forged_ref, forged_tree = collect_id(), tree.rev(repo.top, "HEAD^{tree}")
+
+    def repoint(value):
+        value["batches"]["1"].update(after=forged_tree, after_ref=forged_ref)
+
+    _, result = later_batch(repo, 2, first, both(drop_subtracts(repo), drop_adds(repo)), repoint)
+    assert result.exit_code == 1 and has_line(result, TREES_LINE), result.stderr
+    assert set(read_ledger(repo)["batches"]) == {"1"}
+    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
+    assert any(line.startswith(TREES_LINE) for line in verify), verify
+
+
+def test_a_batch_with_no_check_record_is_refused_by_ids_and_by_ledger_verify(repo, here):
+    # Ruling 45: a batch that ids did not pass in this clone is not checked (a store with its records removed).
+    import shutil
+
+    from jacked.testdiet import checkrecord
+
+    first = _batch_1_done(repo)
+    shutil.rmtree(Path(repo.place.store) / checkrecord.CHECKS)
+    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
+    assert any(line.startswith(NO_RECORD_LINE) for line in verify), verify
+    _, result = later_batch(repo, 2, first, drop_subtracts(repo))
+    assert result.exit_code == 1 and has_line(result, NO_RECORD_LINE), result.stderr
+
+
+@pytest.mark.parametrize("change", ["removed", "edited"])
+def test_ledger_verify_refuses_a_row_that_changes_after_the_last_ids(repo, here, change):
+    # Ruling 45, the quality reviewer's note: ledger.json is a run file, so ruling 43 does not see a row that is
+    # removed or edited after the last ids. The check record of the last batch does.
+    _batch_1_done(repo)
+    value = read_ledger(repo)
+    if change == "removed":
+        value["rows"] = [row for row in value["rows"] if row["key"] != "R001"]
+        such = "the row R001 is gone"
+    else:
+        value["rows"][0]["id"] = SUBJECT
+        such = "the row R001 changed"
+    write_ledger(repo, value)
+    commit_all(repo.repo, "a row changes after the last ids")
+    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
+    assert f"{HISTORY_LINE} (1 change, such as {such}): the rows of a checked batch are history, and only the " \
+           "restore of ruling 4 can change one" in verify, verify
+
+
+def _restore_shape(world: World):
+    return lambda: git(world.repo, "checkout", world.base_commit, "--", "tests/test_shape.py")
+
+
+def _restore_r001(reason: str | None = "the shape test guards the parser after all"):
+    def edit(value):
+        row = next(row for row in value["rows"] if row["key"] == "R001")
+        row.update(mark="retain", kind=None, status="applied", batch=2, restore_reason=reason)
+    return edit
+
+
+def test_the_ruling_4_restore_turns_the_old_cut_row_into_a_retain_row_in_place(repo, here):
+    # R3-2, the reviewer's probe at 101132cf: batch 1 deletes tests/test_shape.py (R001, applied). Batch 2 restores
+    # the file and turns R001 into retain, applied, batch 2, with restore_reason. Before ruling 47, ids refused it.
+    first = _batch_1_done(repo)
+    _, result = later_batch(repo, 2, first, both(_restore_shape(repo), drop_subtracts(repo)), _restore_r001())
+    assert result.exit_code == 0, result.stderr
+    commit_all(repo.repo, "the ledger of batch 2")
+    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
+    assert not [line for line in verify if line.startswith("batch ")], verify
+
+
+@pytest.mark.parametrize("case", ["no-reason", "test-not-back"])
+def test_a_restore_without_its_reason_or_its_test_is_refused(repo, here, case):
+    # Ruling 47 accepts exactly the restore: with its reason, and with each cut test back in the after tree.
+    first = _batch_1_done(repo)
+    tree_edit = drop_subtracts(repo) if case == "test-not-back" else both(_restore_shape(repo), drop_subtracts(repo))
+    edit = _restore_r001(None if case == "no-reason" else "the shape test guards the parser after all")
+    _, result = later_batch(repo, 2, first, tree_edit, edit)
+    assert result.exit_code == 1, result.stderr
+    if case == "no-reason":
+        assert has_line(result, f"{HISTORY_LINE} (1 change, such as the row R001 is gone)")
+    else:
+        assert has_line(result, f"R001: the row restores the test {SHAPE}, and it is not in the tests after batch 2")
 
 
 @pytest.mark.parametrize("damage", ["no-ref", "extra-key", "int-ref", "bad-key"])

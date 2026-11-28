@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
-from jacked.testdiet import baseline, deadtarget, ledger_proofs, ledger_rows, privacy, tree
+from jacked.testdiet import baseline, checkrecord, deadtarget, ledger_proofs, ledger_rows, privacy, tree
 from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of the ledger
     AREA_STATES,
     BATCH_FIELDS,
@@ -195,6 +195,7 @@ def verify_ledger(ledger, place: LedgerPlace) -> list[Problem]:
     try:
         ledger_rows.check_static(check, Path(place.top))
         _chain(check)
+        _history(check)
         baseline.check_baseline(check)
         deadtarget.check_dead_targets(check)
         ledger_proofs.check_proofs(check)
@@ -240,6 +241,18 @@ def _chain(check: Check) -> None:
         check.add(None, "the final tree of the chain is not in the repository")
     elif check.batches and is_hex(check.final_tree):
         _head_link(check)
+
+
+def _history(check: Check) -> None:
+    """Ruling 45: each batch, the last one too, against the check record that ids wrote when it passed it.
+
+    So a row that is removed or edited after the last ids is refused: the
+    ledger is a run file, so ruling 43 does not see it.
+    """
+    if check.batches and check.folder is not None:
+        for problem in checkrecord.history_problems(check.ledger, check.batches,
+                                                    (Path(check.place.store), check.folder), max(check.batches)):
+            check.add(problem.row, problem.text)
 
 
 def _head_link(check: Check) -> None:
