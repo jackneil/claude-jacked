@@ -109,13 +109,15 @@ let accountRows = [];
 const fetches = [];
 // A test can hold the switch POST open: set holdUse to a promise.
 let holdUse = null;
+// The account that the active credential resolves to (null: not resolved).
+let activeAccount = 1;
 global.fetch = async (path) => {
     fetches.push(path);
     if (holdUse && path.endsWith('/use')) await holdUse;
     let body = {};
     if (path.startsWith('/api/auth/accounts')) body = accountRows;
     else if (path.startsWith('/api/auth/session-states')) body = { sessions: [], desired_global: null };
-    else if (path.startsWith('/api/auth/active-credential')) body = { account_id: 1, allow_credential_activation: true };
+    else if (path.startsWith('/api/auth/active-credential')) body = { account_id: activeAccount, allow_credential_activation: true };
     else if (path.startsWith('/api/settings/swap-log')) body = { swaps: [], swaps_last_24h: 0 };
     else if (path.startsWith('/api/settings/decision-log')) body = [];
     return { ok: true, status: 200, json: async () => body };

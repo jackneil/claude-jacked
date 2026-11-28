@@ -59,15 +59,17 @@ out({ toasts: toasts.children.length });
 
 def test_an_unexpected_credentials_change_shows_the_notice(tmp_path):
     result = _run(tmp_path, r"""
-await openSocket();
-// A switch to account 2 was expected; the credential moved to account 1.
-noteExpectedCredential(2);
+await openSocket();                    // the page shows account 1
+// A switch to account 3 was expected; the credential moved to account 2.
+noteExpectedCredential(3);
+activeAccount = 2;
 serverSend({ type: 'credentials_changed', payload: {} });
 await advance(10);
 const wrongTarget = toasts.children.length;
 toasts.children = [];
-// The page's own switch to account 1, but the change lands after 30 s.
+// The page's own switch back to account 1, but the change lands after 30 s.
 noteExpectedCredential(1);
+activeAccount = 1;
 await advanceLive(31000);
 serverSend({ type: 'credentials_changed', payload: {} });
 await advance(10);
@@ -96,3 +98,50 @@ await switching;
 out({ beforeAnswer });
 """)
     assert result == {"beforeAnswer": 0}
+
+
+def test_a_state_only_change_of_the_same_account_shows_no_notice(tmp_path):
+    """The identity key holds the resolver state and the selected account
+    too. A change of only those (the observer sees the same account) is not
+    a new credential."""
+    result = _run(tmp_path, r"""
+await openSocket();
+toasts.children = [];
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+out({ toasts: toasts.children.length, fetched: take().includes('/api/auth/active-credential') });
+""")
+    assert result == {"toasts": 0, "fetched": True}
+
+
+def test_a_transient_resolver_failure_shows_no_notice(tmp_path):
+    """RESOLVED, then UNUSABLE for one pass, then RESOLVED to the same
+    account: two events, and the credential did not move."""
+    result = _run(tmp_path, r"""
+await openSocket();
+toasts.children = [];
+activeAccount = null;
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+const unusable = toasts.children.length;
+activeAccount = 1;
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+out({ unusable, back: toasts.children.length });
+""")
+    assert result == {"unusable": 0, "back": 0}
+
+
+def test_a_move_through_an_unresolved_state_to_another_account_shows_the_notice(tmp_path):
+    result = _run(tmp_path, r"""
+await openSocket();
+toasts.children = [];
+activeAccount = null;
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+activeAccount = 2;
+serverSend({ type: 'credentials_changed', payload: {} });
+await advance(10);
+out({ toasts: toasts.children.length });
+""")
+    assert result == {"toasts": 1}

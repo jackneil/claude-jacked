@@ -44,16 +44,33 @@ function _isExpectedCredential() {
     return Number(window.jackedState.activeCredentialAccountId) === expected.accountId;
 }
 
+/**
+ * The last account that the active credential resolved to. A state with no
+ * account (a resolver failure, a conflict) does not change it.
+ */
+function _knownCredentialAccount() {
+    const st = window.jackedState;
+    const id = st.activeCredentialAccountId;
+    if (id !== null && id !== undefined) st._knownCredentialAccountId = Number(id);
+    return st._knownCredentialAccountId ?? null;
+}
+
 // The active credential identity changed (the session observer sends it).
 // The event carries no credential: the page refetches the active credential,
 // the accounts and the session states (the selected account is in them).
-// The notice shows only for a change that the page did not expect.
+// The identity key also holds the resolver state and the selected account,
+// so the notice shows only when the credential resolves to another account
+// than the last one, and the page did not expect that change.
 jackedWS.on('credentials_changed', async (msg) => {
+    const before = _knownCredentialAccount();
     if (typeof loadActiveCredential === 'function') await loadActiveCredential();
     if (typeof loadAccounts === 'function') await loadAccounts();
     if (typeof loadActiveSessions === 'function') await loadActiveSessions();
     _rerenderAfterPush();
-    if (!_isExpectedCredential()) showPersistentCredentialToast(msg.timestamp);
+    const after = window.jackedState.activeCredentialAccountId;
+    const moved = after !== null && after !== undefined && before !== null && Number(after) !== before;
+    _knownCredentialAccount();
+    if (moved && !_isExpectedCredential()) showPersistentCredentialToast(msg.timestamp);
 });
 
 // A row of the accounts table changed (the accounts watcher sends it). The
