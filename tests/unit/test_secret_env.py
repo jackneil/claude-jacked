@@ -206,7 +206,7 @@ def test_a_test_that_prints_the_environment_prints_no_secret():
         # Only the camelCase split catches dbPass (the segments DB and PASS).
         # Windows gives each name in capitals, so it has no camelCase name.
         fakes["JACKED_CANARY_dbPass"] = secret + "-camel"
-    plain ={"JACKED_CANARY_AUTHOR": kept, "JACKED_CANARY_HOMEPAGE": f"https://example.invalid/{kept}-url"}
+    plain = {"JACKED_CANARY_AUTHOR": kept, "JACKED_CANARY_HOMEPAGE": f"https://example.invalid/{kept}-url"}
     env = {**os.environ, **fakes, **plain, PROBE_FLAG: "1"}
 
     result = subprocess.run(
