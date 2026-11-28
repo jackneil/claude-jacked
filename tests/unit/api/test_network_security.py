@@ -92,15 +92,20 @@ def test_build_allowed_origins_appends_env_extras_normalized_and_deduped(monkeyp
         "::1",
         "192.168.1.50:8321",
         "100.101.102.103",
-        "studio",
-        "studio:8321",
         "studio.tail1234.ts.net:8321",
-        "mymac.local",
         "anything.localhost",
     ],
 )
 def test_host_header_allowed_accepts_trusted_forms(host_header):
     assert host_header_allowed(host_header) is True
+
+
+@pytest.mark.parametrize("host_header", ["studio", "studio:8321", "mymac.local"])
+def test_host_header_allowed_accepts_network_names_while_remote_access_serves_them(host_header):
+    """Review V2 of PR-2: a single-label or .local name passes only while the
+    dashboard listens beyond loopback (tests/unit/api/test_host_rule.py)."""
+    assert host_header_allowed(host_header, network_names=True) is True
+    assert host_header_allowed(host_header, network_names=False) is False
 
 
 def test_host_header_allowed_accepts_env_extra(monkeypatch):
@@ -248,9 +253,9 @@ def test_post_with_foreign_origin_is_403_csrf(client):
 
 
 def test_post_with_same_origin_is_not_403(client):
-    """Same-origin (Origin host matches the default `testserver` Host) must
-    pass the CSRF gate; a route-level 404/405 is fine."""
-    resp = client.post("/api/anything", headers={"origin": "http://testserver"})
+    """Same-origin (Origin host matches the default Host of the test client,
+    127.0.0.1:8321) must pass the CSRF gate; a route-level 404/405 is fine."""
+    resp = client.post("/api/anything", headers={"origin": "http://127.0.0.1:8321"})
     assert resp.status_code != 403
 
 
@@ -280,7 +285,7 @@ def test_get_with_foreign_origin_is_not_blocked(client):
 
 def test_ws_same_origin_connects(client):
     with client.websocket_connect(
-        "/api/ws", headers={"origin": "http://testserver"}
+        "/api/ws", headers={"origin": "http://127.0.0.1:8321"}
     ) as ws:
         assert ws is not None
 
@@ -382,7 +387,7 @@ def test_unterminated_bracketed_ipv6_host_rejected():
     ],
 )
 def test_trailing_dot_absolute_fqdn_treated_as_dotless_twin(host_header):
-    assert host_header_allowed(host_header) is True
+    assert host_header_allowed(host_header, network_names=True) is True
 
 
 def test_trailing_dot_does_not_rescue_registrable_domains():

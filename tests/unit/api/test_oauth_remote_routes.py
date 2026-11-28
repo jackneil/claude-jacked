@@ -59,11 +59,12 @@ def _request(host, db=None, **headers):
     """Minimal stand-in: _manual_oauth reads request.client.host and the
     headers (request_is_local), and _credential_mutation_allowed also reads
     request.app.state.db to find the remote-access setting. ``db=None`` is
-    the no-DB case: local only."""
+    the no-DB case: local only. It sends the Host header of a browser on the
+    host, as every real request has one (review V2 of PR-2)."""
     client = SimpleNamespace(host=host) if host is not None else None
     return SimpleNamespace(
         client=client,
-        headers=headers,
+        headers={"host": "127.0.0.1:8321", **headers},
         app=SimpleNamespace(state=SimpleNamespace(db=db)),
     )
 

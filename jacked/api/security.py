@@ -22,12 +22,14 @@ on an allowed machine must not become a confused deputy:
   serves a page from ``attacker.example`` and re-points that name at this
   machine, making the browser's requests *same-origin*, so CORS and origin
   checks cannot see it. The tell is the ``Host`` header, which keeps the
-  attacker's domain. We reject any Host that is not an IP literal, a
-  single-label name (MagicDNS short names, mDNS), ``localhost``,
-  ``*.ts.net`` (Tailscale MagicDNS FQDNs), ``*.local`` (mDNS), or an
-  explicit entry in ``JACKED_ALLOWED_HOSTS``. Public rebinding requires a
-  registrable multi-label domain the attacker controls, which can never
-  take any of those forms.
+  attacker's domain. We reject any Host that is not an IP literal,
+  ``localhost`` or ``*.localhost``, ``*.ts.net`` (Tailscale MagicDNS
+  FQDNs), or an explicit entry in ``JACKED_ALLOWED_HOSTS``. A single-label
+  name (MagicDNS short names, mDNS) and ``*.local`` (mDNS) pass only while
+  the dashboard listens beyond loopback, because any device on the same
+  link can answer for such a name. Local authority needs a loopback Host
+  too (``remote_access.why_not_local``), so a rebound page is never the
+  person at the machine.
 
 Environment knobs (both comma-separated, read at request time):
 
@@ -49,10 +51,6 @@ logger = logging.getLogger(__name__)
 
 _LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
 
-# Suffixes an attacker cannot serve a rebinding page from: .ts.net names
-# are issued only by Tailscale's DNS, .local is reserved for mDNS, and
-# .localhost always resolves to loopback per RFC 6761.
-_TRUSTED_SUFFIXES = (".ts.net", ".local", ".localhost")
 
 _DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 
@@ -132,33 +130,73 @@ def _is_ip_literal(hostname: str) -> bool:
         return False
 
 
-def host_header_allowed(host_header: str) -> bool:
+def _hostname(host_header: str) -> str:
+    """The lower-case host name of a Host header, with no port and no trailing dot."""
+    # A trailing dot is the absolute-FQDN form of the same name; strip it
+    # so "studio.tailnet.ts.net." and "studio." match their dotless twins.
+    return _split_hostport(host_header or "")[0].rstrip(".")
+
+
+def host_is_loopback(host_header: str | None) -> bool:
+    """Whether a Host header names this machine by loopback only.
+
+    ``localhost``, a ``*.localhost`` name (RFC 6761: it always resolves to
+    loopback) or a loopback IP literal. No LAN device can answer for such a
+    name, so a page that a rebinding attack served cannot have it (review V2).
+
+    >>> [host_is_loopback(h) for h in ("127.0.0.1:8321", "[::1]:8321", "LOCALHOST", "a.localhost.")]
+    [True, True, True, True]
+    >>> [host_is_loopback(h) for h in ("evil.local:8321", "wpad", "100.64.12.7", "", None)]
+    [False, False, False, False, False]
+    """
+    from jacked.api.remote_access import is_loopback_address
+
+    hostname = _hostname(host_header or "")
+    return hostname == "localhost" or hostname.endswith(".localhost") or is_loopback_address(hostname)
+
+
+def listens_beyond_loopback() -> bool:
+    """Whether this dashboard listens on an address that is not loopback (remote access serves it).
+
+    The bind plan says it, else ``JACKED_HOST`` (``jacked webux`` publishes
+    no plan). A host that is not an IP literal counts as beyond loopback.
+    """
+    from jacked.api.remote_access import is_loopback_address
+    from jacked.service.bind import get_active_plan
+
+    plan = get_active_plan()
+    hosts = plan.addresses if plan is not None else (os.environ.get("JACKED_HOST") or "127.0.0.1",)
+    return any(not is_loopback_address(host) for host in hosts)
+
+
+def host_header_allowed(host_header: str, *, network_names: bool | None = None) -> bool:
     """True if the request's Host header cannot be a DNS-rebinding vector.
 
     Allowed forms: IP literals (loopback, LAN, tailnet), ``localhost``,
-    single-label names (MagicDNS short names, mDNS shorthand; these are
-    not registrable on public DNS, so a rebinding page cannot be served
-    from one), ``*.ts.net`` / ``*.local`` / ``*.localhost``, and explicit
-    ``JACKED_ALLOWED_HOSTS`` entries.
+    ``*.localhost``, ``*.ts.net`` (``tailscale serve`` keeps the Host of a
+    tailnet name), and explicit ``JACKED_ALLOWED_HOSTS`` entries.
+    Single-label names (MagicDNS short names, mDNS shorthand) and
+    ``*.local`` names are allowed only when ``network_names`` is True
+    (default: :func:`listens_beyond_loopback`): remote access serves those
+    names. Any device on the same link can answer an mDNS, LLMNR or NBNS
+    lookup of such a name, so on a loopback-only dashboard no client
+    arrives by one, and a rebinding page would (review V2).
     """
     if not host_header:
         return False
-    hostname, _port = _split_hostport(host_header)
-    # A trailing dot is the absolute-FQDN form of the same name; strip it
-    # so "studio.tailnet.ts.net." and "studio." match their dotless twins.
-    hostname = hostname.rstrip(".")
+    hostname = _hostname(host_header)
     if not hostname:
         return False
-    if hostname in _LOOPBACK_NAMES:
+    if hostname in _LOOPBACK_NAMES or hostname.endswith(".localhost"):
         return True
     if _is_ip_literal(hostname):
         return True
-    if hostname.endswith(_TRUSTED_SUFFIXES):
-        return True
-    if "." not in hostname:
+    if hostname.endswith(".ts.net"):
         return True
     if hostname in extra_allowed_hosts():
         return True
+    if hostname.endswith(".local") or "." not in hostname:
+        return listens_beyond_loopback() if network_names is None else network_names
     return False
 
 

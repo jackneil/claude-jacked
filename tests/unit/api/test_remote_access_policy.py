@@ -188,9 +188,13 @@ def test_unknown_scope_is_treated_as_tailscale(scope):
 
 
 def _conn(host, **headers):
-    """A stand-in for a Starlette HTTPConnection after uvicorn's proxy step."""
+    """A stand-in for a Starlette HTTPConnection after uvicorn's proxy step.
+
+    It sends the Host header of a browser on the host (127.0.0.1:8321), as
+    every real request has one (review V2 of PR-2).
+    """
     client = SimpleNamespace(host=host) if host is not None else None
-    return SimpleNamespace(client=client, headers=headers)
+    return SimpleNamespace(client=client, headers={"host": "127.0.0.1:8321", **headers})
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"])

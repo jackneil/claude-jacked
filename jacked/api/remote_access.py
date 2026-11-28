@@ -216,6 +216,7 @@ def is_loopback_address(host: str | None) -> bool:
 
 # The values-free causes that why_not_local gives. An audit line uses them.
 ADDRESS_NOT_LOCAL = "not loopback"
+HOST_NOT_LOOPBACK = "host not loopback"
 RAW_TCP_FORWARD = "raw tcp forward from tailscale serve"
 
 
@@ -247,17 +248,23 @@ def why_not_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) ->
     - ``conn.client.host`` is a loopback IP address (:func:`is_loopback_address`).
       A name, such as ``localhost`` or Starlette's ``testclient``, is never
       local. The cause is :data:`ADDRESS_NOT_LOCAL`.
+    - The ``Host`` header names this machine by loopback only
+      (``security.host_is_loopback``). A page that a rebinding attack
+      served keeps its own name (``evil.local``) in the Host header, also
+      when its requests reach jacked from loopback (review V2). The cause
+      is :data:`HOST_NOT_LOOPBACK`.
     - No raw TCP forward of ``tailscale serve`` goes to this service's port
       (``jacked.service.serve_forward``). Such a forward relays raw TCP with
       no header, so every tailnet device connects from 127.0.0.1. The cause
       is :data:`RAW_TCP_FORWARD`. When the serve config cannot be read, this
       check does not refuse. ``raw_tcp_forward`` replaces the check (tests).
 
-    A caller on the host connects direct and sends no forwarding header.
+    A caller on the host connects direct, by a loopback name, and sends no
+    forwarding header.
 
     >>> from types import SimpleNamespace as Conn
-    >>> def conn(host, **headers):
-    ...     return Conn(client=Conn(host=host) if host else None, headers=headers)
+    >>> def conn(peer, **headers):
+    ...     return Conn(client=Conn(host=peer) if peer else None, headers={'host': '127.0.0.1:8321', **headers})
     >>> none_found, found = (lambda: False), (lambda: True)
     >>> why_not_local(conn('127.0.0.1'), raw_tcp_forward=none_found) is None
     True
@@ -265,15 +272,21 @@ def why_not_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) ->
     'forwarded: x-forwarded-host'
     >>> why_not_local(conn('localhost')), why_not_local(conn(None))
     ('not loopback', 'not loopback')
+    >>> why_not_local(conn('127.0.0.1', host='evil.local:8321'), raw_tcp_forward=none_found)
+    'host not loopback'
     >>> why_not_local(conn('127.0.0.1'), raw_tcp_forward=found)
     'raw tcp forward from tailscale serve'
     """
+    from jacked.api.security import host_is_loopback
+
     names = forwarding_header_names(conn)
     if names:
         return f"forwarded: {', '.join(names)}"
     client = conn.client
     if not is_loopback_address(client.host if client else None):
         return ADDRESS_NOT_LOCAL
+    if not host_is_loopback(conn.headers.get("host")):
+        return HOST_NOT_LOOPBACK
     if (raw_tcp_forward or _raw_tcp_forward_found)():
         return RAW_TCP_FORWARD
     return None
@@ -286,7 +299,7 @@ def request_is_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None)
 
     >>> from types import SimpleNamespace as Conn
     >>> def conn(host, **headers):
-    ...     return Conn(client=Conn(host=host) if host else None, headers=headers)
+    ...     return Conn(client=Conn(host=host) if host else None, headers={'host': 'localhost', **headers})
     >>> none_found = lambda: False
     >>> request_is_local(conn('127.0.0.1'), raw_tcp_forward=none_found)
     True

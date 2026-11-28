@@ -26,6 +26,11 @@ NOT_A_CLIENT_CHECK = {
         "The Host header guard against DNS rebinding. It reads the Host header "
         "that the browser sent, not the client address."
     ),
+    ("jacked/api/security.py", "host_is_loopback"): (
+        "The Host header half of the one local rule (review V2 of PR-2): "
+        "request_is_local calls it on the Host header that the browser sent, "
+        "never on the client address."
+    ),
     ("jacked/api/main.py", "lifespan"): (
         "The bind address of this server, for the warning that it is reachable "
         "from other machines."
@@ -149,6 +154,14 @@ CLIENT_READERS = {
     ("jacked/api/mutation_gate.py", "mutation_decision"): (
         "The host decides the scope and goes into the audit line. Locality "
         "comes from request_is_local."
+    ),
+    ("jacked/api/security.py", "host_is_loopback"): (
+        "Tests the Host header that the browser sent, not the client address: "
+        "the Host half of why_not_local (review V2 of PR-2)."
+    ),
+    ("jacked/api/security.py", "listens_beyond_loopback"): (
+        "Tests the bind addresses of this server, not a client, for the Host "
+        "guard (review V2 of PR-2). It refuses more names, never fewer."
     ),
     ("jacked/api/security.py", "_keep_socket_peer"): (
         "Keeps the socket peer in the scope before the proxy-header step, for the "
