@@ -19,20 +19,26 @@ when its value holds a URL with credentials:
 - The name: one of its segments is a secret word (:data:`SECRET_WORDS`), its
   plural, or ends with one of :data:`SUFFIX_WORDS` (``APIKEY``), or the name
   ends with DSN. The segments come from the underscores and from camelCase
-  (``npm_config__authToken``).
+  (``npm_config__authToken``). A tool whose secret variable has a plain name
+  is named in :data:`TOOL_SECRET_NAMES` (``SSHPASS``) or
+  :data:`TOOL_SECRET_PREFIXES` (``OP_SESSION_<account>``).
 - The value: it holds a URL with userinfo, ``scheme://userinfo@host``. That
   is a user and a password (``redis://:password@host``), or a token as the
-  user name (``https://token@host``). The check reads the value only to
-  decide. Nothing prints or logs a value: :func:`scrub_secret_env` gives
-  names only.
+  user name (``https://token@host``). The userinfo is the text up to the
+  first "@", so a generated password with a raw "/", "?" or "#" is found
+  too. A value with an "@" later in a URL (``https://host/?to=a@b``) is
+  removed too: that only removes a variable that is not a secret. The check
+  reads the value only to decide. Nothing prints or logs a value:
+  :func:`scrub_secret_env` gives names only.
 
 A test that needs such a variable sets a fake value itself
 (``monkeypatch.setenv``). No real value is allowed: no test reads one from the
 environment of the developer or of CI.
 
 Limit: a secret that matches no rule stays, for example a token in a variable
-with a plain name, or a name whose only secret word is PWD (``MYSQL_PWD``):
-PWD is not a secret word, because it is the working-folder variable.
+with a plain name that no tool rule names, or a name whose only secret word
+is PWD (``MYSQL_PWD``): PWD is not a secret word, because it is the
+working-folder variable.
 """
 
 from __future__ import annotations
@@ -54,11 +60,18 @@ SECRET_WORDS = frozenset({
 # PGPASSWORD. PAT, AUTH and PASS are not here: PATH, OAUTH-style URLs, GIT_ASKPASS
 # and PASSTHROUGH must stay.
 SUFFIX_WORDS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD")
+# Tools whose secret variable has a plain name: the password of sshpass, and
+# the session token of the 1Password CLI (OP_SESSION_<account>). PASS and
+# SESSION are not secret words: GIT_ASKPASS, COMPASS_HOME and a session id
+# must stay.
+TOOL_SECRET_NAMES = frozenset({"SSHPASS"})
+TOOL_SECRET_PREFIXES = ("OP_SESSION_",)
 _SEGMENT = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
 # scheme://userinfo@: a user, a user and a password, or a token as the user.
 # A token as the user is a credential too (https://token@host). The userinfo
-# has no "/", "?", "#", "@" or space, as in a URL.
-_CREDENTIAL_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^/?#@\s]+@")
+# is the text up to the first "@" with no space: a generated password can
+# hold a raw "/", "?" or "#".
+_CREDENTIAL_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s@]+@")
 
 
 def name_segments(name: str) -> list[str]:
@@ -79,8 +92,12 @@ def looks_secret(name: str) -> bool:
     (False, False, False)
     >>> looks_secret("SENTRY_DSN"), looks_secret("HTTP_AUTHORIZATION"), looks_secret("DSN_TIMEOUT")
     (True, True, False)
+    >>> looks_secret("SSHPASS"), looks_secret("OP_SESSION_team"), looks_secret("GIT_ASKPASS")
+    (True, True, False)
     """
     if name.upper().endswith("DSN"):
+        return True
+    if name.upper() in TOOL_SECRET_NAMES or name.upper().startswith(TOOL_SECRET_PREFIXES):
         return True
     for segment in name_segments(name):
         word = segment[:-1] if segment.endswith("S") and segment[:-1] in SECRET_WORDS else segment
@@ -94,6 +111,8 @@ def holds_credentials(value: str) -> bool:
 
     >>> holds_credentials("redis://:fake@cache.example.invalid"), holds_credentials("https://fake@git.example.invalid")
     (True, True)
+    >>> holds_credentials("postgres://app:a/b#c?d@db.example.invalid/app")
+    True
     >>> holds_credentials("http://[::1]:8321/"), holds_credentials("user@example.invalid")
     (False, False)
     """

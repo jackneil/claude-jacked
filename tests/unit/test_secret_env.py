@@ -84,6 +84,11 @@ SECRET_NAMES = [
     "SERVICE_JWT",
     "BEARER",
     "API_BEARER",
+    # Tools whose secret variable has a plain name: the sshpass password and
+    # the 1Password CLI session token.
+    "SSHPASS",
+    "OP_SESSION_abc",
+    "OP_SESSION_my_team",
 ]
 # Names that must stay. None of them holds a secret.
 KEPT_NAMES = [
@@ -121,6 +126,10 @@ CREDENTIAL_VALUES = [
     # Any userinfo is a credential, also a token as the user name.
     "https://fake-token@git.example.invalid/org/repo.git",
     "ssh://git@host.example.invalid/repo",
+    # A generated password with a raw "/", "#" or "?" in the userinfo.
+    "postgres://app:ab/cd+ef@db.example.invalid/app",
+    "redis://default:p#ss@cache.example.invalid:6379",
+    "mysql://root:fa?ke@db.example.invalid/db",
 ]
 PLAIN_VALUES = [
     "https://example.invalid/path?a=b",
@@ -224,3 +233,12 @@ def test_a_test_that_prints_the_environment_prints_no_secret():
     assert not leaked, "the canary secret reached the output of a test (the root conftest.py scrub)"
     assert late_gone, "a secret-named variable set during collection reached a test (the session fixture)"
     assert kept_shown, "the probe output lost a variable that only looks close to a secret"
+
+
+def test_the_module_doctests_pass():
+    import doctest
+
+    import tests.secret_env as module
+
+    result = doctest.testmod(module)
+    assert result.attempted and not result.failed
