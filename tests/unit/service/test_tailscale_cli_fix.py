@@ -10,8 +10,9 @@ R5-a, R5-b and R5-i of round 5:
   (tailscale/tailscale#11510), so the fix is the CLI integration of the
   app, in the words of the strings of the installed app, or a shell script.
 - A CLI that the trust check refuses gets a reinstall fix, never a
-  launcher, a script or a link. ``tailscale_program`` checks the real path
-  of a PATH hit, and the app binary that a launcher script runs.
+  launcher, a script or a link. Each sentence names only the category of
+  the refusal that jacked read (PR2-A rule 6). Truth table T-A
+  (``test_tailscale_cli_trust.py``) proves the trust check itself.
 """
 
 from __future__ import annotations
@@ -28,8 +29,13 @@ from unittest import mock
 import pytest
 
 from jacked import findbin
-from jacked.service import tailscale_cli
+from jacked.service import tailscale_cli, tailscale_locate
 from jacked.service.environment import _SAFE_PATHS
+from jacked.service.tailscale_locate import Located
+from jacked.service.tailscale_paths import CHANGEABLE, MISSING, SCRIPT
+
+# Each set of refusal categories that the card and the log can name (PR2-A rule 6).
+_REFUSALS = [(), (CHANGEABLE,), (MISSING,), (SCRIPT,), (CHANGEABLE, MISSING), (CHANGEABLE, MISSING, SCRIPT)]
 
 # An absolute POSIX folder in the fix text, for example /usr/local/bin.
 _FOLDER = re.compile(r"(?<![\w.~])/[\w.-]+(?:/[\w.-]+)*")
@@ -101,7 +107,7 @@ def test_each_folder_that_the_fix_names_is_a_named_folder_that_the_service_searc
     if path_kind != "service PATH":
         _on(monkeypatch, platform, ["/opt/x/bin", "/usr/bin"])
 
-    for refused in (False, True):
+    for refused in _REFUSALS:
         fix = tailscale_cli.cli_fix(refused=refused)
         # The folders that the fix names: a folder, or the folder of the file
         # /usr/local/bin/tailscale. The app binary and /bin/sh of the script are no folder for the CLI.
@@ -202,81 +208,48 @@ def test_the_windows_fix_names_the_install_folder_that_jacked_searches(monkeypat
     assert r"D:\Apps" not in " ".join(tailscale_cli.cli_folders())
 
 
+@pytest.mark.parametrize("refused", _REFUSALS[1:])
 @pytest.mark.parametrize("platform", ["darwin", "linux", "freebsd14"])
-def test_a_refused_cli_gets_a_reinstall_fix_and_never_a_launcher(monkeypatch, platform):
+def test_a_refused_cli_gets_a_reinstall_fix_and_never_a_launcher(monkeypatch, platform, refused):
     """R5-b (F2, DARWIN-FIX-TRUST): a launcher, a script or a link would run
-    the file that the trust check refused."""
+    the file that the trust check refused. PR2-A rule 6: each sentence names
+    a category that jacked read, and never another one."""
     _on(monkeypatch, platform, _service_path(platform))
 
-    fix = tailscale_cli.cli_fix(refused=True)
+    fix = tailscale_cli.cli_fix(refused=refused)
 
-    assert fix.startswith("reinstall Tailscale from a trusted source"), fix
-    assert "root" in fix
-    for word in ("link", "shell script", "Add Now", "Install", "launcher", "chmod"):
+    assert fix.startswith("reinstall Tailscale"), fix
+    for word in ("link", "shell script", "Add Now", "Install", "chmod"):
         assert word not in fix, word
+    assert ("another user can change" in fix) == (CHANGEABLE in refused), fix
+    assert ("not there or cannot be read" in fix) == (MISSING in refused), fix
+    assert ("launcher script" in fix) == (SCRIPT in refused), fix
+    assert ("from a trusted source" in fix) == (CHANGEABLE in refused or SCRIPT in refused), fix
+    if CHANGEABLE in refused or SCRIPT in refused:
+        assert "root" in fix
 
 
-# --- R5-b: the trust check covers a PATH hit and the app that a launcher runs ----
-
-
-def _locate(monkeypatch, hit, refuse):
-    """``tailscale_program`` with ``hit`` on the PATH, no installer path, and a
-    trust check that refuses each path for which ``refuse`` is true."""
-    _on(monkeypatch, "darwin", ["/usr/local/bin"])
-    monkeypatch.setattr(findbin, "find_on_path", lambda command: hit)
-    monkeypatch.setattr(findbin, "find_bin", lambda command: hit)
-    monkeypatch.setattr(findbin, "trusted_path_refusal", lambda path: "another user can change it" if refuse(path) else None)
-    monkeypatch.setattr(tailscale_cli, "_tailscale_install_paths", lambda: [])
-    return tailscale_cli.tailscale_program()
-
-
-def _launcher(tmp_path, body='#!/bin/sh\nexec "/Applications/Tailscale.app/Contents/MacOS/Tailscale" "$@"\n'):
-    script = tmp_path / "tailscale"
-    script.write_text(body, encoding="utf-8")
-    return str(script)
-
-
-def test_a_path_hit_that_another_user_can_change_is_not_run(monkeypatch, tmp_path):
-    hit = str(tmp_path / "tailscale")
-    Path(hit).write_bytes(b"\xcf\xfa\xed\xfe")  # a binary, not a script
-
-    assert _locate(monkeypatch, hit, lambda path: path == os.path.realpath(hit)) is None
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="a symlink needs a privilege on Windows")
-def test_the_real_path_of_a_linked_path_hit_is_checked(monkeypatch, tmp_path):
-    target = tmp_path / "real-tailscale"
-    target.write_bytes(b"\xcf\xfa\xed\xfe")
-    link = tmp_path / "tailscale"
-    link.symlink_to(target)
-
-    assert _locate(monkeypatch, str(link), lambda path: path == os.path.realpath(target)) is None
-
-
-def test_a_launcher_whose_app_another_user_can_change_is_not_run(monkeypatch, tmp_path):
-    hit = _launcher(tmp_path)
-
-    assert _locate(monkeypatch, hit, lambda path: path.endswith("MacOS/Tailscale")) is None
-
-
-def test_a_trusted_launcher_of_a_trusted_app_runs(monkeypatch, tmp_path):
-    hit = _launcher(tmp_path)
-
-    assert _locate(monkeypatch, hit, lambda path: False) == hit
-
-
-def test_a_launcher_that_jacked_cannot_read_is_not_run(monkeypatch, tmp_path):
-    hit = _launcher(tmp_path)
+def test_a_cli_file_that_jacked_cannot_read_is_refused_and_named_as_not_read(monkeypatch, tmp_path):
+    """The real trust check passes, then the open fails: refused (fail closed), and the category says so."""
+    folder = tmp_path.resolve() / "bin"
+    folder.mkdir()
+    hit = folder / "tailscale"
+    hit.write_text('#!/bin/sh\nexec "/Applications/Tailscale.app/Contents/MacOS/Tailscale" "$@"\n', encoding="utf-8")
+    hit.chmod(0o755)
     real_open = open
 
     def no_read(path, *args, **kwargs):
-        if str(path) == os.path.realpath(hit):
+        if str(path) == str(hit):
             raise PermissionError(13, "Permission denied")
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr("builtins.open", no_read)
 
-    assert _locate(monkeypatch, hit, lambda path: False) is None
+    real, reason = tailscale_locate.check(str(hit))
+
+    assert real is None
+    assert reason == "jacked could not read the CLI file (PermissionError)"
+    assert tailscale_locate.category(reason) == MISSING
 
 
 # --- The locator searches each folder of _searched_folders ------------------------
@@ -289,14 +262,15 @@ def _walk(monkeypatch):
         shown = folder
         target = installed.get(folder) or os.path.join(folder, name)
 
-        def which(command, target=target):
-            hits = [os.path.join(entry, name) for entry in os.environ["PATH"].split(os.pathsep) if entry]
-            return target if target in hits else None
+        def which(command, path=None, target=target):
+            entries = (path or os.environ["PATH"]).split(os.pathsep)
+            return target if target in [os.path.join(entry, name) for entry in entries if entry] else None
 
         with monkeypatch.context() as patch:
             patch.setattr(findbin.shutil, "which", which)
-            patch.setattr(findbin, "trusted_path_refusal", lambda path: None)
+            patch.setattr(tailscale_locate, "check", lambda path: (path, None))
             patch.setattr(os.path, "isfile", lambda path, target=target: path == target)
+            patch.setattr(os.path, "lexists", lambda path, target=target: path == target)
             found = tailscale_cli.tailscale_program()
         assert found == target, shown
 
@@ -318,10 +292,10 @@ def test_the_app_in_the_home_folder_is_found_on_darwin(monkeypatch):
     """R4-a: ~/Applications/Tailscale.app is a sign, so it is a searched path too."""
     _on(monkeypatch, "darwin", ["/usr/bin"])
     target = "/home/owner/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-    monkeypatch.setattr(findbin.shutil, "which", lambda command: None)
-    monkeypatch.setattr(findbin, "trusted_path_refusal", lambda path: None)
-    monkeypatch.setattr(findbin, "find_bin", lambda command: None)
-    monkeypatch.setattr(os.path, "isfile", lambda path: path == target)
+    monkeypatch.setattr(findbin, "path_hits", lambda command: [])
+    monkeypatch.setattr(tailscale_locate, "check", lambda path: (path, None))
+    monkeypatch.setattr(findbin, "fallback_candidates", lambda command: [])
+    monkeypatch.setattr(os.path, "lexists", lambda path: path == target)
 
     assert tailscale_cli.tailscale_program() == target
 
@@ -329,19 +303,20 @@ def test_the_app_in_the_home_folder_is_found_on_darwin(monkeypatch):
 def test_a_refused_app_in_the_home_folder_is_not_used(monkeypatch):
     _on(monkeypatch, "darwin", ["/usr/bin"])
     target = "/home/owner/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-    monkeypatch.setattr(findbin.shutil, "which", lambda command: None)
-    monkeypatch.setattr(findbin, "trusted_path_refusal", lambda path: "another user can write the folder")
-    monkeypatch.setattr(findbin, "find_bin", lambda command: None)
-    monkeypatch.setattr(os.path, "isfile", lambda path: path == target)
+    monkeypatch.setattr(findbin, "path_hits", lambda command: [])
+    monkeypatch.setattr(tailscale_locate, "check", lambda path: (None, "a directory is world-writable"))
+    monkeypatch.setattr(findbin, "fallback_candidates", lambda command: [])
+    monkeypatch.setattr(os.path, "lexists", lambda path: path == target)
 
     assert tailscale_cli.tailscale_program() is None
+    assert tailscale_cli.locate_cli().refused == (("installer", target, CHANGEABLE),)
 
 
 def test_the_cli_runs_as_a_cli_with_no_terminal(monkeypatch):
     """The macOS app binary is also the CLI. With no terminal variables (a
     service), it can start as the app: TAILSCALE_BE_CLI=1 makes it a CLI
     (Tailscale CLI docs, macOS tab). Other CLIs ignore the variable."""
-    monkeypatch.setattr(tailscale_cli, "tailscale_program", lambda: "/usr/local/bin/tailscale")
+    monkeypatch.setattr(tailscale_cli, "locate_cli", lambda: Located("/usr/local/bin/tailscale", "/usr/local/bin/tailscale"))
     monkeypatch.setenv("PATH", "/usr/bin")
     with mock.patch("jacked.service.tailscale_cli.subprocess.run") as run:
         tailscale_cli.run_tailscale(["serve", "status", "--json"], 3)

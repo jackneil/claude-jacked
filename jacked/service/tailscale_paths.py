@@ -100,9 +100,18 @@ IN_HOME = "in your home folder"
 IN_PROGRAM_FILES = "in the folder that ProgramFiles names"
 IN_XDG_DATA_HOME = "in the folder that XDG_DATA_HOME names"
 IN_PATH = "in a folder of the PATH of jacked"
-# The kinds of a CLI that the trust check refuses (ruling R5-b).
-REFUSED_INSTALLER = "installer path that another user can change"
-REFUSED_PATH_HIT = "tailscale CLI that another user can change"
+IN_FIND_BIN_ENV = "in the folder that UV_TOOL_BIN_DIR, XDG_BIN_HOME or LOCALAPPDATA names"
+# The categories of the reason why the trust check refuses a CLI (ruling R5-b,
+# PR2-A rule 6), and the sign kind of each. The card and the log name only the
+# category that jacked read.
+CHANGEABLE = "changeable"  # another user can change a file or folder on the way
+MISSING = "missing"  # a file on the way is not there, or jacked could not read it
+SCRIPT = "script"  # a launcher script that jacked cannot check
+REFUSED_KINDS = {
+    CHANGEABLE: "tailscale CLI that another user can change",
+    MISSING: "tailscale CLI whose file is not there or cannot be read",
+    SCRIPT: "tailscale launcher script that jacked cannot check",
+}
 # The labels of the CLI integration of the Standalone variant of the macOS
 # app, as /Applications/Tailscale.app/Contents/Resources/Base.lproj/
 # Localizable.strings gives them (Tailscale 1.104.5, read 2026-11-28; ruling

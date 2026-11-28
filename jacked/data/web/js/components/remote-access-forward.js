@@ -8,6 +8,21 @@
 // state: the note below names the fix for the state.
 const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'jacked counts a raw TCP forward of tailscale serve, so this setting is locked. The note below shows the fix.';
 
+// Why jacked does not run a CLI that it found, for each category of the
+// refusal (rulings R5-b and PR2-A rule 6). The card names only the categories
+// that the server sends in cli_refused. serve_fix._REFUSED_WHY has the same words.
+const REMOTE_ACCESS_REFUSED_WHY = {
+    changeable: 'another user can change that file',
+    missing: 'a file that it runs is not there or cannot be read',
+    script: 'it is a launcher script that jacked cannot check',
+};
+
+function _remoteAccessRefusedWhy(fix) {
+    return (Array.isArray(fix.cli_refused) ? fix.cli_refused : [])
+        .map((category) => REMOTE_ACCESS_REFUSED_WHY[category])
+        .filter(Boolean);
+}
+
 // The first sentences of the forward note. Each lead claims only what jacked
 // read (rulings R3-c, R4-c, R4-d and R5-h): a fresh read, a read before
 // Tailscale stopped or before the CLI went missing, its own saved record that
@@ -27,18 +42,20 @@ function _remoteAccessTcpForwardLead(fix) {
     const found = fix.by_name ? byName : 'a raw TCP forward of tailscale serve to this dashboard.';
     const lastRead = `The last check that read the Tailscale config found ${found}`;
     // A CLI that the trust check refused (ruling R5-b) is not a missing CLI.
-    const noCli = fix.cli_refused
-        ? 'jacked does not run the tailscale CLI that it found, because another user can change that file.'
+    const why = _remoteAccessRefusedWhy(fix);
+    const refusedCli = why.length > 0;
+    const noCli = refusedCli
+        ? `jacked does not run the tailscale CLI that it found, because ${why.join(', and ')}.`
         : 'jacked cannot find the tailscale CLI.';
     let lead;
     if (fix.unreadable_store) {
         lead = 'jacked could not read its own saved record of a raw TCP forward of tailscale serve to this dashboard, so it counts a forward.';
         if (fix.daemon_down) lead += ' Tailscale is not running now, so no check can read the config.';
-        else if (fix.cli_not_found && fix.cli_refused) lead += ` Also, ${noCli} So no check can read the config.`;
+        else if (fix.cli_not_found && refusedCli) lead += ` Also, ${noCli} So no check can read the config.`;
         else if (fix.cli_not_found) lead += ' jacked also cannot find the tailscale CLI, so no check can read the config.';
     } else if (fix.daemon_down) {
         lead = `${lastRead} Tailscale is not running now, so jacked cannot read the config again.`;
-    } else if (fix.cli_not_found && fix.cli_refused) {
+    } else if (fix.cli_not_found && refusedCli) {
         lead = `${lastRead} Now ${noCli} So jacked cannot read the config again.`;
     } else if (fix.cli_not_found) {
         lead = `${lastRead} Now jacked cannot find the tailscale CLI, so it cannot read the config again.`;
@@ -94,7 +111,7 @@ function _remoteAccessCliFixText(fix, steps) {
     // Constant folders of the jacked service (round 4, addition 1). A jacked from
     // a terminal searches its own PATH in place of the service PATH (ruling R5-h).
     let main = folders ? ` The jacked service looks for the tailscale CLI in these folders: ${folders}.` : '';
-    if (folders && !fix.cli_refused) {
+    if (folders && !_remoteAccessRefusedWhy(fix).length) {
         main += ' A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the service PATH, and then in the installer folders.';
         // The fix puts the CLI in /usr/local/bin. "Put the CLI in a folder of that
         // PATH" would invite a link to the macOS app binary, which does not work.

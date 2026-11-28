@@ -11,7 +11,6 @@ import errno
 import ntpath
 import os
 import posixpath
-import re
 import stat
 import subprocess
 import sys
@@ -19,13 +18,16 @@ from collections.abc import Callable
 from typing import NamedTuple
 
 from jacked.service.tailscale_paths import (  # noqa: F401 - names that the tests and callers read here
+    CHANGEABLE,
+    IN_FIND_BIN_ENV,
     IN_HOME,
     IN_PATH,
     IN_PROGRAM_FILES,
     IN_XDG_DATA_HOME,
     MAC_CLI_LABELS,
-    REFUSED_INSTALLER,
-    REFUSED_PATH_HIT,
+    MISSING,
+    REFUSED_KINDS,
+    SCRIPT,
     TAILSCALE_CLI,
     _DAEMON_SOCKETS,
     _LINUX_CLI_PATHS,
@@ -34,6 +36,7 @@ from jacked.service.tailscale_paths import (  # noqa: F401 - names that the test
     _STAYING_SIGNS,
     _WINDOWS_CLI,
 )
+from jacked.service.tailscale_locate import Located, first_trusted
 from jacked.winproc import NO_WINDOW
 
 
@@ -119,9 +122,10 @@ def cli_folders() -> list[str]:
     return list(dict.fromkeys(folders))
 
 
-def any_refused(signs) -> bool:
-    """Whether a sign is a CLI that the trust check refuses (ruling R5-b)."""
-    return any(sign.kind in (REFUSED_INSTALLER, REFUSED_PATH_HIT) for sign in signs)
+def refused_categories(signs) -> list[str]:
+    """The category of each CLI that the trust check refused, in a fixed order (rulings R5-b, PR2-A)."""
+    kinds = {sign.kind for sign in signs}
+    return [category for category, kind in REFUSED_KINDS.items() if kind in kinds]
 
 
 def _mac_fix() -> str:
@@ -129,7 +133,7 @@ def _mac_fix() -> str:
 
     This fix shows only when no trusted app is in /Applications or
     ~/Applications: ``tailscale_program`` runs a trusted one directly, and a
-    refused one gets the reinstall fix (R5-b). So its first step puts the app
+    refused one gets a reinstall fix (R5-b). So its first step puts the app
     in /Applications, and the CLI integration and the script (whose exec line
     names /Applications) come after that step (reading 6 of round 5).
     """
@@ -153,115 +157,109 @@ def _mac_fix() -> str:
     )
 
 
-def cli_fix(*, refused: bool = False) -> str:
+def cli_fix(*, refused=()) -> str:
     """How to give jacked a tailscale CLI that it runs, in the words of the card and the log.
 
     The text names /usr/local/bin, which is in the service PATH of each POSIX
     OS (``service.environment._SAFE_PATHS``, ruling R5-i). On macOS a link to
     the app binary does not work (tailscale/tailscale#11510), so the fix is
     the CLI integration of the app (:data:`MAC_CLI_LABELS`) or a shell
-    script. When the trust check refused a CLI (``refused``), the fix is to
-    reinstall Tailscale, and never a launcher, a script or a link: each one
-    would run the file that another user can change (ruling R5-b).
+    script. ``refused`` holds the category of each CLI that the trust check
+    refused (:func:`refused_categories`). Then the fix is to reinstall
+    Tailscale, and never a launcher, a script or a link (ruling R5-b). Each
+    sentence names only a category that jacked read (PR2-A rule 6).
 
-    >>> cli_fix(refused=True).startswith("reinstall Tailscale from a trusted source")
+    >>> cli_fix(refused=[CHANGEABLE]).startswith("reinstall Tailscale from a trusted source")
     True
+    >>> cli_fix(refused=[MISSING])
+    'reinstall Tailscale: the file that the CLI runs is not there or cannot be read'
     """
     if sys.platform == "win32":
         return "reinstall Tailscale, so that its CLI is in Program Files"
-    if refused:
-        how = (
-            "with the Mac App Store or the Tailscale installer package, so that root owns the app"
-            if sys.platform == "darwin"
-            else "with the package manager of this system, so that root owns the tailscale CLI and each folder above it"
-        )
-        return f"reinstall Tailscale from a trusted source, {how}. jacked does not run a tailscale CLI that another user can change"
-    if sys.platform == "darwin":
-        return _mac_fix()
-    return "put the tailscale CLI, or a link to it, in /usr/local/bin"
+    if not refused:
+        return _mac_fix() if sys.platform == "darwin" else "put the tailscale CLI, or a link to it, in /usr/local/bin"
+    gone = "the file that the CLI runs is not there or cannot be read"
+    if CHANGEABLE not in refused and SCRIPT not in refused:
+        return f"reinstall Tailscale: {gone}"
+    how = (
+        "with the Mac App Store or the Tailscale installer package, so that root owns the app"
+        if sys.platform == "darwin"
+        else "with the package manager of this system, so that root owns the tailscale CLI and each folder above it"
+    )
+    sentences = [f"reinstall Tailscale from a trusted source, {how}"]
+    if CHANGEABLE in refused:
+        sentences.append("jacked does not run a tailscale CLI that another user can change")
+    if SCRIPT in refused:
+        sentences.append("jacked does not run a launcher script that it cannot check")
+    if MISSING in refused:
+        sentences.append(f"Also, for one tailscale CLI, {gone}")
+    return ". ".join(sentences)
 
 
-# The app binary that a launcher script runs (the Standalone launcher in
-# /usr/local/bin runs "/Applications/Tailscale.app/Contents/MacOS/tailscale").
-_APP_BINARY_IN_SCRIPT = re.compile(r"(/[^\s\"'$]*?\.app/Contents/MacOS/[^\s\"'$]+)")
+def _cli_candidates() -> list[tuple[str, str]]:
+    """Each tailscale CLI that jacked can run, as ``(where, path as found)``, in search order (PR2-A rule 4).
 
-
-def _cli_refusal(path: str) -> str | None:
-    """Why jacked must not run the CLI at ``path``, or None (ruling R5-b). Fail closed.
-
-    The trust check (``jacked.findbin.trusted_path_refusal``) covers the real
-    path of ``path``. When that file is a script, it also covers each app
-    binary that the script runs. A script that jacked cannot read is refused.
-    The reason never holds a path.
+    Every hit on PATH, in PATH order (``findbin.path_hits``, which skips the
+    current folder on Windows), then each installer path that is there (a
+    link counts), then the home folders of ``findbin.find_bin``.
     """
-    from jacked.findbin import trusted_path_refusal
+    from jacked.findbin import fallback_candidates, path_hits
 
-    real = os.path.realpath(path)
-    refusal = trusted_path_refusal(real)
-    if refusal is not None:
-        return refusal
-    try:
-        with open(real, "rb") as file:
-            head = file.read(2)
-            script = file.read().decode("utf-8", "replace") if head == b"#!" else ""
-    except FileNotFoundError:
-        return None  # nothing to run
-    except OSError as exc:
-        return f"jacked could not read the launcher script ({type(exc).__name__})"
-    for target in _APP_BINARY_IN_SCRIPT.findall(script):
-        refusal = trusted_path_refusal(os.path.realpath(target))
-        if refusal is not None:
-            return refusal
-    return None
+    found = [("path", hit) for hit in path_hits(TAILSCALE_CLI)]
+    found += [("installer", path) for path in _tailscale_install_paths() if os.path.lexists(path)]
+    found += [("home", path) for path in fallback_candidates(TAILSCALE_CLI)]
+    first: dict[str, str] = {}
+    for where, path in found:
+        first.setdefault(path, where)  # a path on PATH and in the installer list is checked once
+    return [(where, path) for path, where in first.items()]
+
+
+def locate_cli() -> Located:
+    """The CLI that jacked runs and each candidate that it refused (``tailscale_locate.first_trusted``)."""
+    return first_trusted(_cli_candidates())
 
 
 def tailscale_program() -> str | None:
-    """The tailscale CLI to run, in this order:
+    """The checked real path of the tailscale CLI to run, or None (:func:`locate_cli`).
 
-    1. PATH (``jacked.findbin.find_on_path``). The service PATH is the fixed
-       ``_SAFE_PATHS``, with system folders only.
-    2. The installer folder (:func:`_tailscale_install_paths`).
-    3. The home folders of ``jacked.findbin.find_bin``. No Tailscale
-       installer uses them, so they come last.
+    The search order (:func:`_cli_candidates`): every hit on PATH (the service
+    PATH is the fixed ``_SAFE_PATHS``, with system folders only), then the
+    installer paths (:func:`_tailscale_install_paths`), then the home folders
+    of ``jacked.findbin.find_bin``. No Tailscale installer uses those, so they
+    come last. The first candidate that the trust check accepts runs, and a
+    refused one never ends the search. With none, :func:`run_tailscale`
+    raises ``FileNotFoundError``. The trust claim differs by OS:
 
-    With no CLI found, this gives None, and :func:`run_tailscale` raises
-    ``FileNotFoundError``. The trust claim for step 2 differs by OS:
-
-    - POSIX: :func:`_cli_refusal` checks the real path of each hit, also a
-      PATH hit, and the app binary that a launcher script runs. It refuses a
-      path that another user can change (ruling R5-b).
-    - Windows: ``trusted_path_refusal`` checks nothing. The claim rests on
+    - POSIX: ``tailscale_locate.check`` walks each candidate as found, and
+      the app binary that a Standalone launcher runs. It refuses a path that
+      another user can change, a file that is not there and any other
+      script (ruling R5-b, PR2-A).
+    - Windows: ``findbin.trusted_real_path`` checks nothing. The claim rests on
       the Program Files ACL (only an administrator can write there) and on
       the service launcher, which clears the environment
       (``service.environment``) and does not pass ``ProgramFiles``, so the
       service uses the literal ``C:\\Program Files``. ``jacked webux`` in a
       shell reads the user's own ``ProgramFiles``: the same user.
     """
-    from jacked.findbin import find_bin, find_on_path
-
-    found = find_on_path(TAILSCALE_CLI)
-    if found and _cli_refusal(found) is None:
-        return found
-    for path in _tailscale_install_paths():
-        if os.path.isfile(path) and _cli_refusal(path) is None:
-            return path
-    found = find_bin(TAILSCALE_CLI)  # PATH first: a refused PATH hit stays refused
-    return found if found and _cli_refusal(found) is None else None
+    return locate_cli().program
 
 
 def run_tailscale(args: list[str], timeout: float) -> subprocess.CompletedProcess:
     """Run ``tailscale <args>`` with a time limit and no console window.
 
+    It runs the checked real path (:class:`~jacked.service.tailscale_locate.Located`).
     Raises ``FileNotFoundError`` (no CLI found), another ``OSError``, or
     ``subprocess.SubprocessError`` (time-out). It never runs a bare name: on
     Windows, CreateProcess would then search the folder of the interpreter
     and the current folder, which ``find_on_path`` skips on purpose.
     """
-    program = tailscale_program()
-    if program is None:
+    found = locate_cli()
+    if found.program is None:
         raise FileNotFoundError(errno.ENOENT, "no tailscale CLI found", TAILSCALE_CLI)
     return subprocess.run(
-        [program, *args],
+        # The checked real path runs (PR2-A rule 2). argv[0] stays the path as found.
+        [found.name, *args],
+        executable=found.program,
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -346,14 +344,16 @@ def _user_signs() -> list[tuple[str, str, str]]:
     return signs
 
 
-def _refused(path: str) -> bool:
-    return _cli_refusal(path) is not None
-
-
-def _path_hit() -> str | None:
-    from jacked.findbin import find_on_path
-
-    return find_on_path(TAILSCALE_CLI)
+def _refused_shown(where: str, path: str) -> str:
+    """How a sign shows a refused candidate: the path when it is a constant of the code, else a phrase (R5-h)."""
+    if where == "installer":
+        return _installer_shown(path)
+    if where == "path":
+        windows = sys.platform == "win32"
+        return path if (ntpath if windows else posixpath).dirname(path) in cli_folders() else f"tailscale {IN_PATH}"
+    home = _home()
+    inside = home and path.startswith(home) and path[len(home):len(home) + 1] in ("/", "\\")
+    return f"{path[len(home) + 1:]} {IN_HOME}" if inside else f"tailscale {IN_FIND_BIN_ENV}"
 
 
 def _installer_shown(path: str) -> str:
@@ -370,8 +370,7 @@ def tailscaled_signs(
     exists: Callable[[str], bool | str] = _exists,
     isdir: Callable[[str], bool | str] = _is_folder,
     service: Callable[[], bool | str] = _windows_service_installed,
-    refused: Callable[[str], bool] = _refused,
-    which: Callable[[], str | None] = _path_hit,
+    locate: Callable[[], Located] = locate_cli,
 ) -> tuple[Sign, ...]:
     """The signs that Tailscale is on this machine (:class:`Sign`, shown as "<kind> <path>").
 
@@ -389,6 +388,8 @@ def tailscaled_signs(
     (:class:`Sign`, ruling R5-h). The keyword arguments are for tests.
     """
     signs = []
+    located = locate()
+    refused = {path for _where, path, _category in located.refused}
 
     def note(kind: str, path: str, shown: str | None = None, found: bool | str | None = None) -> None:
         found = exists(path) if found is None else found
@@ -396,14 +397,12 @@ def tailscaled_signs(
             signs.append(Sign(kind, shown or path, found if isinstance(found, str) else None))
 
     windows = sys.platform == "win32"
-    hit = which()
-    if hit and refused(hit):
-        in_service_path = (ntpath if windows else posixpath).dirname(hit) in cli_folders()
-        signs.append(Sign(REFUSED_PATH_HIT, hit if in_service_path else f"tailscale {IN_PATH}"))
+    for where, path, category in located.refused:
+        signs.append(Sign(REFUSED_KINDS[category], _refused_shown(where, path)))
     install_paths = _tailscale_install_paths()
     for path in install_paths:
-        found = exists(path)
-        note(REFUSED_INSTALLER if found is True and refused(path) else "installer path", path, _installer_shown(path), found)
+        if path not in refused:
+            note("installer path", path, _installer_shown(path))
     if sys.platform == "darwin":
         note("app bundle", "/Applications/Tailscale.app")
     if windows:

@@ -18,6 +18,8 @@ import pytest
 
 from jacked.service import tailscale_cli
 from jacked.service.serve_forward import FORWARDED, NOT_FORWARDED, SeenStore
+from jacked.service.tailscale_locate import Located
+from jacked.service.tailscale_paths import CHANGEABLE, MISSING, REFUSED_KINDS, SCRIPT
 
 from tests.unit.service.serve_fakes import PORT, TOP_LEVEL_TCP, _answer, _Clock, _no_cli, _probe, _reads, _stored
 
@@ -35,14 +37,13 @@ def _signs_with(present: set, *, folders: frozenset = frozenset(), service=False
     return tuple(map(str, _raw_signs_with(present, folders=folders, service=service)))
 
 
-def _raw_signs_with(present: set, *, folders: frozenset = frozenset(), service=False, refused=frozenset(), hit=None):
-    """``refused``: the paths that the trust check refuses. ``hit``: the PATH hit of the CLI."""
+def _raw_signs_with(present: set, *, folders: frozenset = frozenset(), service=False, refused=()):
+    """``refused``: the ``(where, path as found, category)`` of each CLI that the trust check refused."""
     return _REAL_SIGNS(
         exists=present.__contains__,
         isdir=folders.__contains__,
         service=lambda: service,
-        refused=refused.__contains__,
-        which=lambda: hit,
+        locate=lambda: Located(refused=tuple(refused)),
     )
 
 
@@ -244,8 +245,7 @@ def test_the_default_checks_are_the_fail_closed_ones():
         "exists": tailscale_cli._exists,
         "isdir": tailscale_cli._is_folder,
         "service": tailscale_cli._windows_service_installed,
-        "refused": tailscale_cli._refused,
-        "which": tailscale_cli._path_hit,
+        "locate": tailscale_cli.locate_cli,
     }
 
 
@@ -363,7 +363,10 @@ def test_on_windows_an_installer_path_from_program_files_is_not_a_constant(monke
     ]
 
 
-_PHRASES = {tailscale_cli.IN_HOME, tailscale_cli.IN_PROGRAM_FILES, tailscale_cli.IN_XDG_DATA_HOME}
+_PHRASES = {
+    tailscale_cli.IN_HOME, tailscale_cli.IN_PROGRAM_FILES, tailscale_cli.IN_XDG_DATA_HOME,
+    tailscale_cli.IN_PATH, tailscale_cli.IN_FIND_BIN_ENV,
+}
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
@@ -384,9 +387,15 @@ def test_no_sign_shows_a_path_built_from_the_home_folder_or_the_environment(monk
     else:
         monkeypatch.delenv("XDG_DATA_HOME", raising=False)
 
+    # PR2-A rule 5: a refused CLI in the home folder, in an environment folder or on the live PATH is a sign too.
+    refused = (
+        ("home", f"{home}/.local/bin/tailscale", CHANGEABLE),
+        ("home", "/opt/uv-tools/tailscale", SCRIPT),
+        ("path", "/opt/private/bin/tailscale", MISSING),
+    )
     signs = _REAL_SIGNS(
         exists=lambda path: True, isdir=lambda path: True, service=lambda: True,
-        refused=lambda path: False, which=lambda: None,
+        locate=lambda: Located(refused=refused),
     )
     shown = [str(sign) for sign in signs] + tailscale_cli.cli_folders() + [tailscale_cli.cli_fix()]
 
@@ -399,38 +408,47 @@ def test_no_sign_shows_a_path_built_from_the_home_folder_or_the_environment(monk
     assert all(sign.shown.startswith("/") or sign.shown.endswith(tuple(_PHRASES)) for sign in signs)
 
 
-# --- R5-b: a CLI that the trust check refuses is its own sign -------------------
+# --- R5-b and PR2-A: a CLI that the trust check refuses is a sign of its category ---
 
 
-def test_an_installer_path_that_another_user_can_change_is_its_own_sign(monkeypatch):
+@pytest.mark.parametrize("category", [CHANGEABLE, MISSING, SCRIPT])
+def test_an_installer_path_that_the_trust_check_refuses_is_a_sign_of_its_category(monkeypatch, category):
     _on(monkeypatch, "darwin")
     app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 
-    signs = _raw_signs_with({app}, refused=frozenset({app}))
+    signs = _raw_signs_with({app}, refused=[("installer", app, category)])
 
-    assert [str(sign) for sign in signs] == [f"installer path that another user can change {app}"]
-    assert tailscale_cli.any_refused(signs)
+    assert [str(sign) for sign in signs] == [f"{REFUSED_KINDS[category]} {app}"]
+    assert tailscale_cli.refused_categories(signs) == [category]
 
 
 @pytest.mark.parametrize(
-    ("hit", "shown"),
+    ("where", "path", "shown"),
     [
-        ("/usr/local/bin/tailscale", "/usr/local/bin/tailscale"),
-        ("/opt/x/bin/tailscale", "tailscale in a folder of the PATH of jacked"),
+        ("path", "/usr/local/bin/tailscale", "/usr/local/bin/tailscale"),
+        ("path", "/opt/x/bin/tailscale", "tailscale in a folder of the PATH of jacked"),
+        ("home", "/home/owner/.local/bin/tailscale", ".local/bin/tailscale in your home folder"),
+        ("home", "/opt/uv-tools/tailscale", "tailscale in the folder that UV_TOOL_BIN_DIR, XDG_BIN_HOME or LOCALAPPDATA names"),
     ],
 )
-def test_a_path_hit_that_another_user_can_change_is_its_own_sign(monkeypatch, hit, shown):
-    """A PATH hit outside the service folders is a value of the environment, so no path shows."""
+def test_a_refused_cli_on_the_path_or_in_a_home_folder_is_a_sign(monkeypatch, where, path, shown):
+    """A path outside the service folders comes from the environment, so it shows as a phrase (R5-h)."""
     _on(monkeypatch, "darwin")
 
-    signs = _raw_signs_with(set(), refused=frozenset({hit}), hit=hit)
+    signs = _raw_signs_with(set(), refused=[(where, path, CHANGEABLE)])
 
     assert [str(sign) for sign in signs] == [f"tailscale CLI that another user can change {shown}"]
-    assert tailscale_cli.any_refused(signs)
 
 
-def test_a_trusted_path_hit_is_no_sign(monkeypatch):
+def test_each_category_that_jacked_read_is_named_once_in_a_fixed_order(monkeypatch):
+    _on(monkeypatch, "linux")
+    refused = [("path", "/opt/a/tailscale", SCRIPT), ("path", "/opt/b/tailscale", CHANGEABLE), ("home", "/x/tailscale", SCRIPT)]
+
+    assert tailscale_cli.refused_categories(_raw_signs_with(set(), refused=refused)) == [CHANGEABLE, SCRIPT]
+
+
+def test_with_no_refused_cli_no_category_is_named(monkeypatch):
     _on(monkeypatch, "linux")
 
-    assert _raw_signs_with(set(), hit="/usr/local/bin/tailscale") == ()
-    assert not tailscale_cli.any_refused(_raw_signs_with({"/usr/sbin/tailscaled"}))
+    assert _raw_signs_with(set()) == ()
+    assert tailscale_cli.refused_categories(_raw_signs_with({"/usr/sbin/tailscaled"})) == []

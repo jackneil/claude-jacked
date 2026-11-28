@@ -87,29 +87,31 @@ def _untrusted_reason(status: os.stat_result, uid: int | None) -> str | None:
     return None
 
 
-def _fallback_refusal(path: str) -> str | None:
-    """Return why an off-PATH candidate is refused, or None when it is safe.
+def trusted_real_path(path: str) -> tuple[str | None, str | None]:
+    """``(real path, None)`` when nobody but the user or root can change the
+    absolute, normalized file ``path``, else ``(None, reason)``.
 
-    The candidate is resolved one component at a time by
-    ``_resolve_trusted``, so every directory, every symlink and the final
-    file on the way are checked, intermediate symlink hops included (#186i).
-    Windows has no POSIX permission bits; its fallback directories are
-    per-user profile folders.
+    The off-PATH fallback rule (``_resolve_trusted``): every directory, every
+    symlink (intermediate hops included, #186i) and the final file on the way
+    are checked, and the real path is the file that was checked, so a caller
+    that runs it runs what was checked. The reason never contains a path.
+    Windows has no POSIX permission bits: ``(path, None)``.
     """
     if os.name != "posix":
-        return None
-    _real, reason = _resolve_trusted(path)
-    return reason
+        return path, None
+    return _resolve_trusted(path)
 
 
 def trusted_path_refusal(path: str) -> str | None:
-    """Why the absolute file ``path`` must not be executed, or None.
+    """Why the absolute file ``path`` must not be executed, or None (:func:`trusted_real_path`).
 
-    The off-PATH fallback rule (``_resolve_trusted``) for callers that probe
-    their own fixed locations, such as the Linux browser launcher's Snap and
-    Flatpak paths. The reason never contains a path. Windows: always None.
+    For callers that probe their own fixed locations, such as the Linux
+    browser launcher's Snap and Flatpak paths. Windows: always None.
     """
-    return _fallback_refusal(path)
+    return trusted_real_path(path)[1]
+
+
+_fallback_refusal = trusted_path_refusal
 
 
 _MAX_SYMLINK_HOPS = 40  # Linux's ELOOP limit
@@ -151,17 +153,19 @@ def _secure_lstat(path: str, kind: str) -> os.stat_result:
 
 
 def _shared_sticky(status: os.stat_result) -> bool:
-    """A root-owned, sticky, world-writable directory such as ``/tmp``.
+    """A root-owned, sticky directory that others may write: ``/tmp``, or the
+    multi-user ``/nix/store`` (mode 1775, group nixbld).
 
     Others may create entries in it but may not rename or delete an entry
     they do not own, so a real directory owned by the user (or root) inside
-    it cannot be swapped out from under the user.
+    it cannot be swapped out from under the user. sticky(7) (macOS): "A file
+    in a sticky directory may only be removed or renamed by a user if the
+    user has write permission for the directory and the user is the owner of
+    the file, the owner of the directory, or the super-user." inode(7)
+    (Linux) gives the same rule. A group write bit grants that write
+    permission to fewer users than a world write bit.
     """
-    return (
-        status.st_uid == 0
-        and bool(status.st_mode & stat.S_ISVTX)
-        and bool(status.st_mode & 0o002)
-    )
+    return status.st_uid == 0 and bool(status.st_mode & stat.S_ISVTX) and bool(status.st_mode & 0o022)
 
 
 def _resolve_trusted(path: str) -> tuple[str | None, str | None]:
@@ -352,8 +356,8 @@ def _is_unlisted_cwd_hit(found: str) -> bool:
     return cwd not in {_norm(d) for d in _path_dirs()}
 
 
-def _which_on_path(name: str) -> str | None:
-    """Search only the PATH entries for ``name`` (Windows), never the cwd.
+def _path_entry_hits(name: str):
+    """Each hit for ``name`` in the PATH entries (Windows), never in the cwd.
 
     A name without a ``PATHEXT`` extension is tried with each extension, in
     ``PATHEXT`` order, as ``shutil.which`` does.
@@ -370,8 +374,25 @@ def _which_on_path(name: str) -> str | None:
         for candidate in names:
             path = os.path.join(directory, candidate)
             if os.path.isfile(path):
-                return path
-    return None
+                yield path
+                break
+
+
+def _which_on_path(name: str) -> str | None:
+    """The first hit of :func:`_path_entry_hits` (Windows), or None."""
+    return next(_path_entry_hits(name), None)
+
+
+def path_hits(name: str) -> list[str]:
+    """Every hit for ``name`` on PATH, in PATH order, each one once: the PATH walk of :func:`find_on_path`.
+
+    POSIX: ``shutil.which`` on each PATH entry. Windows: the PATH entries
+    only, never the current folder (``_path_entry_hits``).
+    """
+    if not _is_bare_name(name):
+        return []
+    hits = _path_entry_hits(name) if sys.platform == "win32" else (shutil.which(name, path=d) for d in _path_dirs())
+    return list(dict.fromkeys(hit for hit in hits if hit))
 
 
 def require_bin(name: str) -> str:
@@ -409,6 +430,41 @@ def find_on_path(name: str) -> str | None:
     return found or None
 
 
+def fallback_candidates(name: str, *, home: str | None = None) -> list[str]:
+    """The off-PATH files of :func:`find_bin` that are there, in its order, before its trust check."""
+    if not _is_bare_name(name):
+        return []
+    is_win = sys.platform == "win32"
+    suffix = ".exe" if is_win and not name.endswith(".exe") else ""
+    target = f"{name}{suffix}"
+    home = _clean_dir(home if home is not None else _home_dir(), "the home directory")
+    candidates: list[str] = []
+    uv_tool_bin = _clean_dir(os.environ.get("UV_TOOL_BIN_DIR"), "UV_TOOL_BIN_DIR")
+    if uv_tool_bin:
+        candidates.append(os.path.join(uv_tool_bin, target))
+    xdg_bin = _clean_dir(os.environ.get("XDG_BIN_HOME"), "XDG_BIN_HOME")
+    if xdg_bin:
+        candidates.append(os.path.join(xdg_bin, target))
+    if home:
+        # All platforms: uv's default tool bin dir. The standalone Claude Code
+        # and Codex installers put their launchers here too.
+        candidates.append(os.path.join(home, ".local", "bin", target))
+        # All platforms: cargo bin (uv can be installed via cargo)
+        candidates.append(os.path.join(home, ".cargo", "bin", target))
+        vendor_bin = _VENDOR_HOME_BINS.get(name.lower().removesuffix(".exe"))
+        if vendor_bin:
+            candidates.append(os.path.join(home, *vendor_bin, target))
+    if is_win:
+        local_app = _clean_dir(os.environ.get("LOCALAPPDATA"), "LOCALAPPDATA")
+        if local_app:
+            candidates.append(os.path.join(local_app, "uv", "bin", target))
+            candidates.append(os.path.join(local_app, "Programs", "claude", target))
+    # On Windows, os.access(path, os.X_OK) is unreliable — it can return False
+    # for valid .exe files depending on UAC, security policies, or cloud/network
+    # drives. If the file exists and has an executable extension, that's sufficient.
+    return [path for path in candidates if os.path.isfile(path) and (is_win or os.access(path, os.X_OK))]
+
+
 def find_bin(name: str, *, home: str | None = None) -> str | None:
     """Find a binary by name, searching PATH then known install locations.
 
@@ -421,47 +477,7 @@ def find_bin(name: str, *, home: str | None = None) -> str | None:
     found = find_on_path(name)
     if found:
         return found
-
-    is_win = sys.platform == "win32"
-    suffix = ".exe" if is_win and not name.endswith(".exe") else ""
-    target = f"{name}{suffix}"
-    home = _clean_dir(home if home is not None else _home_dir(), "the home directory")
-
-    candidates: list[str] = []
-
-    uv_tool_bin = _clean_dir(os.environ.get("UV_TOOL_BIN_DIR"), "UV_TOOL_BIN_DIR")
-    if uv_tool_bin:
-        candidates.append(os.path.join(uv_tool_bin, target))
-
-    xdg_bin = _clean_dir(os.environ.get("XDG_BIN_HOME"), "XDG_BIN_HOME")
-    if xdg_bin:
-        candidates.append(os.path.join(xdg_bin, target))
-
-    if home:
-        # All platforms: uv's default tool bin dir. The standalone Claude Code
-        # and Codex installers put their launchers here too.
-        candidates.append(os.path.join(home, ".local", "bin", target))
-        # All platforms: cargo bin (uv can be installed via cargo)
-        candidates.append(os.path.join(home, ".cargo", "bin", target))
-        vendor_bin = _VENDOR_HOME_BINS.get(name.lower().removesuffix(".exe"))
-        if vendor_bin:
-            candidates.append(os.path.join(home, *vendor_bin, target))
-
-    if is_win:
-        local_app = _clean_dir(os.environ.get("LOCALAPPDATA"), "LOCALAPPDATA")
-        if local_app:
-            candidates.append(os.path.join(local_app, "uv", "bin", target))
-            candidates.append(os.path.join(local_app, "Programs", "claude", target))
-
-    for path in candidates:
-        if not os.path.isfile(path):
-            continue
-        # On Windows, os.access(path, os.X_OK) is unreliable — it can
-        # return False for valid .exe files depending on UAC, security
-        # policies, or cloud/network drives.  If the file exists and has
-        # an executable extension, that's sufficient.
-        if not (is_win or os.access(path, os.X_OK)):
-            continue
+    for path in fallback_candidates(name, home=home):
         refusal = _fallback_refusal(path)
         if refusal:
             # Values-free: the name is a fixed command name; the path would
@@ -471,5 +487,4 @@ def find_bin(name: str, *, home: str | None = None) -> str | None:
             )
             continue
         return path
-
     return None

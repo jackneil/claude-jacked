@@ -14,6 +14,7 @@ import pytest
 from jacked.service import serve_fix, serve_forward, tailscale_cli
 from jacked.service.tailscale_cli import Sign
 from jacked.service.serve_forward import FORWARDED, NOT_FORWARDED, UNKNOWN, SeenStore
+from jacked.service.tailscale_paths import CHANGEABLE, MISSING, REFUSED_KINDS, SCRIPT
 
 from tests.unit.service.serve_fakes import (  # noqa: F401 - shared fakes
     LOGGER,
@@ -154,7 +155,7 @@ def test_the_card_fix_of_no_cli_found_names_the_signs_the_folders_and_the_fix(st
     assert fix["cli_unchecked"] == ["LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)"]
     assert fix["cli_folders"] == tailscale_cli.cli_folders()  # constants (round 4, addition 1)
     assert fix["cli_fix"] == tailscale_cli.cli_fix()
-    assert fix["cli_refused"] is False
+    assert fix["cli_refused"] == []
     assert fix["clear_seconds"] == int(serve_forward.WINDOW_SECONDS)
     assert fix["off"] == [f"tailscale serve --tcp={PORT} off"]
 
@@ -165,7 +166,7 @@ def test_another_kept_cause_has_no_cli_fix(store, monkeypatch, run):
 
     assert fix["kept"] is True and fix["cli_not_found"] is False
     assert fix["cli_signs"] == [] and fix["cli_unchecked"] == [] and fix["cli_folders"] == [] and fix["cli_fix"] is None
-    assert fix["cli_refused"] is False
+    assert fix["cli_refused"] == []
 
 
 # --- R4-h (SIGNS-1): the signs of the check, kept on the probe -------------------
@@ -232,21 +233,33 @@ def test_every_viewer_gets_the_same_constant_lists(store, monkeypatch):
 # --- R5-b: a CLI that the trust check refuses -----------------------------------
 
 
-def test_a_refused_cli_names_the_cause_and_a_reinstall_fix(store, monkeypatch, caplog):
-    refused = Sign("installer path that another user can change", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+@pytest.mark.parametrize(
+    ("category", "why"),
+    [
+        (CHANGEABLE, "because another user can change it"),
+        (MISSING, "because a file that it runs is not there or cannot be read"),
+        (SCRIPT, "because it is a launcher script that jacked cannot check"),
+    ],
+)
+def test_a_refused_cli_names_its_category_and_a_reinstall_fix(store, monkeypatch, caplog, category, why):
+    """R5-b and PR2-A rule 6: the card and the WARNING name the category that jacked read, and no other one."""
+    refused = Sign(REFUSED_KINDS[category], "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
     _signs(monkeypatch, refused)
     caplog.set_level(logging.WARNING, logger=LOGGER)
 
     fix = _kept_by(monkeypatch, store, _no_cli)
 
-    assert fix["cli_refused"] is True
-    assert fix["cli_fix"] == tailscale_cli.cli_fix(refused=True)
+    assert fix["cli_refused"] == [category]
+    assert fix["cli_fix"] == tailscale_cli.cli_fix(refused=[category])
     assert fix["cli_signs"] == [str(refused)]
     (warned,) = [r.getMessage() for r in caplog.records if "does not run the tailscale CLI" in r.getMessage()]
-    assert "jacked does not run the tailscale CLI that it found, because another user can change it" in warned
-    assert tailscale_cli.cli_fix(refused=True) in warned
+    assert f"jacked does not run the tailscale CLI that it found, {why}" in warned
+    assert tailscale_cli.cli_fix(refused=[category]) in warned
     for word in ("shell script", "Add Now", "a link to it"):
         assert word not in warned
+    others = {CHANGEABLE: "another user can change", MISSING: "not there or cannot be read", SCRIPT: "launcher script"}
+    for other, words in others.items():
+        assert (words in warned) == (other == category), (other, warned)
 
 
 # --- R5-g (F7): the card reads one snapshot of the probe -------------------------

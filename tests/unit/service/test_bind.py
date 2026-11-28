@@ -38,8 +38,9 @@ def _located_cli(monkeypatch):
     name (S-F10), so the locator must find a CLI on every host, also a CI
     runner with no tailscale."""
     from jacked.service import tailscale_cli
+    from jacked.service.tailscale_locate import Located
 
-    monkeypatch.setattr(tailscale_cli, "tailscale_program", lambda: "/opt/example/tailscale")
+    monkeypatch.setattr(tailscale_cli, "locate_cli", lambda: Located("/opt/example/tailscale", "/opt/example/tailscale"))
 
 
 @pytest.fixture

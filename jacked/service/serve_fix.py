@@ -11,6 +11,7 @@ from __future__ import annotations
 from jacked.service import serve_forward, tailscale_cli
 from jacked.service.serve_config import CLI_NOT_FOUND, NO_CLI, NO_DAEMON
 from jacked.service.serve_forward import KEPT_AFTER_RESTART, STORE_UNREADABLE
+from jacked.service.tailscale_paths import CHANGEABLE, MISSING, SCRIPT
 
 # The words for a kept answer on the remote-access card. No em-dashes.
 _CAUSE_TEXT = {
@@ -22,6 +23,15 @@ _CAUSE_TEXT = {
     STORE_UNREADABLE: "the saved state could not be read",
     NO_CLI: "jacked found no tailscale CLI",
     CLI_NOT_FOUND: "jacked found no tailscale CLI, and it cannot prove that Tailscale is not on this machine",
+}
+
+
+# Why jacked does not run a CLI that it found, for each category of refusal
+# (ruling R5-b, PR2-A rule 6). The card (remote-access-forward.js) has the same words.
+_REFUSED_WHY = {
+    CHANGEABLE: "another user can change it",
+    MISSING: "a file that it runs is not there or cannot be read",
+    SCRIPT: "it is a launcher script that jacked cannot check",
 }
 
 
@@ -38,15 +48,13 @@ def cli_not_found_warning(found: tuple, unchecked: tuple) -> str:
     """The WARNING of a stretch of checks that run no tailscale CLI, in the words of the card.
 
     It names the files and settings that jacked found apart from the paths
-    that it could not check (ruling R4-b), and a CLI that the trust check
-    refused (ruling R5-b). Every value is a constant of the code.
+    that it could not check (ruling R4-b), and the category of each CLI that
+    the trust check refused, and no other category (rulings R5-b, PR2-A). Every
+    value is a constant of the code.
     """
-    refused = tailscale_cli.any_refused(found + unchecked)
-    lead = (
-        "jacked does not run the tailscale CLI that it found, because another user can change it"
-        if refused
-        else "jacked found no tailscale CLI"
-    )
+    refused = tailscale_cli.refused_categories(found + unchecked)
+    why = ", and ".join(_REFUSED_WHY[category] for category in refused)
+    lead = f"jacked does not run the tailscale CLI that it found, because {why}" if refused else "jacked found no tailscale CLI"
     clauses = [f"it found these Tailscale files and settings: {', '.join(map(str, found))}."] if found else []
     clauses += [f"it could not check these paths: {', '.join(map(str, unchecked))}."] if unchecked else []
     return (
@@ -73,8 +81,9 @@ def raw_tcp_forward_fix() -> dict | None:
     ``cli_signs`` names the signs that jacked found, ``cli_unchecked`` the
     paths that it could not check (ruling R4-b), ``cli_folders`` the folders
     where the jacked service looks for the CLI, and ``cli_fix`` how to give
-    jacked a CLI that it runs. ``cli_refused`` says that the trust check
-    refused a CLI, so the fix is to reinstall Tailscale (ruling R5-b).
+    jacked a CLI that it runs. ``cli_refused`` holds the category of each CLI
+    that the trust check refused (``tailscale_paths.CHANGEABLE``, ``MISSING``
+    and ``SCRIPT``), so the fix is to reinstall Tailscale (rulings R5-b, PR2-A).
     ``clear_seconds`` is the time between the two checks that clear the lock
     when they find no CLI and no sign (ruling F3). The fields come from one
     snapshot of the probe (``ServeForwardProbe.snapshot``, ruling R5-g), so
@@ -90,7 +99,7 @@ def raw_tcp_forward_fix() -> dict | None:
     fix, keeping, cause = snap["fix"], snap["keeping"], snap["cause"]
     cli_not_found = keeping and cause == CLI_NOT_FOUND
     found, unchecked = (snap["found"], snap["unchecked"]) if cli_not_found else ((), ())
-    refused = tailscale_cli.any_refused(found + unchecked)
+    refused = tailscale_cli.refused_categories(found + unchecked)
     return {
         "unreadable_store": snap["unreadable_store"],
         "off": list(fix["off"]),

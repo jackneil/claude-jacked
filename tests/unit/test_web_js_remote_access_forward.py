@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from html import escape
 
 import pytest
 
@@ -30,7 +31,7 @@ CLI_FIELDS = {
     "cli_unchecked": [],
     "cli_folders": ["/usr/local/bin", "/usr/bin", "/bin", "/snap/bin"],
     "cli_fix": "put the tailscale CLI, or a link to it, in /usr/local/bin",
-    "cli_refused": False,
+    "cli_refused": [],
     "clear_seconds": 30,
 }
 REFUSED_FIX = ("reinstall Tailscale from a trusted source, with the package manager of this system, so that root "
@@ -109,17 +110,54 @@ def test_a_path_that_jacked_could_not_check_keeps_the_lock_until_a_read(tmp_path
             assert word not in advice, word
 
 
-def test_a_refused_cli_names_the_cause_and_never_a_launcher(tmp_path):
-    """R5-b: the card says that jacked does not run the CLI, and gives the reinstall fix."""
-    fields = dict(CLI_FIELDS, cli_refused=True, cli_fix=REFUSED_FIX,
-                  cli_signs=["installer path that another user can change /home/linuxbrew/.linuxbrew/bin/tailscale"])
+_REFUSED_WHY = {
+    "changeable": "another user can change that file",
+    "missing": "a file that it runs is not there or cannot be read",
+    "script": "it is a launcher script that jacked cannot check",
+}
+
+
+def _server_fix(categories):
+    """The reinstall fix of the server on Linux for these categories (tailscale_cli.cli_fix)."""
+    from types import SimpleNamespace
+    from unittest import mock
+
+    from jacked.service import tailscale_cli
+
+    with mock.patch.object(tailscale_cli, "sys", SimpleNamespace(platform="linux")):
+        return tailscale_cli.cli_fix(refused=categories)
+
+
+@pytest.mark.parametrize(
+    "categories", [["changeable"], ["missing"], ["script"], ["changeable", "script"], ["changeable", "missing", "script"]]
+)
+def test_a_refused_cli_names_each_category_that_jacked_read_and_never_a_launcher(tmp_path, categories):
+    """R5-b and PR2-A rule 6: the card says why jacked does not run the CLI, in the
+    words of each category that the server read, and no other one."""
+    fix = _server_fix(categories)
+    if categories == ["changeable"]:
+        assert fix == REFUSED_FIX
+    fields = dict(CLI_FIELDS, cli_refused=categories, cli_fix=fix,
+                  cli_signs=["tailscale CLI that another user can change /home/linuxbrew/.linuxbrew/bin/tailscale"])
     html = _note(tmp_path, kept=True, kept_reason=CLI_REASON, **fields)
 
-    assert ("Now jacked does not run the tailscale CLI that it found, because another user can change that file. "
+    why = ", and ".join(_REFUSED_WHY[category] for category in categories)
+    assert (f"Now jacked does not run the tailscale CLI that it found, because {why}. "
             "So jacked cannot read the config again.") in html
-    assert f"To fix this, {REFUSED_FIX}. jacked then reads the config at the next check." in html
-    for word in ("shell script", "a link to it", "Add Now", "launcher", "to the PATH of that terminal"):
+    assert f"To fix this, {escape(fix)}. jacked then reads the config at the next check." in html
+    lead = html[: html.index("To fix this")]
+    for category, words in _REFUSED_WHY.items():
+        assert (words in lead) == (category in categories), (category, lead)
+    for word in ("shell script", "a link to it", "Add Now", "to the PATH of that terminal", "cannot find the tailscale CLI"):
         assert word not in html, word
+
+
+def test_an_empty_list_of_refusals_is_a_missing_cli(tmp_path):
+    """cli_refused is a list: an empty one (truthy in JS) names no refusal."""
+    html = _note(tmp_path, kept=True, kept_reason=CLI_REASON, **CLI_FIELDS)
+
+    assert "Now jacked cannot find the tailscale CLI" in html
+    assert "does not run the tailscale CLI" not in html
 
 
 def test_no_cli_found_with_an_unreadable_store_names_both_causes(tmp_path):
@@ -230,7 +268,9 @@ const causes = {
     'no CLI': Object.assign({ kept_reason: 'no CLI' }, __CLI__),
     'no CLI, a path not checked': Object.assign({ kept_reason: 'no CLI' }, __CLI__,
         { cli_unchecked: ['LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)'] }),
-    'a refused CLI': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: true, cli_fix: __REFUSED__ }),
+    'a refused CLI': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: ['changeable'], cli_fix: __REFUSED__ }),
+    'a refused CLI, not read': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: ['missing'], cli_fix: __MISSING__ }),
+    'a refused script': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: ['script'], cli_fix: __SCRIPT__ }),
     'no CLI, macOS': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_fix: __MAC__ }),
 };
 const rows = [];
@@ -258,10 +298,12 @@ def _mac_fix(monkeypatch):
 
 def test_every_state_claims_only_what_jacked_read(tmp_path, monkeypatch):
     script = (_CROSS.replace("__CLI__", json.dumps(CLI_FIELDS)).replace("__REFUSED__", json.dumps(REFUSED_FIX))
+              .replace("__MISSING__", json.dumps(_server_fix(["missing"])))
+              .replace("__SCRIPT__", json.dumps(_server_fix(["script"])))
               .replace("__MAC__", json.dumps(_mac_fix(monkeypatch))))
     rows = _run_js(tmp_path, script, js_file=FORWARD_JS)["rows"]
 
-    assert len(rows) == 104  # 6 fresh renders, 98 kept renders (7 causes)
+    assert len(rows) == 132  # 6 fresh renders, 126 kept renders (9 causes)
     for row in rows:
         html, label = row["html"], {key: value for key, value in row.items() if key != "html"}
         assert EM_DASH not in html, label
@@ -282,9 +324,12 @@ def test_every_state_claims_only_what_jacked_read(tmp_path, monkeypatch):
             # Reading 6: the app goes in /Applications first, then "Add Now" and the exec line.
             first, add_now = html.index("put the Tailscale app in /Applications."), html.index("Add Now")
             assert first < add_now < html.index("exec &quot;/Applications/Tailscale.app"), label
-        if row["cause"] == "a refused CLI":
+        if row["cause"].startswith("a refused"):
             assert "does not run the tailscale CLI that it found" in html, label
             assert "shell script" not in html and "a link to it" not in html and "in place of" not in html, label
+            # PR2-A rule 6: only the category that jacked read.
+            assert ("another user can change" in html) == (row["cause"] == "a refused CLI"), label
+            assert ("not there or cannot be read" in html) == (row["cause"] == "a refused CLI, not read"), label
         if NOT_INSTALLED in html:
             assert html.index(HTTP_MODE) < html.index(NOT_INSTALLED), label
         if not row["kept"] and row["byName"]:

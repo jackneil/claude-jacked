@@ -15,8 +15,9 @@ from unittest import mock
 
 import pytest
 
-from jacked.service import bind, serve_fix, serve_forward, tailscale_cli
+from jacked.service import bind, serve_fix, serve_forward, tailscale_cli, tailscale_locate
 from jacked.service.serve_config import LocalAddresses, ServeAnswer
+from jacked.service.tailscale_locate import Located
 from jacked.service.serve_forward import (
     FORWARDED,
     NOT_FORWARDED,
@@ -460,8 +461,9 @@ def test_a_kept_forward_logs_again_after_a_good_check(caplog):
 
 @pytest.mark.real_tailscale_seam
 def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
-    """tailscale_cli.run_tailscale: the located CLI, a time limit, no console window."""
-    monkeypatch.setattr(tailscale_cli, "tailscale_program", lambda: "/opt/example/tailscale")
+    """tailscale_cli.run_tailscale: the checked real path runs (PR2-A rule 2), argv[0] is the
+    path as found, a time limit, no console window."""
+    monkeypatch.setattr(tailscale_cli, "locate_cli", lambda: Located("/opt/example/bin/tailscale", "/opt/example/real/tailscale"))
     result = subprocess.CompletedProcess([], 0, "{}", "")
     with mock.patch("jacked.service.tailscale_cli.subprocess.run", return_value=result) as run:
         assert serve_forward.read_serve_config() == (ServeAnswer(), None)
@@ -470,8 +472,9 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
     assert run.call_count == 1
     kwargs = dict(run.call_args.kwargs)
     env = kwargs.pop("env")
-    assert run.call_args.args == (["/opt/example/tailscale", "serve", "status", "--json"],)
+    assert run.call_args.args == (["/opt/example/bin/tailscale", "serve", "status", "--json"],)
     assert kwargs == {
+        "executable": "/opt/example/real/tailscale",
         "capture_output": True,
         "text": True,
         "timeout": serve_forward.CLI_TIMEOUT_SECONDS,
@@ -506,7 +509,7 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
         "cli_signs": [],
         "cli_unchecked": [],
         "cli_folders": [],
-        "cli_refused": False,
+        "cli_refused": [],
         "cli_fix": None,
         "clear_seconds": int(serve_forward.WINDOW_SECONDS),
     }
@@ -521,10 +524,11 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
 
 
 def _no_install(monkeypatch, *, on_path=None, home=None, installed=(), refusal=None):
-    monkeypatch.setattr("jacked.findbin.find_on_path", lambda name: on_path)
-    monkeypatch.setattr("jacked.findbin.find_bin", lambda name: home)
+    """The candidates of each step, and a trust check that gives ``refusal`` for each one."""
+    monkeypatch.setattr("jacked.findbin.path_hits", lambda name: [on_path] if on_path else [])
+    monkeypatch.setattr("jacked.findbin.fallback_candidates", lambda name: [home] if home else [])
     monkeypatch.setattr(tailscale_cli, "_tailscale_install_paths", lambda: [str(path) for path in installed])
-    monkeypatch.setattr("jacked.findbin.trusted_path_refusal", lambda path: refusal)
+    monkeypatch.setattr(tailscale_locate, "check", lambda path: (None, refusal) if refusal else (path, None))
 
 
 def test_the_cli_on_path_comes_first(monkeypatch, tmp_path):
