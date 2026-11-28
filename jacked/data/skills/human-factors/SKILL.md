@@ -28,8 +28,8 @@ When this file is a repo copy with a `## Repo Config` section, use that config a
 | --- | --- |
 | `## Personas` | The people who use this product. Use these, not a generic pool. |
 | `## Critical Tasks` | Task, use error, harm, severity. Probe D walks these first. |
-| `## Seed Accounts` | The command that creates test accounts on a local instance. Run it; do not ask for a login. |
-| `## Recheck Window` | How long the app trusts a session or owner check before it re-checks (for example 30 s). Probe A leaves the tab for longer than this. |
+| `## Seed Accounts` | The command that creates test accounts on a local instance, with its full database target. Run it only after the Step 1 gate, against the gate (b) database. Do not ask for a login. |
+| `## Recheck Window` | The app's own re-check time on return (for example 30 s). Probe A leaves the tab for this window + 5 s, and for 10 s. |
 | `## Vendor Handoffs` | Every third-party redirect or popup (OAuth, EHR, payment). Probe C covers each one. |
 | `## Copy & Intake Rules` | Rules for warnings, disclaimers and data entry, quoted verbatim. Probe E checks against them. |
 
@@ -51,13 +51,18 @@ short product brief, from the repo's own words, not from guesses:
    money, blocks the person, or causes harm: sign-in and recovery, payment, data import,
    consent, anything irreversible, anything the product promises to keep. Write each as
    `task (the person's goal) | possible use error | harm | severity 1-4`.
-4. **Handoffs.** Grep for `redirect_uri`, `/authorize`, `window.open(`, `location.assign(`,
-   `checkout`, `mailto:`, magic-link and webhook return routes. Each one is a probe C target.
-5. **Timers and persistence.** Grep for `visibilitychange`, `pageshow`, `sessionStorage`,
-   `localStorage`, `setTimeout`/`setInterval` TTLs and session lifetimes. The shortest
-   re-check on return is the recheck window (default 35 s). What the product promises to keep
-   (a draft, a cart, a chat) is what probe A must prove survives.
-6. **Copy rules.** Quote any rule the team wrote about wording, warnings, disclaimers or data
+4. **Handoffs, timers, persistence.** Run these from the repo root (quoted globs work in bash
+   and zsh). Each handoff is a probe C target. The shortest re-check on return is the recheck
+   window; if you find none, use 30 s. What the product promises to keep (a draft, a cart, a
+   chat) is what probe A must prove survives.
+
+   ```bash
+   grep -rnE "redirect_uri|/authorize|window\.open\(|location\.(assign|replace)\(|checkout|mailto:" \
+     --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' --include='*.py' . | grep -v node_modules | head -40
+   grep -rnE "visibilitychange|pageshow|sessionStorage|localStorage|set(Timeout|Interval)\(|ttl|max_?age|expires" \
+     --include='*.ts' --include='*.tsx' --include='*.js' --include='*.jsx' . | grep -v node_modules | head -60
+   ```
+5. **Copy rules.** Quote any rule the team wrote about wording, warnings, disclaimers or data
    entry, verbatim with its file:line. Do not write new ones.
 
 Then rank the work: the critical tasks the change touches come first, then the flows that
@@ -71,40 +76,89 @@ the same five probes look in the right places.
 sign in, decline consent and create records. **First get an isolated copy** (best available):
 (1) a PR / preview / ephemeral deploy; (2) a local dev server with a local DB and seed data;
 (3) a disposable staging. **Before the first write you are READ-ONLY until you affirmatively
-confirm ALL of:** (a) **host** is `localhost`/`127.0.0.1`/the EXACT preview URL, never the prod
-domain; (b) **DB**: the running PROCESS is on a local or throwaway DB, read from the live
-process (`ps eww <pid>`, `/proc/<pid>/environ`) or an app endpoint, NOT a dotfile; (c)
-**outbound side-effects**: email, SMS, payment, webhook and EHR integrations are sandboxed or
-disabled; (d) **you started it**: a server you merely found listening is not proof. ANY doubt →
-it's production, stay read-only. Probes A and E are read-only safe on any target. Forced onto
-production? Run A and E only and say that B, C and D need an isolated instance.
+confirm ALL of:**
+
+- (a) **host** is `localhost`/`127.0.0.1`/the EXACT preview URL, never the prod domain.
+- (b) **DB**: the running PROCESS is on a local or throwaway DB, proved from the live process,
+  NOT a dotfile. On Linux read `/proc/<pid>/environ`. On macOS `ps eww` often shows nothing,
+  because frameworks such as Next.js read `.env*` files at runtime; trace the socket instead:
+  call an endpoint that touches the DB (a health route), then
+  `lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED` on the listener and its children
+  (`pgrep -P <pid>`), then `lsof -nP -iTCP:<db port> -sTCP:LISTEN` and
+  `ps -o command= -p <db pid>`, which shows the database's data directory.
+  When you read any environment, print variable NAMES only and redact DSN passwords
+  (`sed -E 's#//([^:]+):[^@]+@#//\1:***@#'`). Never print a secret value.
+- (c) **outbound side-effects**: email, SMS, payment, webhook, AI and EHR integrations are
+  sandboxed or disabled. Method: list the secret-shaped names the app reads
+  (`grep -rhoE "process\.env\.[A-Z0-9_]*(KEY|SECRET|TOKEN|PASSWORD|DSN)[A-Z0-9_]*" --include='*.ts' --include='*.tsx' --include='*.js' . | sort -u`)
+  and check which are set for the process (names only); list external sockets before and after
+  each write (`lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED | grep -vE '127\.0\.0\.1|\[::1\]'`).
+  If only some integrations are safe, write down the controls that would leave localhost, do
+  not click them, and report those steps as not run.
+- (d) **you started it**, or you proved it is yours: the dispatcher that started it gave you its
+  PID and command, and its working directory (`lsof -a -p <pid> -d cwd`) is the expected
+  checkout. A server you merely found listening, with no such proof, is not proof.
+
+ANY doubt → it's production, stay read-only.
+
+**Seed only after the gate.** Run the `## Seed Accounts` command with the gate (b) database
+named explicitly (host, port AND database). A seed that defaults its port or database can land
+in another local database. Prove the result: count the account rows before and after.
+
+**Production.** Probes A and E are read-only: on production run them only on public pages while
+signed out, or signed in to an account the user names. Never seed, sign up or submit there.
+Say that B, C and D need an isolated instance.
 
 Keep the PID of every server you start and stop it by PID. Never `pkill -f` a generic pattern.
 
-## Step 2: Install the continuity sidecar
+## Step 2: Your own browser context, the sidecar, latency
 
 `continuity.js` sits beside this file: `.claude/skills/human-factors/continuity.js` in a repo
 copy, `~/.claude/skills/human-factors/continuity.js` after `jacked install`, or
 `~/.agents/skills/human-factors/continuity.js` under Codex. It is self-installing. Install it
-before the page's own scripts run, so it sees the first painted frame:
+before the page's own scripts run, so it sees the first painted frame.
+
+**Use your own browser context.** The default context is shared with other tabs: signing in
+there replaces their session, and their storage events reach your pages. Variables do not
+survive between `browser_run_code_unsafe` calls, so run each probe inside one call and close
+the context at the end:
 
 ```js
 // Playwright MCP: browser_run_code_unsafe
 async (page) => {
-  const p = await page.context().newPage();
-  await p.addInitScript({ path: '/Users/<you>/.claude/skills/human-factors/continuity.js' });
-  await p.goto('http://localhost:3000/the-page', { waitUntil: 'load' });
-  await p.waitForTimeout(5000);
-  return p.evaluate(() => { window.__hf.settle(); return window.__hf.report(); });
+  const ctx = await page.context().browser().newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const p = await ctx.newPage();
+    const requests = [];
+    p.on('request', (q) => requests.push(`${Date.now()} ${q.method()} ${q.url()}`));
+    p.on('dialog', async (d) => { requests.push(`dialog ${d.type()}`); await d.dismiss(); });
+    await p.addInitScript({ path: '/Users/<you>/.claude/skills/human-factors/continuity.js' });
+    // Production-like latency on API calls, React Server Component fetches and server actions.
+    await p.route('**/*', async (r) => {
+      const q = r.request();
+      if (q.url().includes('/api/') || q.url().includes('_rsc=') || q.headers()['next-action']) await p.waitForTimeout(400);
+      await r.continue();
+    });
+    await p.goto('http://localhost:3000/the-page', { waitUntil: 'load' });
+    await p.waitForTimeout(5000);
+    // ... sign in, act, probe ...
+    return await p.evaluate(() => { window.__hf.settle(); return window.__hf.report(); });
+  } finally { await ctx.close(); }
 }
 ```
 
 Chrome DevTools MCP: pass the file's text to `Page.addScriptToEvaluateOnNewDocument`, or
 evaluate the text after load (the report then says the first frame was not captured).
 
-`window.__hf` API: `mark()` tags visible content before you leave; `away(ms)` hides the page
-and brings it back; `captureReturn()` records the frames after a real return; `settle()` takes
-the settled frame; `report()` returns events, layout shifts, removals, frames and `verdicts`.
+**`window.__hf` API.**
+- `mark()`: tag the visible content in header, nav and main, and record the focused field. Call it right before you leave.
+- `check()`: which tagged nodes are gone, and whether they came back as new nodes (`remounted`) or not at all (`removed`). It is the only signal after a soft (in-app) navigation.
+- `field()`: the focused field now: a stable key (label, aria-label or placeholder, never a generated id), value length, caret, inert.
+- `away(ms)`: hide the page, wait, bring it back, then record the return frames.
+- `captureReturn()`: record the return frames yourself after a real tab return in a real browser.
+- `settle()`: take the settled frame.
+- `report()`: events, shifts, removals, frames, field state and `verdicts`.
+- `reset()`: clear events, shifts, removals, away entries, return frames and field snapshots. It keeps the marks, the first frame and the settled frame.
 
 **Tool limits you must work around (verified):**
 - In automated Chrome a second tab in front does NOT hide the first page. `visibilityState`
@@ -112,11 +166,21 @@ the settled frame; `report()` returns events, layout shifts, removals, frames an
   which shadows `document.visibilityState` and fires the real events. The report labels it
   `hide: "simulate"`.
 - On localhost a remount finishes before the first return frame, so a real flash is invisible.
-  Add production-like latency to API calls BEFORE you leave the page:
-  `await p.route('**/api/**', async (r) => { await p.waitForTimeout(400); await r.continue(); });`
-  Without it the probe misses flashes that users see.
-- Dev servers often send `Cache-Control: no-store`, which disables the back-forward cache.
-  `bfcacheExercised: false` is "not tested", never a pass.
+  Add production-like latency (the `page.route` above) BEFORE you leave the page, and read the
+  request log across the return to confirm every request there was delayed. Without latency
+  the probe misses flashes that users see. Routes stay on a page across navigations and stack;
+  use a fresh page for each probe B branch.
+- Playwright launches Chromium with `--disable-back-forward-cache` (check:
+  `ps -o command= -p <chrome pid> | grep -o disable-back-forward-cache`), and dev servers often
+  send `Cache-Control: no-store`. So `bfcacheExercised: false` is "not tested", never a pass.
+  To test the back-forward cache, use a browser launched without that flag
+  (`chromium.launch({ ignoreDefaultArgs: ['--disable-back-forward-cache'] })` in a Playwright
+  script) against a production build, or say it was not tested.
+- Dialogs: register one handler per page (as above) and record each dialog type. A handler left
+  on a reused page from an earlier call handles the dialog first and hides it from you. A
+  `beforeunload` dialog that appears, or does not, is evidence.
+- A control that unmounts when clicked (a consent box that opens the form): use `click()`, not
+  `check()`, which waits for a checked state that never comes.
 
 ## The five probes
 
@@ -125,30 +189,53 @@ change touches. Run D on the critical tasks the change touches, or all of them b
 
 ### Probe A: Return-path continuity
 
-1. Sign in as a seeded persona. Bring the page to a mid-task state: text typed, a box ticked,
-   a list scrolled.
-2. Record the focused element, its value and its caret (`selectionStart`).
-3. Add API latency (Step 2). Call `__hf.mark()`.
-4. `await __hf.away(10000)`, then report. Repeat with `await __hf.away(<Recheck Window + 5 s>)`.
-5. Read focus, value and caret again.
-6. Back/Forward: navigate to another page, `page.goBack()`, wait, report. Then `page.goForward()`.
-7. Reload the page. Is the work still there, as the product promises?
-8. Open the same page in a second tab, change the state there, return to the first tab with
-   `away()`. Does the first tab show the new state, or a stale one with no notice?
+1. Sign in as a seeded persona in your own context. Bring the page to a mid-task state: click
+   into the field the person types in, type text, tick a box, scroll a list.
+2. Add latency and the request log (Step 2). Call `__hf.mark()`.
+3. **Short return, acting at the return instant.** Start the hide without awaiting it, wait,
+   then act as a person who looks back and keeps typing:
+
+   ```js
+   await p.evaluate(() => { window.__awayP = window.__hf.away(10000); });
+   await p.waitForTimeout(10100);
+   await p.screenshot({ path: '<run dir>/a-return.png' });
+   await p.keyboard.type('ZZ');
+   await p.evaluate(() => window.__awayP);
+   const r = await p.evaluate(() => window.__hf.report());
+   ```
+   Did "ZZ" land at the caret in the same field? Read `r.field` and the request log.
+4. **Long return:** repeat with the recheck window + 5 s (35 s when the window is unknown). A
+   tool call of about 40 s is fine.
+5. **Leave and come back, both ways.** Soft: click an in-app link, the way a person leaves.
+   Hard: `p.goto` another URL. Then `p.goBack()`, then `p.goForward()`. After a soft navigation
+   there are no return frames: use `check()` and read the page. Is the work still there? If the
+   product cannot keep it, did leaving warn? A path that warns on reload but not on an in-app
+   link is a finding.
+6. **Reload.** Is the work still there, as the product promises?
+7. **Another tab changes the world.** In a second page of the same context, sign out (the most
+   useful change), while the first page is in `away()`; then sign in again and repeat. Does
+   the first page show the new state, header included, and say what changed? The verdicts
+   fire for this change: judge the notice, not the remount.
 
 **FAIL** (each one is a finding): `verdicts.flashOnReturn` (content went away and came back, or
 appeared late, after the person looked back), `contentLostOnReturn`, `shiftOnReturn` (layout
-moved without input), `bfcacheStateLost`, typed text or a ticked box lost, a stale second-tab
-state with no notice. **WARN, then judge:** `nodesReplacedOnReturn` (same text, new DOM
-nodes). It is invisible by itself, but check step 5: lost focus or caret is a finding.
+moved without input), `focusLostOnReturn`, `caretMovedOnReturn`, `valueLostOnReturn`, keys typed
+at the return that did not land, `bfcacheStateLost`, work lost on a soft or hard navigation
+without a warning, a stale state after another tab's change with no notice. **WARN, then
+judge:** `nodesReplacedOnReturn` (same text, new DOM nodes). The verdicts use the snapshot
+taken 1500 ms after the return, so what you do after that does not change them.
 
 ### Probe A2: First frame
 
 Load each touched page cold with the sidecar installed and latency on. Wait for idle, call
-`settle()`, read the report. **FAIL:** `firstFrameReplaced` (text shown first, then removed,
-such as "Loading...", a signed-out header, an empty list that fills). **WARN, then judge each
-line:** `firstFrameMissing`. Server-known state (sign-in, saved rows, page chrome) missing from
-the first frame is a flash. Data the client fetches after paint can be expected; say which.
+`settle()`, read the report. Repeat for the restore paths: reload and hard Back while the page
+holds saved state (a kept draft, a cart). **FAIL:** `firstFrameReplaced` (text shown first,
+then removed, such as "Loading...", a signed-out header, an empty form before the restore
+offer). **WARN, then judge each line:** the verdict `firstFrameIncomplete` is true when the
+list `firstFrameMissing` has lines. Server-known state (sign-in, saved rows, page chrome)
+missing from the first frame is a flash. Data the client fetches after paint can be expected;
+say which. For a replaced frame, measure how long it was on screen (poll the text from first
+paint), and label dev-server timing as such.
 
 ### Probe B: Outcome branches
 
@@ -157,12 +244,17 @@ the first frame is a flash. Data the client fetches after paint can be expected;
    empty ("0 found"), partial (some rows failed), and an error inside a 200 body
    (`{ ok: false }`, `{ error }`).
 2. Make each branch happen: seed the state, or answer the request with `page.route(...).fulfill`.
-3. Act as the persona, then look at the viewport.
+   Copy the handler's real status code and body shape, and the types the client parser expects
+   (a timestamp as a number or a string). A mock with the wrong shape tests the mock, not the
+   product. Use a fresh page for each branch.
+3. Act as the persona, then look at the viewport, and read the request log.
 
 **FAIL:** nothing visible changes (a silent no-op); the notice is below the fold or in a closed
-panel; the notice does not say what happened AND what to do next; a refusal leaves a disabled
-control with no reason; an empty result looks the same as "still loading". The notice must be
-announced (`role="status"`/`role="alert"`, or focus moves to it).
+panel; the notice does not say what happened AND what to do next; the notice states something
+false (the wrong time window); the offered next step cannot succeed (a "Try again" before the
+retry time); a refusal leaves a disabled control with no reason; an empty result looks the same
+as "still loading"; one action sends duplicate requests. The notice must be announced
+(`role="status"`/`role="alert"`, or focus moves to it).
 
 ### Probe C: Handoffs and interruptions
 
@@ -192,17 +284,20 @@ best available model, and give each the isolation gate and the PID rule verbatim
 
 ### Probe E: Decision-point copy and intake
 
-Read-only. At each decision point the change touches:
+Read-only. At each decision point the change touches, load the real page in the state the
+person sees it, and read the rendered text:
 - What does the person read before the FIRST action? Is the one thing they must know there?
 - Is each warning, consent line or disclaimer next to the decision it governs, and only there?
   The same warning repeated on every screen trains people to skip it.
 - Does each label and button say what will happen ("Delete prep sheet"), not a generic verb?
+- Does each message point at a control the person can see right now?
 - Does data entry follow the repo's `## Copy & Intake Rules`? Quote the rule you check against.
 
 **Boundary:** human factors standards (FDA human factors guidance, IEC 62366-1, NISTIR 7804-1)
 are a source of METHOD only. Never add a warning, a consent step, a disclaimer or a form field
 because a standard mentions one. The repo's own copy and intake rules govern what the product
-says. Report a gap against those rules; do not invent new ones.
+says. Report a gap against those rules; do not invent new ones. Your reading of a rule is a
+proposal: label it so.
 
 ## Findings
 
@@ -216,12 +311,14 @@ One row per finding:
 | `steps` | Exact actions, in order, including waits and latency |
 | `expected` | What the person expects to see |
 | `observed` | What happened, quoted or measured |
-| `evidence` | Screenshot path and the `__hf.report()` excerpt |
-| `confirmed_by_acting` | `true` only when you performed the action |
+| `evidence` | Screenshot path, request log lines and the `__hf.report()` excerpt |
+| `confirmed_by_acting` | `true` only when you performed the action. For probe E: you loaded the real page in that state and read the rendered text. A cause you read in the code is a hypothesis even when the symptom is confirmed. |
+| `environment` | What can make the observation differ in production: dev-server timing, simulated hide, missing provider keys, no vendor sandbox |
 | `severity` | 0 not a problem, 1 cosmetic, 2 minor, 3 major, 4 blocks the task or risks harm |
 
-Write the report as HTML (`tmp/human-factors/<date>-report.html`) with the findings table, the
-probes run, the probes NOT run and why, and the tool limits that applied. Agent walks are
+Write the report as HTML outside the repo (`/tmp/human-factors/<repo>-<date>/report.html`), or
+in a folder the repo ignores. Include the product brief, the gate evidence, the findings, the
+passes, the probes NOT run and why, and the tool limits that applied. Agent walks are
 formative: they find problems. They never replace summative validation with real users.
 
 ## Common mistakes
@@ -229,8 +326,13 @@ formative: they find problems. They never replace summative validation with real
 | Mistake | Fix |
 | --- | --- |
 | Opening a second tab to "leave" the page | It does not hide the page. Use `__hf.away(ms)`. |
-| Running probe A on localhost with no latency | Add `page.route` latency first. |
-| Reading `bfcacheExercised: false` as a pass | It means not tested. Say so. |
+| Awaiting `away()` and acting afterwards | The return instant is gone. Start it un-awaited, act at ms + 100, then await. |
+| Running probe A on localhost with no latency | Add the `page.route` latency first, and check the request log covered the return. |
+| Signing in on the shared browser context | Use `browser.newContext()`; close it when done. |
+| Testing only hard navigation | Leave through an in-app link too; soft and hard navigation behave differently. |
+| Reading `bfcacheExercised: false` as a pass | It means not tested. Playwright disables the back-forward cache. |
+| An empty `ps eww` read as proof of the DB | Trace the socket from the process to the database. |
+| Running a seed with default port or database | Name the gate (b) database explicitly; count rows before and after. |
 | Calling a code-reading conclusion a finding | Act it out, or label it a hypothesis. |
 | Adding a disclaimer because a standard lists one | Standards give method only. Follow the repo's copy rules. |
 | Asking the user for a login | Run the `## Seed Accounts` command on the isolated instance. |

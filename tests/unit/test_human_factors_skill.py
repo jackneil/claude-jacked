@@ -81,6 +81,21 @@ def test_verified_tool_limits_are_stated():
     assert "`bfcacheExercised: false` is \"not tested\", never a pass" in SKILL
 
 
+def test_green_run_procedure_fixes_are_present():
+    # Each clause below came from a fresh agent following the skill and getting stuck.
+    assert "Use your own browser context" in SKILL
+    assert "--disable-back-forward-cache" in SKILL
+    assert "window.__awayP = window.__hf.away(10000)" in SKILL
+    assert "keyboard.type('ZZ')" in SKILL
+    assert "Soft: click an in-app link" in SKILL
+    assert "lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED" in SKILL
+    assert "print variable NAMES only" in SKILL
+    assert "host, port AND database" in SKILL
+    assert "Copy the handler's real status code and body shape" in SKILL
+    assert "the offered next step cannot succeed" in SKILL
+    assert "focusLostOnReturn" in SKILL and "valueLostOnReturn" in SKILL
+
+
 def test_walkthrough_reference_keeps_method_and_credits():
     assert "A step is one decision the person makes, not one screen" in WALK
     assert "Do not fix as you go" in WALK
@@ -94,9 +109,10 @@ def test_walkthrough_reference_keeps_method_and_credits():
 
 def test_sidecar_verdict_names_match_the_skill():
     js = SIDECAR.read_text(encoding="utf-8")
-    for name in ("flashOnReturn", "contentLostOnReturn", "shiftOnReturn",
-                 "nodesReplacedOnReturn", "firstFrameReplaced", "firstFrameIncomplete",
-                 "bfcacheExercised", "bfcacheStateLost"):
+    for name in ("flashOnReturn", "contentLostOnReturn", "shiftOnReturn", "focusLostOnReturn",
+                 "caretMovedOnReturn", "valueLostOnReturn", "nodesReplacedOnReturn",
+                 "firstFrameReplaced", "firstFrameIncomplete", "bfcacheExercised",
+                 "bfcacheStateLost"):
         assert name in js, name
     for name in ("flashOnReturn", "contentLostOnReturn", "shiftOnReturn",
                  "nodesReplacedOnReturn", "firstFrameReplaced", "firstFrameMissing",
@@ -119,8 +135,10 @@ def test_sidecar_self_installs_once_with_a_null_report_before_any_return():
     harness = r"""
 const listeners = {};
 global.window = { addEventListener(t, f) { listeners[t] = f; }, dispatchEvent() {} };
-const el = { isConnected: true, innerText: 'Hello there', textContent: 'Hello there',
+const el = { nodeType: 1, isConnected: true, innerText: 'Hello there', textContent: 'Hello there', parentElement: null,
+  childElementCount: 0, getAttribute() { return null; },
   matches() { return false; }, getBoundingClientRect() { return { width: 10, height: 10 }; } };
+global.getComputedStyle = () => ({ opacity: '1' });
 global.document = {
   readyState: 'complete', visibilityState: 'visible',
   addEventListener() {}, dispatchEvent() {}, documentElement: {},
@@ -139,16 +157,18 @@ const marked = window.__hf.mark();
 const r = window.__hf.report();
 console.log(JSON.stringify({ marked, same: first === window.__hf, version: first.version,
   hide: r.hide, flash: r.verdicts.flashOnReturn, shift: r.verdicts.shiftOnReturn,
-  remount: r.verdicts.nodesReplacedOnReturn, note: r.notes[0] || '' }));
+  remount: r.verdicts.nodesReplacedOnReturn, focus: r.verdicts.focusLostOnReturn,
+  valueLost: r.verdicts.valueLostOnReturn, note: r.notes[0] || '' }));
 """
     proc = subprocess.run([NODE, "-e", harness, str(SIDECAR)], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["marked"] == 1, out
-    assert out["same"] is True and out["version"] == 1
+    assert out["same"] is True and out["version"] == 2
     assert out["hide"] == "none"
     # No hide happened, so the return checks did not run: null, never a false "pass".
     assert out["flash"] is None and out["shift"] is None and out["remount"] is None
+    assert out["focus"] is None and out["valueLost"] is None
     assert "never went hidden" in out["note"]
 
 
