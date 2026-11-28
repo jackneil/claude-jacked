@@ -2,9 +2,8 @@
 while the socket is closed.
 
 The web UI is plain browser JS with no bundler, so these tests drive ``node``
-from pytest. One eval loads the real ``app.js``, ``auto-swap.js``,
-``account-actions.js`` and ``websocket.js`` in one scope, as the browser
-loads them into one global scope. The harness gives them a fake
+from pytest. One eval loads the real scripts of SOURCES in one scope, as the
+browser loads them into one global scope. The harness gives them a fake
 ``WebSocket``, a fake clock (``setTimeout`` and ``setInterval``), a minimal
 DOM and a ``fetch`` that records each path. ``#content`` counts each
 ``innerHTML`` write, which is one rebuild of the view. Skipped when node is
@@ -21,6 +20,7 @@ import pytest
 WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
 SOURCES = [
     WEB_JS / "app.js",
+    WEB_JS / "accounts-gate.js",
     WEB_JS / "components" / "auto-swap.js",
     WEB_JS / "components" / "account-actions.js",
     WEB_JS / "websocket.js",

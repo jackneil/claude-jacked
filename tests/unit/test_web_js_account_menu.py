@@ -576,13 +576,13 @@ bindAccountEvents();
 const isOpen = (c) => !c.menu.classList.contains('hidden');
 """
 
-# Loads the REAL rerenderAccountsView from app.js on top of the behavior harness,
+# Loads the REAL rerenderAccountsView (app.js, accounts-gate.js) on top of the behavior harness,
 # so the open-menu save/restore is exercised end to end rather than re-implemented
 # in the test. #content's innerHTML setter stands in for the browser's HTML parse:
 # it throws the old cards away and mounts fresh ones for whatever accounts are in
 # state, which is precisely what makes the open menu's node detached.
 _RERENDER_HARNESS = r"""
-eval(require('fs').readFileSync(__APP_JS__, 'utf8'));
+eval(__APP_JS__.map((p) => require('fs').readFileSync(p, 'utf8')).join('\n;\n'));
 
 const content = __makeEl('div');
 content.id = 'content';
@@ -631,7 +631,7 @@ const anyRaised = () => Object.keys(cards).some(k => cards[k].card.classList.con
 
 def _run_rerender(tmp_path, snippet):
     return _run_behavior(
-        tmp_path, _RERENDER_HARNESS.replace("__APP_JS__", json.dumps(str(APP_JS))) + snippet
+        tmp_path, _RERENDER_HARNESS.replace("__APP_JS__", json.dumps([str(APP_JS), str(APP_JS.with_name("accounts-gate.js"))])) + snippet
     )
 
 

@@ -1,16 +1,15 @@
 """The Accounts view does DOM work only when what it shows changes.
 
 Each rebuild of the view (``content.innerHTML = renderAccounts(...)``) leaves
-Blink heap behind, so app.js writes ``#content`` only when the markup
-changes. The markup has no clock text: a text that changes with the clock is
-a time value (``data-ts`` + ``data-fmt``) that ``formatTimeElements`` fills,
-and one timer renders through the gate at the next time boundary (a fade
-time, a token threshold, local midnight).
+Blink heap behind, so the gate (accounts-gate.js) writes ``#content`` only
+when the markup changes. The markup has no clock text: a text that changes
+with the clock is a time value (``data-ts`` + ``data-fmt``) that
+``formatTimeElements`` fills, and one timer renders through the gate at the
+next time boundary (a fade time, a token threshold, local midnight).
 
 The web UI is plain browser JS with no bundler, so these tests drive ``node``
-from pytest. One eval loads the real utils.js, provider.js, usage.js,
-token-pills.js, auto-swap.js, accounts.js, sessions.js, account-actions.js,
-app.js and websocket.js in one scope, as the browser loads them. The harness
+from pytest. One eval loads the real scripts of SOURCES in one scope, as the
+browser loads them. The harness
 gives them a fake clock, a fake ``WebSocket``, a ``fetch`` that answers from
 test data, and a small DOM: the ``innerHTML`` setter of ``#content`` counts
 each write and makes the elements of the written markup that the gate reads
@@ -36,6 +35,7 @@ SOURCES = [
     WEB_JS / "components" / "sessions.js",
     WEB_JS / "components" / "account-actions.js",
     WEB_JS / "app.js",
+    WEB_JS / "accounts-gate.js",
     WEB_JS / "websocket.js",
 ]
 
