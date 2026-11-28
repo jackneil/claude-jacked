@@ -67,9 +67,10 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
     flow = _Flow(before, after, batch)
     flow.read(current)
     problems = flow.id_lines()
-    context = _Batch(number=batch, before=before, after=after)
+    context = _Batch(number=batch, before=before, after=after, quiet=frozenset(flow.quiet_ids))
     for label, row in current:
-        problems += _row_of_the_batch(label, row, context) + flow.row_lines.get(label, [])
+        if label not in flow.quiet_rows:
+            problems += _row_of_the_batch(label, row, context) + flow.row_lines.get(label, [])
     for label, row in counted:
         problems += _keeper_problems(label, row, sides.after, batch)
     for label, row in rows:
@@ -101,6 +102,9 @@ class _Flow:
     row_lines: dict[str, list[Problem]] = field(default_factory=dict)
     #: The lines of a split whose claims do not add up to the loss of its old ID.
     split_lines: list[Problem] = field(default_factory=list)
+    #: R5-5: the IDs and the rows of a chain through a split, which give no line of their own.
+    quiet_ids: set[str] = field(default_factory=set)
+    quiet_rows: set[str] = field(default_factory=set)
 
     def read(self, current: Sequence[tuple[str, Mapping]]) -> None:
         renames = []
@@ -117,6 +121,7 @@ class _Flow:
             else:
                 self.others.add(test_id)
         counts = rename_counts([row for _, row in renames], (self.before, self.after), self.merged, set(self.cuts))
+        self._chains(renames, set(counts.losses))
         self.claimed.update(self.merged)
         for (label, row), count in zip(renames, counts.counts):
             self.out[row["id"]] += count
@@ -130,29 +135,45 @@ class _Flow:
             self._split(old, loss, [(label, row, count) for (label, row), count in zip(renames, counts.counts)
                                     if row["id"] == old])
 
+    def _chains(self, renames: Sequence[tuple[str, Mapping]], split: set[str]) -> None:
+        """R5-5: a new ID of a split that a row of the batch renames again is no final ID (fails closed).
+
+        The split row gets one line, the cause. The chain (that ID, each row
+        that renames an ID of the chain away, and its new IDs) gives no other
+        line: its counts mean nothing until the split names the final IDs.
+        """
+        for label, row in renames:
+            for new in sorted(set(row["renamed_to"]) - {row["id"]}) if row["id"] in split else []:
+                if new in self.renamed_away:
+                    self._row(label, f"the new ID {one_line(new)} of this row is renamed again in batch {self.batch}: "
+                                     f"a split of the tests of {one_line(row['id'])} names the final IDs of its tests")
+                    self.quiet_ids.add(new)
+        grown = bool(self.quiet_ids)
+        while grown:
+            grown = False
+            for label, row in renames:
+                if row["id"] in self.quiet_ids and label not in self.quiet_rows:
+                    self.quiet_rows.add(label)
+                    self.quiet_ids.update(set(row["renamed_to"]) - {row["id"]})
+                    grown = True
+
     def _split(self, old: str, loss: int, rows: list[tuple[str, Mapping, int]]) -> None:
         """Ruling 46, amended: rows that are not consolidate and share the old ID ``old`` split its gross loss.
 
         Each row claims the count that its new IDs gained, and the claims add
         up to the loss. The old ID then loses the loss one time, so its own
-        count agrees. A new ID of the split that a row of the batch renames
-        away again is no final ID, so its gain does not count (fails closed).
+        count agrees. A split through a chain has the line of ``_chains`` only.
         """
         total = sum(count for _, _, count in rows)
         if old not in self.cuts:  # with a cut row, out keeps the claims, and the cut rows take the rest (_cut)
             self.out[old] = loss
-        if old not in self.cuts and total != loss:
+        chained = any(set(row["renamed_to"]) & self.quiet_ids for _, row, _ in rows)
+        if old not in self.cuts and total != loss and not chained:
             keys = [one_line(label) for label, _, _ in rows]
             named = " and ".join(keys) if len(keys) < 3 else ", ".join(keys[:-1]) + f" and {keys[-1]}"
             self.split_lines.append(Problem(None, f"the rows {named} split the tests of {one_line(old)}: they claim "
                                                   f"{_tests(total)}, and batch {self.batch} took {_tests(loss)} of "
                                                   "that ID: a split claims each test of its old ID one time"))
-        for label, row, _ in rows:
-            for new in sorted(set(row["renamed_to"]) - {old}):
-                if new in self.renamed_away:
-                    self._row(label, f"the row is a part of a split of the tests of {one_line(old)}, and its new ID "
-                                     f"{one_line(new)} is renamed away in batch {self.batch} too: a split names the "
-                                     "final IDs of its tests")
 
     def _row(self, label: str, text: str) -> None:
         self.row_lines.setdefault(label, []).append(Problem(label, text))
@@ -162,7 +183,7 @@ class _Flow:
         removals: list[Problem] = []
         arrivals: list[Problem] = []
         names = set(self.before) | set(self.after) | set(self.claimed) | set(self.out) | set(self.cuts)
-        for test_id in sorted(names | set(self.restores) | self.others):
+        for test_id in sorted((names | set(self.restores) | self.others) - self.quiet_ids):
             # The tests that came with the ID in the batch: the count after, minus before, plus those that left.
             arrived = self.after[test_id] - self.before[test_id] + self.out[test_id]
             if test_id in self.cuts and test_id in self.restores:
@@ -189,7 +210,7 @@ class _Flow:
         old line; else the line says that the other rows claim each test.
         """
         rows = self.cuts[test_id]
-        if taken >= len(rows):
+        if taken >= len(rows) or not self.before[test_id]:  # R5-5: a row line says "not a test before"
             return
         if taken < 1 and self.after[test_id] and not self.out[test_id] and len(rows) == 1:
             label, mark = rows[0]
@@ -268,6 +289,8 @@ class _Batch:
     number: int
     before: Counter
     after: Counter
+    #: The IDs of a chain through a split (``_Flow.quiet_ids``): their "not in the tests after" line is no cause.
+    quiet: frozenset[str] = frozenset()
 
 
 def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem]:
@@ -291,7 +314,7 @@ def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem
     for new in row.get("renamed_to") or []:
         if new == test_id:
             continue
-        if new not in after:
+        if new not in after and new not in context.quiet:
             problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to is not in the tests after "
                                            f"batch {batch}"))
     return problems

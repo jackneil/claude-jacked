@@ -285,6 +285,7 @@ jacked tests ids --before REF --after REF --ledger PATH --batch N
     - A row cannot name its own test in `renamed_to`.
     - A rename keeps the count. When the old ID of a row that is not `consolidate` loses c tests, each of its new IDs must gain exactly c tests. The loss counts the tests that other rows of the batch give to the old ID. A swap of two IDs uses the count before the batch.
     - Two or more such rows that share one old ID split its loss. Each row claims one test at least, each of its new IDs gains its claim, and the claims add up to the loss. So two tests with one title can get two new IDs, with one row for each.
+    - The new IDs of a split are its final IDs. A row of the same batch that renames one of them again is a problem, with one line on the split row.
     - The `delete` and `consolidate` rows of such an old ID take the rest of its loss, after the claims of its other rows. Each of them takes one test at least. So one test of two with one title can go, and the other can get a new ID.
     - A `consolidate` row merges: each of its new IDs gains exactly one test. A `delete` row with `renamed_to` keeps the count, as a rename does. Two or more `consolidate` rows that name one new ID share that test.
     - A restore row claims the added tests of its ID that no other row of the batch claims. It needs one at least, so the restored test must be added in batch N.

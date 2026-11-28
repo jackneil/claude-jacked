@@ -28,6 +28,7 @@ A, B, X = SUBJECT, SUBTRACTS, NEW
 Y = "tests/test_calc.py::test_math_two"
 Z = "tests/test_calc.py::test_new"
 C = "tests/test_calc.py::test_c"
+W = "tests/test_calc.py::test_w"
 BASE = sorted(BASE_IDS)
 REASON = "the coverage diff showed that it guards a real bug"
 
@@ -43,6 +44,11 @@ def _without(ids, *gone):
     for test_id in gone:
         found.remove(test_id)
     return found
+
+
+def _chain_line(new, old):
+    return (f"the new ID {new} of this row is renamed again in batch 1: a split of the tests of {old} names the final "
+            "IDs of its tests")
 
 
 def _consolidate(key, test_id, new, **over):
@@ -201,14 +207,14 @@ CASES = {
     # The split-chain reading (accepted): a new ID of a split that the batch renames away again is no final ID.
     "split-through-a-chain": (
         lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y]), _rename("R003", X, [Z])], [*BASE, A],
-        [*_without(BASE, A), Y, Z], 1,
-        {(None, f"the test {Z} is new after batch 1, and the rows of batch 1 give that ID 0: 1 more test has no row"),
-         (None, f"the rows R001 and R002 split the tests of {A}: they claim 1 test, and batch 1 took 2 tests of that "
-                "ID: a split claims each test of its old ID one time"),
-         ("R001", f"the new ID {X} of renamed_to is not in the tests after batch 1"),
-         ("R001", f"the row is a part of a split of the tests of {A}, and its new ID {X} is renamed away in batch 1 "
-                  "too: a split names the final IDs of its tests"),
-         ("R003", f"the row renames the test {X}, and it is not a test before batch 1")}),
+        [*_without(BASE, A), Y, Z], 1, {("R001", _chain_line(X, A))}),
+    # R5-5: one line, the true cause, on the split row; no other row or ID of the chain gets a line.
+    "R5-5-a-split-through-a-longer-chain": (
+        lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y]), _rename("R003", X, [Z]), _rename("R004", Z, [W])],
+        [*BASE, A], [*_without(BASE, A), Y, W], 1, {("R001", _chain_line(X, A))}),
+    "R5-5-a-delete-of-a-test-that-was-not-there": (
+        lambda: [applied("R001", Z, kind="shape", keeper=None)], BASE, BASE, 1,
+        {("R001", f"the row cuts the test {Z}, and it is not a test before batch 1")}),
     "chain-a-to-b-to-c": (
         lambda: [_rename("R001", A, [B]), _rename("R002", B, [C])], BASE, [*_without(BASE, A), C], 1, set()),
     "chain-a-rename-onto-an-id-that-a-rename-gives-away": (
