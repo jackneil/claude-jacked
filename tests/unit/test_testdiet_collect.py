@@ -1883,6 +1883,22 @@ def test_ledger_verify_refuses_a_row_that_changes_after_the_last_ids(repo, here,
            "restore of ruling 4 can change one" in verify, verify
 
 
+def test_ledger_verify_refuses_a_forged_last_entry_that_hides_a_later_commit(repo, here):
+    # Round 3 probe 1 (the limit of ruling 43): after the last ids, a commit drops a test, and the ledger re-points
+    # batches.1.after at the new HEAD tree, so the HEAD check of ruling 43 sees no difference. The check record of
+    # batch 1 (ruling 45) still holds the tree that ids checked.
+    _batch_1_done(repo)
+    drop_subtracts(repo)()
+    commit_all(repo.repo, "drop a test after the last ids")
+    value = read_ledger(repo)
+    value["batches"]["1"]["after"] = tree.rev(repo.top, "HEAD^{tree}")
+    write_ledger(repo, value)
+    commit_all(repo.repo, "forge the after tree of batch 1")
+    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
+    assert any(line.startswith(TREES_LINE) for line in verify), verify
+    assert not any(line.startswith("the tree of HEAD") for line in verify)  # ruling 43 alone cannot see it
+
+
 def _restore_shape(world: World):
     return lambda: git(world.repo, "checkout", world.base_commit, "--", "tests/test_shape.py")
 
