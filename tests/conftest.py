@@ -59,6 +59,8 @@ CLAUDE_SESSION_ENV = (
 for _var in CLAUDE_SESSION_ENV:
     os.environ.pop(_var, None)
 
+from tests.secret_env import scrub_secret_env  # noqa: E402
+
 # Any jacked.db query that jacked code makes on an event-loop thread raises
 # in tests (jacked/web/database.py, #162): a blocking query on the service
 # loop freezes every route, whatever form the call takes.
@@ -156,6 +158,20 @@ def pytest_testnodedown(node, error):
     """
     attempts = getattr(node, "workeroutput", {}).get("exec_attempts", ())
     _EXEC_ATTEMPTS.extend(f"{attempt} (worker {node.gateway.id})" for attempt in attempts)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_secret_env():
+    """No variable whose name looks like a secret, for the whole session.
+
+    A failed assertion can print a whole environment (2026-11-28: a mocked
+    ``subprocess.run`` call printed it). The root conftest.py
+    removes these variables before any test module loads. This removes any
+    that a plugin or a test module set during collection. A test that needs
+    one sets a fake value itself (tests/secret_env.py, pinned by
+    tests/unit/test_secret_env.py).
+    """
+    scrub_secret_env()
 
 
 @pytest.fixture
