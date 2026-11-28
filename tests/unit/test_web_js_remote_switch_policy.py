@@ -49,7 +49,10 @@ pytestmark = pytest.mark.skipif(
 
 
 def _run_js(tmp_path, snippet, js_file=ACCOUNTS_JS):
-    program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + snippet
+    # accounts.js draws each card status with account-status.js, as on the page.
+    also = [ACCOUNTS_JS.with_name("account-status.js")] if js_file == ACCOUNTS_JS else []
+    evals = "".join(f"eval(fs.readFileSync({json.dumps(str(p))}, 'utf8'));\n" for p in also)
+    program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + evals + snippet
     script = tmp_path / "harness.js"
     script.write_text(program, encoding="utf-8")
     proc = subprocess.run(

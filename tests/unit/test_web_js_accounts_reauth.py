@@ -45,6 +45,7 @@ def _render_actions(tmp_path, acct):
         "global.TOKEN_EXPIRY_WARN_SECS=3600;\n"
         "global.window={jackedState:{activeCredentialAccountId:null}};\n"
         f"eval(require('fs').readFileSync({json.dumps(str(ACCOUNTS_JS))},'utf8'));\n"
+        f"eval(require('fs').readFileSync({json.dumps(str(ACCOUNTS_JS.with_name('account-status.js')))},'utf8'));\n"
         f"process.stdout.write('\\n'+JSON.stringify(renderActionButtons({json.dumps(acct)}))+'\\n');\n"
     )
     script = tmp_path / "h.js"

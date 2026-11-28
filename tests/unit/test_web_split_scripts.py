@@ -23,6 +23,7 @@ SPLITS = {
     "/js/account-push.js": ("/js/websocket.js", ()),
     "/js/usage-card-patch.js": ("/js/websocket.js", ()),
     "/js/components/usage-windows.js": ("/js/components/usage.js", ("/js/components/panel.js",)),
+    "/js/components/account-status.js": ("/js/components/accounts.js", ()),
 }
 
 
