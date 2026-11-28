@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.requests import HTTPConnection
 
 from jacked.api import loop_switches, memory_report, threaded_json
-from jacked.api.mutation_gate import log_denial
+from jacked.api.mutation_gate import audit_client, log_denial
 from jacked.api.remote_access import ADDRESS_NOT_LOCAL, RAW_TCP_FORWARD, why_not_local
 
 logger = logging.getLogger(__name__)
@@ -49,7 +49,6 @@ async def require_loopback_client(conn: HTTPConnection) -> None:
         # action, the client, and why (the header names, never their values).
         route = conn.scope.get("route")
         action = f"{conn.scope.get('method', 'WEBSOCKET')} {getattr(route, 'path', conn.url.path)}"
-        client = conn.client
         if cause == ADDRESS_NOT_LOCAL:
             reason, detail = "not_loopback", ""
         elif cause == RAW_TCP_FORWARD:
@@ -58,7 +57,7 @@ async def require_loopback_client(conn: HTTPConnection) -> None:
             reason, detail = "forwarded", cause
         log_denial(
             action,
-            str(client.host if client else None),
+            audit_client(conn),
             reason,
             detail,
             subject="debug request",

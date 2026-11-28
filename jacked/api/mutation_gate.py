@@ -24,6 +24,7 @@ from jacked.api.remote_access import (
     REASON_RAW_TCP_FORWARD,
     came_through_this_machine,
     credential_mutation_decision,
+    forwarding_header_names,
     read_enabled_scope,
     request_is_local,
     why_not_local,
@@ -41,6 +42,9 @@ DENIAL_LOG_INTERVAL_SECONDS = 60.0
 _denial_log_state: dict[tuple[str, str, str, str], tuple[float, int]] = {}
 
 CREDENTIAL_MUTATION = "credential mutation"
+
+# The audit name of a client that a relayed client chose (see audit_client).
+RELAYED_CLIENT = "relayed"
 
 
 def reset_denial_throttle() -> None:
@@ -119,6 +123,25 @@ def forwarded_detail(conn) -> str:
     return cause if cause and cause != ADDRESS_NOT_LOCAL else ""
 
 
+def audit_client(conn) -> str:
+    """The client to name on an audit line.
+
+    While a raw TCP forward of tailscale serve exists, a relayed client
+    writes its own forwarding header, and uvicorn copies that value into
+    ``conn.client`` with no check. Such a request is named
+    :data:`RELAYED_CLIENT`, so the line never names a value that the client
+    chose, and the fold per action, client and reason holds. With no raw
+    forward, the header comes from a proxy on this machine (``tailscale
+    serve`` in HTTP mode), and the address stays.
+    """
+    from jacked.service.serve_forward import raw_tcp_forward_found
+
+    if forwarding_header_names(conn) and raw_tcp_forward_found():
+        return RELAYED_CLIENT
+    client = conn.client
+    return str(client.host if client else None)
+
+
 def raw_tcp_forward_relay(conn) -> bool:
     """Whether a raw TCP forward of tailscale serve exists and ``conn`` came in through this machine.
 
@@ -194,7 +217,7 @@ def mutation_decision(
             if reason == REASON_RAW_TCP_FORWARD and RAW_TCP_FORWARD not in parts:
                 parts.append(RAW_TCP_FORWARD)
             detail = ", ".join(part for part in parts if part)
-            log_denial(audit, str(host), str(reason), detail)
+            log_denial(audit, audit_client(request), str(reason), detail)
     return allowed, reason, host
 
 

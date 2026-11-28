@@ -265,8 +265,9 @@ CLIENT_READERS = {
         "The host decides the scope and goes into the audit line. Locality "
         "comes from request_is_local."
     ),
-    ("jacked/api/routes/debug.py", "require_loopback_client"): (
-        "The host goes into the audit line, after request_is_local refused the request."
+    ("jacked/api/mutation_gate.py", "audit_client"): (
+        "The host goes into an audit line only, after the gate decided. Under a "
+        "raw TCP forward with a forwarding header it is 'relayed' (L-F11)."
     ),
 }
 
@@ -1031,3 +1032,46 @@ def test_with_no_forward_the_status_is_never_relayed(db):
     assert client.get("/api/settings/remote-access").json()["raw_tcp_forward_relayed"] is False
     saved = client.put("/api/settings/remote-access", json={"enabled": False, "scope": "tailscale"})
     assert saved.status_code == 200 and saved.json()["raw_tcp_forward_relayed"] is False
+
+
+# --- L-F11: under a raw TCP forward, the audit line never names a value that -----
+# --- the relayed client chose -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "logger_name"),
+    [("put", "/api/claude-settings/raw", "jacked.api.mutation_gate"), ("get", "/api/admin/debug/tasks", None)],
+    ids=["write gate", "debug gate"],
+)
+def test_relayed_denials_with_chosen_forwarded_values_fold_into_one_line(
+    db, settings_writes, caplog, tailscale_serve_config, method, path, logger_name
+):
+    tailscale_serve_config(RAW_TCP_FORWARDS["top level"])
+    _remote_access(db, True, "all")
+    caplog.set_level(logging.INFO)
+    chosen = ["100.64.0.1", "100.64.0.2", "198.51.100.9"]
+
+    for value in chosen:
+        client = _client(("127.0.0.1", 50000), {"X-Forwarded-For": value})
+        response = getattr(client, method)(path, **({"json": HOOK} if method == "put" else {}))
+        assert response.status_code == 403, response.text
+
+    denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
+    assert len(denied) == 1, denied
+    assert "for client relayed:" in denied[0]
+    assert not any(value in denied[0] for value in chosen)
+    assert settings_writes == []
+
+
+def test_with_no_raw_forward_a_proxied_denial_still_names_its_client(db, caplog):
+    """HTTP mode: tailscaled sets X-Forwarded-For itself, so the value stays."""
+    _remote_access(db, False, "tailscale")
+    caplog.set_level(logging.INFO)
+
+    response = _client(("127.0.0.1", 50000), {"X-Forwarded-For": TAILNET_IP}).put(
+        "/api/claude-settings/raw", json=HOOK
+    )
+
+    assert response.status_code == 403
+    denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
+    assert len(denied) == 1 and f"for client {TAILNET_IP}:" in denied[0]
