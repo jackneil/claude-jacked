@@ -225,6 +225,9 @@ def c7(rig):
 
 def c8(rig, shape="installed"):
     app = rig.app("Applications")
+    written = app.with_name("tailscale")  # the installed launcher writes the lower-case name
+    if shape == "installed" and not written.exists():  # a file system that is case-sensitive (Linux)
+        rig.binary(str(written.relative_to(rig.tmp)))
     launcher = rig.script("lb/tailscale", _launcher_body(app, shape))
     rig.path_dirs = [str(launcher.parent)]
     return launcher, [], ()
@@ -416,3 +419,24 @@ def test_each_reason_of_the_walk_has_one_category():
     assert reasons - CHANGEABLE_REASONS - _NOT_READ_REASONS == set()
     assert CHANGEABLE_REASONS & _NOT_READ_REASONS == set()
     assert CHANGEABLE_REASONS <= reasons  # no stale entry
+
+
+@posix
+def test_t_a_c13_a_refused_home_folder_hit_keeps_a_seen_forward_through_two_checks(rig, monkeypatch, tmp_path):
+    """C13 through the probe (R5B-FINDBIN-NO-SIGN): the real locator refuses the
+    only CLI, the real sign check names it, and two no-CLI checks one window
+    apart keep FORWARDED (ruling F3 clears the lock only with no sign)."""
+    from jacked.service.serve_forward import FORWARDED, SeenStore
+
+    from tests.unit.service.serve_fakes import TOP_LEVEL_TCP, _answer, _Clock, _probe, _reads, _sequence
+
+    c13(rig)
+    rig.install()
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs",
+                        lambda: _REAL_SIGNS(exists=rig.exists, isdir=lambda path: False, service=lambda: False))
+    store = SeenStore(lambda: tmp_path / "store" / "jacked-serve-forward.json")
+    clock = _Clock()
+
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), tailscale_cli.run_tailscale), clock, store)
+
+    assert _reads(probe, clock, 4) == [FORWARDED] * 4

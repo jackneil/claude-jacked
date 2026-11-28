@@ -792,3 +792,14 @@ def test_trusted_real_path_gives_the_file_that_it_checked(tmp_path):
         assert fb.trusted_path_refusal(str(link)) == "a directory is world-writable"
     finally:
         link.parent.chmod(0o755)
+
+
+def test_windows_path_hits_keep_a_cwd_that_is_on_path_and_never_search_another_cwd(win_repo, monkeypatch):
+    """PR2-A rule 4 keeps the cwd rule of find_on_path: the cwd is searched only when PATH lists it."""
+    import jacked.findbin as fb
+
+    repo, bindir = win_repo
+    assert fb.path_hits("git") == [str(bindir / "git.exe")]
+
+    monkeypatch.setenv("PATH", os.pathsep.join([str(repo), str(bindir)]))
+    assert fb.path_hits("git") == [str(repo / "git.cmd"), str(bindir / "git.exe")]

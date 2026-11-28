@@ -357,20 +357,16 @@ def _is_unlisted_cwd_hit(found: str) -> bool:
 
 
 def _path_entry_hits(name: str):
-    """Each hit for ``name`` in the PATH entries (Windows), never in the cwd.
+    """Each hit for ``name`` in the PATH entries (Windows), in PATH order.
 
-    A name without a ``PATHEXT`` extension is tried with each extension, in
-    ``PATHEXT`` order, as ``shutil.which`` does.
+    Only the PATH entries are searched, so the cwd is searched only when PATH
+    names it: the rule of ``_is_unlisted_cwd_hit``. A name without a
+    ``PATHEXT`` extension is tried with each extension, in ``PATHEXT`` order,
+    as ``shutil.which`` does.
     """
     exts = [e.lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e]
     names = [name] if os.path.splitext(name)[1].lower() in exts else [name + e for e in exts]
-    try:
-        cwd = _norm(os.getcwd())
-    except OSError:
-        cwd = None
     for directory in _path_dirs():
-        if _norm(directory) == cwd:
-            continue
         for candidate in names:
             path = os.path.join(directory, candidate)
             if os.path.isfile(path):
