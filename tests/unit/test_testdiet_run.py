@@ -1346,7 +1346,7 @@ def test_the_fixed_reports_are_listed_one_time_after_the_gate(repo, monkeypatch)
     calls = []
     real = _globs.matches
     monkeypatch.setattr(_globs, "matches", lambda top, pattern: calls.append(pattern) or real(top, pattern))
-    reports.read_reports(TreeLookup(repo), None, ["a/*.xml", "b/*.xml"], {}, None)
+    reports.read_reports(TreeLookup(repo), reports.ReportInputs(None, ["a/*.xml", "b/*.xml"], {}))
     assert calls == ["a/*.xml", "b/*.xml"]
 
 

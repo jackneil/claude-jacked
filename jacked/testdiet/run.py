@@ -215,8 +215,9 @@ class _Run:
             if self.signals.stopped is not None:
                 raise Stopped(self.signals.stopped)
             self.data = guard("read the report",
-                              lambda: reports.read_reports(self.lookup(), self.report, opt.junit, self.fixed_before,
-                                                           opt.runner), None, then="The run has no test data.")
+                              lambda: reports.read_reports(self.lookup(), reports.ReportInputs(
+                                  self.report, opt.junit, self.fixed_before, opt.runner)),
+                              None, then="The run has no test data.")
             if self.report_dir is not None:
                 remove_tree_quietly(self.report_dir)
                 self.report_dir = None

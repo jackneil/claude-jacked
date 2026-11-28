@@ -11,6 +11,7 @@ import hashlib
 import os
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
@@ -76,10 +77,20 @@ def make_report_folder() -> Path:
     return Path(tempfile.mkdtemp(prefix="jacked-junit-"))
 
 
-def read_reports(lookup: TreeLookup, report: Path | None, patterns: Sequence[str],
-                 fixed_before: dict[str, str | None] | None, runner: str | None) -> RunData | None:
+@dataclass(frozen=True)
+class ReportInputs:
+    """The reports of one run: the placeholder report, the ``--junit`` globs, their hashes before, the runner."""
+
+    report: Path | None
+    patterns: Sequence[str]
+    fixed_before: dict[str, str | None] | None
+    runner: str | None = None
+
+
+def read_reports(lookup: TreeLookup, inputs: ReportInputs) -> RunData | None:
     """Read the report at the placeholder path and each fixed report that is new or changed.
 
+    ``inputs`` holds the reports (``ReportInputs``, 4-argument rule).
     ``lookup.root`` is the top of the work tree. ``lookup`` holds the view
     of the recorded tree when the gate is in a folder below the top, so a
     pytest ID is the ID of its listing (``ids.TreeLookup``). The read is all
@@ -89,6 +100,7 @@ def read_reports(lookup: TreeLookup, report: Path | None, patterns: Sequence[str
     read.
     """
     top = lookup.root
+    report, patterns, fixed_before, runner = inputs.report, inputs.patterns, inputs.fixed_before, inputs.runner
     paths: list[Path] = []
     if report is not None:
         if os.path.lexists(report):
