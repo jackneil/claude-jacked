@@ -51,18 +51,34 @@ def test_report_refuses_an_after_run_of_a_different_tree(world, tmp_path):
     assert not out.exists()
 
 
-def test_report_refuses_a_coverage_block_of_another_tree(world, tmp_path):
-    # Ruling 44: the coverage block holds only after the last batch, so the report checks it on the final tree.
+def _block(world, before: str, after: str) -> None:
     value = json.loads(world.ledger_path.read_bytes())
-    side = {"xml_sha256": "ab" * 32, "tree": world.base_tree}
-    value["coverage"] = {"before": side, "after": side, "lost": [], "not_compared": []}
+    value["coverage"] = {"before": {"xml_sha256": "ab" * 32, "tree": before},
+                         "after": {"xml_sha256": "cd" * 32, "tree": after},
+                         "lost": [{"file": "src/calc.py", "lines": [13, 14, 15, 16]}], "not_compared": []}
     write_ledger(world.top, value)
-    commit_all(world.top, "a stale coverage block")
+    commit_all(world.top, "the coverage block")
+
+
+@pytest.mark.parametrize("side, name", [("before", "base_tree"), ("after", "the after tree of batch 1")])
+def test_report_refuses_a_coverage_block_of_another_tree(world, tmp_path, side, name):
+    # Ruling 44: the coverage block holds only after the last batch, so the report checks it on the final tree.
+    _block(world, world.after_tree if side == "before" else world.base_tree,
+           world.base_tree if side == "after" else world.after_tree)
     result = _report(world, tmp_path / "report.html")
     assert result.exit_code == 1
-    assert result.stderr.splitlines() == ["jacked tests: the coverage block is not the coverage of the final tree: its "
-                                          "after tree is not the after tree of batch 1 outside the run files. Run "
-                                          "jacked tests covdiff again."]
+    assert result.stderr.splitlines() == [f"jacked tests: the coverage block is not the coverage of the final tree: "
+                                          f"its {side} tree is not {name} outside the run files. Run jacked tests "
+                                          "covdiff again."]
+
+
+def test_report_shows_a_coverage_block_of_the_chain(world, tmp_path):
+    _block(world, world.base_tree, world.after_tree)
+    out = tmp_path / "report.html"
+    result = _report(world, out)
+    assert result.exit_code == 0, result.stderr
+    coverage = _section(out.read_text(encoding="utf-8"), "coverage")
+    assert "13-16" in coverage and "coverage not run" not in coverage
 
 
 def test_the_report_of_a_candidate_ledger_in_the_git_folder_has_no_final_gate(world, tmp_path):

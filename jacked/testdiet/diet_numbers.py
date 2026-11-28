@@ -10,9 +10,8 @@ changed file that is not the file of a test of a row: a shared fixture, a
 setup file, production code. The touched tests are each other test that
 has a file. A change of the touched tests is a saving only when its ratio
 is below the control ratio by more than the noise; otherwise it is "not
-measurable". With no noise measure it is "not measurable" too (my reading
-of the spec's rule "a saving that is smaller than the noise is reported as
-not measurable").
+measurable". With no noise measure, the size of the noise is not known, so
+the saving is "not measurable" too.
 """
 
 from __future__ import annotations
