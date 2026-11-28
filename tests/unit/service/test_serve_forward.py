@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 
-from jacked.service import bind, serve_forward, tailscale_cli
+from jacked.service import bind, serve_fix, serve_forward, tailscale_cli
 from jacked.service.serve_config import LocalAddresses, ServeAnswer
 from jacked.service.serve_forward import (
     FORWARDED,
@@ -488,7 +488,7 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
     tailscale_serve_config(TOP_LEVEL_TCP)
 
     assert serve_forward.raw_tcp_forward_found() is True
-    assert serve_forward.raw_tcp_forward_fix() == {
+    assert serve_fix.raw_tcp_forward_fix() == {
         "off": [f"tailscale serve --tcp={PORT} off"],
         "foreground": False,
         "http_mode": f"tailscale serve --bg {PORT}",
@@ -501,7 +501,7 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
 
     tailscale_serve_config(OTHER_PORT)
     assert serve_forward.raw_tcp_forward_found() is False
-    assert serve_forward.raw_tcp_forward_fix() is None
+    assert serve_fix.raw_tcp_forward_fix() is None
 
 
 # --- Finding the CLI from the service ----------------------------------------------

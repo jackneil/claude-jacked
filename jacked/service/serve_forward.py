@@ -64,26 +64,6 @@ KEPT_AFTER_RESTART = "kept after a restart"
 # The cause of a store that did not read (``serve_store``): fail closed.
 STORE_UNREADABLE = "saved state unreadable"
 
-# The words for a kept answer on the remote-access card. No em-dashes.
-_CAUSE_TEXT = {
-    "TimeoutExpired": "the tailscale command did not answer in time",
-    "JSONDecodeError": "the tailscale command gave an answer that jacked cannot read",
-    "not a JSON object": "the tailscale command gave an answer that jacked cannot read",
-    KEPT_AFTER_RESTART: "jacked started again and could not read the config yet",
-    NO_DAEMON: "Tailscale is not running",
-    STORE_UNREADABLE: "the saved state could not be read",
-}
-
-
-def describe_cause(cause: str | None) -> str:
-    """The card words for the cause of a kept answer.
-
-    >>> describe_cause("TimeoutExpired"), describe_cause("exit 1")
-    ('the tailscale command did not answer in time', 'the tailscale command failed')
-    """
-    return _CAUSE_TEXT.get(cause or "", "the tailscale command failed")
-
-
 def _run_cli(args: list[str], timeout: float) -> subprocess.CompletedProcess:
     from jacked.service.tailscale_cli import run_tailscale
 
@@ -410,34 +390,3 @@ def is_this_machine(ip: str) -> bool:
     not resolved (``serve_config``), so the test is on the client address.
     """
     return ip in plan_addresses().addresses or serve_config.is_own_address(ip)
-
-
-def raw_tcp_forward_fix() -> dict | None:
-    """How to fix a raw TCP forward to this port, or None when none is found.
-
-    ``off`` holds the commands that turn off each background forward.
-    ``foreground`` says that a foreground ``tailscale serve`` command has
-    one, which ends when that command stops. ``http_mode`` serves the
-    dashboard in HTTP mode instead. ``kept`` says that the last check could
-    not read the config, so jacked keeps the last answer, and ``kept_reason``
-    says why in the card's words. ``daemon_down`` says that the reason is
-    "Tailscale is not running". ``by_name`` says that a forward names a host:
-    jacked cannot see how Tailscale resolves it, so it counts the forward.
-    ``unreadable_store`` says that the kept forward came from a saved state
-    that jacked could not read (``serve_store``).
-    """
-    port = service_port()
-    if PROBE.state(port) != FORWARDED:
-        return None
-    fix = PROBE.fix_for(port)
-    keeping, cause = PROBE.kept()
-    return {
-        "unreadable_store": PROBE.unreadable_store(),
-        "off": list(fix["off"]),
-        "foreground": fix["foreground"],
-        "http_mode": f"tailscale serve --bg {port}",
-        "by_name": fix["by_name"],
-        "kept": keeping,
-        "kept_reason": describe_cause(cause) if keeping else None,
-        "daemon_down": keeping and cause == NO_DAEMON,
-    }

@@ -19,7 +19,7 @@ import threading
 
 import pytest
 
-from jacked.service import serve_forward, serve_lifespan
+from jacked.service import serve_fix, serve_forward, serve_lifespan
 from jacked.service.serve_config import LocalAddresses
 from jacked.service.serve_forward import FORWARDED, NOT_FORWARDED, SeenStore, ServeForwardProbe
 
@@ -135,7 +135,7 @@ def test_an_unreadable_store_names_its_reason_until_a_check_ends(store, tmp_path
     monkeypatch.setattr(serve_forward, "service_port", lambda: PORT)
     restarted._load(PORT)
 
-    fix = serve_forward.raw_tcp_forward_fix()
+    fix = serve_fix.raw_tcp_forward_fix()
 
     assert fix["kept"] is True
     assert fix["kept_reason"] == "the saved state could not be read"

@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from jacked.service import serve_forward, serve_lifespan
+from jacked.service import serve_fix, serve_forward, serve_lifespan
 from jacked.service.serve_config import LocalAddresses
 from jacked.service.serve_forward import (
     FORWARDED,
@@ -175,9 +175,9 @@ def test_the_card_fix_says_when_tailscale_is_not_running(monkeypatch):
     monkeypatch.setattr(serve_forward, "PROBE", probe)
     monkeypatch.setattr(serve_forward, "service_port", lambda: PORT)
 
-    serve_forward.raw_tcp_forward_fix()
+    serve_fix.raw_tcp_forward_fix()
     clock.now += serve_forward.WINDOW_SECONDS
-    fix = serve_forward.raw_tcp_forward_fix()
+    fix = serve_fix.raw_tcp_forward_fix()
 
     assert (fix["kept"], fix["daemon_down"]) == (True, True)
     assert fix["kept_reason"] == "Tailscale is not running"
@@ -199,9 +199,9 @@ def test_the_kept_flag_and_its_reason_reach_the_fix(monkeypatch):
     monkeypatch.setattr(serve_forward, "PROBE", probe)
     monkeypatch.setattr(serve_forward, "service_port", lambda: PORT)
 
-    first = serve_forward.raw_tcp_forward_fix()
+    first = serve_fix.raw_tcp_forward_fix()
     clock.now += serve_forward.WINDOW_SECONDS
-    kept = serve_forward.raw_tcp_forward_fix()
+    kept = serve_fix.raw_tcp_forward_fix()
 
     assert (first["kept"], first["kept_reason"], first["daemon_down"]) == (False, None, False)
     assert (kept["kept"], kept["daemon_down"]) == (True, False)

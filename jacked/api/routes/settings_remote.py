@@ -91,7 +91,7 @@ def _settings_local_only(request: Request) -> JSONResponse:
     refused too (``mutation_gate.raw_tcp_forward_relay``).
     """
     from jacked.api.mutation_gate import raw_tcp_forward_relay
-    from jacked.service.serve_forward import raw_tcp_forward_fix
+    from jacked.service.serve_fix import raw_tcp_forward_fix
 
     fix = raw_tcp_forward_fix()
     relayed = fix is not None and raw_tcp_forward_relay(request)
@@ -125,7 +125,7 @@ def _read_state(db) -> dict:
     the reason in the card's words).
     """
     from jacked.service.bind import get_active_plan
-    from jacked.service.serve_forward import raw_tcp_forward_fix
+    from jacked.service.serve_fix import raw_tcp_forward_fix
 
     enabled, scope = _read_enabled_scope(db)
     fix = raw_tcp_forward_fix()
