@@ -27,6 +27,7 @@ from jacked.testdiet.ledger_model import LedgerPlace, file_of
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.reconcile import reconcile
 from tests._testdiet import git, hermetic_git, make_repo, repo_shape, shape_store, shape_top
+from tests._testdiet_rules import no_processes
 from tests.unit.test_testdiet_collect import (
     SUBTRACTS,
     apply_batch,
@@ -180,6 +181,35 @@ def _table() -> list[tuple[str, str, bool, str, str | None]]:
 
 
 TABLE = _table()
+#: The rows of TABLE that need a git tree or the store: the path of the file of each runner (one row each, with the
+#: facts of its refs), a side that is a collection, and a row that is not protected. The rule of each other row runs
+#: on the sources in memory (test_the_gate_reason_of_a_protected_rename).
+E2E = sorted({(runner, case, protected, facts, why) for runner, case, protected, facts, why in TABLE
+              if (case == "same" and facts == REFS[runner]) or why == COLLECTIONS
+              or (not protected and runner == "pytest")})
+
+
+def _sources(runner: str, case: str) -> tuple[str, str, str, bytes, bytes]:
+    """The file, the old ID, the new ID, the source before and the source after of ``runner`` and ``case``."""
+    path, _, old, new, before = RUNNERS[runner]
+    if runner == "go" and case == "unreadable":
+        # A Go subtest: the ID names one case of a function, so the tool cannot read its body alone.
+        return path, "example.com/sample/calc.TestLogin/one", "example.com/sample/calc.TestLogin/uno", before, \
+            GO_OLD.replace(b"\n}\n", b"\n\t_ = 1\n}\n")
+    return path, old, new, before, _after(runner, case)
+
+
+@pytest.mark.parametrize("runner,case,facts,why", [(runner, case, facts, why) for runner, case, protected, facts, why
+                                                   in TABLE if protected and why != COLLECTIONS])
+def test_the_gate_reason_of_a_protected_rename(monkeypatch, runner, case, facts, why):
+    # The rule of the gate on the two sources and the cases of the runs, in memory: no git, no store, no process.
+    no_processes(monkeypatch)
+    path, old, new, before, after = _sources(runner, case)
+    then, now, _ = FACTS[facts]
+    found = renamegate.gate_reason(renamegate.body_print(runner, old, path, before),
+                                   renamegate.body_print(runner, new, path, after),
+                                   lambda: renamegate.case_reason(then, now))
+    assert found == why
 
 
 def _repo(tmp_path, monkeypatch, runner: str, after: bytes):
@@ -218,15 +248,11 @@ def _side(runner: str, test_id: str, commit: str, tree_hash: str, cases: Counter
                  cases=None if cases is None else {test_id: cases})
 
 
-@pytest.mark.parametrize("runner,case,protected,facts,why", TABLE)
+@pytest.mark.parametrize("runner,case,protected,facts,why", E2E)
 def test_the_rename_gate_of_a_protected_test(tmp_path, monkeypatch, runner, case, protected, facts, why):
-    path, _, old, new, _ = RUNNERS[runner]
-    if runner == "go" and case == "unreadable":
-        # A Go subtest: the ID names one case of a function, so the tool cannot read its body alone.
-        old, new = "example.com/sample/calc.TestLogin/one", "example.com/sample/calc.TestLogin/uno"
-        after = GO_OLD.replace(b"\n}\n", b"\n\t_ = 1\n}\n")
-    else:
-        after = _after(runner, case)
+    # The flow of reconcile on a real tree and the store: the file of each runner, a collection side, and a row that
+    # is not protected. test_the_gate_reason_of_a_protected_rename holds the rule of each row of TABLE.
+    _, old, new, _, after = _sources(runner, case)
     top, (c1, t1, c2, t2) = _repo(tmp_path, monkeypatch, runner, after)
     row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2, renamed_to=[new],
                    protected="security and access control" if protected else None)

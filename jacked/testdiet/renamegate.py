@@ -35,7 +35,7 @@ proposes the change, and the run does not make it. The gate has two parts.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -96,16 +96,26 @@ def rename_problems(gate: GateRun, rows: Sequence[tuple[str, Mapping]]) -> list[
         old = item_print(gate, sides.before, row["id"])
         for new in news:
             now = item_print(gate, sides.after, new)
-            if old is None or now is None:
-                why = "the tool cannot read both bodies, so it cannot show that the body is the same"
-            elif old != now:
-                why = "the body of the new test is not the body of the old test apart from its name"
-            else:
-                why = _case_difference(gate.run_facts(), sides, row["id"], new)
+            why = gate_reason(old, now, lambda new=new: _case_difference(gate.run_facts(), sides, row["id"], new))
             if why is not None:
                 problems.append(Problem(label, f"the row renames the protected test {one_line(row['id'])} to "
                                                f"{one_line(new)}, and {why}: {_APPROVAL}"))
     return problems
+
+
+def gate_reason(old: str | None, now: str | None, cases: Callable[[], str | None]) -> str | None:
+    """The reason of the gate line of one new ID from the prints of the two bodies, or None. No git.
+
+    ``old`` and ``now`` are the prints of ``body_print`` (None: the tool
+    cannot read the body). The body comes first; ``cases`` gives the reason
+    of the cases that the runs show, and it is asked only when the two
+    bodies are the same apart from the name.
+    """
+    if old is None or now is None:
+        return "the tool cannot read both bodies, so it cannot show that the body is the same"
+    if old != now:
+        return "the body of the new test is not the body of the old test apart from its name"
+    return cases()
 
 
 def _case_difference(facts: renamefacts.Facts, sides: Sides, old: str, new: str) -> str | None:
@@ -114,8 +124,15 @@ def _case_difference(facts: renamefacts.Facts, sides: Sides, old: str, new: str)
         _, why = facts.of(side, name)
         if why:
             return why
-    then = facts.of(sides.before, "before")[0].get(old) or Counter()
-    now = facts.of(sides.after, "after")[0].get(new) or Counter()
+    return case_reason(facts.of(sides.before, "before")[0].get(old) or Counter(),
+                       facts.of(sides.after, "after")[0].get(new) or Counter())
+
+
+def case_reason(then: Counter, now: Counter) -> str | None:
+    """The reason of the gate line from the cases of the old ID (``then``) and of the new ID (``now``), or None.
+
+    The cases come from the runs of the batch (``renamefacts``). No git and no store.
+    """
     if then and not then.get("passed"):
         # A skipped, xfailed or failed old test ran no body, so the same states after the batch prove no context.
         return (f"the old test did not pass in the runs of the batch ({renamefacts.describe(then)}), so the runs "
@@ -131,14 +148,24 @@ def item_print(gate: GateRun, side: IdSet, test_id: str) -> str | None:
     top = Path(gate.place.top)
     path = _path_of(gate, side, test_id)
     data = None if path is None else treefiles.blob_at(top, side.tree.tree, path)
-    if data is None:
+    return body_print(side.runner, test_id, path, data)
+
+
+def body_print(runner: str, test_id: str, path: str | None, data: bytes | None) -> str | None:
+    """The print of the test item ``test_id`` in the file ``path`` with the content ``data``, name removed. No git.
+
+    None when the tool cannot read the item: no file, a file that is not
+    UTF-8 or that the scanner of ``loss_scan`` is not sure of, or no test
+    or more than one test with the name of the ID.
+    """
+    if path is None or data is None:
         return None
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None
     found, reason = loss_scan.scan_file(path, text)
-    name = _name_of(side.runner, test_id)
+    name = _name_of(runner, test_id)
     hits = [item for item in found if item.name == name]
     if reason is not None or name is None or len(hits) != 1:
         return None
