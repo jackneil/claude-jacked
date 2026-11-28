@@ -128,8 +128,9 @@ CONTENT = {
 }
 
 
-@pytest.mark.parametrize("name", sorted(CONTENT))
+@pytest.mark.parametrize("name", ["missing-field", "tree"])
 def test_committed_evidence_that_is_not_the_evidence_of_the_ledger_refuses_each_cut(world, name):
+    # The flow through verify; test_testdiet_evidence.py gives each change of CONTENT its line, on bytes.
     value = ready(world)
     change, line = CONTENT[name]
     edited(world, value, change)
@@ -138,12 +139,9 @@ def test_committed_evidence_that_is_not_the_evidence_of_the_ledger_refuses_each_
     assert texts(problems, "R001") == ["a delete row needs a baseline that proves the base tree"]
 
 
-@pytest.mark.parametrize("data, start", [
-    (b"{", "the baseline evidence is not valid JSON ("),
-    (b'{"schema": 1, "schema": 1}', "the baseline evidence is not valid JSON (a key is in one object two times)"),
-    (b"[]", "the baseline evidence is not a JSON object"),
-])
+@pytest.mark.parametrize("data, start", [(b"[]", "the baseline evidence is not a JSON object")])
 def test_committed_evidence_that_is_not_one_json_object_refuses_each_cut(world, data, start):
+    # The flow through verify; test_testdiet_evidence.py holds each shape that does not parse.
     value = ready(world)
     recommit(world, value, data)
     (line,) = texts(ledger.verify_ledger(value, world.place), None)
@@ -177,20 +175,14 @@ AFTER = {
 }
 
 
-@pytest.mark.parametrize("name", sorted(AFTER))
+@pytest.mark.parametrize("name", ["other-run", "work-tree-missing"])
 def test_a_change_after_the_evidence_was_written_refuses_each_cut(world, name):
+    # The flow through verify, the store and the work tree; test_testdiet_evidence.py holds each change, on bytes.
     value = ready(world)
     line = AFTER[name](world, value)
     problems = ledger.verify_ledger(value, world.place)
     assert texts(problems, None) == [line]
     assert texts(problems, "R001") == ["a delete row needs a baseline that proves the base tree"]
-
-
-def test_a_work_tree_copy_with_other_line_ends_is_the_evidence_of_head(world):
-    value = ready(world)
-    path = world.ledger_dir / "baseline.json"
-    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
-    assert ledger.verify_ledger(value, world.place) == []
 
 
 # --------------------------------------------------------------------------- the writer
@@ -331,9 +323,10 @@ def test_ids_refuses_a_batch_whose_ledger_needs_evidence_that_it_cannot_write(wo
 # --------------------------------------------------------------------------- the machine of the check
 
 
-@pytest.mark.parametrize("word", [*baseline_file.EVIDENCE_FIELDS, *baseline_file.OTHER_RUN_FIELDS])
+@pytest.mark.parametrize("word", ["runner"])
 def test_a_host_name_that_is_a_field_of_the_evidence_is_not_a_private_value(world, monkeypatch, word):
-    # A machine named "runner" or "tree" (a self-hosted CI box) must not refuse the keys of the evidence.
+    # A machine named "runner" or "tree" (a self-hosted CI box) must not refuse the keys of the evidence. The flow of
+    # the writer and verify; test_testdiet_evidence.py holds each field name, on bytes.
     monkeypatch.setattr(privacy, "machine_values", lambda: Machine(host=f"{word}.example", login="zed9",
                                                                    home="/home/zed9"))
     value = make_ledger(world, [covered_row(world)])

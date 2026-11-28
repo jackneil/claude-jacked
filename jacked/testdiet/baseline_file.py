@@ -126,9 +126,21 @@ def head_evidence(check: Check) -> tuple[dict | None, str]:
         # A file of the work tree that is not committed needs the commit; with no file, the writer runs first.
         here = (Path(check.place.ledger_dir) / EVIDENCE_NAME).is_file()
         return None, f"HEAD holds no {one_line(rel)}, the baseline evidence: {_COMMIT if here else _WRITE}"
+    return evidence_fields(data, _work_tree_bytes(Path(check.place.ledger_dir)), ledger, rel,
+                           full=check.full_privacy)
+
+
+def evidence_fields(data: bytes, here: bytes | None, ledger: Mapping, rel: str, *,
+                    full: bool) -> tuple[dict | None, str]:
+    """The fields of the baseline from the evidence ``data`` of HEAD, or None and the reason, as one line. No git.
+
+    ``here`` is the evidence file of the work tree, or None when it cannot
+    be read. ``rel`` is the path of the file from the top. ``full`` is the
+    full privacy check (``private_line``).
+    """
     try:
         value = parse_object(data, "the baseline evidence")
-        line = _work_tree_line(Path(check.place.ledger_dir), value, rel)
+        line = _work_tree_line(here, value, rel)
     except LedgerError as exc:
         return None, f"{exc}: {_WRITE}"
     if line is not None:
@@ -137,18 +149,24 @@ def head_evidence(check: Check) -> tuple[dict | None, str]:
         return None, f"the ledger has no baseline_sha, the SHA-256 of the baseline evidence: {_WRITE}"
     if hashlib.sha256(data).hexdigest() != ledger.get("baseline_sha"):
         return None, f"the SHA-256 of {one_line(rel)} is not the baseline_sha of the ledger: {_WRITE}"
-    line = private_line(data, full=check.full_privacy)
+    line = private_line(data, full=full)
     return _fields(value, ledger) if line is None else (None, line)
 
 
-def _work_tree_line(ledger_dir: Path, committed: Mapping, rel: str) -> str | None:
-    """The line when the evidence file of the work tree is missing, does not parse, or is not the evidence of HEAD."""
+def _work_tree_bytes(ledger_dir: Path) -> bytes | None:
+    """The evidence file of the run folder ``ledger_dir`` in the work tree, or None when it cannot be opened."""
     try:
         fd = open_no_link(ledger_dir, (EVIDENCE_NAME,))
     except OSError:
-        return f"the baseline evidence {one_line(rel)} is not in the work tree as HEAD holds it: {_COMMIT}"
+        return None
     with os.fdopen(fd, "rb") as handle:
-        here = handle.read()
+        return handle.read()
+
+
+def _work_tree_line(here: bytes | None, committed: Mapping, rel: str) -> str | None:
+    """The line when the evidence file of the work tree is missing, does not parse, or is not the evidence of HEAD."""
+    if here is None:
+        return f"the baseline evidence {one_line(rel)} is not in the work tree as HEAD holds it: {_COMMIT}"
     try:
         copy = parse_object(here, "the baseline evidence in the work tree")
     except LedgerError:
