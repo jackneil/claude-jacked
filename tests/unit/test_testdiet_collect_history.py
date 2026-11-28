@@ -195,8 +195,9 @@ def _flip(value):
 PROPOSED = make_row("R003", SUBJECT, mark="delete", kind="covered", keeper=KEEPER, status="proposed")
 
 
-@pytest.mark.parametrize("number", [0, -1])
+@pytest.mark.parametrize("number", [0])
 def test_an_applied_row_with_a_batch_below_1_cannot_explain_a_removal(repo, here, number):
+    # The flow of ids; test_testdiet_idrules_rows.py refuses each batch below 1 on data.
     # The advisor's check of R2-1: batch 0 and -1 have no entry, so history never reads them.
     first = _batch_1_done(repo)
 
@@ -212,8 +213,10 @@ def test_an_applied_row_with_a_batch_below_1_cannot_explain_a_removal(repo, here
     assert set(read_ledger(repo)["batches"]) == {"1"}
 
 
-@pytest.mark.parametrize("case", ["added-rename", "added-cut", "edited-cut", "flipped-proposed"])
+@pytest.mark.parametrize("case", ["added-rename", "edited-cut"])
 def test_a_later_commit_cannot_give_batch_1_a_row_that_explains_a_removal(repo, here, case):
+    # The flow of ids: a new row (the reviewer's probe) and a changed row. test_testdiet_batch_history.py gives each
+    # change of a row of a batch (new, changed, a status, a restore that is not exact) to the rule, on data.
     rows = [shape_row(), make_row("R002", SUBTRACTS, kind="shape", batch=2)]
     if case == "flipped-proposed":
         rows.append(PROPOSED)
@@ -244,7 +247,7 @@ def test_an_edit_of_the_evidence_of_an_earlier_row_passes(repo, here):
     assert result.exit_code == 0, result.stderr
 
 
-@pytest.mark.parametrize("change", ["removed", "edited"])
+@pytest.mark.parametrize("change", ["removed"])
 def test_ledger_verify_refuses_a_row_that_changes_after_the_last_ids(repo, here, change):
     # The quality reviewer's note (R3-1; restored in R4-5): ledger.json is a run file, so ruling 43 does not see a row
     # that is removed or edited after the last ids. The ledger in the after tree of the last batch does (ruling 53).

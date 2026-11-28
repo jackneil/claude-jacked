@@ -1,10 +1,11 @@
 """The history check of each batch (``jacked.testdiet.batch_history.history_problems``, rulings 47 and 53).
 
-The CLI tests (``test_testdiet_collect.py``, ``test_testdiet_clone_verify.py``)
+The CLI tests (``test_testdiet_collect_history.py``, ``test_testdiet_clone_verify.py``)
 drive real batches. These tests pin each clause of the restore rule one at a
 time: each case changes one fact of a valid restore, and only that fact. The
-ledger of the after tree is a real blob in a real git tree, because the
-check reads only git.
+rule (``batch_history.batch_problems``) gets the two ledgers in memory, with
+no process; the read of the ledger of an after tree from git has its own
+tests at the end, on real trees.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import pytest
 
 from jacked.testdiet import batch_history, treefiles
 from tests._testdiet import git, hermetic_git, make_repo
+from tests._testdiet_rules import no_processes
 
 FOLDER = "docs/test-diet/run-1"
 BEFORE = "b" * 40
@@ -51,10 +53,24 @@ def _after_tree(top, data: bytes | None) -> str:
     return git(top, "rev-parse", "HEAD^{tree}")
 
 
-def _problems(top, then: dict, now: dict, upto: int) -> list[str]:
-    after = _after_tree(top, json.dumps(copy.deepcopy(then)).encode())
+@pytest.fixture
+def data(monkeypatch):
+    """A rule test: each process start fails."""
+    no_processes(monkeypatch)
+
+
+def _problems(then: dict, now: dict, upto: int) -> list[str]:
+    """The lines of batch 2 whose after tree holds the ledger ``then``, with the ledger ``now`` (in memory)."""
+    return [p.text for p in batch_history.batch_problems((2, upto), copy.deepcopy(then), now)]
+
+
+def test_history_problems_reads_the_ledger_of_the_after_tree_from_git(top):
+    # The flow on a real tree: the ledger of the after tree is a blob of a real commit.
+    after = _after_tree(top, json.dumps(_ledger()).encode())
     entries = {2: {"before": BEFORE, "after": after}}
-    return [p.text for p in batch_history.history_problems(now, entries, (top, FOLDER), upto)]
+    assert batch_history.history_problems(_ledger(**RESTORE), entries, (top, FOLDER), 3) == []
+    found = batch_history.history_problems(_ledger(**{**RESTORE, "restore_reason": None}), entries, (top, FOLDER), 3)
+    assert [p.text for p in found] == [GONE.format(n=2)]
 
 
 #: The restore of ruling 4: the cut row R001 of batch 2 is a retain row, applied, of batch 3, with its reason.
@@ -62,9 +78,9 @@ RESTORE = {"mark": "retain", "kind": None, "status": "applied", "batch": 3,
            "restore_reason": "the shape test guards the parser after all"}
 
 
-def test_the_restore_is_the_one_change_that_the_history_allows(top):
-    assert _problems(top, _ledger(), _ledger(**RESTORE), upto=3) == []
-    assert _problems(top, _ledger(), _ledger(), upto=3) == []  # no change at all
+def test_the_restore_is_the_one_change_that_the_history_allows(data):
+    assert _problems(_ledger(), _ledger(**RESTORE), upto=3) == []
+    assert _problems(_ledger(), _ledger(), upto=3) == []  # no change at all
 
 
 @pytest.mark.parametrize("change,upto", [
@@ -78,14 +94,14 @@ def test_the_restore_is_the_one_change_that_the_history_allows(top):
     ({"batch": "3"}, 3),                       # a batch that is not a number
     ({"batch": True}, 3),                      # a bool is not a batch number
 ])
-def test_a_change_that_is_not_exactly_the_restore_is_refused(top, change, upto):
-    assert _problems(top, _ledger(), _ledger(**{**RESTORE, **change}), upto) == [GONE.format(n=2)]
+def test_a_change_that_is_not_exactly_the_restore_is_refused(data, change, upto):
+    assert _problems(_ledger(), _ledger(**{**RESTORE, **change}), upto) == [GONE.format(n=2)]
 
 
-def test_only_a_cut_row_can_be_restored(top):
+def test_only_a_cut_row_can_be_restored(data):
     # A retain row of batch 2 that moves to batch 3 was never a cut, so it restores nothing: its batch changed.
     retained = {"mark": "retain", "kind": None}
-    assert _problems(top, _ledger(**retained), _ledger(**{**RESTORE, "restore_reason": "moved"}), upto=3) == [
+    assert _problems(_ledger(**retained), _ledger(**{**RESTORE, "restore_reason": "moved"}), upto=3) == [
         GONE.format(n=2)]
 
 
@@ -94,7 +110,7 @@ def test_only_a_cut_row_can_be_restored(top):
     ("changed", "the row R001 changed"),
     ("evidence", None),
 ])
-def test_a_row_that_is_new_or_changed_in_a_batch_is_refused_and_an_evidence_edit_passes(top, change, such):
+def test_a_row_that_is_new_or_changed_in_a_batch_is_refused_and_an_evidence_edit_passes(data, change, such):
     now = _ledger()
     if change == "new":
         now["rows"].append({"key": "R002", "id": "tests/test_x.py::test_x", "mark": "delete", "kind": "shape",
@@ -103,7 +119,7 @@ def test_a_row_that_is_new_or_changed_in_a_batch_is_refused_and_an_evidence_edit
         now["rows"][0]["id"] = "tests/test_shape.py::test_other"
     else:
         now["rows"][0]["detects"] = "a better text for the evidence"
-    found = _problems(top, _ledger(), now, upto=2)
+    found = _problems(_ledger(), now, upto=2)
     if such is None:
         assert found == []
     else:
@@ -127,3 +143,28 @@ def test_an_after_tree_that_holds_no_readable_ledger_gives_one_line(top, damage,
         after = _after_tree(top, None if damage == "no-ledger" else b"[1]\n")
     found = batch_history.history_problems(_ledger(), {2: {"before": BEFORE, "after": after}}, (top, FOLDER), 2)
     assert [p.text for p in found] == [f"batch 2: the after tree of its entry {reason}"]
+
+
+@pytest.mark.parametrize("change,such", [
+    ("added-cut", "the row R009 is new"),
+    ("flipped-proposed", "the row R003 is new"),
+    ("edited-cut", "the row R001 changed"),
+    ("removed", "the row R001 is gone"),
+])
+def test_each_row_change_of_a_later_commit_gives_the_history_line(data, change, such):
+    # The changes of the CLI probes of R2-1 and R3-1 (test_testdiet_collect_history.py keeps two in the flow of ids).
+    then = _ledger()
+    then["rows"].append({"key": "R003", "id": "tests/test_x.py::test_x", "mark": "delete", "kind": "covered",
+                         "status": "proposed", "batch": None})
+    now = copy.deepcopy(then)
+    if change == "added-cut":
+        now["rows"].append({"key": "R009", "id": "tests/test_y.py::test_y", "mark": "delete", "kind": "covered",
+                            "status": "applied", "batch": 2})
+    elif change == "flipped-proposed":
+        now["rows"][1].update(status="applied", batch=2)
+    elif change == "edited-cut":
+        now["rows"][0]["id"] = "tests/test_calc.py::test_adds"
+    else:
+        now["rows"] = now["rows"][1:]
+    assert _problems(then, now, upto=2) == [GONE.format(n=2).replace("the row R001 is gone", such)]
+

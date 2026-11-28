@@ -124,14 +124,25 @@ def history_problems(ledger: Mapping, entries: Mapping[int, Mapping], read_place
                                                                  "ids checked for that batch")
             problems.append(Problem(None, f"batch {number}: the after tree of its entry {reason}{tail}"))
             continue
-        changes = _row_changes((number, upto), committed, ledger)
-        if changes:
-            problems.append(Problem(None, f"batch {number}: its applied rows are not the rows of batch {number} in "
-                                          f"the ledger of its after tree ({len(changes)} "
-                                          f"{'change' if len(changes) == 1 else 'changes'}, such as {changes[0]}): "
-                                          "the rows of a batch are history, and only the restore of a cut test can "
-                                          "change one"))
+        problems += batch_problems((number, upto), committed, ledger)
     return problems
+
+
+def batch_problems(batches: tuple[int, int], committed: Mapping, ledger: Mapping) -> list[Problem]:
+    """The line of batch ``batches[0]`` when its applied rows in ``committed`` are not its rows in ``ledger``. No git.
+
+    ``committed`` is the ledger of the after tree of the batch, and
+    ``batches[1]`` is the newest batch that a restore row can have
+    (``history_problems``). An empty list means that the rows agree.
+    """
+    number = batches[0]
+    changes = _row_changes(batches, committed, ledger)
+    if not changes:
+        return []
+    return [Problem(None, f"batch {number}: its applied rows are not the rows of batch {number} in the ledger of its "
+                          f"after tree ({len(changes)} {'change' if len(changes) == 1 else 'changes'}, such as "
+                          f"{changes[0]}): the rows of a batch are history, and only the restore of a cut test can "
+                          "change one")]
 
 
 def _row_changes(batches: tuple[int, int], then_ledger: Mapping, now_ledger: Mapping) -> list[str]:

@@ -354,3 +354,14 @@ def test_a_restore_needs_an_applied_retain_row_of_the_batch(case):
     row = make_row("R001", SHAPE, "fix" if case == "not-retain" else "retain", None,
                    restore_reason="it guards a real bug", **over)
     assert has(check_rules(BASE_IDS - {SHAPE}, BASE_IDS, [row], batch=2), None, f"the test {SHAPE} is new after batch 2")
+
+
+@pytest.mark.parametrize("number", [0, -1])
+def test_an_applied_row_with_a_batch_below_1_cannot_be_read_and_explains_no_removal(number):
+    # The advisor's check of R2-1: batch 0 and -1 have no entry, so history never reads them. The row shape check
+    # refuses the row, so it is never counted (test_testdiet_collect_history.py has the flow of ids).
+    row = make_row("R009", SUBJECT, mark="retain", kind=None, status="applied", batch=number, renamed_to=[KEEPER])
+    problems = check_rules(BASE_IDS, BASE_IDS - {SUBJECT}, [row], batch=2)
+    assert has(problems, "R009", "the row cannot be read, so the ID check cannot count it")
+    assert has(problems, None, f"the test {SUBJECT} is gone after batch 2, and no applied delete")
+
