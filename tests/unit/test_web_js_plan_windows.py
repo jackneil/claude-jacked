@@ -4,7 +4,7 @@ The server sends every account a ``plan`` object (the plan name, its former
 name, catalog drift) and a ``windows`` object (the state and length of the
 5-hour and 7-day windows), and every model-scoped limit a ``window_seconds``.
 These tests eval the REAL usage.js helpers (no stubs for the bar code) next to
-accounts.js, panel.js and websocket.js under node and assert on the HTML:
+accounts.js, panel.js, websocket.js and usage-card-patch.js under node, and assert on the HTML:
 
 * every bar class (card binding row, per-model list, panel binding row and
   the WebSocket binding refresh) draws the white elapsed marker when its
@@ -90,7 +90,7 @@ global.renderActiveSessions = () => '';
 const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
 const DAY = 86400 * 1000;
 const iso = (ms) => new Date(ms).toISOString();
-// A card as accounts.js renders it, reduced to the nodes websocket.js patches.
+// A card as accounts.js renders it, reduced to the nodes usage-card-patch.js patches.
 function fakeCard(planHtml) {
     const bar5 = fakeNode('<div>old 5h</div>');
     const bar7 = fakeNode('<div>old 7d</div>');
@@ -112,7 +112,7 @@ function fakeCard(planHtml) {
 
 _PANEL_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, GROUPING_JS, PANEL_JS]
 _CARD_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS]
-_WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS, WEBSOCKET_JS]
+_WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS, WEBSOCKET_JS, WEB_JS / "usage-card-patch.js"]
 
 
 def _run(tmp_path, files, snippet):

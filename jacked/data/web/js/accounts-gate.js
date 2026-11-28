@@ -321,7 +321,7 @@ function accountsGateSnapshot() {
  *   - the page was in step before the patch (the snapshot key is the gate's);
  *   - every listed card took the whole patch (the caller checks that);
  *   - the patch drew every change: the pre-patch accounts with ONLY the
- *     fields that the patch draws (usagePatchedCopy, websocket.js) render
+ *     fields that the patch draws (usagePatchedCopy, usage-card-patch.js) render
  *     the same markup as the new state. A payload that also changed another
  *     field (a label, a validation status) fails this, and the next render
  *     writes.

@@ -24,6 +24,8 @@ SOURCES = [
     WEB_JS / "components" / "auto-swap.js",
     WEB_JS / "components" / "account-actions.js",
     WEB_JS / "websocket.js",
+    WEB_JS / "account-push.js",
+    WEB_JS / "usage-card-patch.js",
 ]
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")

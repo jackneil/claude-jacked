@@ -20,6 +20,7 @@ GROUPING_JS = WEB_JS / "util" / "account-grouping.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
 ACCOUNTS_JS = WEB_JS / "components" / "accounts.js"
 WEBSOCKET_JS = WEB_JS / "websocket.js"
+CARD_PATCH_JS = WEB_JS / "usage-card-patch.js"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -57,7 +58,7 @@ def _acct(provider, **extra):
     return acct
 
 
-@pytest.mark.parametrize("js_file", [USAGE_JS, PANEL_JS, ACCOUNTS_JS, WEBSOCKET_JS],
+@pytest.mark.parametrize("js_file", [USAGE_JS, PANEL_JS, ACCOUNTS_JS, WEBSOCKET_JS, CARD_PATCH_JS],
                          ids=lambda p: p.name)
 def test_node_syntax_check(js_file):
     proc = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
@@ -125,5 +126,5 @@ def test_the_account_card_hides_bars_and_refresh_for_grok():
     assert "|| providerHasUsage(acct);" in src
     assert ": renderNoUsageNote(acct);" in src
     assert "${hasUsage ? `<span class=\"text-slate-600\">|</span>" in src
-    ws = WEBSOCKET_JS.read_text(encoding="utf-8")
-    assert "if (usageContainer && !noUsage &&" in ws
+    patch = CARD_PATCH_JS.read_text(encoding="utf-8")
+    assert "if (usageContainer && !noUsage &&" in patch

@@ -376,8 +376,8 @@ FRAGMENTS = {
     "has-rail*": "panel.js:179: has-rail, then ' has-active' (house rules in panel.html)",
     "flex-1**": "usage.js:151 and :167: flex-1, then ' opacity-60' and ' opacity-40' (safelisted)",
     "break-all*": "logs-server.js:186: break-all, then ' hidden' (safelisted)",
-    "status-*": "websocket.js:528: status-checking, -done, -failed, -queued (style.css)",
-    "usage-*": "websocket.js:772: usage-checking, -done, -failed (style.css)",
+    "status-*": "usage-card-patch.js:56: status-checking, -done, -failed, -queued (style.css)",
+    "usage-*": "websocket.js:393: usage-checking, -done, -failed (style.css)",
 }
 
 

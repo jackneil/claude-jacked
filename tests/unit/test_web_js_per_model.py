@@ -3,7 +3,7 @@
 renderBindingBar() (the inline binding cap under the 5h/7d bars) and
 renderPerModelBars() (the full list in the details expander) reuse
 renderModelBar() from usage.js, so the harness evals both under node and asserts
-on the rendered HTML: the binding wrapper is always emitted (so websocket.js can
+on the rendered HTML: the binding wrapper is always emitted (so usage-card-patch.js can
 patch it in place), the provider's model label is shown, and the empty states
 behave. Skipped when node is not on PATH.
 """

@@ -90,7 +90,7 @@ const PLAN_DRIFT_HINT = 'The plan catalog in this jacked release does not match 
  * Render the plan label of the card info row. The hover gives the former plan
  * name ("Formerly Max 20x") and, on catalog drift, the update hint; a drift
  * label is underlined (dotted) so the hover can be found.
- * NOTE: data-plan-label is a DOM contract: _usageUpdateCardDOM (websocket.js)
+ * NOTE: data-plan-label is a DOM contract: _usageUpdateCardDOM (usage-card-patch.js)
  * replaces this span when a WebSocket event carries a plan.
  */
 function renderPlanLabel(acct) {
@@ -125,7 +125,7 @@ const USAGE_POLL_DEFAULT_SECS = 300;
 
 /**
  * Render cache age display.
- * NOTE: data-cache-age is a DOM contract — queried by _usageUpdateCardDOM (websocket.js)
+ * NOTE: data-cache-age is a DOM contract — queried by _usageUpdateCardDOM (usage-card-patch.js)
  * for surgical updates during usage refresh. Do not rename without updating consumers.
  * The age ("5m ago") and the next-check countdown are time values
  * (timeValueSpan, utils.js): formatTimeElements() fills their text, so the
@@ -184,14 +184,14 @@ function renderPerModelBars(usage) {
  * Render the inline "binding model" bar shown right under the 5h/7d bars — the
  * per-model weekly cap the provider flags as the currently-active constraint
  * (e.g. Fable at 92%). Returns a stable [data-binding-bar] wrapper ALWAYS (empty
- * inner when there's no binding model) so websocket.js can patch it in place and
+ * inner when there's no binding model) so usage-card-patch.js can patch it in place and
  * the 5h/7d child indexing in _usageUpdateCardDOM stays fixed.
  */
 function renderBindingBar(acct) {
     const bm = acct.usage && acct.usage.binding_model;
     // renderModelBar draws the elapsed marker of the limit's own window.
     const inner = bm ? renderModelBar(bm) : '';
-    // Title stays on the wrapper (not the inner bar) so it survives websocket.js's
+    // Title stays on the wrapper (not the inner bar) so it survives usage-card-patch.js's
     // innerHTML swaps and clarifies that this row is a per-model cap, not
     // another time window like the 5h/7d bars above it. Not "weekly": a Codex
     // named limit can have a window of another length.
@@ -574,7 +574,7 @@ function renderAccountCard(acct, idx, total) {
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
                         </button>` : ''}
                     </div>
-                    <!-- data-usage-container: queried by _usageUpdateCardDOM (websocket.js) for surgical bar updates -->
+                    <!-- data-usage-container: queried by _usageUpdateCardDOM (usage-card-patch.js) for surgical bar updates -->
                     <div class="ml-5" data-usage-container>
                         ${usage5h}
                         ${usage7d}

@@ -333,7 +333,7 @@ async function autoValidateStaleAccounts() {
 // Fallback polling: every 30 s, and only while the WebSocket is closed
 // ---------------------------------------------------------------------------
 // While the socket is open, each value on the page has a push event
-// (websocket.js), so the page does not poll. The socket's open handler stops
+// (websocket.js, account-push.js), so the page does not poll. The socket's open handler stops
 // the poll, and its disconnect handler starts it.
 const FALLBACK_POLL_MS = 30000;
 
@@ -422,7 +422,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // handler stops the poll.
     startPolling();
 
-    // Connect WebSocket event bus (handlers defined in websocket.js)
+    // Connect WebSocket event bus (handlers defined in websocket.js and account-push.js)
     if (typeof jackedWS !== 'undefined') {
         jackedWS.connect();
     }

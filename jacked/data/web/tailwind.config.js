@@ -187,7 +187,7 @@ module.exports = {
         'border-red-800', // js/components/usage-overview.js bgColor
         'text-slate-100', // js/components/usage.js usageTextClass(): (America 250), used in js/components/accounts.js and usage.js
         'opacity-40', // js/components/usage.js trackDim
-        'w-3.5', // js/websocket.js _usageCreateIcon(): usage status icon, setAttribute
-        'h-3.5', // js/websocket.js _usageCreateIcon(): usage status icon, setAttribute
+        'w-3.5', // js/usage-card-patch.js _usageCreateIcon(): usage status icon, setAttribute
+        'h-3.5', // js/usage-card-patch.js _usageCreateIcon(): usage status icon, setAttribute
     ],
 };
