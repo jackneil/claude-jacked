@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from jacked.service import serve_forward
+from jacked.service import serve_config, serve_forward
 
 logger = logging.getLogger(__name__)
 
@@ -68,5 +68,6 @@ def _first_check_on_a_daemon_thread() -> asyncio.Future:
 
 
 def stop_watch() -> None:
-    """The app lifespan end: stop the watch thread."""
+    """The app lifespan end: stop the watch thread, and write every folded bind-error count (ruling PR2-B)."""
     serve_forward.PROBE.stop_watch()
+    serve_config.flush_bind_warnings(every=True)

@@ -389,6 +389,7 @@ class ServeForwardProbe:
         while not stop.is_set():
             if self._claim(only_when_old=True):
                 self.refresh()
+            serve_config.flush_bind_warnings()  # a folded count waits at most one tick (ruling PR2-B)
             if stop.wait(self._window):
                 return
 

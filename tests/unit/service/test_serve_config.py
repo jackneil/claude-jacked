@@ -390,14 +390,17 @@ def test_a_flapping_error_writes_one_line_per_interval(monkeypatch, caplog):
     now[0] += DENIAL_LOG_INTERVAL_SECONDS
     _patch_sockets(monkeypatch, _Socket())
     serve_config.can_bind("100.64.0.9")
+    assert len(_bind_lines(caplog)) == 1  # a good bind writes no line (PR2-B)
+    serve_config.flush_bind_warnings()  # the tick of the check loop
 
     lines = _bind_lines(caplog)
     assert lines[1:] == ["99 more bind tests failed (EMFILE) before a bind of that address worked."]
 
 
 def test_the_folded_count_of_a_stretch_that_a_good_bind_ends_is_written(monkeypatch, caplog):
-    """F4: 5 EMFILE, a good bind, then a bind test after the interval: the 4 are
-    written, and the next EMFILE gets a fresh line with no count."""
+    """F4 and R6-3: 5 EMFILE, a good bind, then the loop flush after the interval:
+    the 4 are written. That count line is the line of the new interval, so the
+    next EMFILE folds and writes no line."""
     import errno
     import logging
 
@@ -415,15 +418,17 @@ def test_the_folded_count_of_a_stretch_that_a_good_bind_ends_is_written(monkeypa
 
     now[0] += DENIAL_LOG_INTERVAL_SECONDS
     serve_config.can_bind("100.64.0.9")
+    serve_config.flush_bind_warnings()
     _patch_sockets(monkeypatch, _Socket(bind_error=OSError(errno.EMFILE, "test")))
     serve_config.can_bind("100.64.0.9")
 
     lines = _bind_lines(caplog)
-    assert lines[1] == "4 more bind tests failed (EMFILE) before a bind of that address worked."
-    assert len(lines) == 3 and "more" not in lines[2]
+    assert lines[1:] == ["4 more bind tests failed (EMFILE) before a bind of that address worked."]
 
 
-def test_a_count_of_another_address_is_written_when_its_interval_ends(monkeypatch, caplog):
+def test_a_count_is_written_by_the_loop_flush_and_never_by_another_key(monkeypatch, caplog):
+    """PR2-B: each key is independent, so a bind test of another address writes no
+    line of this key. The loop flush writes the count and starts a new interval."""
     import errno
     import logging
 
@@ -437,9 +442,11 @@ def test_a_count_of_another_address_is_written_when_its_interval_ends(monkeypatc
         serve_config.can_bind("fe80::1")
     now[0] += DENIAL_LOG_INTERVAL_SECONDS
     serve_config.can_bind("100.64.0.9")
+    assert len(_bind_lines(caplog)) == 1
+    serve_config.flush_bind_warnings()
 
     assert _bind_lines(caplog)[1:] == ["2 more bind tests failed (EINVAL) since the last line."]
-    assert serve_config._bind_warnings == {}
+    assert serve_config._bind_warnings == {("fe80::1", "EINVAL"): (now[0], 0, False)}
 
 
 def test_each_test_starts_with_no_bind_error_logged():

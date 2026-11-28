@@ -69,27 +69,19 @@ _DAEMON_UP = ("appears to be running as", "permission denied", "access is denied
 # the Windows codes (WSAEADDRNOTAVAIL, WSAEAFNOSUPPORT). Every other error
 # fails closed (ruling F2 of Task 7b fix round 2).
 _NOT_OWN_ERRNOS = frozenset({errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, 10049, 10047})
-# (address, error name) -> (time of the last line, folded count, stretch
-# ended): one bind error line per address and error per interval (rulings R4-g
-# and R5-d). The address stays in memory only: each line is values-free.
+# (address, error name) -> (time of the last line, folded count, a good bind
+# or a foreign answer came after the count): at most one bind error line per
+# key per interval (rulings R4-g, R5-d and PR2-B). The address stays in memory
+# only: each line is values-free.
 _bind_warnings: dict[tuple[str, str], tuple[float, int, bool]] = {}
 _bind_lock = threading.Lock()
 _clock = time.monotonic
 
 
-def _flush_ended(now: float, interval: float) -> list[tuple[int, str, bool]]:
-    """Drop each key whose interval ended, and give (count, error name, ended) of each folded count.
+def _interval() -> float:
+    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS
 
-    Call it with the lock held. No folded count is lost: each one goes into
-    the first line that the interval allows.
-    """
-    counts = []
-    for key, (at, count, ended) in list(_bind_warnings.items()):
-        if now - at >= interval:
-            del _bind_warnings[key]
-            if count:
-                counts.append((count, key[1], ended))
-    return counts
+    return DENIAL_LOG_INTERVAL_SECONDS
 
 
 def _log_folded(counts: list[tuple[int, str, bool]]) -> None:
@@ -98,53 +90,66 @@ def _log_folded(counts: list[tuple[int, str, bool]]) -> None:
         logger.warning("%d more bind tests failed (%s) %s.", count, name, end)
 
 
+def flush_bind_warnings(*, every: bool = False) -> None:
+    """Write the folded count of each key whose interval has passed, or of every key (``every``).
+
+    The 30 s check loop of ``serve_forward`` calls this at each tick, and the
+    app lifespan stop calls it with ``every``, so no folded count is lost
+    (ruling PR2-B). A count line is the line of its key: the key starts a new
+    interval at that time with count 0. A key with count 0 whose interval has
+    passed is deleted.
+    """
+    counts = []
+    with _bind_lock:
+        now, interval = _clock(), _interval()
+        for key, (at, count, ended) in list(_bind_warnings.items()):
+            if count and (every or now - at >= interval):
+                counts.append((count, key[1], ended))
+                _bind_warnings[key] = (now, 0, ended)
+            elif not count and now - at >= interval:
+                del _bind_warnings[key]
+    _log_folded(counts)
+
+
 def _end_bind_errors(address: str) -> None:
     """A good bind or a foreign answer for ``address`` ends its stretches of errors.
 
-    Ruling R5-d: the interval clock of each key stays, so an error that
-    flaps writes at most one line per interval. The folded count of the
-    stretch goes into the first line after the interval.
+    The interval clock of each key stays, and a folded count waits for the
+    next line that the interval allows (ruling PR2-B). A key of ``address``
+    with count 0 whose interval has passed is deleted.
     """
-    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS as interval
-
     with _bind_lock:
+        now, interval = _clock(), _interval()
         for key, (at, count, _) in list(_bind_warnings.items()):
-            if key[0] == address:
+            if key[0] != address:
+                continue
+            if count:
                 _bind_warnings[key] = (at, count, True)
-        counts = _flush_ended(_clock(), interval)
-    _log_folded(counts)
+            elif now - at >= interval:
+                del _bind_warnings[key]
 
 
 def _warn_bind_error(address: str, name: str) -> None:
     """One values-free WARNING per address and error name per interval, with the folded count.
 
     The interval is ``mutation_gate.DENIAL_LOG_INTERVAL_SECONDS``, the fold of
-    the denial lines. An error inside the interval of its key is folded. A
-    key whose interval ended is dropped at the next bind test of any
-    address, and its folded count is written then.
+    the denial lines, counted from the last line of the key. An error inside
+    that interval is folded. Each key is independent: an error of one key
+    never writes a line of another key (ruling PR2-B).
     """
-    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS as interval
-
     with _bind_lock:
         now = _clock()
         key = (address, name)
         at, folded, _ = _bind_warnings.get(key, (None, 0, False))
-        if at is not None and now - at < interval:
+        if at is not None and now - at < _interval():
             _bind_warnings[key] = (at, folded + 1, False)
-            line = None
-        else:
-            _bind_warnings.pop(key, None)
-            line = f" ({folded} more since the last line)" if folded else ""
-        counts = _flush_ended(now, interval)
-        if line is not None:
-            _bind_warnings[key] = (now, 0, False)
-    _log_folded(counts)
-    if line is not None:
-        logger.warning(
-            "Could not test whether a client address is on this machine (%s). jacked counts it as this machine.%s",
-            name,
-            line,
-        )
+            return
+        _bind_warnings[key] = (now, 0, False)
+    logger.warning(
+        "Could not test whether a client address is on this machine (%s). jacked counts it as this machine.%s",
+        name,
+        f" ({folded} more since the last line)" if folded else "",
+    )
 
 
 def _address(ip: str):
@@ -167,8 +172,8 @@ def can_bind(ip: str) -> bool:
     Any other error (EMFILE, ENFILE, EADDRINUSE, ...) counts as this machine
     (fail closed), with one values-free WARNING for each address and error
     name per interval (:func:`_warn_bind_error`). A bind of that address that
-    works, or a foreign answer for it, ends its stretch, so its next error is
-    logged again (rulings R3-e and R4-g). An
+    works, or a foreign answer for it, ends its stretch, and the next line of
+    the key says so (rulings R3-e, R4-g and PR2-B). An
     IPv4-mapped IPv6 address is tested as its IPv4 form. Anything that is not
     an IP address is not.
     """

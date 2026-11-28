@@ -25,6 +25,7 @@ import pytest
 # the error and logs it would let a test pass while the code under test fails.
 _PROBE_TEST_FILES = frozenset({
     "test_serve_config.py",
+    "test_serve_config_bind_fold.py",
     "test_serve_forward.py",
     "test_serve_forward_log.py",
     "test_serve_forward_no_cli.py",
