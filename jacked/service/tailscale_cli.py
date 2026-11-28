@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import ntpath
 import os
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -45,6 +46,54 @@ _DAEMON_SOCKETS = {
         "/perm/tailscaled/tailscaled.sock",
     ),
 }
+
+# Signs that stay while tailscaled is stopped (F-1 and ruling R3-a of Task 7b
+# fix round 3). A stopped tailscaled removes its socket, so with the socket
+# alone "stopped" reads as "not installed". Each entry is (kind, path).
+# Sources: tailscale release/dist/unixpkgs/pkgs.go (the deb and the rpm:
+# /usr/sbin/tailscaled, /lib/systemd/system/tailscaled.service);
+# cmd/tailscaled/install_darwin.go (/usr/local/bin/tailscaled and
+# /Library/LaunchDaemons/com.tailscale.tailscaled.plist);
+# cmd/tailscaled/tailscaled.openrc (/usr/sbin/tailscaled); paths/paths_unix.go,
+# statePath (/var/lib/tailscale, /var/db/tailscale on FreeBSD and OpenBSD,
+# /Library/Tailscale, /perm/tailscaled on gokrazy); cmd/tailscaled/tailscaled.go
+# (/var/packages/Tailscale on Synology). Packages: FreeBSD ports
+# security/tailscale (/usr/local/bin/tailscaled, /usr/local/etc/rc.d/tailscaled),
+# OpenBSD ports net/tailscale (/etc/rc.d/tailscaled), Arch (/usr/bin/tailscaled,
+# /usr/lib/systemd/system/tailscaled.service), Alpine tailscale-openrc
+# (/etc/init.d/tailscale), NixOS (/run/current-system/sw/bin, /etc/systemd/system),
+# snap (/snap/tailscale), Homebrew (bin/tailscaled; `sudo brew services` writes
+# /Library/LaunchDaemons/homebrew.mxcl.tailscale.plist). A sign that an
+# uninstall leaves keeps the lock: the card names it, so the owner can remove it.
+_STAYING_SIGNS = {
+    "darwin": (
+        ("tailscaled binary", "/usr/local/bin/tailscaled"),
+        ("tailscaled binary", "/opt/homebrew/bin/tailscaled"),
+        ("state folder", "/Library/Tailscale"),
+        ("service file", "/Library/LaunchDaemons/com.tailscale.tailscaled.plist"),
+        ("service file", "/Library/LaunchDaemons/homebrew.mxcl.tailscale.plist"),
+    ),
+    "unix": (
+        ("tailscaled binary", "/usr/sbin/tailscaled"),
+        ("tailscaled binary", "/usr/bin/tailscaled"),
+        ("tailscaled binary", "/usr/local/sbin/tailscaled"),
+        ("tailscaled binary", "/usr/local/bin/tailscaled"),
+        ("tailscaled binary", "/run/current-system/sw/bin/tailscaled"),
+        ("tailscaled binary", "/home/linuxbrew/.linuxbrew/bin/tailscaled"),
+        ("snap", "/snap/tailscale"),
+        ("state folder", "/var/lib/tailscale"),
+        ("state folder", "/var/db/tailscale"),
+        ("state folder", "/var/packages/Tailscale"),
+        ("state folder", "/perm/tailscaled"),
+        ("service file", "/lib/systemd/system/tailscaled.service"),
+        ("service file", "/usr/lib/systemd/system/tailscaled.service"),
+        ("service file", "/etc/systemd/system/tailscaled.service"),
+        ("service file", "/etc/init.d/tailscale"),
+        ("service file", "/usr/local/etc/rc.d/tailscaled"),
+        ("service file", "/etc/rc.d/tailscaled"),
+    ),
+}
+_SERVICE_KEY = r"SYSTEM\CurrentControlSet\Services\Tailscale"
 
 
 def _tailscale_install_paths() -> list[str]:
@@ -117,44 +166,117 @@ def run_tailscale(args: list[str], timeout: float) -> subprocess.CompletedProces
     )
 
 
-def _windows_service_installed() -> bool:
+def _exists(path: str, lstat: Callable = os.lstat) -> bool | str:
+    """Whether ``path`` is there (a link counts). Only "not found" gives False.
+
+    A check that fails with another error (for example ``PermissionError``)
+    gives the error type name, and that counts as a sign (fail closed).
+
+    >>> _exists("/")
+    True
+    """
     try:
-        import winreg
-    except ImportError:
+        lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
         return False
-    try:
-        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\Tailscale"))
-    except OSError:
-        return False
+    except OSError as exc:
+        return type(exc).__name__
     return True
+
+
+def _is_folder(path: str, stat_path: Callable = os.stat) -> bool | str:
+    """Whether ``path`` is a folder. Only "not found" or "not a folder" gives False.
+
+    Another error gives its type name, and that counts as a sign (fail closed).
+    """
+    try:
+        mode = stat_path(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        return type(exc).__name__
+    return stat.S_ISDIR(mode)
+
+
+def _windows_service_installed(registry=None) -> bool | str:
+    """Whether the Tailscale service key is in the registry. Only "not found" gives False.
+
+    Another error (for example ``PermissionError``) gives its type name, and
+    that counts as a sign (fail closed). ``registry`` is for tests.
+    """
+    if registry is None:
+        try:
+            import winreg as registry
+        except ImportError:
+            return False
+    try:
+        registry.CloseKey(registry.OpenKey(registry.HKEY_LOCAL_MACHINE, _SERVICE_KEY))
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        return type(exc).__name__
+    return True
+
+
+def _user_signs() -> list[tuple[str, str, str]]:
+    """Signs in the home folder of this user: (kind, path, the path that the card shows).
+
+    The shown path has no home path in it. A tailscaled that is not root
+    keeps its state in $XDG_DATA_HOME/tailscale, else
+    $HOME/.local/share/tailscale (tailscale paths/paths_unix.go, stateFileUnix).
+    """
+    signs = []
+    home = os.environ.get("HOME") or ""
+    if sys.platform == "darwin" and os.path.isabs(home):
+        signs.append(("app bundle", os.path.join(home, "Applications", "Tailscale.app"), "~/Applications/Tailscale.app"))
+    data = os.environ.get("XDG_DATA_HOME") or ""
+    if os.path.isabs(data):
+        signs.append(("state folder", os.path.join(data, "tailscale"), "$XDG_DATA_HOME/tailscale"))
+    elif os.path.isabs(home):
+        signs.append(("state folder", os.path.join(home, ".local", "share", "tailscale"), "~/.local/share/tailscale"))
+    return signs
 
 
 def tailscaled_signs(
     *,
-    exists: Callable[[str], bool] = os.path.lexists,
-    isdir: Callable[[str], bool] = os.path.isdir,
-    service: Callable[[], bool] = _windows_service_installed,
+    exists: Callable[[str], bool | str] = _exists,
+    isdir: Callable[[str], bool | str] = _is_folder,
+    service: Callable[[], bool | str] = _windows_service_installed,
 ) -> tuple[str, ...]:
-    """The values-free names of the signs that Tailscale is on this machine.
+    """The signs that Tailscale is on this machine, each as "<kind> <path>".
 
     ``serve_config`` asks this when no CLI is found. A CLI that this process
     does not find is not evidence that nothing relays (ruling F3 of Task 7b
     fix round 2). The signs: an installer path of the CLI (also one that
     the trust check refuses), the macOS app bundle, the LocalAPI socket of
-    tailscaled, and on Windows the install folder and the service. The
-    keyword arguments are for tests.
+    tailscaled, the signs that stay while tailscaled is stopped (ruling R3-a),
+    and on Windows the install folder and the service. A check that fails
+    with an error other than "not found" is a sign, and the error type name
+    follows its path. The paths are fixed, with no home path in them, so the
+    card can show them. The keyword arguments are for tests.
     """
     signs = []
+
+    def note(kind: str, path: str, shown: str | None = None, found: bool | str | None = None) -> None:
+        found = exists(path) if found is None else found
+        if found:
+            reason = f" ({found})" if isinstance(found, str) else ""
+            signs.append(f"{kind} {shown or path}{reason}")
+
     install_paths = _tailscale_install_paths()
-    if any(exists(path) for path in install_paths):
-        signs.append("installer path")
-    if sys.platform == "darwin" and exists("/Applications/Tailscale.app"):
-        signs.append("app bundle")
+    for path in install_paths:
+        note("installer path", path)
+    if sys.platform == "darwin":
+        note("app bundle", "/Applications/Tailscale.app")
     if sys.platform == "win32":
-        if any(isdir(ntpath.dirname(path)) for path in install_paths):
-            signs.append("install folder")
-        if service():
-            signs.append("Windows service")
-    elif any(exists(path) for path in _DAEMON_SOCKETS.get(sys.platform, _DAEMON_SOCKETS["unix"])):
-        signs.append("LocalAPI socket")
+        for folder in dict.fromkeys(ntpath.dirname(path) for path in install_paths):
+            note("install folder", folder, found=isdir(folder))
+        note("Windows service", "Tailscale", found=service())
+        return tuple(signs)
+    for path in _DAEMON_SOCKETS.get(sys.platform, _DAEMON_SOCKETS["unix"]):
+        note("LocalAPI socket", path)
+    for kind, path in _STAYING_SIGNS.get(sys.platform, _STAYING_SIGNS["unix"]):
+        note(kind, path)
+    for kind, path, shown in _user_signs():
+        note(kind, path, shown)
     return tuple(signs)
