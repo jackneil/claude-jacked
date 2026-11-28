@@ -60,6 +60,7 @@ import ast
 import copy
 import re
 import warnings
+from dataclasses import dataclass
 
 from jacked.testdiet import loss_braces
 # Declaration and the reasons live in model, so loss_braces needs no import of this module.
@@ -144,30 +145,62 @@ def _python(text: str) -> tuple[list[Declaration], str | None]:
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return _python_lines(text), NOT_PARSED
     found: list[Declaration] = []
-    _python_body(module.body, "", _pytestmark_skips(module.body), 1, found)
+    _python_body(module.body, _Scope("", _pytestmark_skips(module.body), 1, _marks(module.body)), found)
     return found, None
 
 
-def _python_body(body: list[ast.stmt], prefix: str, skipped: bool, cases: int | None,
-                 found: list[Declaration]) -> None:
+@dataclass(frozen=True)
+class _Scope:
+    """The scope of a Python test: its name prefix, its inherited skip mark and cases, and its context.
+
+    ``context`` is the AST dump of each class decorator, class base and
+    ``pytestmark`` statement around the test, with no class name. It goes into
+    ``Declaration.item``, so a move of a test into another marked scope is
+    not the same test (the rename gate).
+    """
+
+    prefix: str
+    skipped: bool
+    cases: int | None
+    context: str
+
+
+def _marks(body: list[ast.stmt]) -> str:
+    """The AST dump of each statement of ``body`` (and of its ``if`` branches) that assigns ``pytestmark``."""
+    found = []
+    for node in body:
+        if isinstance(node, ast.If):
+            found.append(_marks(node.body) + _marks(node.orelse))
+            continue
+        targets = (node.targets if isinstance(node, ast.Assign)
+                   else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else [])
+        if any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets):
+            found.append(ast.dump(node))
+    return "".join(found)
+
+
+def _python_body(body: list[ast.stmt], scope: _Scope, found: list[Declaration]) -> None:
     for node in body:
         if isinstance(node, ast.If):
             for branch in (node.body, node.orelse):
-                _python_body(branch, prefix, skipped, cases, found)
+                _python_body(branch, scope, found)
         elif isinstance(node, ast.ClassDef):
-            marked = skipped or _decorated_skip(node) or _pytestmark_skips(node.body)
-            _python_body(node.body, f"{prefix}{node.name}::", marked, _times(cases, _param_cases(node)),
-                         found)
+            marked = scope.skipped or _decorated_skip(node) or _pytestmark_skips(node.body)
+            heads = "".join(ast.dump(part) for part in (*node.decorator_list, *node.bases, *node.keywords))
+            _python_body(node.body, _Scope(f"{scope.prefix}{node.name}::", marked,
+                                           _times(scope.cases, _param_cases(node)),
+                                           f"{scope.context}|{heads}|{_marks(node.body)}"), found)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
             inner = [sub for stmt in node.body for sub in ast.walk(stmt)]
             asserts = sum(1 for sub in inner if isinstance(sub, ast.Assert)
                           or (isinstance(sub, ast.Call) and _callee(sub.func).startswith("assert")))
             in_body = any(isinstance(sub, ast.Call) and _is_skip_call(sub.func) for sub in inner)
-            number = _times(cases, _param_cases(node))
-            found.append(Declaration(prefix + node.name, asserts, skipped or _decorated_skip(node) or in_body,
+            number = _times(scope.cases, _param_cases(node))
+            found.append(Declaration(scope.prefix + node.name, asserts,
+                                     scope.skipped or _decorated_skip(node) or in_body,
                                      number, () if number is not None else (COMPUTED_CASES,),
                                      body_print("".join(ast.dump(stmt) for stmt in node.body)),
-                                     body_print(ast.dump(_nameless(node)))))
+                                     body_print(f"{scope.context}|{ast.dump(_nameless(node))}")))
 
 
 def _nameless(node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:

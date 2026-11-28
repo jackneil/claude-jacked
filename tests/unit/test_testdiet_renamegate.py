@@ -291,6 +291,18 @@ CONTEXT = {
     "class-cases": (b"import pytest\n\n\n@pytest.mark.parametrize('n', [1])\nclass TestAuth:\n"
                     b"    def test_sign_in(self):\n        assert check('a') is True\n",
                     "tests/test_auth.py::TestAuth::test_sign_in[1]"),
+    # The second security review of 0d445c05: marks that are not skips, and pytestmark forms that the skip rule does
+    # not read. Each change of the context of the test needs the approval.
+    "class-xfail": (b"import pytest\n\n\n@pytest.mark.xfail\nclass TestAuth:\n    def test_sign_in(self):\n"
+                    b"        assert check('a') is True\n", "tests/test_auth.py::TestAuth::test_sign_in"),
+    "class-base": (b"class TestAuth(Base):\n    def test_sign_in(self):\n        assert check('a') is True\n",
+                   "tests/test_auth.py::TestAuth::test_sign_in"),
+    "module-pytestmark-added": (b"import pytest\n\npytestmark = []\npytestmark += [pytest.mark.usefixtures('db')]\n\n\n"
+                                b"def test_sign_in():\n    assert check('a') is True\n",
+                                "tests/test_auth.py::test_sign_in"),
+    "class-pytestmark": (b"import pytest\n\n\nclass TestAuth:\n    pytestmark = [pytest.mark.usefixtures('db')]\n\n"
+                         b"    def test_sign_in(self):\n        assert check('a') is True\n",
+                         "tests/test_auth.py::TestAuth::test_sign_in"),
 }
 #: The source before the rename: the same function in a class with no mark and two cases.
 CONTEXT_OLD = {
@@ -301,6 +313,17 @@ CONTEXT_OLD = {
                     b"    def test_login(self):\n        assert check('a') is True\n",
                     "tests/test_auth.py::TestAuth::test_login[1]"),
 }
+for _name in ("class-xfail", "class-base", "class-pytestmark"):
+    CONTEXT_OLD[_name] = CONTEXT_OLD["class-skip"]
+CONTEXT_OLD["module-pytestmark-added"] = CONTEXT_OLD["module-pytestmark"]
+
+
+def test_a_rename_of_the_class_alone_keeps_the_same_context(tmp_path, monkeypatch):
+    # The class name is not a part of the context: a rename of the class with its marks and bases kept passes.
+    before = b"import pytest\n\n\n@pytest.mark.xfail\nclass TestA(Base):\n    def test_x(self):\n        assert 1\n"
+    after = before.replace(b"TestA", b"TestB")
+    assert _context_lines(tmp_path, monkeypatch, (before, "tests/test_auth.py::TestA::test_x"),
+                          (after, "tests/test_auth.py::TestB::test_x")) == []
 
 
 @pytest.mark.parametrize("case", sorted(CONTEXT))
@@ -308,6 +331,14 @@ def test_a_same_function_whose_context_skips_it_or_changes_its_cases_needs_appro
     # The security review of 5a8066cb: the function AST alone misses a class skip mark, a module pytestmark and the
     # cases of a class parametrize. The gate compares the effective skip state and case count of the scanner too.
     (before, old), (after, new) = CONTEXT_OLD[case], CONTEXT[case]
+    found = _context_lines(tmp_path, monkeypatch, (before, old), (after, new))
+    assert found == [("R001", f"the row renames the protected test {old} to {new}, and the body of the new test is "
+                              f"not the body of the old test apart from its name: {APPROVAL}")], found
+
+
+def _context_lines(tmp_path, monkeypatch, then: tuple[bytes, str], now: tuple[bytes, str]):
+    """The lines of the ID check for a protected rename of the test ``then`` (source, ID) to ``now``."""
+    (before, old), (after, new) = then, now
     hermetic_git(tmp_path, monkeypatch)
     top = make_repo(tmp_path / "repo")
     commits = []
@@ -322,6 +353,4 @@ def test_a_same_function_whose_context_skips_it_or_changes_its_cases_needs_appro
                    protected=PROTECTED)
     sides = Sides(before=_side("pytest", old, *commits[0]), after=_side("pytest", new, *commits[1]), runs=())
     place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
-    found = [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
-    assert found == [("R001", f"the row renames the protected test {old} to {new}, and the body of the new test is "
-                              f"not the body of the old test apart from its name: {APPROVAL}")], found
+    return [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]

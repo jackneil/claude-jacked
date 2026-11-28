@@ -9,7 +9,9 @@ pull request proposes the change, and the run does not make it.
 ``item_print`` gives the print of one test item with its name removed, read
 from a git tree with the scanners of the loss report (``loss_scan``):
 
-- pytest: the AST of the function, with its decorators and its arguments.
+- pytest: the AST of the function, with its decorators and its arguments,
+  and its context: the decorators and bases of each class around it, and
+  each ``pytestmark`` statement of those classes and of the module.
 - vitest, jest and Playwright: the call from ``test`` or ``it`` to the end of
   its callback, with ``.skip`` and an ``.each`` table, and with no title.
 - Go: the function from ``func`` to its last brace, with no name.
@@ -18,7 +20,10 @@ from a git tree with the scanners of the loss report (``loss_scan``):
 The print also holds the skip state and the case count that the scanner
 reads from the context of the test (a skip mark of its class, a module
 ``pytestmark``, the cases of a class parametrize). So the same function in a
-skipped class is not the same test.
+skipped or otherwise marked class is not the same test. A rename of the
+class alone keeps the context. The limit: the fixtures of a class or of a
+``conftest.py``, and an enclosing ``describe`` of a script test, are not a
+part of the print.
 
 The print is None when the tool cannot read the item: the tree does not hold
 its file, the file does not parse or holds a comment or a string that does
