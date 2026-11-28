@@ -1,7 +1,8 @@
 """The git processes of one ``jacked tests`` command, and the answers of ``tree.read_tree_id`` on each repository.
 
-The count of git processes of one ``collect`` and one ``ids`` on a fixed shape is a ratchet: a change that adds a git
-process to these commands must change the number here, so the count cannot creep back. ``read_tree_id`` reads the
+The count of git processes of one ``collect`` and one ``ids`` on a fixed shape is a ratchet: at most the measured count,
+so a change that adds a git process fails, and a git before 2.34 (one more ``add`` for each tree read, with no
+``--sparse``) can be one or two under it. ``read_tree_id`` reads the
 identity of the work tree with one ``git rev-parse``; each other answer (no repository, a bare repository, no commit,
 a git error) keeps its own result.
 """
@@ -26,8 +27,9 @@ from tests.unit.test_testdiet_collect import (
 )
 from tests.unit.test_testdiet_ledger import World, make_world
 
-#: The git processes of one collect of the default lister, and of one ids of a batch that cuts one test. They were
-#: 20 and 12: read_tree_id asked git four times, and ids asked three times for the common git directory.
+#: The most git processes of one collect of the default lister, and of one ids of a batch that cuts one test, measured
+#: with git 2.54. They were 20 and 12: read_tree_id asked git four times, and ids asked three times for the common git
+#: directory. A git before 2.34 retries one add for each tree read, so it can run more: the pins allow that.
 COLLECT_GITS = 14
 IDS_GITS = 10
 
@@ -54,6 +56,12 @@ def _git_processes(monkeypatch) -> list[list[str]]:
     return seen
 
 
+def _retries(seen: list[list[str]]) -> int:
+    """The add calls with no ``--sparse`` that come after an add with it: the retry of a git before 2.34."""
+    names = _names(seen)
+    return sum(1 for before, now in zip(names, names[1:]) if before.startswith("add -A --sparse") and now == "add -A")
+
+
 def _names(seen: list[list[str]]) -> list[str]:
     """The git subcommand of each process, for the message of a failed count."""
     names = []
@@ -69,7 +77,7 @@ def test_one_collect_runs_a_fixed_number_of_git_processes(world, monkeypatch):
     seen = _git_processes(monkeypatch)
     result = invoke("collect", "--runner", "pytest", "--", *lister())
     assert result.exit_code == 0, result.stderr
-    assert len(seen) == COLLECT_GITS, "; ".join(_names(seen))
+    assert len(seen) - _retries(seen) <= COLLECT_GITS, "; ".join(_names(seen))
 
 
 def test_one_ids_runs_a_fixed_number_of_git_processes(world, monkeypatch):
@@ -78,7 +86,7 @@ def test_one_ids_runs_a_fixed_number_of_git_processes(world, monkeypatch):
     seen = _git_processes(monkeypatch)
     result = check_ids(before, after, ledger_file(world))
     assert result.exit_code == 0, result.stderr
-    assert len(seen) == IDS_GITS, "; ".join(_names(seen))
+    assert len(seen) - _retries(seen) <= IDS_GITS, "; ".join(_names(seen))
 
 
 # --------------------------------------------------------------------------- the answers of read_tree_id
