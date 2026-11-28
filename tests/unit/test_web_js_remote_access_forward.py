@@ -231,6 +231,7 @@ const causes = {
     'no CLI, a path not checked': Object.assign({ kept_reason: 'no CLI' }, __CLI__,
         { cli_unchecked: ['LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)'] }),
     'a refused CLI': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: true, cli_fix: __REFUSED__ }),
+    'no CLI, macOS': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_fix: __MAC__ }),
 };
 const rows = [];
 for (const kept of [false, true]) for (const unreadable of [false, true]) for (const cause of Object.keys(causes))
@@ -245,11 +246,22 @@ out({ rows });
 """
 
 
-def test_every_state_claims_only_what_jacked_read(tmp_path):
-    script = _CROSS.replace("__CLI__", json.dumps(CLI_FIELDS)).replace("__REFUSED__", json.dumps(REFUSED_FIX))
+def _mac_fix(monkeypatch):
+    """The real macOS fix of the server (tailscale_cli.cli_fix on darwin)."""
+    from types import SimpleNamespace
+
+    from jacked.service import tailscale_cli
+
+    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform="darwin"))
+    return tailscale_cli.cli_fix()
+
+
+def test_every_state_claims_only_what_jacked_read(tmp_path, monkeypatch):
+    script = (_CROSS.replace("__CLI__", json.dumps(CLI_FIELDS)).replace("__REFUSED__", json.dumps(REFUSED_FIX))
+              .replace("__MAC__", json.dumps(_mac_fix(monkeypatch))))
     rows = _run_js(tmp_path, script, js_file=FORWARD_JS)["rows"]
 
-    assert len(rows) == 90  # 6 fresh renders, 84 kept renders (6 causes)
+    assert len(rows) == 104  # 6 fresh renders, 98 kept renders (7 causes)
     for row in rows:
         html, label = row["html"], {key: value for key, value in row.items() if key != "html"}
         assert EM_DASH not in html, label
@@ -266,6 +278,10 @@ def test_every_state_claims_only_what_jacked_read(tmp_path):
             assert "make sure that" not in html, label
         if row["cause"] == "no CLI, a path not checked":
             assert "clears the lock" not in html, label  # R5-c: an unchecked path is still a sign
+        if row["cause"] == "no CLI, macOS":
+            # Reading 6: the app goes in /Applications first, then "Add Now" and the exec line.
+            first, add_now = html.index("put the Tailscale app in /Applications."), html.index("Add Now")
+            assert first < add_now < html.index("exec &quot;/Applications/Tailscale.app"), label
         if row["cause"] == "a refused CLI":
             assert "does not run the tailscale CLI that it found" in html, label
             assert "shell script" not in html and "a link to it" not in html and "in place of" not in html, label

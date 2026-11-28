@@ -107,6 +107,9 @@ def test_each_folder_that_the_fix_names_is_a_named_folder_that_the_service_searc
         # /usr/local/bin/tailscale. The app binary and /bin/sh of the script are no folder for the CLI.
         paths = [path.rstrip(".") for path in _FOLDER.findall(fix) if ".app/" not in path and path != "/bin/sh"]
         named = [posixpath.dirname(path) if path.endswith("/tailscale") else path for path in paths]
+        # "Put the Tailscale app in /Applications": the folder of the app binary, which jacked searches.
+        named = [posixpath.dirname("/Applications/" + tailscale_cli._MAC_APP_BINARY) if path == "/Applications" else path
+                 for path in named]
 
         assert set(named) <= set(tailscale_cli.cli_folders()) & set(service_searched), (named, fix)
         assert "/opt/x/bin" not in fix and "/home/owner" not in fix and "~/" not in fix
@@ -138,6 +141,20 @@ def test_the_darwin_fix_uses_the_labels_of_the_app(monkeypatch):
     assert "chmod +x /usr/local/bin/tailscale" in fix and "executable" in fix
     assert "Do not use a link to the app binary" in fix
     assert "a link to it" not in fix
+
+
+def test_the_darwin_fix_first_puts_the_app_in_applications(monkeypatch):
+    """Reading 6 of round 5, accepted by the lead. This fix shows only when no
+    trusted app is in /Applications or ~/Applications: jacked runs a trusted
+    one directly, and a refused one gets the reinstall fix. So the first step
+    puts the app there, and the "Add Now" steps and the exec line come after it."""
+    _on(monkeypatch, "darwin", _service_path("darwin"))
+
+    fix = tailscale_cli.cli_fix()
+
+    assert fix.startswith("put the Tailscale app in /Applications. ")
+    assert fix.index("in /Applications. ") < fix.index('"Add Now"') < fix.index('exec "/Applications/Tailscale.app')
+    assert "Install it again if it is there already." in fix
 
 
 def test_the_darwin_fix_has_one_instruction_per_sentence(monkeypatch):

@@ -125,10 +125,20 @@ def any_refused(signs) -> bool:
 
 
 def _mac_fix() -> str:
-    """The macOS fix, one instruction for each sentence, in the labels of the app (R5-a)."""
+    """The macOS fix, one instruction for each sentence, in the labels of the app (R5-a).
+
+    This fix shows only when no trusted app is in /Applications or
+    ~/Applications: ``tailscale_program`` runs a trusted one directly, and a
+    refused one gets the reinstall fix (R5-b). So its first step puts the app
+    in /Applications, and the CLI integration and the script (whose exec line
+    names /Applications) come after that step (reading 6 of round 5).
+    """
     labels = MAC_CLI_LABELS
     return (
-        "use the CLI integration of the Standalone variant of the Tailscale app. "
+        "put the Tailscale app in /Applications. "
+        "Install it again if it is there already. "
+        "jacked then runs the app binary at the next check. "
+        "Use the CLI integration of the Standalone variant of the Tailscale app if jacked still finds no tailscale CLI. "
         f'Select "{labels["macMenuSettingsWindowedTitle"]}" in the Tailscale menu. '
         f'Find the row "{labels["mac_tailscaleCLITitle"]}". '
         f'Use the control in that row to open the sheet "{labels["addToPathHeader"]}". '
