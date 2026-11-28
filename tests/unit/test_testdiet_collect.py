@@ -1889,6 +1889,25 @@ def test_ledger_verify_in_a_second_clone_gives_the_one_line_of_ruling_50(repo, h
     assert "Traceback" not in result.output + result.stderr
 
 
+@pytest.mark.parametrize("change", ["removed", "edited"])
+def test_ledger_verify_refuses_a_row_that_changes_after_the_last_ids(repo, here, change):
+    # Ruling 45, the quality reviewer's note (R3-1; restored in R4-5, after 4b7f1b79 cut it by mistake): ledger.json is a run file, so ruling 43 does not see a row that is
+    # removed or edited after the last ids. The check record of the last batch does.
+    _batch_1_done(repo)
+    value = read_ledger(repo)
+    if change == "removed":
+        value["rows"] = [row for row in value["rows"] if row["key"] != "R001"]
+        such = "the row R001 is gone"
+    else:
+        value["rows"][0]["id"] = SUBJECT
+        such = "the row R001 changed"
+    write_ledger(repo, value)
+    commit_all(repo.repo, "a row changes after the last ids")
+    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
+    assert f"{HISTORY_LINE} (1 change, such as {such}): the rows of a checked batch are history, and only the " \
+           "restore of ruling 4 can change one" in verify, verify
+
+
 def test_ledger_verify_refuses_a_forged_last_entry_that_hides_a_later_commit(repo, here):
     # Round 3 probe 1 (the limit of ruling 43): after the last ids, a commit drops a test, and the ledger re-points
     # batches.1.after at the new HEAD tree, so the HEAD check of ruling 43 sees no difference. The check record of
