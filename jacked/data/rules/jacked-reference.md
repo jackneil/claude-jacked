@@ -431,10 +431,11 @@ skills, and the `swarm`, `goal-maker`, `browser-reset`, and `jacked-setup`
 commands (each is wired to Claude Code machinery Codex has no analog for).
 Upgrades prune any previously-shipped copies of these.
 
-Codex does not start the `cleanup` command or the `review-animations` skill
-by itself. Each one sets `disable-model-invocation: true`, so the install gives
-its Codex skill an `agents/openai.yaml` with `allow_implicit_invocation: false`.
-To start one in Codex, type `$cleanup` or `$review-animations`.
+Codex does not start the `cleanup` command or the `review-animations` and
+`test-diet` skills by itself. Each one sets `disable-model-invocation: true`, so
+the install gives its Codex skill an `agents/openai.yaml` with
+`allow_implicit_invocation: false`. To start one in Codex, type `$cleanup`,
+`$review-animations` or `$test-diet`.
 
 Manifest and uninstall: everything above is recorded in
 `~/.codex/jacked-codex-manifest.json` (skills, prompts, agents, mcp, hooks), which
