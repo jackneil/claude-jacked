@@ -1,4 +1,7 @@
-"""Tests moved from test_testdiet_junit.py, as they were: same-ID elements, by runner."""
+"""Tests moved from test_testdiet_junit.py, as they were.
+
+The sections: same-ID elements, by runner.
+"""
 
 from __future__ import annotations
 
@@ -13,7 +16,7 @@ import pytest
 from jacked.testdiet.junit import read_junit
 from tests._testdiet import REPORT_ROOT, fixture_project, fixture_reports, provenance
 
-from tests.unit.test_testdiet_junit import (  # noqa: F401 -- fixtures by name, autouse fixtures too
+from tests.unit.test_testdiet_junit import (
     _write,
 )
 
