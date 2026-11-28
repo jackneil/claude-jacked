@@ -522,8 +522,6 @@ def test_a_second_test_with_an_id_that_was_there_is_new_and_needs_a_row(world):
                             "in renamed_to or restores it"]
 
 
-
-
 def test_a_removal_with_no_row_is_a_problem(world):
     problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [])
     assert texts(problems) == [f"the test {SUBJECT} is gone after batch 1, and no applied delete, consolidate or "

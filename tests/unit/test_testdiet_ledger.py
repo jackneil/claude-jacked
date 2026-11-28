@@ -1277,6 +1277,28 @@ def test_cli_ledger_verify_reads_each_proof_patch_from_head(repo, monkeypatch, c
     assert ready.exit_code == 0 and ready.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."]
 
 
+def test_cli_ledger_verify_reads_the_run_folder_one_time(repo, monkeypatch):
+    # R5-9: verify read the run folder three times (committed_ledger, _chain, the report check), and each read runs
+    # git rev-parse --git-common-dir. Now the command reads it one time and gives it to each step.
+    monkeypatch.chdir(repo.top)
+    path = _write_ledger(repo, make_ledger(repo, [covered_row(repo)]))
+    commit_all(repo.top, "the ledger")
+    calls = []
+    real = ledger.run_folder
+
+    def counting(place):
+        calls.append(place.ledger_dir)
+        return real(place)
+
+    from jacked.testdiet import ledger_command
+
+    monkeypatch.setattr(ledger, "run_folder", counting)
+    monkeypatch.setattr(ledger_command, "run_folder", counting)
+    result = CliRunner().invoke(main, ["tests", "ledger", "verify", str(path)], catch_exceptions=False)
+    assert result.exit_code == 0, result.stderr
+    assert len(calls) == 1, calls
+
+
 def test_a_row_id_with_a_newline_and_an_escape_prints_one_line_with_no_escape_byte(repo, monkeypatch):
     monkeypatch.chdir(repo.top)
     test_id = "tests/a.py::t\x1b[31mred\nnext"

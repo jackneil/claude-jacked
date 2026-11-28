@@ -35,7 +35,11 @@ def verify_command(path: Path) -> int:
         top = tree.work_tree_top(Path(os.getcwd()))
         given = Path(os.path.abspath(path))
         place = LedgerPlace(store=tree.store_dir(top), ledger_dir=given.parent, top=top)
-        ledger, line = committed_ledger(place, given.name)
+        folder = run_folder(place)  # R5-9: one read of the run folder, for each step below
+        ledger, line = committed_ledger(place, given.name, folder)
+    except LinkError as exc:  # the line of verify_ledger for a linked folder, one time
+        print_problems([Problem(None, f"the ledger cannot be checked: {exc}")])
+        return 1
     except (LedgerError, tree.TreeError, OSError) as exc:
         # git's error line can hold the home path: the line goes through the redaction of print_problems.
         print_problems([Problem(None, f"the ledger cannot be read: {error_text(exc)}")])
@@ -43,13 +47,13 @@ def verify_command(path: Path) -> int:
     if ledger is None:
         print_problems([Problem(None, line)])
         return 1
-    problems = verify_ledger(ledger, place)
+    problems = verify_ledger(ledger, place, folder=folder)
     if problems:
         print_problems(problems)
         return 1
     count = len(ledger.get("rows") or [])
     rows = f"{count} row{'' if count == 1 else 's'}"
-    if run_folder(place) is None:
+    if folder is None:
         # The report mode: the ledger is in no commit and has no HEAD tie, so its result is no verdict for a PR.
         emit(f"the ledger is a report outside the work tree, not a gate: it gives no ready verdict for a pull "
              f"request. Its {rows} pass the checks of a report.")
@@ -58,19 +62,16 @@ def verify_command(path: Path) -> int:
     return 0
 
 
-def committed_ledger(place: LedgerPlace, name: str) -> tuple[Mapping | None, str]:
+def committed_ledger(place: LedgerPlace, name: str, folder: str | None) -> tuple[Mapping | None, str]:
     """The ledger to check, from the blob of HEAD, or None and the line that says why.
 
     The file ``name`` of the ledger folder is read in that folder, never at a
     path that the OS resolves another way. Its value must be the value of the
     blob of HEAD at the same path: the values compare, not the bytes, so a
     checkout with other line ends (``core.autocrlf``) is the same ledger.
+    ``folder`` is the run folder of the ledger (``run_folder``), or None.
     """
     data = read_ledger_bytes(Path(place.ledger_dir) / name)
-    try:
-        folder = run_folder(place)
-    except LinkError as exc:  # the line of verify_ledger for a linked folder, one time
-        return None, f"the ledger cannot be checked: {exc}"
     if folder is None:
         return parse_ledger(data), ""
     rel = name if folder == "." else f"{folder}/{name}"

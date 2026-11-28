@@ -117,21 +117,28 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
     ['test_imp.py', 'tests/test_imp.py']
     """
     tree: _DottedTree | None = None  # built on the first ID that needs it
+    named: dict[str, set[str]] = {}  # R5-9: one resolve of each dotted name (a class has many IDs)
     files: set[str] = set()
     separator = ids.FILE_SEPARATORS["pytest"]
+
+    def holds(rel: str) -> bool:  # the file of a doctest text item, from the gate folder or any other folder
+        return rel in entries or any(path.endswith(f"/{rel}") for path in entries)
+
     for test_id in test_ids:
         head = test_id.split(separator, 1)[0]
         if separator in test_id and (not head or head.startswith(".")):
             files.add("")  # R4-3: -c, --rootdir or a plugin item gives an empty file part
             continue
-        found = file_of("pytest", test_id, lambda rel: rel in entries or any(path.endswith(f"/{rel}") for path in entries))
+        found = file_of("pytest", test_id, holds)
         if found is not None:
             files.add(found)
         elif _outside(head):
             files.add(head)  # absolute, or with "..": the check refuses it
         else:
-            tree = tree or _DottedTree(entries)
-            files |= tree.named_below(head)
+            if head not in named:
+                tree = tree or _DottedTree(entries)
+                named[head] = tree.named_below(head)
+            files |= named[head]
     return files
 
 

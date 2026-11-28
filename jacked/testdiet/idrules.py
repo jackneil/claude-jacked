@@ -236,14 +236,14 @@ class _Flow:
                                  "test of that ID that another row does not claim: the restored test must be added "
                                  f"in batch {self.batch}")
             else:
-                self._row(label, f"the row restores the test {one_line(test_id)}, and batch {self.batch} added {left} "
-                                 f"test{'' if left == 1 else 's'} of that ID that no other row claims, for {rows} "
+                self._row(label, f"the row restores the test {one_line(test_id)}, and batch {self.batch} added "
+                                 f"{_tests(left)} of that ID that no other row claims, for {rows} "
                                  f"restore rows: each restored test must be added in batch {self.batch}")
 
     def _arrival_line(self, test_id: str, arrived: int) -> str:
         claimed = self.claimed[test_id]
         start = (_new(test_id, self.before[test_id], self.after[test_id]) if self.after[test_id] > self.before[test_id]
-                 else f"{arrived} test{'' if arrived == 1 else 's'} with the ID {one_line(test_id)} came in")
+                 else f"{_tests(arrived)} with the ID {one_line(test_id)} came in")
         if not claimed and test_id not in self.givers and test_id not in self.merged:
             return (f"{start} after batch {self.batch}, and no applied row of batch {self.batch} names it in "
                     "renamed_to or restores it")

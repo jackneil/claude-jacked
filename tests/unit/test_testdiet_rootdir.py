@@ -352,6 +352,19 @@ def test_ids_accepts_a_run_with_module_level_skips_as_a_ref(scratch, monkeypatch
     assert not [text for text in ids.stderr.splitlines() if "rootdir" in text], ids.stderr
 
 
+def test_the_run_files_resolve_each_dotted_name_one_time(monkeypatch):
+    # R5-9: named_below ran for each test ID, so a shifted run of a large class resolved one name many times.
+    from jacked.testdiet import pytest_rootdir
+
+    calls = []
+    real = pytest_rootdir._DottedTree.named_below
+    monkeypatch.setattr(pytest_rootdir._DottedTree, "named_below",
+                        lambda self, dotted: calls.append(dotted) or real(self, dotted))
+    test_ids = [f"test_a.TestGroup::test_{number}" for number in range(50)]
+    assert pytest_rootdir._run_files({"tests/test_a.py": None}, test_ids) == {"test_a.py"}
+    assert calls == ["test_a.TestGroup"]
+
+
 def test_a_pytest_run_that_is_not_full_gets_no_rootdir_line(scratch, monkeypatch):
     # Only a full run can be a ref of ids, so only a full run gets the check (ruling 51).
     files, args, _ = RUNS["shifted"]

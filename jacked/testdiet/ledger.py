@@ -188,17 +188,23 @@ def outside_run_folder(place: LedgerPlace, expected: str, actual: str) -> list[s
     return outside_paths(Path(place.top), run_folder(place), expected, actual)
 
 
-def verify_ledger(ledger, place: LedgerPlace) -> list[Problem]:
+#: The default of ``verify_ledger``: it reads the run folder itself.
+_READ_FOLDER = object()
+
+
+def verify_ledger(ledger, place: LedgerPlace, *, folder: str | None | object = _READ_FOLDER) -> list[Problem]:
     """Return each problem of ``ledger`` at ``place``. An empty list means that the ledger is ready.
 
-    It never raises: a check that cannot run is a problem too.
+    It never raises: a check that cannot run is a problem too. ``folder`` is
+    the run folder (``run_folder``) when the caller has read it, so no second
+    ``git rev-parse`` runs (R5-9); a caller that gives it has handled a link.
     """
     if not isinstance(ledger, Mapping):
         return [Problem(None, "the ledger is not a JSON object")]
     check = Check(ledger=ledger, place=place)
     try:
         ledger_rows.check_static(check, Path(place.top))
-        _chain(check)
+        _chain(check, folder)
         if _history(check):
             return check.problems  # ruling 50: the checks below read the same store, so they add no new cause
         baseline.check_baseline(check)
@@ -210,13 +216,16 @@ def verify_ledger(ledger, place: LedgerPlace) -> list[Problem]:
     return check.problems
 
 
-def _chain(check: Check) -> None:
+def _chain(check: Check, folder: str | None | object) -> None:
     """The run folder, the batch entries, the applied rows and each link of the chain modulo the run folder."""
-    try:
-        check.folder = run_folder(check.place)
-    except LinkError as exc:
-        check.add(None, f"the ledger cannot be checked: {exc}")
-        return
+    if folder is not _READ_FOLDER:
+        check.folder = folder
+    else:
+        try:
+            check.folder = run_folder(check.place)
+        except LinkError as exc:
+            check.add(None, f"the ledger cannot be checked: {exc}")
+            return
     if check.folder is not None and not is_run_folder(check.folder):
         check.add(None, f"the ledger must be in a run folder docs/test-diet/<name> of the work tree, and "
                         f"{one_line(check.folder)} is not one")
