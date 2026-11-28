@@ -60,7 +60,7 @@ import ast
 import copy
 import re
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from jacked.testdiet import loss_braces
 # Declaration and the reasons live in model, so loss_braces needs no import of this module.
@@ -153,9 +153,9 @@ def _python(text: str) -> tuple[list[Declaration], str | None]:
 class _Scope:
     """The scope of a Python test: its name prefix, its inherited skip mark and cases, and its context.
 
-    ``context`` is the AST dump of each class decorator, class base and
-    head (``_head``: each statement that is not a def) around the test, with
-    no class name. It goes into
+    ``context`` is the head of the module and of each class around the test
+    (``_head``: all but the test functions, with no class name), and the
+    branch of each ``if`` that holds the test. It goes into
     ``Declaration.item``, so a move of a test into another marked scope is
     not the same test (the rename gate).
     """
@@ -167,21 +167,27 @@ class _Scope:
 
 
 def _head(body: list[ast.stmt]) -> str:
-    """The AST dump of the head of a module or a class: each statement of ``body`` that is not a def.
+    """The AST dump of a module or a class apart from its test functions: the context of each test in it.
 
-    A function and a class are left out (a class reads its own head when the
-    scan goes into it). An ``if`` gives its condition and the head of each
-    branch, so a test inside it is not a part of its own context. Each other
-    statement goes in whole: an import, an assignment, a call, a ``with``
-    block. A rule that reads only some forms (an assignment to
-    ``pytestmark``) misses a star import or a built name, so the head is the
-    whole of it, and any change of it is a change of the context.
+    Each statement goes in whole (an import, an assignment, a ``with`` block,
+    a helper or a fixture def, a helper class), except a test function
+    (``test*``), whose own body is the item of that test. A class gives its
+    decorators, bases and keywords and its own head, so a test method of a
+    class is left out the same way. An ``if`` gives its condition and the head
+    of each branch. So the print of a test changes when any part of its file
+    changes, other than a test function. The fixtures of a ``conftest.py`` and
+    of a plugin are in other files, and are not a part of it.
     """
     found = []
     for node in body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
             continue
-        if isinstance(node, ast.If):
+        if isinstance(node, ast.ClassDef):
+            heads = "".join(ast.dump(part) for part in (*node.decorator_list, *node.bases, *node.keywords))
+            inner = _head(node.body)
+            if heads or inner:  # a class of test functions alone adds nothing outside its own tests
+                found.append(f"class({heads})[{inner}]")
+        elif isinstance(node, ast.If):
             found.append(f"if({ast.dump(node.test)})[{_head(node.body)}]else[{_head(node.orelse)}]")
         else:
             found.append(ast.dump(node))
@@ -191,8 +197,10 @@ def _head(body: list[ast.stmt]) -> str:
 def _python_body(body: list[ast.stmt], scope: _Scope, found: list[Declaration]) -> None:
     for node in body:
         if isinstance(node, ast.If):
-            for branch in (node.body, node.orelse):
-                _python_body(branch, scope, found)
+            # The branch that holds a test is a part of its context: a move into a branch decides when it exists.
+            for side, branch in (("body", node.body), ("orelse", node.orelse)):
+                _python_body(branch, replace(scope, context=f"{scope.context}|if({ast.dump(node.test)}):{side}"),
+                             found)
         elif isinstance(node, ast.ClassDef):
             marked = scope.skipped or _decorated_skip(node) or _pytestmark_skips(node.body)
             heads = "".join(ast.dump(part) for part in (*node.decorator_list, *node.bases, *node.keywords))

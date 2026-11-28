@@ -386,13 +386,42 @@ def test_each_change_of_the_head_of_the_module_is_a_part_of_the_context(tmp_path
         f"body of the new test is not the body of the old test apart from its name: {APPROVAL}"], found
 
 
-def test_another_def_of_the_module_is_not_a_part_of_the_context(tmp_path, monkeypatch):
-    # The defs are left out of the head: a new helper or test beside the renamed test is no context, so it passes.
+def test_another_test_of_the_module_is_not_a_part_of_the_context(tmp_path, monkeypatch):
+    # The context is the whole file apart from its test functions: a new test beside the renamed test is no context.
     found = _context_lines(tmp_path, monkeypatch,
                            (_TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
-                           (b"def helper():\n    return 3\n\n\nclass TestOther:\n    LIMIT = 2\n\n\n"
-                            + _TEST_BODY.replace(b"{name}", b"sign_in"), "tests/test_auth.py::test_sign_in"))
+                           (b"def test_other():\n    assert 2\n\n\nclass TestOther:\n    def test_more(self):\n"
+                            b"        assert 3\n\n\n" + _TEST_BODY.replace(b"{name}", b"sign_in"),
+                            "tests/test_auth.py::test_sign_in"))
     assert found == []
+
+
+#: The fifth security review (of 991c9a7e): a def that is not a test runs at import time or wraps each test (a
+#: fixture), and a branch of an if decides when a test exists. Each one is a part of the context.
+OUTSIDE_TESTS = {
+    "autouse-fixture": (b"import pytest\n\n\n",
+                        b"import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _off():\n    pytest.skip('off')\n\n\n"),
+    "helper-def": (b"\n", b"def helper():\n    return 3\n\n\n"),
+    "helper-class": (b"\n", b"class Helper:\n    LIMIT = 2\n\n\n"),
+}
+
+
+@pytest.mark.parametrize("form", sorted(OUTSIDE_TESTS))
+def test_each_def_that_is_not_a_test_is_a_part_of_the_context(tmp_path, monkeypatch, form):
+    head_before, head_after = OUTSIDE_TESTS[form]
+    found = _context_lines(tmp_path, monkeypatch,
+                           (head_before + _TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
+                           (head_after + _TEST_BODY.replace(b"{name}", b"sign_in"), "tests/test_auth.py::test_sign_in"))
+    assert len(found) == 1 and "is not the body of the old test apart from its name" in found[0][1], found
+
+
+def test_a_move_of_a_test_into_a_branch_of_an_if_is_a_change_of_its_context(tmp_path, monkeypatch):
+    head = b"import sys\n\nif sys.version_info >= (3, 11):\n    LIMIT = 1\n"
+    found = _context_lines(tmp_path, monkeypatch,
+                           (head + b"\n\n" + _TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
+                           (head + b"    def test_sign_in():\n        assert check('a') is True\n",
+                            "tests/test_auth.py::test_sign_in"))
+    assert len(found) == 1 and "is not the body of the old test apart from its name" in found[0][1], found
 
 
 def test_a_test_inside_a_module_if_keeps_its_context_when_only_its_name_changes(tmp_path, monkeypatch):
