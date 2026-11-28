@@ -231,3 +231,19 @@ def test_another_address_with_the_same_error_has_its_own_line(monkeypatch, caplo
         serve_config.can_bind(ip)
 
     assert len(_bind_lines(caplog)) == 2
+
+
+def test_the_bind_error_line_names_an_address_not_a_client(caplog):
+    """Review L5 of PR-2: the same test checks a client address and the target
+    of a raw TCP forward in the serve config (_reaches_this_machine), so the
+    line names neither as a client."""
+    import logging
+
+    from jacked.service import serve_config
+
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    serve_config._warn_bind_error("100.64.0.7", "EMFILE")
+
+    line = caplog.records[-1].getMessage()
+    assert line == "Could not test whether an address is on this machine (EMFILE). jacked counts it as this machine."
+    assert "client" not in line

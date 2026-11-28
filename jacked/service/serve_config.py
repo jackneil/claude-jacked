@@ -147,6 +147,9 @@ def _end_bind_errors(address: str) -> None:
 def _warn_bind_error(address: str, name: str) -> None:
     """One values-free WARNING per address and error name per interval, with the folded count.
 
+    The line names "an address": the same test reads a client address
+    (``is_this_machine``) and the target of a raw TCP forward in the serve
+    config (``_reaches_this_machine``), and both count as this machine (review L5).
     The interval is ``mutation_gate.DENIAL_LOG_INTERVAL_SECONDS``, the fold of
     the denial lines, counted from the last line of the key. An error inside
     that interval is folded. Each key is independent: an error of one key
@@ -161,7 +164,7 @@ def _warn_bind_error(address: str, name: str) -> None:
             return
         _bind_warnings[key] = (now, 0, False)
     logger.warning(
-        "Could not test whether a client address is on this machine (%s). jacked counts it as this machine.%s",
+        "Could not test whether an address is on this machine (%s). jacked counts it as this machine.%s",
         name,
         f" ({folded} more since the last line)" if folded else "",
     )

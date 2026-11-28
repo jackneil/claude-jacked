@@ -31,7 +31,7 @@ from jacked.service import serve_config, serve_forward, serve_lifespan
 from tests.unit.service.test_serve_config import _patch_sockets, _Socket
 
 A, B, C = "100.64.0.9", "fe80::1", "192.0.2.7"
-_FRESH = re.compile(r"Could not test whether a client address is on this machine \((\w+)\)\. "
+_FRESH = re.compile(r"Could not test whether an address is on this machine \((\w+)\)\. "
                     r"jacked counts it as this machine\.(?: \((\d+) more since the last line\))?$")
 _COUNT = re.compile(r"(\d+) more bind tests failed \((\w+)\) (since the last line|before a bind of that address worked)\.$")
 
@@ -130,7 +130,7 @@ class _Run:
 
 
 def _fresh(name, folded=0):
-    return f"Could not test whether a client address is on this machine ({name}). jacked counts it as this machine." + (
+    return f"Could not test whether an address is on this machine ({name}). jacked counts it as this machine." + (
         f" ({folded} more since the last line)" if folded else "")
 
 
