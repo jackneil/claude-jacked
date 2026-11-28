@@ -21,26 +21,12 @@ scope keeps out) has no case, and no case never equals a case.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from jacked.testdiet import history, record
 from jacked.testdiet.idset import IdSet
-from jacked.testdiet.model import CaseResult, RunMeta
-
-
-def run_cases(tests: Iterable[CaseResult]) -> dict[str, Counter[str]]:
-    """The count of the cases of each test ID in each state.
-
-    >>> from jacked.testdiet.model import CaseResult
-    >>> run_cases([CaseResult(id="a", file=None, seconds=None, state="passed", failure_type=None, attempts=1,
-    ...                       count=2)])
-    {'a': Counter({'passed': 2})}
-    """
-    found: dict[str, Counter[str]] = {}
-    for case in tests:
-        found.setdefault(case.id, Counter())[case.state] += case.count
-    return found
+from jacked.testdiet.model import RunMeta, run_cases
 
 
 def describe(cases: Counter[str]) -> str:

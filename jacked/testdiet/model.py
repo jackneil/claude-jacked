@@ -8,7 +8,8 @@ import os
 import re
 import sys
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
@@ -194,6 +195,19 @@ class CaseResult:
     attempts: int
     count: int = 1
     state_counts: tuple[tuple[str, int], ...] = ()
+
+
+def run_cases(tests: Iterable[CaseResult]) -> dict[str, Counter[str]]:
+    """The count of the cases of each test ID in each state (``idset`` and ``renamefacts`` read it).
+
+    >>> run_cases([CaseResult(id="a", file=None, seconds=None, state="passed", failure_type=None, attempts=1,
+    ...                       count=2)])
+    {'a': Counter({'passed': 2})}
+    """
+    found: dict[str, Counter[str]] = {}
+    for case in tests:
+        found.setdefault(case.id, Counter())[case.state] += case.count
+    return found
 
 
 @dataclass(frozen=True)

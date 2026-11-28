@@ -15,7 +15,7 @@ from pathlib import Path
 
 from jacked.testdiet import baseline, history, ids, record, store, tree
 from jacked.testdiet.ledger_model import file_of, resolve_files
-from jacked.testdiet.model import KNOWN_RUNNERS, RunMeta, TreeId, error_text, git_name, one_line
+from jacked.testdiet.model import KNOWN_RUNNERS, RunMeta, TreeId, error_text, git_name, one_line, run_cases
 from jacked.testdiet.treefiles import file_folder
 
 
@@ -91,19 +91,29 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
     if found is not None and meta is not None:
         raise RefError("it names a collection and a run of the history")
     if found is not None:
-        if found.runner in ids.LISTING_OMITS_SKIPPED:
-            raise RefError(f"it is a collection of {found.runner}, whose listing omits skipped tests: use the run IDs "
-                           "of the two gates as the refs (jacked tests run --kind full), from batch 1 on")
-        if not found.tree.clean:
-            raise RefError("its collection has a tree with changes that are not committed")
-        files = {file_of(found.runner, test_id, _listed) for test_id in found.ids} - {None}
-        source = {file_of(found.runner, test_id, _listed) for test_id in found.ids
-                  if ids.in_source(found.runner, test_id)}
-        return IdSet(ids=Counter(found.ids), tree=found.tree, command_sha=found.command_sha, states=None,
-                     files=frozenset(files), folder=found.folder, runner=found.runner,
-                     source_files=frozenset(source - {None}))
+        return _collection_side(found)
     if meta is None:
         raise RefError("it is not a collection or a run in the history of this clone")
+    return _run_side(store_path, meta)
+
+
+def _collection_side(found) -> IdSet:
+    """The side of the collection ``found`` (``store.Collection``), or ``RefError`` (ruling 37)."""
+    if found.runner in ids.LISTING_OMITS_SKIPPED:
+        raise RefError(f"it is a collection of {found.runner}, whose listing omits skipped tests: use the run IDs "
+                       "of the two gates as the refs (jacked tests run --kind full), from batch 1 on")
+    if not found.tree.clean:
+        raise RefError("its collection has a tree with changes that are not committed")
+    files = {file_of(found.runner, test_id, _listed) for test_id in found.ids} - {None}
+    source = {file_of(found.runner, test_id, _listed) for test_id in found.ids
+              if ids.in_source(found.runner, test_id)}
+    return IdSet(ids=Counter(found.ids), tree=found.tree, command_sha=found.command_sha, states=None,
+                 files=frozenset(files), folder=found.folder, runner=found.runner,
+                 source_files=frozenset(source - {None}))
+
+
+def _run_side(store_path: Path, meta: RunMeta) -> IdSet:
+    """The side of the run ``meta``: a full run that proves a clean tree, of a known runner that has run refs."""
     if meta.kind != "full":
         # Spec M1: a targeted run selects fewer tests, so it hides a removal. Ruling 40 and the pin of
         # id_command_sha are a second guard, not this one.
@@ -115,7 +125,7 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
         reason = "its tree has changes that are not committed"
     if reason is None and not meta.command_sha:
         reason = "it has no command SHA"
-    data = history.load_tests(store_path, ref) if reason is None else None
+    data = history.load_tests(store_path, meta.id) if reason is None else None
     if reason is None and data is None:
         reason = "it has no test data"
     if reason is not None:
@@ -130,19 +140,22 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
         raise RefError(f"it is a run of {runner}, whose JUnit report omits each #[ignore] test: use the collections of "
                        "the JSON listing as the refs (jacked tests collect --runner nextest -- cargo nextest list "
                        "--message-format json), from batch 1 on")
+    return _cases_side(meta, runner, data.tests)
+
+
+def _cases_side(meta: RunMeta, runner: str, tests) -> IdSet:
+    """The side of the cases ``tests`` of the run ``meta`` of ``runner``: the count and the states of each ID."""
     states: dict[str, tuple[str, ...]] = {}
-    counts: Counter[str] = Counter()
-    cases: dict[str, Counter[str]] = {}
     files: set[str] = set()
     source: set[str] = set()
-    for case in data.tests:
+    for case in tests:
         states[case.id] = (*states.get(case.id, ()), case.state)
-        counts[case.id] += case.count
-        cases.setdefault(case.id, Counter())[case.state] += case.count
         named = {case.file, file_of(runner, case.id)} - {None}
         files |= named
         if ids.in_source(runner, case.id):
             source |= named
+    cases = run_cases(tests)
+    counts = Counter({test_id: sum(found.values()) for test_id, found in cases.items()})
     return IdSet(ids=counts, tree=meta.tree, command_sha=meta.command_sha,
                  states={test_id: baseline.state_of(found_states) for test_id, found_states in states.items()},
                  files=frozenset(files), folder=meta.folder or ".", runner=runner, source_files=frozenset(source),
