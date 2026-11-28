@@ -934,7 +934,7 @@ def test_a_pattern_that_matches_a_production_name_names_no_test_file(pattern, ke
     # The ruling 41 amendment: the check reads what a pattern matches, not its syntax (?*.py got past that).
     from jacked.testdiet import pytest_files
 
-    assert pytest_files._patterns(pattern) == ((pattern,) if kept else ())
+    assert pytest_files._patterns(pattern, "ini") == ((pattern,) if kept else ())
 
 
 @pytest.mark.parametrize("pattern", ["?*.py", "[!t]*.py"])
@@ -979,8 +979,54 @@ _REAL_CONFIGS = {
     ".pytest.ini": b"[pytest]\npython_files = check_*.py tests.py\n",
     ".pytest.toml": b"[pytest]\npython_files = [\"check_*.py\", \"tests.py\"]\n",
     "pyproject.toml-native": b"[tool.pytest]\npython_files = [\"check_*.py\", \"tests.py\"]\n",
+    # Round 3: the INI rules of iniconfig, which pytest uses. An inline comment stays in the value, so shlex makes
+    # "#" and "tests.py" two more patterns (a reader that strips the comment collects no tests.py).
+    "pytest.ini-inline-hash": b"[pytest]\npython_files = check_*.py  # tests.py\n",
+    "pytest.ini-inline-semicolon": b"[pytest]\npython_files = check_*.py ; tests.py\n",
+    # A comment line in a continuation is no part of the value.
+    "pytest.ini-continuation-comment": b"[pytest]\npython_files =\n    check_*.py\n    # tests.py\n",
+    # iniconfig merges no [DEFAULT] section into [pytest] (configparser does): the pytest default applies.
+    "pytest.ini-default-section": b"[DEFAULT]\npython_files = check_*.py\n\n[pytest]\nxfail_strict = true\n",
+    # pytest reads [tool:pytest] first, so a plain [pytest] beside it is not an error.
+    "setup.cfg-both-sections": b"[tool:pytest]\npython_files = check_*.py tests.py\n\n[pytest]\npython_files = x\n",
+    # An empty [tool.pytest.ini_options] beside [tool.pytest] is not "both" for pytest.
+    "pyproject.toml-native-empty-ini": (b"[tool.pytest]\npython_files = [\"check_*.py\", \"tests.py\"]\n\n"
+                                        b"[tool.pytest.ini_options]\n"),
     "none": None,
 }
+
+#: Configs that pytest refuses: the rule gives the default and says that the file cannot be read.
+_REFUSED_CONFIGS = {
+    "pytest.toml-text": b"[pytest]\npython_files = \"check_*.py\"\n",
+    "setup.cfg-plain-section": b"[pytest]\npython_files = check_*.py\n",
+    "pytest.ini-two-names": b"[pytest]\npython_files = check_*.py\npython_files = tests.py\n",
+    "pyproject.toml-both": (b"[tool.pytest]\npython_files = [\"check_*.py\"]\n\n"
+                            b"[tool.pytest.ini_options]\npython_files = \"tests.py\"\n"),
+    "pytest.ini-open-quote": b"[pytest]\npython_files = \"check_*.py\n",
+}
+
+
+def _real_collect(project: Path) -> subprocess.CompletedProcess:
+    env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
+    return subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
+                           "-p", "no:randomly"], cwd=project, env=env, capture_output=True, text=True, timeout=120)
+
+
+@pytest.mark.parametrize("config", sorted(_REFUSED_CONFIGS))
+def test_a_config_that_pytest_refuses_gives_the_default_and_says_that_it_cannot_be_read(repo, config):
+    # So the fail-closed default never stands for a config that a real gate runs with.
+    project = repo.top / "proj"
+    (project / "tests").mkdir(parents=True)
+    (project / "tests" / "check_a.py").write_bytes(b"def test_a():\n    pass\n")
+    name = config.split("-", 1)[0]
+    (project / name).write_bytes(_REFUSED_CONFIGS[config])
+    _, tree_hash = commit_all(repo.repo, f"a project with {config}")
+    proc = _real_collect(project)
+    assert proc.returncode not in (0, 5), proc.stdout + proc.stderr
+    from jacked.testdiet import pytest_files
+
+    rule = pytest_files.file_rule(repo.top, tree_hash, "proj")
+    assert rule.shown() == f"test_*.py *_test.py of the pytest default, because proj/{name} cannot be read"
 
 
 @pytest.mark.parametrize("config", sorted(_REAL_CONFIGS))
@@ -995,9 +1041,7 @@ def test_the_patterns_match_the_files_that_a_real_pytest_collects(repo, config):
     if _REAL_CONFIGS[config] is not None:
         (project / config.split("-", 1)[0]).write_bytes(_REAL_CONFIGS[config])
     _, tree_hash = commit_all(repo.repo, f"a project with {config}")
-    env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
-    proc = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
-                           "-p", "no:randomly"], cwd=project, env=env, capture_output=True, text=True, timeout=120)
+    proc = _real_collect(project)
     collected = {line.split("::", 1)[0] for line in proc.stdout.splitlines() if "::" in line}
     assert collected, proc.stdout + proc.stderr
     from jacked.testdiet import pytest_files

@@ -15,6 +15,12 @@ search goes from the gate folder up to the top, as pytest 9 does
   ``[tool.pytest.ini_options]``.
 - ``tox.ini``: the ``[pytest]`` section. ``setup.cfg``: ``[tool:pytest]``.
 
+An INI file is read with the rules of iniconfig (``pytest_ini``), as pytest
+reads it: an inline comment stays in the value. A value is read as pytest
+reads it in its mode: in INI mode a text is split as a shell splits it
+(``shlex``), and in TOML mode (``pytest.toml``, ``[tool.pytest]``) it must
+be a list of texts.
+
 With no config, the patterns are the pytest default (``test_*.py``,
 ``*_test.py``). A config that cannot be read fails closed to the default.
 A pattern that matches a plainly production name of ``PROBE_NAMES``
@@ -28,14 +34,13 @@ one with a ``/`` matches the end of the path.
 
 from __future__ import annotations
 
-import configparser
 import fnmatch
 import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import tree
+from jacked.testdiet import pytest_ini, tree
 
 #: The pytest config files of one folder, in the order of pytest 9 (``locate_config``).
 CONFIG_NAMES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
@@ -97,10 +102,11 @@ def file_rule(top: Path, tree_hash: str, folder: str) -> FileRule:
                 continue
             try:
                 found = _config(name, data)
+                if found is not None:
+                    values, mode = found
+                    return FileRule(_patterns(values.get("python_files"), mode), path)
             except _Unreadable:
                 return FileRule(DEFAULT_PATTERNS, f"the pytest default, because {path} cannot be read")
-            if found is not None:
-                return FileRule(_patterns(found.get("python_files")), path)
     return FileRule(DEFAULT_PATTERNS, "the pytest default")
 
 
@@ -114,55 +120,83 @@ def _folders(folder: str) -> list[str]:
     return ["/".join(parts[:end]) for end in range(len(parts), 0, -1)] + ["."]
 
 
-def _config(name: str, data: bytes) -> dict | None:
-    """The pytest config of one file, or None when the file holds none (pytest then reads on)."""
+def _config(name: str, data: bytes) -> tuple[dict, str] | None:
+    """The pytest config of one file and its mode ("ini" or "toml"), or None when the file holds none.
+
+    It follows ``_pytest.config.findpaths.load_config_dict_from_file`` of
+    pytest 9. None makes the search read on, as pytest does.
+    """
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise _Unreadable(str(exc)) from None
     if name.endswith(".toml"):
-        try:
-            value = tomllib.loads(text)
-        except tomllib.TOMLDecodeError as exc:
-            raise _Unreadable(str(exc)) from None
-        if name in ("pytest.toml", ".pytest.toml"):
-            return dict(value.get("pytest") or {})
-        tool = value.get("tool", {}).get("pytest", {})
-        native = {key: item for key, item in tool.items() if key != "ini_options"}
-        if native and tool.get("ini_options") is not None:
-            raise _Unreadable("pytest refuses [tool.pytest] and [tool.pytest.ini_options] in one file")
-        return native or (dict(tool["ini_options"]) if tool.get("ini_options") is not None else None)
-    parser = configparser.ConfigParser(interpolation=None, strict=False, comment_prefixes=("#", ";"))
-    parser.optionxform = str  # pytest keys are case-sensitive
+        return _toml_config(name, text)
     try:
-        parser.read_string(text)
-    except configparser.Error as exc:
+        sections = pytest_ini.read_ini(text)
+    except pytest_ini.IniError as exc:
         raise _Unreadable(str(exc)) from None
-    section = "tool:pytest" if name == "setup.cfg" else "pytest"
-    if name == "setup.cfg" and parser.has_section("pytest"):
-        raise _Unreadable("pytest refuses a [pytest] section in setup.cfg")
-    if parser.has_section(section):
-        return dict(parser.items(section))
-    return {} if name in ("pytest.ini", ".pytest.ini") else None
+    if name == "setup.cfg":
+        if "tool:pytest" in sections:
+            return sections["tool:pytest"], "ini"
+        if "pytest" in sections:
+            raise _Unreadable("pytest refuses a [pytest] section in setup.cfg")
+        return None
+    if "pytest" in sections:
+        return sections["pytest"], "ini"
+    return ({}, "ini") if name in ("pytest.ini", ".pytest.ini") else None
 
 
-def _patterns(value) -> tuple[str, ...]:
+def _toml_config(name: str, text: str) -> tuple[dict, str] | None:
+    """The pytest config of a TOML file: the ``[pytest]`` table, or ``[tool.pytest]`` of ``pyproject.toml``."""
+    try:
+        value = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise _Unreadable(str(exc)) from None
+    if name in ("pytest.toml", ".pytest.toml"):
+        table = value.get("pytest", {})
+        if not isinstance(table, dict):
+            raise _Unreadable("pytest is not a table")  # pytest stops on it too
+        return dict(table), "toml"
+    tool = value.get("tool", {})
+    tool = tool.get("pytest", {}) if isinstance(tool, dict) else None
+    if not isinstance(tool, dict):
+        raise _Unreadable("tool.pytest is not a table")  # pytest stops on it too
+    native = {key: item for key, item in tool.items() if key != "ini_options"}
+    ini = tool.get("ini_options")
+    if native and ini:  # pytest refuses both; an empty [tool.pytest.ini_options] table is not "both"
+        raise _Unreadable("pytest refuses [tool.pytest] and [tool.pytest.ini_options] in one file")
+    if native:
+        return native, "toml"
+    if isinstance(ini, dict):
+        # pytest gives each value that is not a list as a text in INI mode.
+        return {key: item if isinstance(item, list) else str(item) for key, item in ini.items()}, "ini"
+    return None
+
+
+def _patterns(value, mode: str) -> tuple[str, ...]:
     """The test-file patterns of a ``python_files`` value, with each pattern that names production code left out.
 
-    >>> _patterns(None), _patterns("tests.py  test_*.py"), _patterns(["*.py", "check_*.py"]), _patterns("?*.py")
-    (('test_*.py', '*_test.py'), ('tests.py', 'test_*.py'), ('check_*.py',), ())
+    pytest reads python_files with the "args" type: in INI mode a text is
+    split with ``shlex.split``, and in TOML mode the value must be a list
+    of texts. A value that pytest refuses raises ``_Unreadable``.
+
+    >>> _patterns(None, "ini"), _patterns("tests.py  test_*.py", "ini"), _patterns(["*.py", "check_*.py"], "toml")
+    (('test_*.py', '*_test.py'), ('tests.py', 'test_*.py'), ('check_*.py',))
+    >>> _patterns("?*.py", "ini"), _patterns("check_*.py # tests.py", "ini")
+    ((), ('check_*.py', '#', 'tests.py'))
     """
     if value is None:
         return DEFAULT_PATTERNS
-    if isinstance(value, str):
+    if isinstance(value, str) and mode == "ini":
         try:
-            items = shlex.split(value)  # pytest reads python_files with the "args" type
-        except ValueError:
-            return DEFAULT_PATTERNS
+            items = shlex.split(value)
+        except ValueError as exc:
+            raise _Unreadable(f"python_files cannot be split ({exc})") from None
     elif isinstance(value, list) and all(isinstance(item, str) for item in value):
         items = value
     else:
-        return DEFAULT_PATTERNS
+        raise _Unreadable(f"python_files is not a list of texts in {mode.upper()} mode")
     return tuple(item for item in items if not names_production(item))
 
 
