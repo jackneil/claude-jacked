@@ -120,6 +120,15 @@
    ],
    "sha256": "4edaa73df3aa9c297805e34d391ed5c4e3dadffc0f3a960d498522a9ed97d156"
   },
+  "collect-dot-folder": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-dot-folder.0.txt"
+   ],
+   "sha256": "de330d14e916d411c882ff757ba1d8328db63372a2b7890bbad105ea2a45bd57"
+  },
   "collect-module-level-skips": {
    "exit": [
     0
@@ -245,6 +254,15 @@
     "run-config-option-outside-functions-only.0.xml"
    ],
    "sha256": "0f4d5c0f15b970a91d4545bcafeb2009c2a19887f8673afb2dca446996a5b179"
+  },
+  "run-dot-folder": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-dot-folder.0.xml"
+   ],
+   "sha256": "068e0f2f8b411baf36360bd99f67863f8e117c67a9265ea3317b71777cd96b4f"
   },
   "run-module-level-skips": {
    "exit": [

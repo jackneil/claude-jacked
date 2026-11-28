@@ -147,6 +147,8 @@ def dotted_paths(parts: Sequence[str], holds: Callable[[str], bool],
     [('tests/api.v2/test_x.py', 4)]
     >>> dotted_paths(["docs", "v2"], {"docs.v2/test_a.txt"}.__contains__, folders.__contains__, "/test_a.txt")
     [('docs.v2/test_a.txt', 2)]
+    >>> dotted_paths(["", "ci", "test_a"], {".ci/test_a.py"}.__contains__, {".ci"}.__contains__)  # a dot folder
+    [('.ci/test_a.py', 3)]
     """
     found: list[tuple[str, int]] = []
 

@@ -782,6 +782,7 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - So `collect` refuses a listing that pytest named from another folder, and a test file that git does not track.
   - It also refuses an ambiguous listing: one whose files are also in another folder that pytest can take as its rootdir.
   - It refuses an ID with an empty file part too. The cause can be `pytest -c`, `pytest --rootdir`, or a plugin item that has no file.
+  - A test file in a folder whose name starts with a dot (for example `.ci/test_a.py`) is a path of the tree, not an empty file part.
   - A full pytest run gets the same check: the run is recorded, and `ids` does not accept it as a ref.
 - For nextest, `collect` reads the JSON listing (`cargo nextest list --message-format json`). It is the one listing that shows `#[ignore]` tests, so the refs of a nextest batch are collections.
 

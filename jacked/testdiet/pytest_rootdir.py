@@ -119,6 +119,8 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
     ['test_imp.py', 'tests/test_imp.py']
     >>> sorted(_run_files({"b/test_x.py": None}, ["test_one"])), sorted(_run_files({}, ["plugin_item"]))
     ([''], [''])
+    >>> sorted(_run_files({".ci/test_a.py": None}, [".ci/test_a.py::test_x", ".ci/test_a.py::TestG::test_y"]))
+    ['.ci/test_a.py']
     """
     tree: _DottedTree | None = None  # built on the first ID that needs it
     named: dict[str, set[str]] = {}  # R5-9: one resolve of each dotted name (a class has many IDs)
@@ -130,19 +132,17 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
 
     for test_id in test_ids:
         head = test_id.split(separator, 1)[0]
-        if separator in test_id and (not head or head.startswith(".")):
-            files.add("")  # R4-3: -c, --rootdir or a plugin item gives an empty file part
-            continue
         found = file_of("pytest", test_id, holds)
         if found is not None:
-            files.add(found)
+            files.add(found)  # a path in the tree, also in a folder whose name starts with a dot (.ci/test_a.py)
         elif _outside(head):
-            files.add(head)  # absolute, or with "..": the check refuses it
+            files.add(head)  # empty (R4-3: -c, --rootdir or a plugin item), absolute, or with "..": refused
         else:
             if head not in named:
                 tree = tree or _DottedTree(entries)
                 named[head] = tree.named_below(head)
-            files |= named[head] or ({""} if separator not in test_id else set())
+            # R4-3: a class name with no module (.TestGroup) or an ID with no "::" that names no file has no file part.
+            files |= named[head] or ({""} if separator not in test_id or head.startswith(".") else set())
     return files
 
 

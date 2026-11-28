@@ -48,6 +48,8 @@ def _from(config: str) -> str:
     return f"pytest took its rootdir from {config}"
 
 
+#: A test file in a folder whose name starts with a dot.
+DOT_FOLDER = {".ci/test_a.py": CLASS_TEST}
 #: A monorepo: the top and the package packages/a (with a pyproject.toml) each hold tests/test_x.py.
 MONOREPO = {"pytest.ini": b"[pytest]\n", "tests/test_x.py": TEST, "packages/a/pyproject.toml": BARE,
             "packages/a/tests/test_x.py": TEST}
@@ -132,6 +134,8 @@ STORED = {
     "the-top-is-not-a-marker": ("proj", {"pyproject.toml": BARE, "tests/test_a.py": TEST,
                                          "proj/pytest.ini": b"[pytest]\n", "proj/tests/test_a.py": TEST}, []),
     "module-level-skips": (".", MODULE_SKIPS, ["tests"]),
+    # F1 of the review: a real folder whose name starts with a dot is a path in the tree, not an empty file part.
+    "dot-folder": (".", DOT_FOLDER, [".ci"]),
 }
 
 
@@ -308,6 +312,8 @@ RUNS = {
     "plugin-item-with-no-file": (PLUGIN_ITEM, ["tests"], EMPTY.format(tail=RUN_TAIL)),
     "one-rootdir": ({"tests/test_a.py": CLASS_TEST}, ["tests"], None),
     "module-level-skips": (MODULE_SKIPS, ["tests"], None),
+    # F1 of the review: the test file is in a real folder whose name starts with a dot.
+    "dot-folder": (DOT_FOLDER, [".ci"], None),
     # R5-4: a function with the name of its module gives the JUnit ID test_a::test_a in a shifted run. It is no
     # doctest text item (the tree holds no file test_a), so the line is the shift line, not "not in the tree".
     "shifted-function-named-as-its-module": ({"tests/pytest.ini": b"[pytest]\n",
@@ -365,10 +371,12 @@ def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch
         assert f"jacked tests: {flag} {run_id}: {line}" in ids.stderr.splitlines(), ids.stderr
 
 
-def test_ids_accepts_a_run_with_module_level_skips_as_a_ref(scratch, monkeypatch):
+@pytest.mark.parametrize("name", ["module-level-skips", "dot-folder"])
+def test_ids_accepts_a_run_with_no_rootdir_shift_as_a_ref(scratch, monkeypatch, name):
     # R5-1: since a4e0c8b4 an ID with no "::" (a module-level skip) counted as an empty file part, so the run got a
-    # false -c / --rootdir line and ids refused it. Such a repository could never pass a batch.
-    _, result = _run_gate(scratch, monkeypatch, "module-level-skips")
+    # false -c / --rootdir line and ids refused it. Such a repository could never pass a batch. F1 of the review: a
+    # file part in a real folder whose name starts with a dot (.ci/test_a.py) got the same false line.
+    _, result = _run_gate(scratch, monkeypatch, name)
     run_id = next(text.split()[3].rstrip(",") for text in result.stderr.splitlines()
                   if text.startswith("jacked tests: recorded "))
     top = tree.work_tree_top(scratch / "repo")

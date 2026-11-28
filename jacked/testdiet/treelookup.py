@@ -83,6 +83,25 @@ def relative_path(text: str, *, root: Path, report_root: str | None = None) -> s
     return value
 
 
+def name_parts(dotted: str) -> list[str] | None:
+    """The parts of a dotted pytest class name, or None when the name cannot be a path of the tree.
+
+    pytest names ``.ci/test_a.py`` ``.ci.test_a``: an empty part is the
+    leading dot of the next name, so it must come before a part that is not
+    empty. An empty name, an empty last part and two empty parts in a row
+    give None.
+
+    >>> name_parts(".ci.test_a"), name_parts("tests..hidden.test_b")
+    (['', 'ci', 'test_a'], ['tests', '', 'hidden', 'test_b'])
+    >>> name_parts(""), name_parts("a."), name_parts("a...b")
+    (None, None, None)
+    """
+    parts = dotted.split(".")
+    if not dotted or not parts[-1] or any(not part and not after for part, after in zip(parts, parts[1:])):
+        return None
+    return parts
+
+
 class TreeLookup:
     """Lookups in the tree for runners whose report holds no file path.
 
@@ -147,8 +166,8 @@ class TreeLookup:
         Two files with one dotted name (``a/b.c/t.py`` and ``a/b/c/t.py``)
         are not a guess: the ID keeps its class name, and one line says why.
         """
-        parts = dotted.split(".")
-        if not dotted or any(part in ("", "..") for part in parts):
+        parts = name_parts(dotted)
+        if parts is None:
             return None
         found = dotted_paths(parts, lambda rel: bool(relative_path(rel, root=self.root)) and self._holds(rel),
                              self._holds_folder)
@@ -190,8 +209,8 @@ class TreeLookup:
             return name if relative_path(name, root=self.root) and self._holds(name) else None
         if not classname.endswith("." + name):
             return None
-        parts = classname[:-len(name) - 1].split(".")
-        if any(part in ("", "..") for part in parts):
+        parts = name_parts(classname[:-len(name) - 1])
+        if parts is None:
             return None
         found = dotted_paths(parts, lambda rel: bool(relative_path(rel, root=self.root)) and self._holds(rel),
                              self._holds_folder, "/" + name)

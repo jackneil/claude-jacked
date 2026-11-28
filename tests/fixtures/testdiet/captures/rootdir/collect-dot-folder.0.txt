@@ -1,0 +1,4 @@
+.ci/test_a.py::test_one
+.ci/test_a.py::TestGroup::test_two
+
+2 tests collected in 0.01s
