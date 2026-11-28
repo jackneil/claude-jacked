@@ -141,6 +141,7 @@ def test_a_bind_error_that_is_not_about_the_address_counts_as_this_machine(monke
 
     number = getattr(errno, code)
     _patch_sockets(monkeypatch, _Socket(bind_error=OSError(number, "test")))
+    monkeypatch.setattr(serve_config, "_warned_errors", set())  # once per process: start clean
     caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
 
     assert serve_config.can_bind("100.64.0.9") is True
