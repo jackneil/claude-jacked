@@ -583,7 +583,7 @@ Start ALL of these before browser QA — a frontend pointed at a dead backend fa
 |---------|-------|---------------|--------------------|--------------|
 
 ## Seed Accounts
-<the command that creates test accounts on a LOCAL instance, with its flags AND its database target named explicitly (host, port and database), e.g. `PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=app_qa node scripts/qa-seed-accounts.mjs --base http://localhost:3000`>
+<the command that creates test accounts on a LOCAL instance, with its flags AND its database target named explicitly (host, port and database) in the variable that seed reads: read the seed's source first (most ORMs read only `DATABASE_URL`; node-postgres lets a connection string beat `PG*`) and check it does not load a dotfile with override. E.g. `DATABASE_URL=postgres://127.0.0.1:55432/app_qa npm run db:seed`>
 
 ## Recheck Window
 <e.g. "30 s (owner receipt lifetime, components/prep/owner-recheck.tsx:14)">
@@ -644,7 +644,7 @@ Start ALL of these before browser QA — a frontend pointed at a dead backend fa
 |---------|-------|---------------|--------------------|--------------|
 
 ## Seed Accounts
-<the command that creates test accounts on a LOCAL instance, with its flags AND its database target named explicitly (host, port and database), e.g. `PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=app_qa node scripts/qa-seed-accounts.mjs --base http://localhost:3000`>
+<the command that creates test accounts on a LOCAL instance, with its flags AND its database target named explicitly (host, port and database) in the variable that seed reads: read the seed's source first (most ORMs read only `DATABASE_URL`; node-postgres lets a connection string beat `PG*`) and check it does not load a dotfile with override. E.g. `DATABASE_URL=postgres://127.0.0.1:55432/app_qa npm run db:seed`>
 
 ## Recheck Window
 <e.g. "30 s (owner receipt lifetime, components/prep/owner-recheck.tsx:14)">

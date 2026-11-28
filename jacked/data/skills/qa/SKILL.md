@@ -132,9 +132,7 @@ locally** — dev server + a local DB with seed/fixture data (`docker compose up
 runserver`, `npm run dev`/`pnpm dev`, a `seed`/`migrate` command, `.env.local`); (3) a disposable
 staging. **Then, BEFORE the first write, you are READ-ONLY until you affirmatively confirm ALL
 of:** (a) **host** is `localhost`/`127.0.0.1`/the EXACT preview URL — never the prod domain; (b)
-**DB** — the running PROCESS is on a local/throwaway DB, read from the live process (variable
-names only, never values: `perl -0ne 'print +(split /=/)[0], "\n"' /proc/<pid>/environ` (Linux) or `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Z_][A-Z0-9_]*)=.*/\1/p' | sort -u` (macOS); never print a whole `ps eww` line or `cat` a `.env` file, they hold keys and database passwords) or an app endpoint, NOT a dotfile (a preview/remote URL alone does
-NOT prove the DB — if you can't read its env, stay read-only); (c) **outbound side-effects** —
+**DB** — the running PROCESS is on a local/throwaway DB, PROVED from the live process, NOT a dotfile: call an endpoint that touches the DB, then `lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED` on the listener and its children (`pgrep -P <pid>`) shows its database peer, which must be loopback; the listener on that port must be a database server (`ps -o comm= -p <db pid>`), and `select datname from pg_stat_activity where client_port = <client port>` names the database. A name from an environment read proves only that a variable exists, never where it points. Read environments as variable names only, never values: `perl -0ne 'print +(split /=/)[0], "\n"' /proc/<pid>/environ` (Linux) or `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Z_][A-Z0-9_]*)=.*/\1/p' | sort -u` (macOS); never print a whole `ps eww` line or `cat` a `.env` file, they hold keys and database passwords. A preview or remote URL alone does NOT prove the DB: if you cannot prove it, stay read-only; (c) **outbound side-effects** —
 email/payment/webhook/third-party integrations are sandboxed or disabled (a local DB won't stop a
 real charge or email blast); (d) **you started it** — a server you merely found listening isn't
 proof. ANY doubt → it's production, stay read-only. **Only once ALL pass: go after the edge and
@@ -158,7 +156,7 @@ If a server is found, use it. If multiple are found, ask the user which one. If 
 ## Step 5: Check for Login Credentials
 
 **Seed command first.** If the repo config lists `## Seed Accounts` and the Step 4 isolation gate
-passed, run that command against the isolated instance and use the accounts it prints. name the database target explicitly (host, port AND database, matching the database the gate proved), and count the rows the seed writes before and after. A seed command picks its database from its own environment or dotfiles, not from the app's, so a targetless seed can land in production even after the gate passed.
+passed, run that command against the isolated instance and use the accounts it prints. Name the database target explicitly (host, port AND database, matching the database the gate proved), and count the rows the seed writes before and after. A seed command picks its database from its own environment or dotfiles, not from the app's, so a targetless seed can land in production even after the gate passed.
 Never run a seed command against production.
 
 If the app requires authentication to access the areas being tested, search for credentials in `.env` files before asking the user.
@@ -170,12 +168,12 @@ git rev-parse --show-toplevel 2>/dev/null || pwd
 
 **Scan env files** in priority order — run each grep separately (all are auto-approved, stop at first file with results):
 ```bash
-grep -iE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.local
-grep -iE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.development
-grep -iE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.test
-grep -iE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env
+grep -oE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.local | sed 's/=$//'
+grep -oE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.development | sed 's/=$//'
+grep -oE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.test | sed 's/=$//'
+grep -oE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env | sed 's/=$//'
 ```
-Run from the repo root. **Skip any variable whose name starts with `DB_`, `DATABASE_`, `POSTGRES_`, `REDIS_`, `MONGO_`, `S3_`, or `AWS_`** — those are infrastructure credentials, not app login credentials.
+Run from the repo root. These print variable NAMES only. **Skip any name that starts with `DB_`, `DATABASE_`, `PG`, `POSTGRES_`, `MYSQL_`, `REDIS_`, `MONGO_`, `S3_`, `AWS_`, `SMTP_` or `MAIL_`** — those are infrastructure credentials, not app login credentials. Then read the values of the ONE login pair you chose, and nothing else (for example `grep -E '^TEST_USER_(EMAIL|PASSWORD)=' .env.local | cut -d= -f2-`), and put them straight into the browser step.
 
 **Announce what was found** (variable names only, never values):
 - ✓ Found: `TEST_USER_EMAIL` + `TEST_USER_PASSWORD` in `.env.local` — "Using these for login."

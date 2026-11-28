@@ -92,16 +92,29 @@ const emitPerf = (type, entries) => { for (const cb of observers.perf[type] || [
 const FRAME_SELECTOR = '[role="status"], [role="progressbar"], [aria-hidden="true"]';
 let frames = 0;
 const frameHooks = [];
+// Each first-paint timeline tick reads exactly this selector (quickLines), so it counts ticks.
+const TICK_SELECTOR = '[aria-hidden="true"]';
+let ticks = 0;
+let slowTickAt = 0;
+const tickHooks = [];
 const docQSA = FakeDocument.prototype.querySelectorAll;
 FakeDocument.prototype.querySelectorAll = function (sel) {
   if (sel === FRAME_SELECTOR) {
     frames += 1;
     for (const hook of frameHooks.filter((x) => x.at === frames)) setTimeout(hook.fn, 0);
   }
+  if (sel === TICK_SELECTOR) {
+    ticks += 1;
+    // A scenario can make one sample slow, the way a heavy page would.
+    if (slowTickAt === ticks) { const end = Date.now() + 80; while (Date.now() < end) { /* busy */ } }
+    for (const hook of tickHooks.filter((x) => x.at === ticks)) setTimeout(hook.fn, 0);
+  }
   return docQSA.call(this, sel);
 };
 /** Run fn just after the k-th frame from now (k = 1 is the return frame after away()). */
 const afterFrames = (k, fn) => frameHooks.push({ at: frames + k, fn });
+/** Resolve after the k-th first-paint timeline tick from now, or after ms if the timeline stopped. */
+const afterTicks = (k, ms) => new Promise((res) => { tickHooks.push({ at: ticks + k, fn: res }); setTimeout(res, ms); });
 const body = h('body');
 document.documentElement = h('html', {}, '', [body]);
 document.body = body;
@@ -205,8 +218,9 @@ const scenarios = {
     const firstFrameTaken = new Promise((res) => afterFrames(1, res));
     emitPerf('paint', [{ name: 'first-contentful-paint' }]);
     await firstFrameTaken;
-    // Shown for at least 320 ms after the first frame, whatever the timers do.
-    await wait(320); status.ownText = 'Welcome back';
+    // Replace the text only after three more timeline ticks saw it (ticks are >= 100 ms apart).
+    // If the timeline stopped itself, the fallback fires and the report must say so.
+    await afterTicks(3, 4000); status.ownText = 'Welcome back';
     await wait(300);
     window.__hf.settle();
     window.__hf.mark(); const p = window.__hf.away(50); await p;
@@ -214,6 +228,7 @@ const scenarios = {
     const red = window.__hf.report({ redact: true });
     out({
       replaced: r.verdicts.firstFrameReplaced, timeline: r.firstFrameTimeline,
+      timelineStopped: r.notes.some((n) => n.includes('timeline stopped early')),
       plainHasAll: ['Checking', 'Welcome', 'Jane'].every((w) => JSON.stringify(r).includes(w)),
       redactedLeaks: ['Checking', 'Welcome', 'Jane'].some((w) => JSON.stringify(red).includes(w)),
       redactedShape: red.firstFrameVanished && red.firstFrameVanished[0],
@@ -225,11 +240,42 @@ const scenarios = {
     const cc = field('input', 'Card', '4111111111111111', { autocomplete: 'billing cc-number' });
     const pin = field('input', 'Pin', '1234', { inputmode: 'numeric', maxlength: '4' });
     const note = field('textarea', 'Notes', '482913');
-    body.append(h('main', {}, '', [otp, cc, pin, note]));
+    const ship = field('input', 'Shipping', '12 Main St', { name: 'shipping_address' });
+    const zip = field('input', 'Zip', '29401', { name: 'zipcode' });
+    const otc = field('input', 'Code', '1234', { id: 'oneTimeCode' });
+    body.append(h('main', {}, '', [otp, cc, pin, note, ship, zip, otc]));
     install();
     const hashOf = (el) => { document.activeElement = el; return window.__hf.field().valueHash; };
     const unkeyed = require('crypto').createHash('sha256').update('482913').digest('hex').slice(0, 16);
-    out({ otp: hashOf(otp), cc: hashOf(cc), pin: hashOf(pin), note: hashOf(note), unsalted: unkeyed });
+    out({ otp: hashOf(otp), cc: hashOf(cc), pin: hashOf(pin), note: hashOf(note), unsalted: unkeyed,
+      ship: hashOf(ship), zip: hashOf(zip), otc: hashOf(otc) });
+  },
+  // A sample over its 50 ms budget stops the timeline; lines still showing read as unknown.
+  async timelineStopsHonestly() {
+    document.readyState = 'loading';
+    const status = h('p', {}, 'Checking your sign-in');
+    body.append(h('main', {}, '', [status]));
+    install();
+    slowTickAt = ticks + 2;
+    document.dispatchEvent(new Event('DOMContentLoaded'));
+    emitPerf('paint', [{ name: 'first-contentful-paint' }]);
+    await wait(600); status.ownText = 'Welcome back';
+    await wait(200);
+    window.__hf.settle();
+    const r = window.__hf.report();
+    out({ shownMs: r.firstFrameTimeline[0].shownMs, note: r.notes.some((n) => n.includes('timeline stopped early')) });
+  },
+  // check() and field() redact on request, like report().
+  async checkAndFieldRedact() {
+    const ta = field('textarea', 'Notes for Jane Example', 'x');
+    const item = h('li', {}, 'Jane Example, metformin 500 mg');
+    const main = h('main', {}, '', [ta, item]);
+    body.append(main); document.activeElement = ta;
+    install(); window.__hf.mark();
+    item.remove(); main.append(h('li', {}, 'Jane Example, metformin 500 mg'));
+    const plain = JSON.stringify([window.__hf.check(), window.__hf.field()]);
+    const red = JSON.stringify([window.__hf.check({ redact: true }), window.__hf.field({ redact: true })]);
+    out({ plainHasName: plain.includes('Jane'), redactedHasName: red.includes('Jane'), remounted: window.__hf.check({ redact: true }).remounted.length });
   },
   // window.__hf cannot be replaced or patched by a page script after install.
   async apiIsLocked() {

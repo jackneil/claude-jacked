@@ -96,19 +96,23 @@ confirm ALL of:**
   call an endpoint that touches the DB (a health route), then
   `lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED` on the listener and its children
   (`pgrep -P <pid>`), then `lsof -nP -iTCP:<db port> -sTCP:LISTEN` and
-  `ps -o command= -p <db pid>`, which shows the database's data directory. For the database
+  `ps -o comm= -p <db pid>` (the program name: a proxy's full command line can carry a token;
+  only when it is `postgres`, `ps -o command= -p <db pid>` shows its data directory). For the database
   NAME, look up the process's client port in the server's session table (PostgreSQL:
   `select datname, usename from pg_stat_activity where client_port = <port>`).
   A database peer that is not loopback, or a listener on the database port that is not a
   database server (`ssh`, `cloud-sql-proxy`, `kubectl`, `socat`), is a remote database: gate (b)
-  fails.
+  fails. A Docker-published local database answers through Docker's proxy (`com.docker.backend`,
+  `docker-proxy`): check the container instead (`docker ps --format '{{.Image}} {{.Ports}}'`). A
+  database reached over HTTP (Supabase or Neon HTTP drivers) has no socket to trace: unless the
+  app's own config names a local endpoint, stay read-only.
   **Environment reads print NAMES only.** A full `ps eww` line or a `.env` file holds signing
   keys and database passwords, and a redaction regex misses some forms. Use exactly these:
   `perl -0ne 'print +(split /=/)[0], "\n"' /proc/<pid>/environ` (Linux);
   `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Z_][A-Z0-9_]*)=.*/\1/p' | sort -u` (macOS);
   `grep -hoE '^[[:space:]]*(export[[:space:]]+)?[A-Z_][A-Z0-9_]*=' .env* | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=$//' | sort -u` (dotfiles). Each keeps a record whole until the name is cut out and accepts only
   upper-case names, so a multi-line value (a PEM key) never prints. To see where a database URL
-  points, print host and port only: `sed -nE 's#^DATABASE_URL=.?[a-z+]+://([^/?#]*@)?([^/:?#]+)(:[0-9]+)?.*#\2\3#p' .env.local`.
+  points, print host and port only: `sed -nE 's#^(export[[:space:]]+)?DATABASE_URL=.?[a-z+]+://([^/?#]*@)?([^/:?#@]+)(:[0-9]+)?.*#\3\4#p' .env.local`.
   Never `cat` a `.env` file and never print a whole `ps eww` line.
 - (c) **outbound side-effects**: email, SMS, payment, webhook, AI and EHR integrations are
   sandboxed or disabled. Method: list every environment name the app reads
@@ -136,9 +140,14 @@ account another run may be using.
 **Production.** Only probes A and E, and only read-only: public pages while signed out, or a
 session the user already holds and hands you. Signing in and signing out are writes (session
 rows, login counters, notification emails), so never sign in, sign out, sign up, seed, type,
-tick or submit there, and skip probe A steps 1 (the typing), 3 (the keys) and 7. Block every
-write in the route before the first navigation:
-`await p.route('**/*', (r) => ['GET', 'HEAD'].includes(r.request().method()) ? r.continue() : r.abort())`.
+tick, submit, or click a control or link that can change state (sign out, unsubscribe, confirm,
+delete) there. In probe A that skips steps 1, 3, 4 and 7 and the soft-navigation leg of step 5.
+Use Playwright: Chrome DevTools MCP has no request guard, so never run a probe on production
+with it. Create the context with `browser.newContext({ serviceWorkers: 'block' })` (a service
+worker can send a request the route never sees), then block every write on the CONTEXT, so
+popups are covered too, before the first navigation:
+`await ctx.route('**/*', (r) => ['GET', 'HEAD'].includes(r.request().method()) ? r.continue() : r.abort());`
+`await ctx.routeWebSocket('**', (ws) => ws.close());`
 Register this guard BEFORE every other route: the route registered last runs first, so every
 later route (latency, mocks) must end with `r.fallback()`, never `r.continue()`, or its request
 skips the guard. Never save a storage state for a production account. Say that B, C and D need an isolated
@@ -180,8 +189,15 @@ async (page) => {
   try {
     const p = await ctx.newPage();
     const log = [];
-    // Origin, path and query KEYS only: OAuth codes and email-link tokens ride in query values.
-    const where = (u) => { const x = new URL(u); const k = [...x.searchParams.keys()]; return `${x.origin}${x.pathname}${k.length ? '?' + k.join('&') : ''}`; };
+    // Origin, path and query KEYS only: OAuth codes and email-link tokens ride in query values
+    // and in long path segments; a data: URL carries its payload in the path.
+    const where = (u) => {
+      const x = new URL(u);
+      if (!/^https?:$/.test(x.protocol)) return `${x.protocol}<payload>`;
+      const path = x.pathname.replace(/\/[^/]{24,}/g, '/<long>');
+      const k = [...x.searchParams.keys()].map((n) => (/^[A-Za-z_][\w.\-[\]]{0,40}$/.test(n) ? n : '<key>'));
+      return `${x.origin}${path}${k.length ? '?' + k.join('&') : ''}`;
+    };
     p.on('request', (q) => log.push(`${Date.now()} > ${q.method()} ${where(q.url())}`));
     p.on('response', (r) => log.push(`${Date.now()} < ${r.status()} ${where(r.url())}`));
     // Record every dialog. Accept beforeunload (dismiss means "stay" and cancels the leave).
@@ -209,8 +225,8 @@ captured.
 
 **`window.__hf` API.**
 - `mark()`: tag the visible content in header, nav and main, and record the focused field. Call it right before you leave.
-- `check()`: which tagged nodes are gone, and whether they came back as new nodes (`remounted`) or not at all (`removed`). It is the only signal after a soft (in-app) navigation.
-- `field()`: the focused field now: a stable key (label, aria-label or placeholder, never a generated id), value length, `valueHash` (a fingerprint salted per install, never the value; none for password, one-time-code, card, PIN and other code-like fields), caret, inert.
+- `check()`: which tagged nodes are gone, and whether they came back as new nodes (`remounted`) or not at all (`removed`). It is the only signal after a soft (in-app) navigation. `check({ redact: true })` returns the labels as `{ len, h }`.
+- `field()`: the focused field now: a stable key (label, aria-label or placeholder, never a generated id), value length, `valueHash` (a fingerprint salted per install, never the value; none for password, one-time-code, card, PIN and other code-like fields), caret, inert. `field({ redact: true })` redacts the key, which carries the label text.
 - `away(ms)`: hide the page, wait, bring it back, then record the return frames.
 - `captureReturn()`: record the return frames yourself after a real tab return in a real browser.
 - `settle()`: take the settled frame.
@@ -394,7 +410,8 @@ One row per finding:
 | `severity` | 0 not a problem, 1 cosmetic, 2 minor, 3 major, 4 blocks the task or risks harm |
 
 Write the report as HTML outside the repo, in a folder only you can read
-(`mkdir -p -m 700 /tmp/human-factors/<repo>-<date>`, then `report.html` in it), or in a folder
+(`umask 077; mkdir -p /tmp/human-factors/<repo>-<date> && chmod 700 /tmp/human-factors/<repo>-<date>`,
+then `report.html` in it; `mkdir -m` alone leaves an existing folder open), or in a folder
 the repo ignores. Page text from an account with real data goes in only as
 `report({ redact: true })` output. Include the product brief, the gate evidence, the findings, the
 passes, the probes NOT run and why, and the tool limits that applied. Agent walks are
