@@ -463,6 +463,25 @@ def test_a_listed_route_answer_holds_every_row()</pre></li>
 <li>The Task 8 soak is the live proof of this task.</li>
 </ul>
 
+<h3>Task 7e: the decision log does DOM work only when what it shows changes</h3>
+<p><b>Measured (2026-11-28).</b> The A/B soak proves that the Task 7d rule stops the Blink heap growth (fix arm flat after cycle 500, frozen and varied). But <code>renderDecisionLog</code> (<code>js/components/auto-swap.js:494-518</code>) still rewrites the whole container on each <code>decision_log_entry</code>: about 6,000 identical rewrites of about 50 KB of markup per simulated week, because most entries are checks that the default "swaps only" view does not show. Each rewrite also closes a detail row that the user opened, so an open row closes within a minute while nothing on the screen changed.</p>
+<p><b>Files:</b> modify <code>jacked/data/web/js/components/auto-swap.js</code>; test in a <code>tests/unit/test_web_js_*.py</code> file of its concern, in node.</p>
+<ul>
+<li>Build the full markup of the log (the filter button and the table) as one string. Keep the last written string per container element in a <code>WeakMap</code>. If the new string is equal to the last one for that element, do no DOM write. A new container element (a rebuild of the Accounts view) has no entry, so it gets a full write.</li>
+<li>The markup holds no time that depends on the current time: the row time is the absolute entry time. Confirm this in the test.</li>
+<li>A filter toggle changes the markup, so it writes.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Failing tests in node:
+<pre>def test_a_decision_log_render_with_the_same_entries_does_no_dom_write()
+def test_an_open_detail_row_stays_open_after_a_render_with_the_same_entries()
+def test_a_new_shown_entry_writes_the_log_once()
+def test_the_filter_toggle_writes_the_log()
+def test_a_new_container_element_gets_a_full_write()</pre></li>
+<li><input type="checkbox"> Implement; run the new tests and every <code>tests/unit/test_web_js_*.py</code> file that reads <code>auto-swap.js</code>, with <code>-n auto</code> when more than a few files.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): a decision log update with no visible change does no DOM work</code>.</li>
+</ul>
+
 <h3>Task 8: live proof, gate, review, PR</h3>
 <ul class="checklist">
 <li><input type="checkbox"> Point the soak harness at the branch demo rig, never at :8321. First measure the noise between two fresh tabs. Then run two simulated weeks: frozen data, and varied data at the observed real-change rate (3 real <code>sessions_changed</code> per 10 minutes, account and usage changes, subagent rows). Bar: the week-old tab is within twice the fresh-tab noise of a fresh tab, and one socket after five wakes while connecting. Put the before and after table in the PR.</li>
