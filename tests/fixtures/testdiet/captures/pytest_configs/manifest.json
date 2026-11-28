@@ -245,6 +245,51 @@
     "refused-setup.cfg-plain-section.0.txt"
    ],
    "sha256": "46e573774e52c5fa16c1e8e9edb520ca73885d76b1fb1c1b9d4cbf7520029927"
+  },
+  "sub-gate-list": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "sub-gate-list.0.txt"
+   ],
+   "sha256": "ebffaee1f2dbcc1c795fcc9a753afc864672e1a609d53e1d4d03c4836c9b0f85"
+  },
+  "sub-gate-new-file-run": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "sub-gate-new-file-run.0.xml"
+   ],
+   "sha256": "e4e39c9f30bea8f22e52ffa3ffe229b873c0f2ccd31a1a89757eb1d1d3de36c1"
+  },
+  "sub-gate-run": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "sub-gate-run.0.xml"
+   ],
+   "sha256": "7d28218e44e85c11030e11493e4c09aeec9fd5218c415d5c1cca903527f107c9"
+  },
+  "world-config-below": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "world-config-below.0.txt"
+   ],
+   "sha256": "7f830fa936e803043b554ed16ad342433a517cc8ddcad5ef0b62a7f602c3184d"
+  },
+  "world-config-below-control": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "world-config-below-control.0.txt"
+   ],
+   "sha256": "4dbac61904c20aa6adbc51ba07012ce81bf7fd25dc2cb195e25b2b31e3d9612c"
   }
  },
  "script": "tests/fixtures/testdiet/capture_runs.py",

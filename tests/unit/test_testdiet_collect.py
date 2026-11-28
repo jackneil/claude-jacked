@@ -45,7 +45,7 @@ from jacked.testdiet.idset import IdSet, RefError, Sides, id_set, side_files
 from jacked.testdiet.ledger_model import Check, baseline_files, file_of, resolve_files
 from jacked.testdiet.model import ListingError, TreeId, one_line
 from jacked.testdiet.reconcile import reconcile
-from tests._testdiet_captures import Step, captured, live_mismatches, stale_scenarios
+from tests._testdiet_captures import PRINT, REPLAY, Step, captured, live_mismatches, stale_scenarios
 from tests._testdiet import (
     REPORT_ROOT,
     REPORTS,
@@ -61,6 +61,7 @@ from tests._testdiet import (
 from tests.unit.test_testdiet_ledger import (
     BASE_TESTS,
     FAKE_MACHINE,
+    FILES,
     GATE,
     KEEPER,
     OLD,
@@ -1155,6 +1156,30 @@ def _config_project(config: str, refused: bool) -> dict[str, bytes]:
     return files
 
 
+#: The tree of the world (tests/unit/test_testdiet_ledger.py), for the captures of a gate in it.
+_WORLD_FILES = {"README.md": b"sample\n", **FILES}
+_TESTS_CONFIG = {"tests/pytest.ini": b"[pytest]\npython_files = test_*.py\n"}
+
+
+def _replayed_listing(repo: World, name: str) -> list[str]:
+    """The list command that prints the captured listing of the scenario ``name`` (one fixed path, so one command)."""
+    (path, code), = captured("pytest_configs", name)
+    (repo.top.parent / "captured.txt").write_bytes(path.read_bytes())
+    return [*PRINT, str(repo.top.parent / "captured.txt"), str(code)]
+
+
+def _gate_scenarios() -> dict[str, list[Step]]:
+    """The gates of the world with a config in tests/, and of a gate in the folder sub with its rootdir there."""
+    return {
+        "world-config-below": [Step({**_WORLD_FILES, **_TESTS_CONFIG}, (*_LIST_ARGS, "tests"), "stdout")],
+        "world-config-below-control": [Step({**_WORLD_FILES, **_TESTS_CONFIG}, _LIST_ARGS, "stdout")],
+        "sub-gate-run": [Step(_SUB_GATE, (*_SUB_ARGS, "-q", "--junitxml={junit}", "tests"), "junit", "sub")],
+        "sub-gate-list": [Step(_SUB_GATE, (*_SUB_ARGS, "--collect-only", "-q", "tests"), "stdout", "sub")],
+        "sub-gate-new-file-run": [Step({**_SUB_GATE, **_NEW_FILE}, (*_SUB_ARGS, "-q", "--junitxml={junit}", "tests"),
+                                       "junit", "sub")],
+    }
+
+
 def _config_scenarios() -> dict[str, list[Step]]:
     found = {f"real-{config}": [Step(_config_project(config, False), _LIST_ARGS, "stdout", "proj")]
              for config in _REAL_CONFIGS}
@@ -1200,25 +1225,6 @@ def test_the_patterns_match_the_files_that_a_real_pytest_collects(repo, config):
 
     rule = pytest_files.file_rule(repo.top, tree_hash, "proj")
     assert {name for name in _REAL_NAMES if rule.is_test_file(f"proj/{name}")} == collected
-
-
-#: name: the steps of its capture (tests/fixtures/testdiet/capture_runs.py, the family pytest_configs). The tests of
-#: the configs read the listing of a real pytest from the capture. test_the_captures_are_the_runs_of_these_configs
-#: fails when a project or the pytest version is not the one of the capture, and the live test runs real pytest on
-#: one config of each behavior.
-CAPTURE_SCENARIOS = _config_scenarios()
-
-
-def test_the_captures_are_the_runs_of_these_configs():
-    assert stale_scenarios("pytest_configs", CAPTURE_SCENARIOS) == []
-
-
-@pytest.mark.parametrize("name", ["real-pytest.ini", "real-pytest.ini-inline-hash", "refused-pytest.toml-text",
-                                  "doctest-glob-md"])
-def test_live_real_pytest_gives_the_captured_listing(tmp_path, name):
-    # The live contract test: one config of each behavior (python_files, an inline comment of iniconfig, a config
-    # that pytest refuses, a doctest glob of addopts) runs real pytest, and its listing is the listing of the capture.
-    assert live_mismatches("pytest_configs", CAPTURE_SCENARIOS, [name], tmp_path) == []
 
 
 @pytest.mark.parametrize("pattern", ["repo/*.py", "{top}/*.py", "repo/src/*.py"])
@@ -1332,19 +1338,16 @@ def test_collect_refuses_a_pytest_listing_whose_rootdir_is_a_subfolder_with_its_
                                                                                            monkeypatch):
     # Ruling 48 (b), the round 3 probe: "pytest tests" with a tests/pytest.ini takes the rootdir tests/, so the IDs
     # name test_calc.py, not tests/test_calc.py. collect refuses the run and names that config; it never guesses.
-    (repo.top / "tests" / "pytest.ini").write_bytes(b"[pytest]\npython_files = test_*.py\n")
+    (repo.top / "tests" / "pytest.ini").write_bytes(_TESTS_CONFIG["tests/pytest.ini"])
     commit_all(repo.repo, "a config in tests/")
-    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")  # a real pytest writes no __pycache__ into the tree
-    argv = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
-            "tests"]
-    result = invoke("collect", "--runner", "pytest", "--", *argv)
+    result = invoke("collect", "--runner", "pytest", "--", *_replayed_listing(repo, "world-config-below"))
     assert result.exit_code == 1, result.stderr
     assert has_line(result, "the pytest IDs name their files from tests, not from the gate folder . (such as "
                             "test_calc.py): pytest took its rootdir from tests/pytest.ini, so run the gate from "
                             "tests; collect stores nothing"), result.stderr
     assert store.collection_ids(repo.place.store) == set()
     # The control: with no path argument, pytest keeps its rootdir at the gate folder, and collect stores the IDs.
-    result = invoke("collect", "--runner", "pytest", "--", *argv[:-1])
+    result = invoke("collect", "--runner", "pytest", "--", *_replayed_listing(repo, "world-config-below-control"))
     assert result.exit_code == 0, result.stderr
 
 
@@ -2578,18 +2581,22 @@ _SUB_GATE = {"sub/pytest.ini": b"[pytest]\n",
                                      b"    def test_b(self):\n        pass\n"),
              "sub/tests/test_y.py": b"import pytest\n\n\n@pytest.mark.parametrize('n', [1, 2])\n"
                                     b"def test_c(n):\n    pass\n"}
-_SUB_PYTEST = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:randomly"]
+_SUB_ARGS = ("-p", "no:cacheprovider", "-p", "no:randomly")
+_NEW_FILE = {"sub/tests/test_new.py": b"def test_n():\n    pass\n"}
 
 
-def _sub_gate(repo, monkeypatch, files):
-    """Write ``files``, run the pytest gate in sub with its rootdir there, and return its meta and its cases."""
-    for name, data in files.items():
-        (repo.top / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo.top / name).write_bytes(data)
-    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
-    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+def _sub_gate(repo, monkeypatch, name: str):
+    """Write the files of the scenario ``name`` that the tree does not hold yet, and give the captured JUnit file of
+    the real pytest gate in sub (its rootdir there) to jacked tests run. Return the meta and the cases of the run."""
+    files = CAPTURE_SCENARIOS[name][0].files
+    for file_name in set(files) - set(_SUB_GATE):
+        (repo.top / file_name).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / file_name).write_bytes(files[file_name])
     monkeypatch.chdir(repo.top / "sub")
-    result = invoke("run", "--kind", "full", "--", *_SUB_PYTEST, "-q", "--junitxml={junit}", "tests")
+    (path, code), = captured("pytest_configs", name)
+    (repo.top.parent / "captured.xml").write_bytes(path.read_bytes())
+    result = invoke("run", "--kind", "full", "--runner", "pytest", "--", *REPLAY, str(repo.top.parent / "captured.xml"),
+                    "{junit}", str(code))
     assert result.exit_code == 0, result.stderr
     meta = next(history.iter_runs(repo.store))
     return meta, history.load_tests(repo.store, meta.id).tests
@@ -2600,9 +2607,9 @@ def test_a_pytest_gate_whose_rootdir_is_a_subfolder_records_the_ids_of_its_listi
         (repo.top / name).parent.mkdir(parents=True, exist_ok=True)
         (repo.top / name).write_bytes(data)
     commit_all(repo.repo, "a pytest gate with its rootdir in sub")
-    meta, cases = _sub_gate(repo, monkeypatch, {})
+    meta, cases = _sub_gate(repo, monkeypatch, "sub-gate-run")
     assert (meta.folder, meta.verdict, meta.tree_changed, meta.tree.clean) == ("sub", "passed", False, True)
-    listed = store.read_collection(repo.store, collect_id(*_SUB_PYTEST, "--collect-only", "-q", "tests")).ids
+    listed = store.read_collection(repo.store, collect_id(*_replayed_listing(repo, "sub-gate-list"))).ids
     assert sorted(case.id for case in cases) == sorted(listed) == [
         "tests/test_x.py::TestGroup::test_b", "tests/test_x.py::test_a", "tests/test_y.py::test_c[1]",
         "tests/test_y.py::test_c[2]"]
@@ -2619,7 +2626,7 @@ def test_a_pytest_gate_in_a_subfolder_with_a_new_file_that_is_not_committed_reco
         (repo.top / name).write_bytes(data)
     commit_all(repo.repo, "a pytest gate with its rootdir in sub")
     # The recorded tree of a dirty work tree holds the new file through the objects of the run.
-    meta, cases = _sub_gate(repo, monkeypatch, {"sub/tests/test_new.py": b"def test_n():\n    pass\n"})
+    meta, cases = _sub_gate(repo, monkeypatch, "sub-gate-new-file-run")
     assert (meta.folder, meta.tree.clean) == ("sub", False)
     assert "tests/test_new.py::test_n" in {case.id for case in cases}
     # No case keeps a class-name ID (tests.test_new::test_n): each one is path::name, as the listing prints it.
@@ -2634,3 +2641,24 @@ def test_a_recorded_tree_that_git_cannot_list_gives_one_line_and_no_file(repo, c
     assert view.find("tests/test_x.py") is None and view.paths == frozenset()
     lines = [line for line in capsys.readouterr().err.splitlines() if "cannot be listed" in line]
     assert len(lines) == 1 and "keeps its class name in its ID" in lines[0]
+
+
+# --------------------------------------------------------------------------- the captures
+
+#: name: the steps of its capture (tests/fixtures/testdiet/capture_runs.py, the family pytest_configs). The tests of
+#: the configs read the listing of a real pytest from the capture. test_the_captures_are_the_runs_of_these_configs
+#: fails when a project or the pytest version is not the one of the capture, and the live test runs real pytest on
+#: one config of each behavior.
+CAPTURE_SCENARIOS = {**_config_scenarios(), **_gate_scenarios()}
+
+
+def test_the_captures_are_the_runs_of_these_configs():
+    assert stale_scenarios("pytest_configs", CAPTURE_SCENARIOS) == []
+
+
+@pytest.mark.parametrize("name", ["real-pytest.ini", "real-pytest.ini-inline-hash", "refused-pytest.toml-text",
+                                  "doctest-glob-md"])
+def test_live_real_pytest_gives_the_captured_listing(tmp_path, name):
+    # The live contract test: one config of each behavior (python_files, an inline comment of iniconfig, a config
+    # that pytest refuses, a doctest glob of addopts) runs real pytest, and its listing is the listing of the capture.
+    assert live_mismatches("pytest_configs", CAPTURE_SCENARIOS, [name], tmp_path) == []

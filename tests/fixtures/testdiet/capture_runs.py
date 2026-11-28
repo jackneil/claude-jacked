@@ -42,9 +42,10 @@ from tests._testdiet_captures import CAPTURES, output_name, run_steps, scenario_
 
 #: family: the test module that holds its scenarios (the mapping ``CAPTURE_SCENARIOS``).
 FAMILIES = {
-    "rename_facts": "tests.unit.test_testdiet_rename_facts",
+    "clone_verify": "tests.unit.test_testdiet_clone_verify",
     "pytest_configs": "tests.unit.test_testdiet_collect",
     "real_batch": "tests.unit.test_testdiet_real_batch",
+    "rename_facts": "tests.unit.test_testdiet_rename_facts",
     "rootdir": "tests.unit.test_testdiet_rootdir",
 }
 
@@ -63,6 +64,8 @@ def capture(family: str) -> int:
             top = Path(tmp) / name / "repo"
             top.mkdir(parents=True)
             found = run_steps(steps, top)
+            if name.startswith("test"):
+                raise CaptureError(f"the scenario {name} starts with test: pytest collects test*.txt as a doctest")
             names = [output_name(name, index, step) for index, step in enumerate(steps)]
             for output, (data, _) in zip(names, found):
                 if private_hits(data.decode("utf-8", "replace"), machine):

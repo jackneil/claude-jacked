@@ -16,13 +16,13 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from jacked.testdiet import privacy, store, tree
 from tests._testdiet import git
+from tests._testdiet_captures import PRINT, Step, captured, stale_scenarios
 from tests.unit.test_testdiet_collect import (
     SHAPE,
     SUBTRACTS,
@@ -177,13 +177,14 @@ def test_a_rootdir_shift_is_refused_by_collect_in_a_fresh_clone(world, tmp_path,
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     ready_run(world)
     second = clone(world, tmp_path / "second-clone")
-    for name, data in {"pkg/pytest.ini": b"[pytest]\n", "pkg/test_one.py": b"def test_one():\n    pass\n"}.items():
+    (step,), ((path, code),) = CAPTURE_SCENARIOS["fresh-clone-shift"], captured("clone_verify", "fresh-clone-shift")
+    for name, data in step.files.items():
         (second / name).parent.mkdir(parents=True, exist_ok=True)
         (second / name).write_bytes(data)
     commit_all(second, "a test folder with its own pytest config")
     monkeypatch.chdir(second)
-    argv = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "pkg"]
-    result = invoke("collect", "--runner", "pytest", "--", *argv)
+    (tmp_path / "captured.txt").write_bytes(path.read_bytes())
+    result = invoke("collect", "--runner", "pytest", "--", *PRINT, str(tmp_path / "captured.txt"), str(code))
     assert result.exit_code == 1, result.stderr
     line = _shift("pkg", ".", "test_one.py", _from("pkg/pytest.ini"))
     assert result.stderr.splitlines() == [f"jacked tests: {line}"], result.stderr
@@ -307,3 +308,15 @@ def test_a_dead_target_at_the_edge_of_a_shallow_clone_names_the_cause_not_a_wron
     assert not any("was never deleted" in line for line in lines), edge.stderr
     deep = verify_in(clone(world, tmp_path / "deep", "--depth", str(_depth(world) + 1)), monkeypatch)
     assert deep.exit_code == 0, deep.stderr
+
+
+#: name: the steps of its capture (tests/fixtures/testdiet/capture_runs.py): the real pytest listing of a test folder
+#: with its own config. The live tests of tests/unit/test_testdiet_rootdir.py run real pytest on this behavior.
+CAPTURE_SCENARIOS = {
+    "fresh-clone-shift": [Step({"pkg/pytest.ini": b"[pytest]\n", "pkg/test_one.py": b"def test_one():\n    pass\n"},
+                               ("--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "pkg"), "stdout")],
+}
+
+
+def test_the_captures_are_the_runs_of_these_scenarios():
+    assert stale_scenarios("clone_verify", CAPTURE_SCENARIOS) == []

@@ -1,0 +1,8 @@
+test_calc.py::test_adds
+test_calc.py::test_subtracts
+test_calc.py::test_flaky
+test_keep.py::test_adds_again
+test_keep.py::test_skipped_keeper
+test_shape.py::test_shape_one
+
+6 tests collected in 0.01s

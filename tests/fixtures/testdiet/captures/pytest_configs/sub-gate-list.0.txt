@@ -1,0 +1,6 @@
+tests/test_x.py::test_a
+tests/test_x.py::TestGroup::test_b
+tests/test_y.py::test_c[1]
+tests/test_y.py::test_c[2]
+
+4 tests collected in 0.01s
