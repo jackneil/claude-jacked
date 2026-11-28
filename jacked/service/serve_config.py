@@ -87,7 +87,9 @@ def can_bind(ip: str) -> bool:
 
     Only EADDRNOTAVAIL and EAFNOSUPPORT prove that the address is foreign.
     Any other error (EMFILE, ENFILE, EADDRINUSE, ...) counts as this machine
-    (fail closed), with one values-free WARNING for each error name. An
+    (fail closed), with one values-free WARNING for each error name in each
+    stretch of errors: a bind that works, or a foreign address, ends the
+    stretch, so the next error is logged again (ruling R3-e). An
     IPv4-mapped IPv6 address is tested as its IPv4 form. Anything that is not
     an IP address is not.
     """
@@ -99,6 +101,7 @@ def can_bind(ip: str) -> bool:
             sock.bind((str(address), 0))
     except OSError as exc:
         if exc.errno in _NOT_OWN_ERRNOS:
+            _warned_errors.clear()
             return False
         name = errno.errorcode.get(exc.errno or 0, type(exc).__name__)
         if name not in _warned_errors:
@@ -109,6 +112,7 @@ def can_bind(ip: str) -> bool:
                 name,
             )
         return True
+    _warned_errors.clear()
     return True
 
 
@@ -226,8 +230,9 @@ def _reaches_this_machine(address, local: LocalAddresses) -> bool:
 
     Loopback and unspecified addresses (``0.0.0.0``, ``::``) dial this
     machine. A bind-plan address is this dashboard. With a plan on
-    ``0.0.0.0``, any address of this machine is. The address test gets the
-    address with its IPv6 zone.
+    ``0.0.0.0``, any address of this machine is. Both sides of the plan test
+    drop the IPv6 zone (ruling R3-g). The address test gets the address with
+    its zone.
     """
     forms = [address]
     mapped = getattr(address, "ipv4_mapped", None)
@@ -235,7 +240,8 @@ def _reaches_this_machine(address, local: LocalAddresses) -> bool:
         forms.append(mapped)
     if any(form.is_loopback or form.is_unspecified for form in forms):
         return True
-    if any(_plain(form) in local.addresses for form in forms):
+    plan = {_plain(text) for text in local.addresses}
+    if any(_plain(form) in plan for form in forms):
         return True
     return local.any_address and (local.is_local or is_own_address)(str(address))
 

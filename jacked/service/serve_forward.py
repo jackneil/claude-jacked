@@ -113,7 +113,7 @@ def plan_addresses() -> LocalAddresses:
         except ValueError:
             any_address = True
             continue
-        addresses.add(str(address))
+        addresses.add(serve_config._plain(address))  # no IPv6 zone (ruling R3-g)
         any_address = any_address or address.is_unspecified
     return LocalAddresses(frozenset(addresses), any_address)
 
@@ -457,4 +457,4 @@ def is_this_machine(ip: str) -> bool:
     connection comes from an address of this machine. A host-name target is
     not resolved (``serve_config``), so the test is on the client address.
     """
-    return ip in plan_addresses().addresses or serve_config.is_own_address(ip)
+    return serve_config._plain(ip) in plan_addresses().addresses or serve_config.is_own_address(ip)

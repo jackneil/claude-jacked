@@ -141,7 +141,6 @@ def test_a_bind_error_that_is_not_about_the_address_counts_as_this_machine(monke
 
     number = getattr(errno, code)
     _patch_sockets(monkeypatch, _Socket(bind_error=OSError(number, "test")))
-    monkeypatch.setattr(serve_config, "_warned_errors", set())  # once per process: start clean
     caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
 
     assert serve_config.can_bind("100.64.0.9") is True
@@ -307,3 +306,66 @@ def test_a_good_read_carries_the_ports():
     assert cause is None
     assert answer.ports == {PORT: {"off": ("tailscale serve --tcp=443 off",), "foreground": False, "by_name": False}}
     assert answer.note is None
+
+
+# --- R3-e (N6): one bind-error line for each stretch of errors ------------------
+
+
+def test_a_bind_error_that_comes_back_after_a_good_bind_is_logged_again(monkeypatch, caplog):
+    """EMFILE at 10:00, a good bind, then EMFILE at 15:00: two WARNINGs."""
+    import errno
+    import logging
+
+    from jacked.service import serve_config
+
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    for bind_error in (OSError(errno.EMFILE, "test"), OSError(errno.EMFILE, "test"), None, OSError(errno.EMFILE, "test")):
+        _patch_sockets(monkeypatch, _Socket(bind_error=bind_error))
+        assert serve_config.can_bind("100.64.0.9") is True
+
+    lines = [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_config"]
+    assert len(lines) == 2 and all("(EMFILE)" in line for line in lines)
+
+
+def test_a_foreign_address_ends_a_stretch_of_bind_errors_too(monkeypatch, caplog):
+    import errno
+    import logging
+
+    from jacked.service import serve_config
+
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    for bind_error in (OSError(errno.EMFILE, "test"), OSError(errno.EADDRNOTAVAIL, "test"), OSError(errno.EMFILE, "test")):
+        _patch_sockets(monkeypatch, _Socket(bind_error=bind_error))
+        serve_config.can_bind("100.64.0.9")
+
+    assert len([r for r in caplog.records if r.name == "jacked.service.serve_config"]) == 2
+
+
+def test_each_test_starts_with_no_bind_error_logged():
+    """The conftest fixture resets the logged errors, so no test depends on the order."""
+    from jacked.service import serve_config
+
+    assert serve_config._warned_errors == set()
+
+
+# --- R3-g (F-2, N9): both sides compare the address without its IPv6 zone --------
+
+
+def test_a_zoned_plan_address_matches_a_zoned_or_plain_forward_target():
+    from jacked.service.serve_config import LocalAddresses, target_reach
+
+    local = LocalAddresses(frozenset({"fe80::1%en0"}))
+
+    assert target_reach("[fe80::1%en0]:8321", local) == (8321, False)
+    assert target_reach("[fe80::1]:8321", local) == (8321, False)
+
+
+def test_a_zoned_jacked_host_with_no_plan_counts_a_forward_to_it(monkeypatch, tailscale_serve_config):
+    from jacked.service import serve_forward
+
+    probe = tailscale_serve_config({"TCP": {"443": {"TCPForward": "[fe80::1%en0]:8321"}}}, local=serve_forward.plan_addresses)
+    monkeypatch.setenv("JACKED_HOST", "fe80::1%en0")
+
+    assert serve_forward.plan_addresses().addresses == frozenset({"fe80::1"})
+    assert probe.state(8321) == serve_forward.FORWARDED
+    assert serve_forward.is_this_machine("fe80::1%en0") is True
