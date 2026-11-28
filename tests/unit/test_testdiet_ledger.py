@@ -711,6 +711,9 @@ def test_a_speed_row_needs_the_two_commits_of_the_chain(store):
     assert "the proof needs commits with a subject and an after commit" in texts(problems, "R001")
     row["proof"]["commits"] = {"subject": store.base_commit, "after": "ab" * 20}
     problems = ledger.verify_ledger(make_ledger(store, [row]), store.place)
+    assert f"the proof commit after {treefiles.NOT_IN_CLONE}" in texts(problems, "R001")
+    row["proof"]["commits"] = {"subject": store.base_commit, "after": "not a commit"}
+    problems = ledger.verify_ledger(make_ledger(store, [row]), store.place)
     assert "the proof commit after is not a commit of the repository" in texts(problems, "R001")
 
 
@@ -736,7 +739,7 @@ def test_a_proof_with_a_wrong_commit_or_a_wrong_subject_file_is_refused(store):
     row = covered_row(store)
     row["proof"]["commit"] = "ab" * 20
     problems = ledger.verify_ledger(make_ledger(store, [row]), store.place)
-    assert "the proof commit is not a commit of the repository" in texts(problems, "R001")
+    assert f"the proof commit {treefiles.NOT_IN_CLONE}" in texts(problems, "R001")
     row = covered_row(store)
     row["proof"]["blobs"]["subject"] = {"path": "tests/test_shape.py",
                                         "blob": blob(store.repo, store.base_tree, "tests/test_shape.py")}

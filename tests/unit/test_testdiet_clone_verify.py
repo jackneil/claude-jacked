@@ -30,6 +30,7 @@ from tests.unit.test_testdiet_collect import (
     check_ids,
     invoke,
     ledger_file,
+    read_ledger,
     start,
     write_ledger,
 )
@@ -190,26 +191,45 @@ def test_a_rootdir_shift_is_refused_by_collect_in_a_fresh_clone(world, tmp_path,
 
 
 def ready_cut_run(world: World) -> None:
-    """A ready ledger with one applied cut row, through the real flow: ids of batch 1 writes the baseline evidence."""
-    row = prove(world, make_row("R001", SHAPE, kind="shape", batch=1), subject="passed")
-    before = start(world, [row])
-    after = apply_batch(world, 1, lambda: git(world.repo, "rm", "-q", "tests/test_shape.py"))
+    """A ready ledger with a delete row and a speed row of batch 1, through the real flow.
+
+    ids of batch 1 writes the baseline evidence. The speed row keeps test_adds and changes its file; its proof
+    names the two commits of the chain, so it is added after ids (a proof is not a part of the claim of a row).
+    """
+    shape = prove(world, make_row("R001", SHAPE, kind="shape", batch=1), subject="passed")
+    speed = make_row("R002", "tests/test_calc.py::test_adds", mark="speed", kind=None, batch=1)
+    before = start(world, [shape, speed])
+    before_commit = git(world.repo, "rev-parse", "HEAD")
+
+    def edit():
+        git(world.repo, "rm", "-q", "tests/test_shape.py")
+        path = world.top / "tests" / "test_calc.py"
+        path.write_bytes(path.read_bytes() + b"\n# faster\n")
+    after = apply_batch(world, 1, edit)
+    after_commit = git(world.repo, "rev-parse", "HEAD")
     result = check_ids(before, after, ledger_file(world))
     assert result.exit_code == 0, result.stderr
-    commit_all(world.repo, "the ledger and the baseline evidence of batch 1")
+    value = read_ledger(world)
+    blobs = {name: {"path": "tests/test_calc.py", "blob": git(world.repo, "rev-parse", f"{commit}:tests/test_calc.py")}
+             for name, commit in (("subject", before_commit), ("after", after_commit))}
+    prove(world, value["rows"][1], subject="failed", after="failed", blobs=blobs)
+    value["rows"][1]["proof"]["commits"] = {"subject": before_commit, "after": after_commit}
+    write_ledger(world, value)
+    commit_all(world.repo, "the ledger, the evidence and the speed proof of batch 1")
 
 
-def test_ledger_verify_passes_in_a_fresh_clone_for_a_ready_ledger_with_a_cut_row(world, tmp_path, monkeypatch):
-    # Ruling 53 with the lead's ruling on the baseline: ids of batch 1 commits the baseline evidence as a run file
-    # (baseline.json), so a cut row needs no history store in the clone that verifies it.
+def test_ledger_verify_passes_in_a_fresh_clone_for_a_ready_ledger_with_a_delete_and_a_speed_row(world, tmp_path,
+                                                                                                 monkeypatch):
+    # Ruling 53 with the lead's ruling on the baseline: ids commits the baseline evidence as a run file
+    # (baseline.json), so a delete row and a speed row need no history store in the clone that verifies them.
     ready_cut_run(world)
     assert (world.ledger_dir / "baseline.json").is_file()
     first = invoke("ledger", "verify", str(ledger_file(world)))
-    assert first.exit_code == 0 and first.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], \
+    assert first.exit_code == 0 and first.stderr.splitlines() == ["jacked tests: the ledger is ready: 2 rows."], \
         first.stderr
     result = verify_in(clone(world, tmp_path / "second-clone"), monkeypatch)
     assert result.exit_code == 0, result.stderr
-    assert result.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], result.stderr
+    assert result.stderr.splitlines() == ["jacked tests: the ledger is ready: 2 rows."], result.stderr
 
 
 #: The end of each line for an object of the chain that a clone does not hold (a shallow clone, a squash).
@@ -236,7 +256,7 @@ def test_a_shallow_clone_that_lacks_the_chain_names_the_cause_and_the_fix_in_eac
 def test_a_shallow_clone_deep_enough_to_hold_the_chain_passes(world, tmp_path, monkeypatch):
     ready_cut_run(world)
     result = verify_in(clone(world, tmp_path / "deep-enough", "--depth", str(_depth(world))), monkeypatch)
-    assert result.exit_code == 0 and result.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], \
+    assert result.exit_code == 0 and result.stderr.splitlines() == ["jacked tests: the ledger is ready: 2 rows."], \
         result.stderr
 
 

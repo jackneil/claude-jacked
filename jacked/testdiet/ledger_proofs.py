@@ -160,8 +160,13 @@ def _commits(check: Check, label: str, row: Mapping) -> None:
 
 
 def _no_commit(top: Path, value, what: str) -> str:
-    """The line of a proof commit that git cannot find: in a shallow clone, the cause and the fix."""
-    if is_hex(value) and treefiles.is_shallow(top):
+    """The line of a proof commit that git cannot find: for a commit ID, the cause and the fix.
+
+    A shallow clone, a rebase or a squash drops a commit of the run, so a
+    commit ID that git does not hold names that cause; a value that is not a
+    commit ID is not a commit at all.
+    """
+    if is_hex(value):
         return f"{what} {treefiles.NOT_IN_CLONE}"
     return f"{what} is not a commit of the repository"
 
