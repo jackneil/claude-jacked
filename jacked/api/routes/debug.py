@@ -34,8 +34,12 @@ logger = logging.getLogger(__name__)
 LOOPBACK_ONLY_TEXT = "This diagnostic route answers only on the host machine."
 
 
-async def require_loopback_client(conn: HTTPConnection) -> None:
+def require_loopback_client(conn: HTTPConnection) -> None:
     """Refuse a request that is not local, with a 403.
+
+    A plain ``def``: the check and its audit line can read a file (the saved
+    forward state), so FastAPI runs it in its thread pool, never on the event
+    loop (``tests/unit/api/test_route_file_writes.py``).
 
     The rule is ``jacked.api.remote_access.request_is_local``, the same rule
     as every other authorization site. A name such as ``localhost`` is
