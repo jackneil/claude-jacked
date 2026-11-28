@@ -388,3 +388,30 @@ def test_a_module_statement_that_does_not_name_pytestmark_is_not_a_part_of_the_c
                            (b"import os\n\nLIMIT = 3\n\n\n" + _TEST_BODY.replace(b"{name}", b"sign_in"),
                             "tests/test_auth.py::test_sign_in"))
     assert found == []
+
+
+def test_a_row_that_becomes_protected_after_its_ids_fails_verify_and_a_new_ids_gates_it(run_world):
+    # protected is a part of the claim of a row. So a row that gets protected after its ids is a row that changed after
+    # the last ids, and verify refuses it. The redo of the batch (its entry removed, the ledger committed, ids again)
+    # then applies the rename gate to the protected row.
+    world = run_world
+    new = "tests/test_calc.py::test_minus"
+    before = start(world, [make_row("R001", SUBTRACTS, mark="retain", kind=None, batch=1, renamed_to=[new])])
+    after = apply_batch(world, 1, _minus(world, b"    assert sub(5, 2) == 3\n"))
+    assert check_ids(before, after, ledger_file(world)).exit_code == 0
+    commit_all(world.repo, "the ledger of batch 1")
+    value = read_ledger(world)
+    value["rows"][0]["protected"] = PROTECTED
+    write_ledger(world, value)
+    commit_all(world.repo, "R001 is protected after its ids")
+    verify = invoke("ledger", "verify", str(ledger_file(world)))
+    assert verify.exit_code == 1, verify.stderr
+    assert ("jacked tests: batch 1: its applied rows are not the rows of batch 1 in the ledger of its after tree (1 "
+            "change, such as the row R001 changed)") in verify.stderr, verify.stderr
+    value = read_ledger(world)
+    value["batches"] = {}
+    value["id_command_sha"] = None
+    write_ledger(world, value)
+    commit_all(world.repo, "redo batch 1 with the protected row")
+    redo = check_ids(before, collect_id(), ledger_file(world))
+    assert redo.exit_code == 1 and APPROVAL in redo.stderr, redo.stderr

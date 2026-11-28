@@ -688,7 +688,7 @@ def test_row_digest_reads_only_the_fields_of_the_claim():
     digest = ledger.row_digest(row)
     assert digest == ledger.row_digest({**row, "detects": "other text", "status": "applied", "batch": 3})
     for field, value in (("id", "x"), ("mark", "consolidate"), ("kind", "shape"), ("keeper", "y"),
-                         ("renamed_to", ["z"]), ("dead_target", "skip")):
+                         ("renamed_to", ["z"]), ("dead_target", "skip"), ("protected", "security")):
         assert ledger.row_digest({**row, field: value}) != digest, field
     assert len(digest) == 64
 

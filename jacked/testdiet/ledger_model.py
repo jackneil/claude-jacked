@@ -53,8 +53,9 @@ FAILING_SET_FIELDS = ("signature", "tests", "base", "verdict", "row")
 BLOB_FIELDS = ("path", "blob")
 COMMITS_FIELDS = ("subject", "after")
 BLOB_NAMES = ("subject", "keeper", "after")
-#: The fields of a row that ``row_digest`` reads: the claim of the row.
-DIGEST_FIELDS = ("id", "mark", "kind", "keeper", "renamed_to", "dead_target")
+#: The fields of a row that ``row_digest`` reads: the claim of the row. ``protected`` is a part of it (ruling 54), so a
+#: row that gets protected after its ids is a row that changed, and a new ids applies the rename gate to it.
+DIGEST_FIELDS = ("id", "mark", "kind", "keeper", "renamed_to", "dead_target", "protected")
 
 #: The name of the object of each field list, for the line of an unknown field.
 _OBJECT_NAMES = {LEDGER_FIELDS: "a ledger", ROW_FIELDS: "a row", PROOF_FIELDS: "a proof", AREA_FIELDS: "an area",
@@ -134,7 +135,7 @@ class Check:
 
 
 def row_digest(row: Mapping) -> str:
-    """The SHA-256 of the claim of ``row``: its id, mark, kind, keeper, renamed_to and dead_target.
+    """The SHA-256 of the claim of ``row``: its id, mark, kind, keeper, renamed_to, dead_target and protected.
 
     A missing field is null, and a missing ``renamed_to`` is an empty list.
     A proof holds this digest, so an edit of the claim makes the proof stale.
