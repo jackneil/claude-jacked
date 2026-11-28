@@ -26,7 +26,7 @@ module.exports = {
     // source changes shape. Each entry names the file and the symbol (a
     // constant, a variable, a map key or a function) that holds the literal,
     // and where the value lands. One entry for each class, at its first
-    // source. tests/unit/test_web_tailwind_build.py checks that the symbol
+    // source. tests/unit/test_web_tailwind_classes.py checks that the symbol
     // and the class are still in that file.
     safelist: [
         'bg-blue-900', // js/app.js colors.info: toast color map
