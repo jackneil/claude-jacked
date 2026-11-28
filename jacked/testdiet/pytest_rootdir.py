@@ -47,18 +47,27 @@ _WHAT = "\0what\0"
 
 
 def id_files(test_ids: Iterable[str]) -> set[str]:
-    """The file part of each pytest ID that names a relative path inside the root. Any file type counts.
+    """The file part of each pytest ID. Any file type counts.
 
-    >>> sorted(id_files(["tests/test_a.py::test_x", "README.md::README.md", "/abs/t.py::x"]))
-    ['README.md', 'tests/test_a.py']
+    A file part that is not a relative path inside the root (an empty one,
+    from ``-c`` or ``--rootdir``, an absolute one, one with ``..``) is kept
+    too: ``listing_problem`` refuses it, because it names no file of the
+    tree (R4-3).
+
+    >>> sorted(id_files(["tests/test_a.py::test_x", "README.md::README.md", "::test_y"]))
+    ['', 'README.md', 'tests/test_a.py']
     """
     separator = ids.FILE_SEPARATORS["pytest"]
-    found = set()
-    for test_id in test_ids:
-        head = test_id.split(separator, 1)[0]
-        if head and treelookup.relative_path(head, root=Path(".")) == head:
-            found.add(head)
-    return found
+    return {test_id.split(separator, 1)[0] for test_id in test_ids}
+
+
+def _outside(name: str) -> bool:
+    """True when a file part is not a relative path inside the root.
+
+    >>> _outside(""), _outside("/abs/t.py"), _outside("../t.py"), _outside("tests/t.py")
+    (True, True, True, False)
+    """
+    return not name or treelookup.relative_path(name, root=Path(".")) != name
 
 
 def listing_problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]) -> str | None:
@@ -94,15 +103,21 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
     >>> sorted(_run_files({"tests/test_a.py": None, "b/test_c.py": None},
     ...                   ["test_a::test_x", "test_a.TestG::test_y", "b/test_c.py::test_z", "README.md::README.md"]))
     ['b/test_c.py', 'test_a.py']
+    >>> sorted(_run_files({}, ["test_one", ".TestGroup::test_two"]))
+    ['']
     """
     by_name: dict[str, list[str]] = {}
     for path in entries:
         by_name.setdefault(path.rsplit("/", 1)[-1], []).append(path)
     files = set()
+    separator = ids.FILE_SEPARATORS["pytest"]
     for test_id in test_ids:
-        found = file_of("pytest", test_id)
-        if found is None and ids.FILE_SEPARATORS["pytest"] in test_id:
-            found = _named_below(test_id.split(ids.FILE_SEPARATORS["pytest"], 1)[0], by_name)
+        head = test_id.split(separator, 1)[0] if separator in test_id else ""
+        found = file_of("pytest", test_id) if head else None
+        if found is None:
+            # R4-3: -c or --rootdir outside the file gives an empty path part: an ID with no separator (an empty
+            # class name), or a dotted class name that starts with a dot (".TestGroup").
+            found = "" if not head or head.startswith(".") else _named_below(head, by_name)
         if found is not None:
             files.add(found)
     return files
@@ -128,6 +143,12 @@ def _problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]) -> st
     names = sorted(files)
     if not names:
         return None
+    outside = next((name for name in names if _outside(name)), None)
+    if outside is not None:
+        shown = "it is empty" if not outside else f"such as {one_line(outside)}"
+        return (f"a pytest ID has a file part that is not a path in the work tree ({shown}): pytest named the file "
+                "from a rootdir that does not hold it (the options --rootdir and -c can do this), so run the gate "
+                f"with no such option; {_WHAT} and never guesses an ID across two rootdirs.")
     entries = treefiles.tree_entries(top, tree_hash)
     base = "" if folder in ("", ".") else f"{folder}/"
     for name in names:

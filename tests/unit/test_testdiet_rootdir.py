@@ -42,8 +42,17 @@ def _from(config: str) -> str:
 MONOREPO = {"pytest.ini": b"[pytest]\n", "tests/test_x.py": TEST, "packages/a/pyproject.toml": BARE,
             "packages/a/tests/test_x.py": TEST}
 
+#: R4-3: the line of an ID whose file part is empty (-c or --rootdir outside the file).
+EMPTY = ("a pytest ID has a file part that is not a path in the work tree (it is empty): pytest named the file from a "
+         "rootdir that does not hold it (the options --rootdir and -c can do this), so run the gate with no such "
+         "option{tail}")
+OUTSIDE = {"a/pytest.ini": b"[pytest]\n", "b/test_x.py": TEST}
+
 #: name: (the gate folder, the files of the tree, the pytest arguments, the line of collect)
 REFUSED = {
+    # R4-3, the reviewer's probe: -c or --rootdir names a rootdir that does not hold the file, so the ID is ::test_one.
+    "config-option-outside": (".", OUTSIDE, ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=TAIL)),
+    "rootdir-option-outside": (".", OUTSIDE, ["--rootdir=a", "b/test_x.py"], EMPTY.format(tail=TAIL)),
     "config-below": (".", {"tests/pytest.ini": b"[pytest]\n", "tests/test_a.py": TEST}, ["tests"],
                      _shift("tests", ".", "test_a.py", _from("tests/pytest.ini"))),
     "bare-pyproject-below": (".", {"tests/pyproject.toml": BARE, "tests/test_a.py": TEST}, ["tests"],
@@ -248,6 +257,9 @@ RUNS = {
                             "the pytest IDs name their files from tests (or 1 other folder), not from the gate "
                             "folder . (such as test_a.py): pytest took its rootdir from tests/pytest.ini, so run the "
                             f"gate from tests{RUN_TAIL}"),
+    # R4-3: JUnit gives an empty class name (test_one) and ".TestGroup" for a class.
+    "config-option-outside": ({"a/pytest.ini": b"[pytest]\n", "b/test_x.py": CLASS_TEST},
+                              ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=RUN_TAIL)),
     "one-rootdir": ({"tests/test_a.py": CLASS_TEST}, ["tests"], None),
 }
 
@@ -284,7 +296,7 @@ def test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded(scratch,
     assert seen.exit_code == 0, seen.stderr
 
 
-@pytest.mark.parametrize("name", ["shifted", "ambiguous", "shifted-two-folders"])
+@pytest.mark.parametrize("name", ["shifted", "ambiguous", "shifted-two-folders", "config-option-outside"])
 def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch, monkeypatch, name):
     files, args, line = RUNS[name]
     _, result = _run_gate(scratch, monkeypatch, files, args)
