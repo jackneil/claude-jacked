@@ -17,7 +17,9 @@ and 47, and ruling 52).
 - A row that is not a cut keeps the count of a rename: when its old ID
   loses c tests (before minus after, plus the arrivals that other rows
   claim into that ID), each of its new IDs gains exactly c. A rename cycle
-  (a swap) uses the count before the batch.
+  (a swap) uses the count before the batch. Two or more such rows that
+  share one old ID split its loss: each claims the gain of its new IDs,
+  one test at least, and the claims add up to the loss.
 - A cut row (delete or consolidate) takes the tests of its ID that the
   batch removed; it must take one at least. A consolidate row merges: each
   of its new IDs gains exactly one test, and two or more consolidate rows
@@ -43,6 +45,7 @@ from dataclasses import dataclass, field
 from jacked.testdiet.idset import IdSet, Sides
 from jacked.testdiet.ledger_model import CUTS, Problem, has_text
 from jacked.testdiet.model import one_line
+from jacked.testdiet.renamecounts import rename_counts
 
 
 def counted_rows(rows: Sequence[tuple[str, Mapping]], batch: int) -> list[tuple[str, Mapping]]:
@@ -92,10 +95,15 @@ class _Flow:
     #: The rename rows that give tests to each ID: (the label, the old ID, the count) of each.
     givers: dict[str, list[tuple[str, str, int]]] = field(default_factory=dict)
     merged: set[str] = field(default_factory=set)
+    #: The old IDs of the rename rows of the batch.
+    renamed_away: set[str] = field(default_factory=set)
     row_lines: dict[str, list[Problem]] = field(default_factory=dict)
+    #: The lines of a split whose claims do not add up to the loss of its old ID.
+    split_lines: list[Problem] = field(default_factory=list)
 
     def read(self, current: Sequence[tuple[str, Mapping]]) -> None:
         renames = []
+        self.renamed_away = {row["id"] for _, row in current if row["mark"] not in CUTS and _renames_away(row)}
         for label, row in current:
             test_id = row["id"]
             if row["mark"] in CUTS:
@@ -107,17 +115,42 @@ class _Flow:
                 self.restores.setdefault(test_id, []).append(label)
             else:
                 self.others.add(test_id)
-        counts = _rename_counts([row for _, row in renames], self.before, self.after, self.merged)
+        counts = rename_counts([row for _, row in renames], self.before, self.after, self.merged)
         self.claimed.update(self.merged)
-        for (label, row), count in zip(renames, counts):
-            # The old ID loses its gross loss one time, however many rows name it (each row claims all of it).
-            self.out[row["id"]] = max(self.out[row["id"]], count)
+        for (label, row), count in zip(renames, counts.counts):
+            self.out[row["id"]] += count
             for new in sorted(set(row["renamed_to"]) - {row["id"]}):
                 self.claimed[new] += count
                 self.givers.setdefault(new, []).append((label, row["id"], count))
-            if count < 1 and row["id"] in self.before:
+            if count < 1 and row["id"] in self.before and row["id"] not in counts.losses:
                 self._row(label, f"the row renames the test {one_line(row['id'])}, and no test of that ID is gone "
                                  f"in batch {self.batch}")
+        for old, loss in sorted(counts.losses.items()):
+            self._split(old, loss, [(label, row, count) for (label, row), count in zip(renames, counts.counts)
+                                    if row["id"] == old])
+
+    def _split(self, old: str, loss: int, rows: list[tuple[str, Mapping, int]]) -> None:
+        """Ruling 46, amended: rows that are not consolidate and share the old ID ``old`` split its gross loss.
+
+        Each row claims the count that its new IDs gained, and the claims add
+        up to the loss. The old ID then loses the loss one time, so its own
+        count agrees. A new ID of the split that a row of the batch renames
+        away again is no final ID, so its gain does not count (fails closed).
+        """
+        total = sum(count for _, _, count in rows)
+        self.out[old] = loss
+        if total != loss:
+            keys = [one_line(label) for label, _, _ in rows]
+            named = " and ".join(keys) if len(keys) < 3 else ", ".join(keys[:-1]) + f" and {keys[-1]}"
+            self.split_lines.append(Problem(None, f"the rows {named} split the tests of {one_line(old)}: they claim "
+                                                  f"{total} tests, and batch {self.batch} took {loss} tests of that "
+                                                  "ID: a split claims each test of its old ID one time"))
+        for label, row, _ in rows:
+            for new in sorted(set(row["renamed_to"]) - {old}):
+                if new in self.renamed_away:
+                    self._row(label, f"the row is a part of a split of the tests of {one_line(old)}, and its new ID "
+                                     f"{one_line(new)} is renamed away in batch {self.batch} too: a split names the "
+                                     "final IDs of its tests")
 
     def _row(self, label: str, text: str) -> None:
         self.row_lines.setdefault(label, []).append(Problem(label, text))
@@ -144,7 +177,7 @@ class _Flow:
                 removals.append(Problem(None, self._removal_line(test_id)))
             elif arrived < self.claimed[test_id]:
                 arrivals += self._deficit(test_id, arrived)
-        return removals + arrivals
+        return removals + arrivals + self.split_lines
 
     def _cut(self, test_id: str, taken: int) -> None:
         """The cut rows of an ID take the tests that the batch removed from it: one at least."""
@@ -208,59 +241,6 @@ class _Flow:
         why = (f"its applied row of batch {self.batch} does not cut it or give it a new ID" if test_id in self.others
                else f"no applied delete, consolidate or rename row of batch {self.batch} names it")
         return f"{_gone(test_id, self.before[test_id], self.after[test_id])} after batch {self.batch}, and {why}"
-
-
-def _rename_counts(renames: Sequence[Mapping], before: Counter, after: Counter, merged: set[str]) -> list[int]:
-    """The count c of each rename row: the gross loss of its old ID; a row on a rename cycle uses the count before.
-
-    The gross loss is before minus after, plus the tests that other rows of
-    the batch claim into the ID (the counts of the renames into it, and one
-    for a merge into it). A count below zero gives nothing.
-
-    >>> _rename_counts([{"id": "a", "renamed_to": ["b"]}, {"id": "b", "renamed_to": ["a"]}],
-    ...                Counter(a=1, b=1), Counter(a=1, b=1), set())
-    [1, 1]
-    >>> _rename_counts([{"id": "a", "renamed_to": ["c"]}, {"id": "b", "renamed_to": ["a"]}],
-    ...                Counter(a=1, b=1), Counter(a=1, c=1), set())
-    [1, 1]
-    """
-    olds = [row["id"] for row in renames]
-    news = [set(row["renamed_to"]) - {row["id"]} for row in renames]
-    into: dict[str, list[int]] = {}
-    for index, targets in enumerate(news):
-        for new in targets:
-            into.setdefault(new, []).append(index)
-    by_old: dict[str, list[int]] = {}
-    for index, old in enumerate(olds):
-        by_old.setdefault(old, []).append(index)
-    following = [[later for new in news[index] for later in by_old.get(new, [])] for index in range(len(renames))]
-
-    def on_a_cycle(start: int) -> bool:
-        seen: set[int] = set()
-        stack = list(following[start])
-        while stack:
-            index = stack.pop()
-            if index == start:
-                return True
-            if index not in seen:
-                seen.add(index)
-                stack.extend(following[index])
-        return False
-
-    cycle = [on_a_cycle(index) for index in range(len(renames))]
-    found: dict[int, int] = {}
-
-    def count(index: int) -> int:
-        if index not in found:
-            old = olds[index]
-            if cycle[index]:
-                found[index] = before[old]
-            else:  # not on a cycle, so no row that gives into ``old`` comes back to this row
-                inflow = sum(count(giver) for giver in into.get(old, [])) + (1 if old in merged else 0)
-                found[index] = max(before[old] - after[old] + inflow, 0)
-        return found[index]
-
-    return [count(index) for index in range(len(renames))]
 
 
 #: The verb of a cut row in its problem line.

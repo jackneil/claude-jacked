@@ -28,7 +28,8 @@ def verify_command(path: Path) -> int:
 
     The work tree, the history store and the repository are those of the
     current folder. A ledger that cannot be read prints one line, and so does
-    a file that is not the ledger of HEAD.
+    a file that is not the ledger of HEAD. A ledger outside the work tree (the
+    report mode) is not a gate: its line says so, and it is never "ready".
     """
     try:
         top = tree.work_tree_top(Path(os.getcwd()))
@@ -47,7 +48,13 @@ def verify_command(path: Path) -> int:
         print_problems(problems)
         return 1
     count = len(ledger.get("rows") or [])
-    emit(f"the ledger is ready: {count} row{'' if count == 1 else 's'}.")
+    rows = f"{count} row{'' if count == 1 else 's'}"
+    if run_folder(place) is None:
+        # The report mode: the ledger is in no commit and has no HEAD tie, so its result is no verdict for a PR.
+        emit(f"the ledger is a report outside the work tree, not a gate: it gives no ready verdict for a pull "
+             f"request. Its {rows} pass the checks of a report.")
+        return 0
+    emit(f"the ledger is ready: {rows}.")
     return 0
 
 

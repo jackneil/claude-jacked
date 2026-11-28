@@ -124,11 +124,22 @@ CASES = {
         lambda: [applied("R001", A, kind="shape", keeper=None)], BASE, _without(BASE, A), 2,
         {(None, f"the test {A} is gone after batch 2, and no applied delete, consolidate or rename row of batch 2 "
                 "names it")}),
+    # Ruling 46, amended after round 4: rows that are not consolidate and share one old ID split its gross loss. Each
+    # row r claims c_r of 1 at least, each new ID of r gains exactly c_r, and the c_r add up to the gross loss.
+    "T16-two-renames-split-two-duplicates": (
+        lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y])], [*BASE, A], [*_without(BASE, A), X, Y], 1, set()),
+    "T17-one-split-row-over-two-duplicates": (
+        lambda: [_rename("R001", A, [X, Y])], [*BASE, A], [*_without(BASE, A), X, X, Y, Y], 1, set()),
+    "T18-a-split-row-that-claims-no-test": (
+        lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y])], [*BASE, A], [*_without(BASE, A), X, X], 1,
+        {("R002", f"the new ID {Y} of renamed_to is not in the tests after batch 1")}),
+    "T18-two-split-rows-that-claim-more-than-the-loss": (
+        lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y])], [*BASE, A], [*_without(BASE, A), X, X, Y], 1,
+        {(None, f"the rows R001 and R002 split the tests of {A}: they claim 3 tests, and batch 1 took 2 tests of that "
+                "ID: a split claims each test of its old ID one time")}),
     # The implementer's readings (labelled in the report; the lead rules). Each fails closed.
-    # Reading 1: two rows of one batch take tests from one old ID. Each gets the full gross loss as its count.
-    "reading1-two-renames-from-one-old-id": (
-        lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y])], [*BASE, A], [*_without(BASE, A), X, Y], 1,
-        {("R001", _count_line(2, A, X, 1)), ("R002", _count_line(2, A, Y, 1))}),
+    # Reading 1, as the lead kept it: a cut row and a rename row of one old ID. The rename is the one row that is not
+    # consolidate, so it keeps the count of the whole gross loss.
     "reading1-a-cut-and-a-rename-of-one-old-id": (
         lambda: [applied("R001", A, kind="shape", keeper=None), _rename("R002", A, [X])], [*BASE, A],
         [*_without(BASE, A), X], 1, {("R002", _count_line(2, A, X, 1))}),
