@@ -20,9 +20,13 @@ from fastapi.responses import JSONResponse
 from jacked.api.remote_access import (
     ADDRESS_NOT_LOCAL,
     HOST_NAME_NOT_LOCAL,
+    NOT_DIRECT_MESSAGE,
     RAW_TCP_FORWARD,
     RAW_TCP_FORWARD_MESSAGE,
+    REASON_NOT_DIRECT,
+    REASON_OUTSIDE_SCOPE,
     REASON_RAW_TCP_FORWARD,
+    REASON_REMOTE_ACCESS_OFF,
     came_through_this_machine,
     credential_mutation_decision,
     forwarding_header_names,
@@ -195,18 +199,39 @@ def raw_tcp_forward_relay(conn) -> bool:
 
 
 def denial_message(reason: str, messages: Mapping[str, str]) -> str:
-    """The copy of a refusal: the action's own sentence, or the raw TCP forward copy.
+    """The copy of a refusal: the action's own sentence, or the copy of the reason.
 
-    A raw_tcp_forward denial has the same fix for every action, so it has
-    one sentence (``remote_access.RAW_TCP_FORWARD_MESSAGE``), never "turn on
-    remote access" or "widen the scope".
+    A raw_tcp_forward or a not_direct denial has the same fix for every
+    action, so each has one sentence (``remote_access.RAW_TCP_FORWARD_MESSAGE``
+    and ``NOT_DIRECT_MESSAGE``), never "turn on remote access" or "widen the
+    scope".
 
     >>> denial_message("raw_tcp_forward", {}).startswith("jacked counts a raw TCP forward")
     True
     >>> denial_message("outside_scope", {"outside_scope": "Widen it."})
     'Widen it.'
     """
-    return RAW_TCP_FORWARD_MESSAGE if reason == REASON_RAW_TCP_FORWARD else messages[reason]
+    if reason == REASON_RAW_TCP_FORWARD:
+        return RAW_TCP_FORWARD_MESSAGE
+    if reason == REASON_NOT_DIRECT:
+        from jacked.service.serve_forward import service_port
+
+        return NOT_DIRECT_MESSAGE.format(port=service_port())
+    return messages[reason]
+
+
+def not_direct(conn) -> bool:
+    """Whether ``conn`` is a loopback client that is not local only because of a proxy or a Host name.
+
+    Then the owner can be on the host, behind a reverse proxy or at a name
+    that is not loopback, so the fix of a refusal is a direct connection on
+    the host (review L12). It decides only the copy of a refusal, never
+    whether to refuse: locality is ``remote_access.why_not_local``.
+    """
+    cause = why_not_local(conn)
+    client = conn.client
+    near = cause == HOST_NAME_NOT_LOCAL or (cause or "").startswith("forwarded")
+    return near and is_loopback_address(client.host if client else None)
 
 
 def mutation_decision(
@@ -239,6 +264,8 @@ def mutation_decision(
         allowed, reason = False, REASON_RAW_TCP_FORWARD
     else:
         allowed, reason = credential_mutation_decision(local, host, enabled, scope)
+        if not allowed and reason in (REASON_REMOTE_ACCESS_OFF, REASON_OUTSIDE_SCOPE) and not_direct(request):
+            reason = REASON_NOT_DIRECT
     if audit and not local:
         if allowed:
             logger.info(

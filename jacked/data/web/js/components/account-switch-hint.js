@@ -8,13 +8,15 @@
 
 // Why this browser may not switch accounts, in the user's words. One sentence
 // per server reason, used twice each: as the disabled button's tooltip and as
-// the single muted hint on the accounts view. The three denials have different
+// the single muted hint on the accounts view. The four denials have different
 // fixes (flip a toggle, widen a scope, turn off a raw TCP forward of tailscale
-// serve), so they must not share a sentence.
+// serve, or open the dashboard on the host with no proxy), so they must not
+// share a sentence.
 // No em-dashes: this is user-facing copy.
 const CREDENTIAL_SWITCH_HINTS = {
     remote_access_off: "Account switching from this browser is off. Turn on remote access under Settings > Advanced on the host machine.",
     outside_scope: "This browser's address is outside the remote access scope. Widen the scope under Settings > Advanced on the host machine.",
+    not_direct: "Account switching from this browser is off: this page came through a proxy, or by a name that is not a loopback address, so jacked counts it as remote. On the host, open the dashboard at its localhost address with no proxy between.",
     raw_tcp_forward: "Account switching is off while jacked counts a raw TCP forward to this dashboard (tailscale serve in TCP mode, or tailscaled in userspace-networking mode). Settings > Advanced shows the steps that remove the lock in this state. Then, to keep remote access, use HTTP mode.",
 };
 

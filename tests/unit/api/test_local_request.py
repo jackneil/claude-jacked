@@ -156,7 +156,10 @@ def test_the_write_gate_refuses_each_request_that_is_not_local(
     response = _client(*NOT_LOCAL[variant]).put("/api/claude-settings/raw", json=HOOK)
 
     assert response.status_code == 403, response.text
-    assert response.json()["error"]["code"] == "REMOTE_ACCESS_OFF"
+    # Review L12: a loopback client behind a proxy gets the copy of a direct
+    # connection on the host, not "turn on remote access".
+    peer_is_remote = variant in ("tailnet peer", "relayed localhost")
+    assert response.json()["error"]["code"] == ("REMOTE_ACCESS_OFF" if peer_is_remote else "NOT_DIRECT")
     assert settings_writes == []
     # The audit treats it as remote, so the refusal is on the record. A
     # request that came through a proxy says so, with the header names only.
@@ -172,21 +175,22 @@ def test_the_write_gate_refuses_each_request_that_is_not_local(
 SERVE_ONLY = (("127.0.0.1", 50000), {"X-Forwarded-Host": "studio.tailnet-example.ts.net"})
 
 
-def test_a_serve_only_write_is_outside_the_tailnet_scope(db, settings_writes, caplog):
+def test_a_serve_only_write_is_not_direct(db, settings_writes, caplog):
     """Remote access on, scope tailscale: the request is remote, and its
-    client 127.0.0.1 is not a tailnet address, so the answer is to widen the
-    scope, and nothing is written."""
+    client 127.0.0.1 is not a tailnet address. jacked cannot see the client
+    behind the proxy, so the copy is not_direct (review L12), never "widen
+    the scope", and nothing is written."""
     _remote_access(db, True, "tailscale")
     caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
 
     response = _client(*SERVE_ONLY).put("/api/claude-settings/raw", json=HOOK)
 
     assert response.status_code == 403, response.text
-    assert response.json()["error"]["code"] == "OUTSIDE_SCOPE"
+    assert response.json()["error"]["code"] == "NOT_DIRECT"
     assert settings_writes == []
     denied = [r.getMessage() for r in caplog.records if "DENIED" in r.getMessage()]
     assert len(denied) == 1
-    assert "for client 127.0.0.1: outside_scope" in denied[0]
+    assert "for client 127.0.0.1: not_direct" in denied[0]
     assert "forwarded: x-forwarded-host" in denied[0]
 
 

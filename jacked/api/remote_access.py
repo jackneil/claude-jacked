@@ -69,6 +69,10 @@ VALID_SCOPES = ("tailscale", "all")
 REASON_REMOTE_ACCESS_OFF = "remote_access_off"
 REASON_OUTSIDE_SCOPE = "outside_scope"
 REASON_RAW_TCP_FORWARD = "raw_tcp_forward"
+# A request from a loopback client that came through a proxy, or by a Host
+# name that is not loopback (review L12): the fix is a direct connection on the
+# host, never a toggle or a wider scope.
+REASON_NOT_DIRECT = "not_direct"
 
 # The copy of a raw_tcp_forward denial, for every action: the fix is the same.
 # It names both relays that jacked counts (a --tcp forward of tailscale serve,
@@ -83,6 +87,16 @@ RAW_TCP_FORWARD_MESSAGE = (
     "or tailscaled in userspace-networking mode), so it cannot tell where this change "
     "comes from and refuses it. Settings > Advanced shows the steps that remove the "
     "lock in this state. Then, to keep remote access, use HTTP mode."
+)
+
+
+# The copy of a not_direct denial, for every action. ``{port}`` is the service
+# port. A tailnet viewer behind a proxy that does not forward its address reads
+# it too, so it names both cases. No em-dash: the text is user-facing.
+NOT_DIRECT_MESSAGE = (
+    "This request came through a proxy, or by a name that is not a loopback address, "
+    "so jacked cannot tell where it comes from and counts it as remote. To make this "
+    "change on the host, open http://localhost:{port} with no proxy between."
 )
 
 

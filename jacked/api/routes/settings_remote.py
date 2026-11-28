@@ -93,8 +93,10 @@ def _settings_local_only(request: Request) -> JSONResponse:
     refused too (``mutation_gate.raw_tcp_forward_relay``), and
     ``raw_tcp_forward_relayed`` is True.
     """
-    from jacked.api.mutation_gate import audit_client, local_denial, log_denial, raw_tcp_forward_relay
+    from jacked.api.mutation_gate import audit_client, local_denial, log_denial, not_direct, raw_tcp_forward_relay
+    from jacked.api.remote_access import NOT_DIRECT_MESSAGE
     from jacked.service.serve_fix import raw_tcp_forward_fix
+    from jacked.service.serve_forward import service_port
 
     # One values-free audit line, folded like every other refusal (review V3).
     reason, detail = local_denial(request) or ("not_loopback", "")
@@ -103,11 +105,15 @@ def _settings_local_only(request: Request) -> JSONResponse:
     log_denial(action, audit_client(request), reason, detail, subject="remote-access setting change")
     fix = raw_tcp_forward_fix()
     relayed = fix is not None and raw_tcp_forward_relay(request)
+    message = _TCP_FORWARD_MESSAGE if relayed else _SETTINGS_LOCAL_ONLY_MESSAGE
+    if not relayed and not_direct(request):
+        # A proxy or a name on the host: the owner is on the host (review L12).
+        message = NOT_DIRECT_MESSAGE.format(port=service_port())
     return JSONResponse(
         status_code=403,
         content={
             "error": {
-                "message": _TCP_FORWARD_MESSAGE if relayed else _SETTINGS_LOCAL_ONLY_MESSAGE,
+                "message": message,
                 "code": "REMOTE_ACCESS_SETTINGS_LOCAL_ONLY",
             },
             "raw_tcp_forward": fix is not None,

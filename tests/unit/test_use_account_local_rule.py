@@ -97,8 +97,9 @@ def _serve_only_client(app):  # noqa: F811
     )
 
 
-def test_a_serve_only_switch_is_outside_the_tailnet_scope(app, db):  # noqa: F811
-    from jacked.api.routes.auth import _SWITCH_DENIED_MESSAGES
+def test_a_serve_only_switch_is_not_direct(app, db):  # noqa: F811
+    """jacked cannot see the client behind the proxy: the copy is not_direct (review L12)."""
+    from jacked.api.remote_access import NOT_DIRECT_MESSAGE
 
     _set_remote_access(db, True, "tailscale")
 
@@ -107,7 +108,7 @@ def test_a_serve_only_switch_is_outside_the_tailnet_scope(app, db):  # noqa: F81
     assert resp.status_code == 403
     error = resp.json()["error"]
     assert error["code"] == "CREDENTIAL_MUTATION_LOCAL_ONLY"
-    assert error["message"] == _SWITCH_DENIED_MESSAGES["outside_scope"]
+    assert error["message"] == NOT_DIRECT_MESSAGE.format(port=8321)
     app.state.credential_switcher.assert_not_called()
 
 

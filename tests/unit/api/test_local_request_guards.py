@@ -155,6 +155,11 @@ CLIENT_READERS = {
         "The host decides the scope and goes into the audit line. Locality "
         "comes from request_is_local."
     ),
+    ("jacked/api/mutation_gate.py", "not_direct"): (
+        "Picks the copy of a refusal (review L12): a loopback client that is not "
+        "local only because of a proxy or a Host name. Locality comes from "
+        "why_not_local, and it never allows a request."
+    ),
     ("jacked/api/security.py", "host_is_loopback"): (
         "Tests the Host header that the browser sent, not the client address: "
         "the Host half of why_not_local (review V2 of PR-2)."
