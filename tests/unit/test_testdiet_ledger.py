@@ -93,8 +93,19 @@ def commit_all(repo: Path, message: str) -> tuple[str, str]:
     return commit, tree_hash
 
 
+#: The blob ID of each (full tree or commit hash, path) that ``blob`` read: a hash names fixed content.
+_BLOBS: dict[tuple[str, str], str] = {}
+
+
 def blob(repo: Path, tree_or_commit: str, path: str) -> str:
-    return git(repo, "rev-parse", f"{tree_or_commit}:{path}")
+    """The blob ID of ``path`` in ``tree_or_commit``. For a full hash, the answer is kept for the process."""
+    key = (tree_or_commit, path)
+    if key in _BLOBS:
+        return _BLOBS[key]
+    found = git(repo, "rev-parse", f"{tree_or_commit}:{path}")
+    if len(tree_or_commit) in (40, 64) and all(char in "0123456789abcdef" for char in tree_or_commit):
+        _BLOBS[key] = found
+    return found
 
 
 def cases(states: dict[str, str] | None = None):
