@@ -15,12 +15,17 @@ from jacked.testdiet import model as _model
 
 
 @click.group(name="tests")
-def recorder_group():
+@click.pass_context
+def recorder_group(ctx):
     """Record the runs of a test gate and ask if a tree passed it.
 
     The history is in the common git directory of the clone. Git never
     commits it.
     """
+    from jacked.testdiet import tree as _tree
+
+    # One command asks for the top and the git directory of a folder many times: keep the answers until it ends.
+    ctx.with_resource(_tree.command_scope())
 
 
 _KINDS = _model.KINDS

@@ -3,13 +3,20 @@
 ``tree`` imports each name of this module and gives it again, so a caller
 reads them from ``tree``. Each call runs through ``git_guard.run_git`` with
 ``git_guard.GIT_CONFIG_OVERRIDE_ARGS``.
+
+``command_scope`` keeps the answers of the questions that ``scoped`` asks
+(the top and the common git directory of a folder) for one ``jacked tests``
+command: each command asks them many times, and they do not change while it
+runs. No answer outlives the command.
 """
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
 from jacked import git_guard
@@ -129,3 +136,33 @@ def rev(cwd: Path, spec: str) -> str | None:
     code, out = git(cwd, "rev-parse", "--verify", "-q", *end, spec)
     lines = output_lines(out)
     return lines[0] if code == 0 and len(lines) == 1 else None
+
+
+#: The answers of one command (``command_scope``): (the question, the absolute folder) to the answer. None outside it.
+_SCOPE: contextvars.ContextVar[dict | None] = contextvars.ContextVar("jacked_tests_scope", default=None)
+
+
+@contextlib.contextmanager
+def command_scope() -> Iterator[None]:
+    """Keep the answers of ``scoped`` until the end of this ``with``.
+
+    The ``jacked tests`` group enters it for each command, so a command asks
+    git one time for each folder. An error is not kept. When the ``with``
+    ends, each answer goes.
+    """
+    token = _SCOPE.set({})
+    try:
+        yield
+    finally:
+        _SCOPE.reset(token)
+
+
+def scoped(question: str, cwd: Path, read: Callable[[], Path]) -> Path:
+    """The answer of ``read`` for ``cwd``, kept in the scope of the command when there is one."""
+    answers = _SCOPE.get()
+    if answers is None:
+        return read()
+    key = (question, os.path.abspath(cwd))
+    if key not in answers:
+        answers[key] = read()
+    return answers[key]

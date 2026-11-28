@@ -47,8 +47,10 @@ from jacked.testdiet.gitproc import (  # noqa: F401 -- the public names of tree,
     git,
     git_buffer,
     git_detail,
+    command_scope,
     output_lines,
     rev,
+    scoped,
 )
 from jacked.testdiet.model import DEFAULT_BRANCH_REF, TreeId, git_name, git_os_path
 
@@ -80,7 +82,12 @@ def work_tree_top(cwd: Path) -> Path:
     that another user owns raises ``GitRefused``. Each message holds the
     first error line of git. ``git`` raises ``GitMissing`` and ``GitTimeout``.
     The call runs with ``LC_ALL=C``, so the error text is not translated.
+    In a ``command_scope``, the answer of a folder is kept.
     """
+    return scoped("top", cwd, lambda: _work_tree_top(Path(cwd)))
+
+
+def _work_tree_top(cwd: Path) -> Path:
     with tempfile.TemporaryFile() as errors:
         code, out = git(Path(cwd), "rev-parse", "--show-toplevel", env={"LC_ALL": "C"}, stderr=errors)
         errors.seek(0)
@@ -159,18 +166,10 @@ def read_tree_id(cwd: Path, *, objects: Path | None = None,
     guarded environment, so no filter driver of the repository runs).
     """
     cwd = Path(cwd)
-    code, out = git(cwd, "rev-parse", "--is-bare-repository")
-    if code != 0 or out.strip() != b"false":
+    found = _head_and_paths(cwd)
+    if found is None:
         return None
-    commit, head_tree = rev(cwd, "HEAD^{commit}"), rev(cwd, "HEAD^{tree}")
-    if commit is None or head_tree is None:
-        return None
-    code, out = git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index",
-                     "--git-path", "objects", "--show-toplevel")
-    paths = output_lines(out, git_os_path)
-    if code != 0 or len(paths) != 3:
-        raise TreeError("git did not give the index path, the object path and the top folder")
-    real_index, real_objects, top = Path(paths[0]), paths[1], Path(paths[2])
+    commit, head_tree, real_index, real_objects, top = found
 
     work = Path(tempfile.mkdtemp(prefix="jacked-tree-"))
     try:
@@ -203,6 +202,35 @@ def read_tree_id(cwd: Path, *, objects: Path | None = None,
     finally:
         remove_tree_quietly(work)
     return TreeId(commit=commit, tree=lines[0], clean=lines[0] == head_tree)
+
+
+#: The paths that ``read_tree_id`` reads: the index, the objects and the top folder.
+_PATH_ARGS = ("--path-format=absolute", "--git-path", "index", "--git-path", "objects", "--show-toplevel")
+
+
+def _head_and_paths(cwd: Path) -> tuple[str, str, Path, str, Path] | None:
+    """The commit and the tree of HEAD, the index, the objects and the top folder: one ``git rev-parse``.
+
+    When that call fails, the reads run one at a time, because each has its
+    own answer. A folder that is not in a repository, a bare repository and
+    a repository with no commit give None. A repository with a commit whose
+    paths git does not give raises ``TreeError``.
+    """
+    code, out = git(cwd, "rev-parse", "--is-bare-repository", *_PATH_ARGS, "HEAD^{commit}", "HEAD^{tree}")
+    names, paths = output_lines(out), output_lines(out, git_os_path)
+    if code == 0 and len(names) == 6 and names[0] == "false":
+        return names[4], names[5], Path(paths[1]), paths[2], Path(paths[3])
+    code, out = git(cwd, "rev-parse", "--is-bare-repository")
+    if code != 0 or out.strip() != b"false":
+        return None
+    commit, head_tree = rev(cwd, "HEAD^{commit}"), rev(cwd, "HEAD^{tree}")
+    if commit is None or head_tree is None:
+        return None
+    code, out = git(cwd, "rev-parse", *_PATH_ARGS)
+    paths = output_lines(out, git_os_path)
+    if code != 0 or len(paths) != 3:
+        raise TreeError("git did not give the index path, the object path and the top folder")
+    return commit, head_tree, Path(paths[0]), paths[1], Path(paths[2])
 
 
 def _copy_index(source: Path, target: Path) -> os.stat_result:
@@ -325,8 +353,13 @@ def common_dir(cwd: Path) -> Path:
     """Return the common git directory of the clone that holds ``cwd``.
 
     All worktrees of one clone have the same common directory. A folder that
-    is not in a git repository raises ``TreeError``.
+    is not in a git repository raises ``TreeError``. In a ``command_scope``,
+    the answer of a folder is kept.
     """
+    return scoped("common", cwd, lambda: _common_dir(Path(cwd)))
+
+
+def _common_dir(cwd: Path) -> Path:
     code, out = git(Path(cwd), "rev-parse", "--path-format=absolute", "--git-common-dir")
     lines = output_lines(out, git_os_path)
     if code != 0 or len(lines) != 1:

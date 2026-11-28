@@ -1,0 +1,136 @@
+"""The git processes of one ``jacked tests`` command, and the answers of ``tree.read_tree_id`` on each repository.
+
+The count of git processes of one ``collect`` and one ``ids`` on a fixed shape is a ratchet: a change that adds a git
+process to these commands must change the number here, so the count cannot creep back. ``read_tree_id`` reads the
+identity of the work tree with one ``git rev-parse``; each other answer (no repository, a bare repository, no commit,
+a git error) keeps its own result.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+
+import pytest
+
+from jacked.testdiet import tree
+from tests._testdiet import git, hermetic_git, make_repo
+from tests.unit.test_testdiet_collect import (
+    apply_batch,
+    check_ids,
+    invoke,
+    ledger_file,
+    lister,
+    shape_row,
+    start,
+)
+from tests.unit.test_testdiet_ledger import World, make_world
+
+#: The git processes of one collect of the default lister, and of one ids of a batch that cuts one test. They were
+#: 20 and 12: read_tree_id asked git four times, and ids asked three times for the common git directory.
+COLLECT_GITS = 14
+IDS_GITS = 10
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch) -> World:
+    found = make_world(tmp_path, monkeypatch)
+    monkeypatch.chdir(found.top)
+    return found
+
+
+def _git_processes(monkeypatch) -> list[list[str]]:
+    """Record the argv of each git process that starts from now on."""
+    seen: list[list[str]] = []
+    real = subprocess.Popen.__init__
+
+    def init(self, args, *rest, **options):
+        argv = [os.fspath(arg) for arg in args] if isinstance(args, (list, tuple)) else [os.fspath(args)]
+        if argv and os.path.basename(argv[0]).lower() in ("git", "git.exe"):
+            seen.append(argv)
+        return real(self, args, *rest, **options)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", init)
+    return seen
+
+
+def _names(seen: list[list[str]]) -> list[str]:
+    """The git subcommand of each process, for the message of a failed count."""
+    names = []
+    for argv in seen:
+        rest = argv[1:]
+        while rest and rest[0] in ("-C", "-c"):
+            rest = rest[2:]
+        names.append(" ".join(rest[:3]))
+    return names
+
+
+def test_one_collect_runs_a_fixed_number_of_git_processes(world, monkeypatch):
+    seen = _git_processes(monkeypatch)
+    result = invoke("collect", "--runner", "pytest", "--", *lister())
+    assert result.exit_code == 0, result.stderr
+    assert len(seen) == COLLECT_GITS, "; ".join(_names(seen))
+
+
+def test_one_ids_runs_a_fixed_number_of_git_processes(world, monkeypatch):
+    before = start(world, [shape_row()])
+    after = apply_batch(world, 1, lambda: git(world.repo, "rm", "-q", "tests/test_shape.py"))
+    seen = _git_processes(monkeypatch)
+    result = check_ids(before, after, ledger_file(world))
+    assert result.exit_code == 0, result.stderr
+    assert len(seen) == IDS_GITS, "; ".join(_names(seen))
+
+
+# --------------------------------------------------------------------------- the answers of read_tree_id
+
+
+def test_read_tree_id_reads_a_clean_work_tree_with_one_git_process(tmp_path, monkeypatch):
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    head = git(top, "rev-parse", "HEAD"), git(top, "rev-parse", "HEAD^{tree}")
+    seen = _git_processes(monkeypatch)
+    found = tree.read_tree_id(top)
+    names = _names(seen)
+    assert found is not None and found.clean and (found.commit, found.tree) == head
+    assert [name for name in names if name.startswith("rev-parse")] == [
+        "rev-parse --is-bare-repository --path-format=absolute"], names
+
+
+@pytest.mark.parametrize("shape", ["empty", "bare", "not-a-repository"])
+def test_read_tree_id_gives_none_for_a_folder_with_no_commit_of_a_work_tree(tmp_path, monkeypatch, shape):
+    hermetic_git(tmp_path, monkeypatch)
+    folder = tmp_path / shape
+    folder.mkdir()
+    if shape != "not-a-repository":
+        subprocess.run(["git", "init", "-q", *(["--bare"] if shape == "bare" else []), str(folder)], check=True,
+                       capture_output=True, stdin=subprocess.DEVNULL)
+    else:
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    assert tree.read_tree_id(folder) is None
+    assert tree.tree_state(folder) == (None, "the repository has no commit, or it is a bare repository")
+
+
+def test_read_tree_id_raises_when_git_cannot_give_the_paths_of_a_repository_with_a_commit(tmp_path, monkeypatch):
+    # A git error is not "no commit": the paths of the index and the objects must come, or the read fails.
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    real = tree.git
+
+    def failing(cwd, *args, **options):
+        return (128, b"") if "--git-path" in args else real(cwd, *args, **options)
+
+    monkeypatch.setattr(tree, "git", failing)
+    with pytest.raises(tree.TreeError, match="git did not give the index path"):
+        tree.read_tree_id(top)
+
+
+def test_the_answers_of_a_command_scope_do_not_outlive_it(tmp_path, monkeypatch):
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    seen = _git_processes(monkeypatch)
+    with tree.command_scope():
+        assert tree.work_tree_top(top) == tree.work_tree_top(top / ".") and tree.common_dir(top) == tree.common_dir(top)
+    assert len(seen) == 2, _names(seen)
+    tree.work_tree_top(top)
+    tree.common_dir(top)
+    assert len(seen) == 4, _names(seen)  # outside a command, each call asks git
