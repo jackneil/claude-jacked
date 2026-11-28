@@ -266,7 +266,7 @@ def test_a_machine_with_no_cli_never_writes_the_store(store, tmp_path):
 def test_a_store_that_does_not_read_is_no_record(tmp_path, caplog):
     path = tmp_path / "state.json"
     path.write_text("{not json")
-    caplog.set_level(logging.WARNING, logger=LOGGER)
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_store")
 
     assert SeenStore(lambda: path).load(PORT) is None
     assert any("Could not read the stored tailscale serve state (JSONDecodeError)" in r.getMessage()

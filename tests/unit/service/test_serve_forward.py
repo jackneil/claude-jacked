@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 
-from jacked.service import bind, serve_forward
+from jacked.service import bind, serve_forward, tailscale_cli
 from jacked.service.serve_config import LocalAddresses, ServeAnswer
 from jacked.service.serve_forward import (
     FORWARDED,
@@ -460,10 +460,10 @@ def test_a_kept_forward_logs_again_after_a_good_check(caplog):
 
 @pytest.mark.real_tailscale_seam
 def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
-    """bind.run_tailscale: the located CLI, a time limit, no console window."""
-    monkeypatch.setattr(bind, "tailscale_program", lambda: "/opt/example/tailscale")
+    """tailscale_cli.run_tailscale: the located CLI, a time limit, no console window."""
+    monkeypatch.setattr(tailscale_cli, "tailscale_program", lambda: "/opt/example/tailscale")
     result = subprocess.CompletedProcess([], 0, "{}", "")
-    with mock.patch("jacked.service.bind.subprocess.run", return_value=result) as run:
+    with mock.patch("jacked.service.tailscale_cli.subprocess.run", return_value=result) as run:
         assert serve_forward.read_serve_config() == (ServeAnswer(), None)
 
     run.assert_called_once_with(
@@ -471,7 +471,7 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
         capture_output=True,
         text=True,
         timeout=serve_forward.CLI_TIMEOUT_SECONDS,
-        creationflags=bind.NO_WINDOW,
+        creationflags=tailscale_cli.NO_WINDOW,
     )
 
 
@@ -510,7 +510,7 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
 def _no_install(monkeypatch, *, on_path=None, home=None, installed=(), refusal=None):
     monkeypatch.setattr("jacked.findbin.find_on_path", lambda name: on_path)
     monkeypatch.setattr("jacked.findbin.find_bin", lambda name: home)
-    monkeypatch.setattr(bind, "_tailscale_install_paths", lambda: [str(path) for path in installed])
+    monkeypatch.setattr(tailscale_cli, "_tailscale_install_paths", lambda: [str(path) for path in installed])
     monkeypatch.setattr("jacked.findbin.trusted_path_refusal", lambda path: refusal)
 
 
@@ -520,7 +520,7 @@ def test_the_cli_on_path_comes_first(monkeypatch, tmp_path):
     _no_install(monkeypatch, on_path="/usr/local/bin/tailscale", home="/home/u/.local/bin/tailscale",
                 installed=[installed])
 
-    assert bind.tailscale_program() == "/usr/local/bin/tailscale"
+    assert tailscale_cli.tailscale_program() == "/usr/local/bin/tailscale"
 
 
 def test_the_installer_folder_comes_before_the_home_folders(monkeypatch, tmp_path):
@@ -531,7 +531,7 @@ def test_the_installer_folder_comes_before_the_home_folders(monkeypatch, tmp_pat
     _no_install(monkeypatch, home="/home/u/.local/bin/tailscale",
                 installed=[tmp_path / "missing", installed])
 
-    assert bind.tailscale_program() == str(installed)
+    assert tailscale_cli.tailscale_program() == str(installed)
 
 
 def test_an_installer_folder_that_others_can_change_is_refused(monkeypatch, tmp_path):
@@ -539,19 +539,19 @@ def test_an_installer_folder_that_others_can_change_is_refused(monkeypatch, tmp_
     installed.write_text("")
     _no_install(monkeypatch, installed=[installed], refusal="writable by others")
 
-    assert bind.tailscale_program() == "tailscale"
+    assert tailscale_cli.tailscale_program() == "tailscale"
 
 
 def test_the_home_folders_come_last(monkeypatch):
     _no_install(monkeypatch, home="/home/u/.local/bin/tailscale")
 
-    assert bind.tailscale_program() == "/home/u/.local/bin/tailscale"
+    assert tailscale_cli.tailscale_program() == "/home/u/.local/bin/tailscale"
 
 
 def test_no_cli_anywhere_gives_the_bare_name(monkeypatch):
     _no_install(monkeypatch)
 
-    assert bind.tailscale_program() == "tailscale"
+    assert tailscale_cli.tailscale_program() == "tailscale"
 
 
 @pytest.mark.parametrize(
@@ -564,11 +564,11 @@ def test_no_cli_anywhere_gives_the_bare_name(monkeypatch):
     ],
 )
 def test_the_installer_folders_of_each_platform(monkeypatch, platform, program_files, expected):
-    # Patch the module under test only: bind.sys, not the process-wide sys.
-    monkeypatch.setattr(bind, "sys", SimpleNamespace(platform=platform))
+    # Patch the module under test only: tailscale_cli.sys, not the process-wide sys.
+    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform=platform))
     if program_files:
         monkeypatch.setenv("ProgramFiles", program_files)
     else:
         monkeypatch.delenv("ProgramFiles", raising=False)
 
-    assert bind._tailscale_install_paths() == expected
+    assert tailscale_cli._tailscale_install_paths() == expected
