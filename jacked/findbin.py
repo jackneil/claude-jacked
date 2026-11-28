@@ -459,9 +459,9 @@ def fallback_candidates(name: str, *, home: str | None = None) -> list[str]:
         if local_app:
             candidates.append(os.path.join(local_app, "uv", "bin", target))
             candidates.append(os.path.join(local_app, "Programs", "claude", target))
-    # On Windows, os.access(path, os.X_OK) is unreliable — it can return False
-    # for valid .exe files depending on UAC, security policies, or cloud/network
-    # drives. If the file exists and has an executable extension, that's sufficient.
+    # On Windows, os.access(path, os.X_OK) is not reliable: it can give False for
+    # a good .exe file because of UAC, a security policy or a cloud or network
+    # drive. There, a file that is there with an executable extension is enough.
     return [path for path in candidates if os.path.isfile(path) and (is_win or os.access(path, os.X_OK))]
 
 
