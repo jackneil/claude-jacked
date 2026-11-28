@@ -42,7 +42,6 @@ import ipaddress
 import logging
 import os
 import subprocess
-import sys
 import threading
 import time
 from collections.abc import Callable
@@ -83,9 +82,6 @@ _NOTE_TEXT = {
     NO_DAEMON: "tailscaled is not running, and jacked saw no raw TCP forward before, "
     "so it keeps its usual local rule.",
 }
-
-# The fix in the WARNING line of CLI_NOT_FOUND, for each platform.
-_CLI_FIX = {"win32": "reinstall Tailscale, so that its CLI is in Program Files"}
 
 
 def _run_cli(args: list[str], timeout: float) -> subprocess.CompletedProcess:
@@ -286,9 +282,11 @@ class ServeForwardProbe:
 
         logger.warning(
             "jacked found no tailscale CLI, but Tailscale is on this machine (%s). jacked cannot "
-            "read the tailscale serve config, so it cannot see a raw TCP forward. To fix this, %s.",
+            "read the tailscale serve config, so it cannot see a raw TCP forward. The jacked service "
+            "looks for the CLI in these folders: %s. To fix this, %s.",
             ", ".join(tailscale_cli.tailscaled_signs()) or "a sign that is gone now",
-            _CLI_FIX.get(sys.platform, "put the tailscale CLI, or a link to it, in /usr/local/bin"),
+            ", ".join(tailscale_cli.cli_folders()),
+            tailscale_cli.cli_fix(),
         )
 
     def _claim(self, *, only_when_old: bool) -> bool:
@@ -393,7 +391,9 @@ class ServeForwardProbe:
         if fix["foreground"]:
             steps.append("stop the `tailscale serve` command that runs in the foreground")
         # A store that did not read has no commands: `tailscale serve status` shows them.
-        return ", and ".join(steps) or "run `tailscale serve status` and turn off each raw TCP forward to this port"
+        text = ", and ".join(steps) or "run `tailscale serve status` and turn off each raw TCP forward to this port"
+        # An off command fails while tailscaled is down: start it first.
+        return f"start Tailscale, then {text}" if self.kept() == (True, NO_DAEMON) else text
 
     def _log_change(self, port: int, state: str, cause: str | None) -> None:
         if state == UNKNOWN and cause == PENDING:
@@ -406,8 +406,8 @@ class ServeForwardProbe:
             self._logged[port] = state
         if state == FORWARDED:
             logger.warning(
-                "tailscale serve forwards raw TCP to port %d. Tailnet devices then "
-                "connect through this machine, so jacked refuses every change that "
+                "jacked counts a raw TCP forward of tailscale serve to port %d. Tailnet devices "
+                "then connect through this machine, so jacked refuses every change that "
                 "comes in through this machine. Fix: %s. Then, to keep remote access, "
                 "use HTTP mode: `tailscale serve --bg %d`.",
                 port,

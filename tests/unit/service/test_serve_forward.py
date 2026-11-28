@@ -497,6 +497,10 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
         "kept_reason": None,
         "daemon_down": False,
         "unreadable_store": False,
+        "cli_not_found": False,
+        "cli_signs": [],
+        "cli_folders": [],
+        "cli_fix": None,
     }
 
     tailscale_serve_config(OTHER_PORT)

@@ -76,7 +76,7 @@ def test_the_forward_line_gives_http_mode_as_a_second_step(caplog):
     caplog.set_level(logging.INFO, logger=LOGGER)
     _probe(_answer(TOP_LEVEL_TCP)).state(PORT)
 
-    line = next(m for m in _messages(caplog) if "forwards raw TCP" in m)
+    line = next(m for m in _messages(caplog) if "counts a raw TCP forward" in m)
     assert "or use HTTP mode" not in line
     assert f"Then, to keep remote access, use HTTP mode: `tailscale serve --bg {PORT}`." in line
 
@@ -89,6 +89,24 @@ def test_the_forward_line_of_an_unreadable_store_still_names_a_fix(store, tmp_pa
 
     _probe(_timeout, _Clock(), store).state(PORT)
 
-    line = next(m for m in _messages(caplog) if "forwards raw TCP" in m)
+    line = next(m for m in _messages(caplog) if "counts a raw TCP forward" in m)
     assert "Fix: ." not in line and "Fix: , " not in line
     assert "tailscale serve status" in line
+
+
+def test_the_forward_line_claims_only_what_jacked_read(store, tmp_path, caplog):
+    """N5 (ruling R3-c): an unreadable store and tailscaled down. jacked read
+    no config and no record, so the line does not say that serve forwards raw
+    TCP, and the fix starts Tailscale first (an off command fails while it is down)."""
+    _probe(_answer(TOP_LEVEL_TCP), _Clock(), store).state(PORT)
+    _stored(tmp_path).write_text("{not json")
+    caplog.clear()
+    caplog.set_level(logging.INFO, logger=LOGGER)
+
+    _probe(_daemon_down, _Clock(), store).state(PORT)
+
+    lines = [m for m in _messages(caplog) if "raw TCP" in m and "Fix:" in m]
+    assert len(lines) == 1
+    assert "forwards raw TCP" not in lines[0]
+    assert f"jacked counts a raw TCP forward of tailscale serve to port {PORT}." in lines[0]
+    assert "Fix: start Tailscale, then run `tailscale serve status`" in lines[0]

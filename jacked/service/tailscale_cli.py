@@ -10,6 +10,7 @@ from __future__ import annotations
 import errno
 import ntpath
 import os
+import posixpath
 import stat
 import subprocess
 import sys
@@ -112,6 +113,34 @@ def _tailscale_install_paths() -> list[str]:
         roots = [os.environ.get("ProgramFiles"), r"C:\Program Files"]
         return [ntpath.join(root, "Tailscale", "tailscale.exe") for root in roots if root]
     return list(_LINUX_CLI_PATHS)
+
+
+def cli_folders() -> list[str]:
+    """The folders where the jacked service looks for the tailscale CLI, in order.
+
+    These are the folders of the service PATH (``service.environment._SAFE_PATHS``)
+    and the installer folders (:func:`_tailscale_install_paths`). The card and
+    the log name them. The home folders of ``jacked.findbin.find_bin`` are
+    not named, because they hold a home path.
+    """
+    from jacked.service.environment import _SAFE_PATHS
+
+    windows = sys.platform == "win32"
+    service_path = _SAFE_PATHS.get(sys.platform, _SAFE_PATHS["linux"])
+    folders = service_path.split(";" if windows else ":")
+    folders += [(ntpath if windows else posixpath).dirname(path) for path in _tailscale_install_paths()]
+    return list(dict.fromkeys(folders))
+
+
+def cli_fix() -> str:
+    """How to make the tailscale CLI findable, in the words of the card and the log.
+
+    >>> "tailscale CLI" in cli_fix()
+    True
+    """
+    if sys.platform == "win32":
+        return "reinstall Tailscale, so that its CLI is in Program Files"
+    return "put the tailscale CLI, or a link to it, in /usr/local/bin"
 
 
 def tailscale_program() -> str | None:

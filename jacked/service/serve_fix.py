@@ -8,7 +8,7 @@ the words and fields of the card and of the 403 bodies. Every name of
 
 from __future__ import annotations
 
-from jacked.service import serve_forward
+from jacked.service import serve_forward, tailscale_cli
 from jacked.service.serve_config import CLI_NOT_FOUND, NO_CLI, NO_DAEMON
 from jacked.service.serve_forward import KEPT_AFTER_RESTART, STORE_UNREADABLE
 
@@ -46,13 +46,18 @@ def raw_tcp_forward_fix() -> dict | None:
     "Tailscale is not running". ``by_name`` says that a forward names a host:
     jacked cannot see how Tailscale resolves it, so it counts the forward.
     ``unreadable_store`` says that the kept forward came from a saved state
-    that jacked could not read (``serve_store``).
+    that jacked could not read (``serve_store``). ``cli_not_found`` says that
+    the reason is "no CLI found, but Tailscale is on this machine". Then
+    ``cli_signs`` names the signs, ``cli_folders`` the folders where the
+    service looks for the CLI, and ``cli_fix`` how to make it findable. The
+    card and the log take them from ``tailscale_cli``, so they cannot drift.
     """
     port = serve_forward.service_port()
     if serve_forward.PROBE.state(port) != serve_forward.FORWARDED:
         return None
     fix = serve_forward.PROBE.fix_for(port)
     keeping, cause = serve_forward.PROBE.kept()
+    cli_not_found = keeping and cause == CLI_NOT_FOUND
     return {
         "unreadable_store": serve_forward.PROBE.unreadable_store(),
         "off": list(fix["off"]),
@@ -62,4 +67,8 @@ def raw_tcp_forward_fix() -> dict | None:
         "kept": keeping,
         "kept_reason": describe_cause(cause) if keeping else None,
         "daemon_down": keeping and cause == NO_DAEMON,
+        "cli_not_found": cli_not_found,
+        "cli_signs": list(tailscale_cli.tailscaled_signs()) if cli_not_found else [],
+        "cli_folders": tailscale_cli.cli_folders() if cli_not_found else [],
+        "cli_fix": tailscale_cli.cli_fix() if cli_not_found else None,
     }

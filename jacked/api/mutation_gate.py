@@ -163,7 +163,7 @@ def denial_message(reason: str, messages: Mapping[str, str]) -> str:
     one sentence (``remote_access.RAW_TCP_FORWARD_MESSAGE``), never "turn on
     remote access" or "widen the scope".
 
-    >>> denial_message("raw_tcp_forward", {}).startswith("The tailscale serve config holds a raw TCP forward")
+    >>> denial_message("raw_tcp_forward", {}).startswith("jacked counts a raw TCP forward")
     True
     >>> denial_message("outside_scope", {"outside_scope": "Widen it."})
     'Widen it.'

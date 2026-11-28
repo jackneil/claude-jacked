@@ -10,7 +10,7 @@ import logging
 
 import pytest
 
-from jacked.service import serve_forward
+from jacked.service import serve_fix, serve_forward, tailscale_cli
 from jacked.service.serve_forward import FORWARDED, NOT_FORWARDED, UNKNOWN, SeenStore
 
 from tests.unit.service.serve_fakes import (  # noqa: F401 - shared fakes
@@ -104,6 +104,9 @@ def test_no_cli_with_a_sign_of_tailscaled_keeps_a_stored_forward(store, tmp_path
     warned = [r for r in caplog.records if r.levelno == logging.WARNING and "found no tailscale CLI" in r.getMessage()]
     assert len(warned) == 1
     assert "LocalAPI socket" in warned[0].getMessage()
+    # R3-b: the log and the card use the same folders and the same fix text.
+    assert ", ".join(tailscale_cli.cli_folders()) in warned[0].getMessage()
+    assert tailscale_cli.cli_fix() in warned[0].getMessage()
 
 
 def test_no_cli_with_a_sign_and_no_forward_seen_is_unknown(monkeypatch):
@@ -118,3 +121,36 @@ def test_no_cli_with_no_sign_and_no_forward_seen_is_local_at_once(monkeypatch):
     clock = _Clock()
 
     assert _reads(_probe(_no_cli, clock), clock, 2) == [NOT_FORWARDED, NOT_FORWARDED]
+
+
+# --- R3-b: the card fix of "no CLI found, but Tailscale is on this machine" -------
+
+
+def _kept_by(monkeypatch, store, run):
+    _probe(_answer(TOP_LEVEL_TCP), _Clock(), store).state(PORT)
+    restarted = _probe(run, _Clock(), store)
+    monkeypatch.setattr(serve_forward, "PROBE", restarted)
+    monkeypatch.setattr(serve_forward, "service_port", lambda: PORT)
+    restarted.state(PORT)
+    return serve_fix.raw_tcp_forward_fix()
+
+
+def test_the_card_fix_of_no_cli_found_names_the_signs_the_folders_and_the_fix(store, monkeypatch):
+    _signs(monkeypatch, "tailscaled binary /usr/sbin/tailscaled")
+
+    fix = _kept_by(monkeypatch, store, _no_cli)
+
+    assert fix["kept"] is True and fix["cli_not_found"] is True
+    assert fix["kept_reason"] == "jacked found no tailscale CLI, but Tailscale is on this machine"
+    assert fix["cli_signs"] == ["tailscaled binary /usr/sbin/tailscaled"]
+    assert fix["cli_folders"] == tailscale_cli.cli_folders()
+    assert fix["cli_fix"] == tailscale_cli.cli_fix()
+    assert fix["off"] == [f"tailscale serve --tcp={PORT} off"]
+
+
+@pytest.mark.parametrize("run", [_timeout, _daemon_down], ids=["time-out", "tailscaled down"])
+def test_another_kept_cause_has_no_cli_fix(store, monkeypatch, run):
+    fix = _kept_by(monkeypatch, store, run)
+
+    assert fix["kept"] is True and fix["cli_not_found"] is False
+    assert fix["cli_signs"] == [] and fix["cli_folders"] == [] and fix["cli_fix"] is None

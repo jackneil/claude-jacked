@@ -93,7 +93,9 @@ texts.push(_remoteAccessErrorHTML('some failure'));
 // The raw TCP forward note of tailscale serve, in each state of the answer.
 [{}, { kept: true, kept_reason: 'the tailscale command failed' },
  { kept: true, daemon_down: true, kept_reason: 'Tailscale is not running' },
- { kept: true, unreadable_store: true, off: [] }, { by_name: true, foreground: true }].forEach((extra) => {
+ { kept: true, unreadable_store: true, off: [] }, { by_name: true, foreground: true },
+ { kept: true, cli_not_found: true, cli_signs: ['state folder /var/lib/tailscale'], cli_folders: ['/usr/local/bin'],
+   cli_fix: 'put the tailscale CLI, or a link to it, in /usr/local/bin' }].forEach((extra) => {
     texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'tailscale', editable: false,
         rawTcpForwardFix: Object.assign({ off: ['tailscale serve --tcp=8321 off'], http_mode: 'tailscale serve --bg 8321' }, extra),
         effective: { addresses: ['127.0.0.1'], tailscale_ip: null, fallback_reason: null } }));
@@ -120,8 +122,10 @@ out({ combined: texts.join('\n') });
     # The scope-switch lockout copy cites the Tailscale address, not "turning off".
     assert "Tailscale address" in combined
     assert "sends raw TCP from your tailnet" in combined
-    assert "The saved Tailscale serve config holds a raw TCP forward" in combined
-    assert "jacked could not read its saved tailscale serve state" in combined
+    assert "Tailscale is not running now, so jacked cannot read the config again." in combined
+    assert "jacked could not read its own saved record of a raw TCP forward" in combined
+    assert "jacked cannot find the tailscale CLI" in combined
+    assert "holds a raw TCP forward" not in combined
     assert "or use HTTP mode" not in combined
 
 
@@ -257,7 +261,8 @@ class TestRawTcpForward:
         assert "or use HTTP mode" not in html
         # The owner is on the host: "open the dashboard on the host" is wrong here.
         assert "Open the dashboard on the host" not in html
-        assert 'title="Turn off the raw TCP forward of tailscale serve to change this setting."' in html
+        assert ('title="jacked counts a raw TCP forward of tailscale serve, so this setting is locked. '
+                'The note below shows the fix."') in html
         assert 'disabled aria-disabled="true"' in html
         assert EM_DASH not in html
 
@@ -287,8 +292,9 @@ class TestRawTcpForward:
         assert EM_DASH not in html
 
     def test_tailscale_not_running_says_start_it_and_remove_the_forward(self, tmp_path):
-        """Ruling V1 and L-F3 (a): the saved config of tailscaled holds the
-        forward. Nothing sends raw TCP now, so the card does not say so."""
+        """Ruling V1 and L-F3 (a): tailscaled keeps the forward in its saved
+        config. Nothing sends raw TCP now, so the card does not say so (R3-c:
+        the card names only what the last read found)."""
         html = self._render(tmp_path, {
             "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
             "raw_tcp_forward": True, "raw_tcp_forward_kept": True, "raw_tcp_forward_relayed": True,
@@ -299,8 +305,10 @@ class TestRawTcpForward:
             },
         })["html"]
 
-        assert html.count("The saved Tailscale serve config holds a raw TCP forward to this dashboard.") == 1
-        assert "Tailscale is not running now, and the forward comes back when it starts." in html
+        assert html.count("The last check that read the Tailscale config found a raw TCP forward of tailscale "
+                          "serve to this dashboard.") == 1
+        assert ("Tailscale is not running now, so jacked cannot read the config again. "
+                "Tailscale keeps the forward in its saved config.") in html
         assert ("To fix this, start Tailscale on this machine. Then run "
                 "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>. "
                 "jacked clears the lock at the next check.") in html
@@ -318,8 +326,8 @@ class TestRawTcpForward:
             },
         })["html"]
 
-        assert ("jacked could not read its saved tailscale serve state, so it counts a raw TCP forward "
-                "to this dashboard until a check reads the config.") in html
+        assert ("jacked could not read its own saved record of a raw TCP forward of tailscale serve "
+                "to this dashboard, so it counts a forward. Until a check reads the config, jacked refuses") in html
         assert ("To fix this, make sure that <code class=\"font-mono break-all\">tailscale serve status --json</code> "
                 "works on this machine.") in html
         assert "The last check found" not in html

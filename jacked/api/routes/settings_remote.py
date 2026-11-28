@@ -68,8 +68,8 @@ _SETTINGS_LOCAL_ONLY_MESSAGE = (
 # Then the browser on the host is refused too, so the usual message is wrong for
 # it. HTTP mode is a second step: it does not lift the lock.
 _TCP_FORWARD_MESSAGE = (
-    "The tailscale serve config holds a raw TCP forward to this dashboard, so "
-    "jacked cannot tell a tailnet device from this machine. Turn off the raw TCP "
+    "jacked counts a raw TCP forward of tailscale serve to this dashboard, so it "
+    "cannot tell a tailnet device from this machine. Turn off the raw TCP "
     "forward to change these settings. Then, to keep remote access, use HTTP mode."
 )
 

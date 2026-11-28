@@ -61,11 +61,12 @@ REASON_OUTSIDE_SCOPE = "outside_scope"
 REASON_RAW_TCP_FORWARD = "raw_tcp_forward"
 
 # The copy of a raw_tcp_forward denial, for every action: the fix is the same.
-# It is true in each state (also while tailscaled is down), and HTTP mode is a
+# It claims only a forward that jacked counts, so it is true in each state (a
+# read, tailscaled down, a store that did not read). HTTP mode is a
 # second step: it does not lift the lock. No em-dash: the text is user-facing.
 RAW_TCP_FORWARD_MESSAGE = (
-    "The tailscale serve config holds a raw TCP forward to this dashboard, so "
-    "jacked cannot tell where this change comes from and refuses it. Turn off the "
+    "jacked counts a raw TCP forward of tailscale serve to this dashboard, so it "
+    "cannot tell where this change comes from and refuses it. Turn off the "
     "raw TCP forward. Then, to keep remote access, use HTTP mode. Settings > "
     "Advanced shows the commands."
 )
