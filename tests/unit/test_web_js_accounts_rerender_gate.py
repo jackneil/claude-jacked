@@ -170,3 +170,32 @@ await advance(10);
 out({ writes, showAll: document.getElementById('decision-log-container').dataset.showAll });
 """)
     assert result == {"writes": 1, "showAll": "true"}
+
+
+def test_an_expanded_account_and_repo_group_survive_a_real_rebuild(tmp_path):
+    result = _run(tmp_path, r"""
+window.jackedState.sessionGroupByRepo = true;
+const usage = { per_model: { fable: { label: 'Fable', utilization: 40, is_active: true } }, binding_model: null };
+accountRows = [account({ usage })];
+sessionRows = [session(now - 5 * 60000)];
+await mount();
+// The user opened the details of account 1 and the repo group of its session.
+document.querySelector('.account-details[data-details-id="1"]').classList.remove('hidden');
+const key = '1:/work/repo';
+window.jackedState.expandedRepoGroups.add(key);
+document.querySelectorAll('.repo-group-sessions').find((e) => e.dataset.groupKey === key).classList.remove('hidden');
+// A real change: the account gets a label.
+accountRows = [account({ usage, display_name: 'Work' })];
+await loadAccounts();
+rerenderAccountsView();
+await advance(10);
+const details = document.querySelector('.account-details[data-details-id="1"]');
+const group = document.querySelectorAll('.repo-group-sessions').find((e) => e.dataset.groupKey === key);
+const chevron = document.querySelectorAll('.repo-group-chevron').find((e) => e.dataset.groupKey === key);
+const button = document.querySelector('.btn-toggle-details[data-id="1"]');
+out({ writes, detailsOpen: !details.classList.contains('hidden'), groupOpen: !group.classList.contains('hidden'),
+      chevron: chevron.classList.contains('expanded'), button: button.childNodes[0].textContent,
+      groups: [...window.jackedState.expandedRepoGroups] });
+""")
+    assert result == {"writes": 1, "detailsOpen": True, "groupOpen": True, "chevron": True,
+                      "button": "Hide details ", "groups": ["1:/work/repo"]}

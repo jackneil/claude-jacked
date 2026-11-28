@@ -6,8 +6,9 @@ scope, as the browser loads them. The shared core (the fake clock, the fake
 ``WebSocket`` and the error list) is in tests/_node_page_harness.py. This
 harness adds a ``fetch`` that answers from test data, and a small DOM: the
 ``innerHTML`` setter of ``#content`` counts each write and makes the elements
-of the written markup that the gate reads (the ``[data-ts]`` elements and
-the elements with an id).
+of the written markup that the gate reads: the ``[data-ts]`` elements, the
+elements with an id, and the elements whose expansion a rebuild keeps (an
+account's details and a repo group, with a real class list).
 
 The tests that use it: test_web_js_accounts_rerender_gate.py (the write and
 the skip), test_web_js_accounts_gate_boundaries.py (the time boundaries and
@@ -94,12 +95,28 @@ function fakeCard(omit) {
     };
     return card;
 }
+// A real class list, for the elements whose expansion a rebuild keeps.
+function realClassList(el, value) {
+    const set = new Set(String(value || '').split(/\s+/).filter(Boolean));
+    el.classList = {
+        add: (c) => { set.add(c); }, remove: (c) => { set.delete(c); },
+        contains: (c) => set.has(c),
+        toggle: (c, force) => { const on = force === undefined ? !set.has(c) : !!force; if (on) set.add(c); else set.delete(c); return on; },
+    };
+}
+// The classes of the elements that the save and the restore of a rebuild
+// find (accounts-gate.js drawAccountsView): an expanded account and a repo group.
+const TRACKED_CLASSES = ['account-details', 'btn-toggle-details', 'repo-group-sessions', 'repo-group-chevron'];
 function elFromTag(attrs) {
     const el = makeEl(null);
     const re = /([a-zA-Z-]+)="([^"]*)"/g;
     let m;
     while ((m = re.exec(attrs)) !== null) {
         if (m[1].startsWith('data-')) el.dataset[camel(m[1].slice(5))] = m[2];
+        if (m[1] === 'class') {
+            realClassList(el, m[2]);
+            if (TRACKED_CLASSES.some((c) => el.classList.contains(c))) el._tracked = true;
+        }
         if (m[1] === 'style') {
             const left = /left:\s*([^;]+)/.exec(m[2]);
             if (left) el.style.left = left[1].trim();
@@ -112,6 +129,19 @@ let writes = 0;
 let html = '';
 let timeEls = [];
 let idEls = {};
+let classEls = [];
+// '.name' and '.name:not(.hidden)' over the tracked elements.
+function selectAll(sel) {
+    const m = /^\.([\w-]+)(:not\(\.hidden\))?$/.exec(sel);
+    if (!m) return [];
+    return classEls.filter((e) => e.classList.contains(m[1]) && !(m[2] && e.classList.contains('hidden')));
+}
+// '.name[data-key="value"]' over the tracked elements.
+function selectOne(sel) {
+    const m = /^\.([\w-]+)\[data-([\w-]+)="([^"]*)"\]$/.exec(sel);
+    if (!m) return null;
+    return classEls.find((e) => e.classList.contains(m[1]) && e.dataset[camel(m[2])] === m[3]) || null;
+}
 const content = makeEl('content');
 Object.defineProperty(content, 'innerHTML', {
     get: () => html,
@@ -120,17 +150,24 @@ Object.defineProperty(content, 'innerHTML', {
         html = String(v);
         timeEls = [];
         idEls = {};
+        classEls = [];
         const re = /<([a-zA-Z]+)\b([^>]*)>/g;
         let m;
         while ((m = re.exec(html)) !== null) {
-            if (!/\s(data-ts|id)="/.test(m[2])) continue;
+            const tracked = TRACKED_CLASSES.some((c) => new RegExp('class="(?:[^"]* )?' + c + '[ "]').test(m[2]));
+            if (!tracked && !/\s(data-ts|id)="/.test(m[2])) continue;
             const el = elFromTag(m[2]);
             if ('ts' in el.dataset) timeEls.push(el);
             if (el.id) idEls[el.id] = el;
+            if (el._tracked) {
+                // The button text node that the restore rewrites.
+                if (el.classList.contains('btn-toggle-details')) el.children = [makeEl(null)];
+                classEls.push(el);
+            }
         }
     },
 });
-content.querySelectorAll = (sel) => (sel === '[data-ts]' ? timeEls : []);
+content.querySelectorAll = (sel) => (sel === '[data-ts]' ? timeEls : selectAll(sel));
 const toasts = makeEl('toast-container');
 const cards = {};
 const docListeners = {};
@@ -142,9 +179,9 @@ global.document = {
     // An account card, found by data-account-id as the page finds it.
     querySelector: (sel) => {
         const m = /^\[data-account-id="(\d+)"\]$/.exec(sel);
-        return m ? (cards[m[1]] || null) : null;
+        return m ? (cards[m[1]] || null) : selectOne(sel);
     },
-    querySelectorAll: () => [],
+    querySelectorAll: (sel) => selectAll(sel),
     createElement: () => makeEl(null),
     createElementNS: () => makeEl(null),
     body: makeEl('body'),
