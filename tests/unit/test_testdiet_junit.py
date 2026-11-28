@@ -7,6 +7,7 @@ to prove one rule of the reader.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -295,7 +296,13 @@ def test_provenance_names_the_two_rewrites_as_the_only_changes():
     ]
     names = {run["name"] for run in data["runs"]}
     assert set(RUNNERS) | {"pytest_rerun", "pytest_import_error", "playwright_moved", "go_rerun", "vitest_duplicate",
-                           "jest_duplicate", "vitest_retry", "jest_retry"} == names
+                           "jest_duplicate", "vitest_retry", "jest_retry", "pytest_shapes", "nextest_ignored",
+                           "nextest_json"} == names
+    # One run changes its file past the two rewrites, and its own record says how.
+    own = {run["name"]: run["changes"] for run in data["runs"] if "changes" in run}
+    assert own == {"nextest_json": ["The JSON listing keeps only rust-suites, and in each test case only the fields "
+                                    "ignored and filter-match. The build data holds paths of the toolchain of the "
+                                    "machine."]}
     listed = {name for run in data["runs"] for name in run["files"]}
     assert listed == {path.name for path in (FIXTURES / "reports").iterdir()}
 
@@ -409,3 +416,36 @@ def test_a_suite_count_with_non_ascii_digits_counts_zero(tmp_path):
     report = _write(tmp_path, '<testsuites failures="١"><testsuite name="s" failures="١">'
                               '<testcase classname="a" name="t"/></testsuite></testsuites>')
     assert read_junit([report], root=tmp_path).suite_failures == 0
+
+
+def _capture_module(monkeypatch):
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "testdiet" / "capture.py"
+    spec = importlib.util.spec_from_file_location("testdiet_capture", path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)  # dataclasses read the module of a class
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("failure", ["private", "tools"])
+def test_a_partial_capture_that_fails_a_check_changes_no_file(tmp_path, monkeypatch, failure):
+    # R2-17: with --only, the stale reports of the runs were deleted before the privacy check.
+    capture = _capture_module(monkeypatch)
+    reports, provenance_file = tmp_path / "reports", tmp_path / "PROVENANCE.json"
+    shutil.copytree(capture.REPORTS, reports)
+    shutil.copy(capture.PROVENANCE, provenance_file)
+    monkeypatch.setattr(capture, "REPORTS", reports)
+    monkeypatch.setattr(capture, "PROVENANCE", provenance_file)
+    before = {path.name: path.read_bytes() for path in reports.iterdir()}
+    old = provenance()
+    tools = old["tools"] if failure == "private" else {**old["tools"], "uv": "uv 0.0.0"}
+    home = "/Users/sample-private-home"
+    run = {"name": "pytest", "project": "projects/pytest", "files": ["pytest.xml"],
+           "commands": [{"kind": "run", "argv": [f"{home}/bin/python"], "env": {}, "exit_code": 0}]}
+    captured = capture.Captured(tools=tools, runs=[run], written={"pytest.xml": b"<testsuites/>"})
+    with pytest.raises(capture.CaptureError):
+        capture._write_partial({"pytest"}, captured, {"host": "sample-host", "login": "sample-login", "home": home})
+    assert {path.name: path.read_bytes() for path in reports.iterdir()} == before
+    assert json.loads(provenance_file.read_bytes()) == old

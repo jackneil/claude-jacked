@@ -42,6 +42,7 @@ see ``DOCS`` below.
 from __future__ import annotations
 
 import datetime
+from dataclasses import dataclass
 import getpass
 import hashlib
 import json
@@ -218,6 +219,10 @@ NPM_INSTALL = ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", 
                f"--before={CUTOFF}"]
 
 
+#: The selection of the pytest_shapes run: --doctest-modules, and an explicit production file.
+SHAPES_SELECTION = ["--doctest-modules", "tests", "src/pkg", "src/calc.py"]
+
+
 def captures(python: Path) -> list[dict]:
     """The sample runs. Each entry names a project, its setup and its commands.
 
@@ -234,6 +239,10 @@ def captures(python: Path) -> list[dict]:
          "commands": [("run", pytest_run + ["--reruns", "1", "tests"], {})]},
         {"name": "pytest_import_error", "project": "pytest_import_error", "npm": [],
          "commands": [("run", pytest_run + ["tests"], {}), ("list", pytest_list + ["tests"], {})]},
+        # In-source and listing shapes: a module skipped at import, a doctest in the docstring of a package
+        # __init__.py, and a plain test function in a production module that the selection names.
+        {"name": "pytest_shapes", "project": "pytest_shapes", "npm": [],
+         "commands": [("run", pytest_run + SHAPES_SELECTION, {}), ("list", pytest_list + SHAPES_SELECTION, {})]},
         {"name": "vitest", "project": "vitest", "npm": ["vitest"],
          "commands": [
              ("run", ["npx", "--no-install", "vitest", "run", "--reporter=default", "--reporter=junit",
@@ -300,6 +309,15 @@ def captures(python: Path) -> list[dict]:
              ("run", ["cargo", "nextest", "run", "--no-fail-fast"], {}),
              ("list", ["cargo", "nextest", "list"], {}),
          ]},
+        # The #[ignore] test: the default list and run omit it; --run-ignored all keeps it (R2-18).
+        {"name": "nextest_ignored", "project": "nextest", "npm": [], "nextest_config": True,
+         "commands": [
+             ("run", ["cargo", "nextest", "run", "--no-fail-fast", "--run-ignored", "all"], {}),
+             ("list", ["cargo", "nextest", "list", "--run-ignored", "all"], {}),
+         ]},
+        # The JSON listing with the default filter: does it mark the ignored test by itself?
+        {"name": "nextest_json", "project": "nextest", "npm": [], "nextest_config": True, "json_tests": True,
+         "commands": [("list", ["cargo", "nextest", "list", "--message-format", "json"], {})]},
     ]
 
 
@@ -334,6 +352,24 @@ def _total_line(runner: str, console: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+#: The change that ``_json_tests`` makes to a JSON listing, as its run record says.
+JSON_TESTS_CHANGE = ("The JSON listing keeps only rust-suites, and in each test case only the fields ignored and "
+                     "filter-match. The build data holds paths of the toolchain of the machine.")
+
+
+def _json_tests(data: bytes) -> bytes:
+    """Only the test cases of a JSON listing of nextest, with the fields that say whether each one is ignored.
+
+    The rest of the listing (the build data) holds paths of the toolchain on
+    this machine, and no test evidence.
+    """
+    suites = json.loads(data)["rust-suites"]
+    kept = {binary: {"testcases": {name: {key: case[key] for key in ("ignored", "filter-match") if key in case}
+                                   for name, case in suite["testcases"].items()}}
+            for binary, suite in suites.items()}
+    return (json.dumps({"rust-suites": kept}, indent=1, sort_keys=True) + "\n").encode()
+
+
 def capture_one(spec: dict, tmp: Path, env: dict[str, str], private: dict[str, str]) -> tuple[dict, dict[str, bytes]]:
     work = (tmp / spec["name"] / "work")
     shutil.copytree(PROJECTS / spec["project"], work)
@@ -356,7 +392,7 @@ def capture_one(spec: dict, tmp: Path, env: dict[str, str], private: dict[str, s
         shown = [Path(argv[0]).name if os.path.isabs(argv[0]) else argv[0], *argv[1:]]
         record["commands"].append({"kind": kind, "argv": shown, "env": extra, "exit_code": proc.returncode})
         if kind == "run":
-            junit = work / ("target/nextest/default/junit.xml" if spec["name"] == "nextest" else "junit.xml")
+            junit = work / ("target/nextest/default/junit.xml" if spec.get("nextest_config") else "junit.xml")
             if not junit.is_file():
                 raise CaptureError(f"{spec['name']}: the run wrote no JUnit file\n{console.decode(errors='replace')}")
             outputs[f"{spec['name']}.xml"] = _rewrite(junit.read_bytes(), roots)
@@ -366,7 +402,10 @@ def capture_one(spec: dict, tmp: Path, env: dict[str, str], private: dict[str, s
             if proc.returncode != 0 and spec["name"] != "pytest_import_error":
                 raise CaptureError(f"{spec['name']}: the listing exited {proc.returncode}\n"
                                    f"{console.decode(errors='replace')}")
-            outputs[f"{spec['name']}.list.txt"] = _rewrite(proc.stdout, roots)
+            listing = _json_tests(proc.stdout) if spec.get("json_tests") else proc.stdout
+            if spec.get("json_tests"):
+                record["changes"] = [JSON_TESTS_CHANGE]
+            outputs[f"{spec['name']}.list.txt"] = _rewrite(listing, roots)
     for name, data in outputs.items():
         _check_private(name, data, private)
     return record, outputs
@@ -396,20 +435,44 @@ def _only(argv: list[str]) -> set[str] | None:
     return set(argv[1:])
 
 
-def _merge(only: set[str], tools: dict, runs: list[dict], written: dict[str, bytes]) -> dict:
-    """The provenance of a capture with ``--only``: the old runs and files, with the new runs in place."""
+def _merge(only: set[str], tools: dict, runs: list[dict]) -> dict:
+    """The provenance of a capture with ``--only``: the old runs and files, with the new runs in place.
+
+    It changes no file: ``main`` writes the files only after every check passes.
+    """
     old = json.loads(PROVENANCE.read_bytes())
     if old["tools"] != tools:
         changed = sorted(name for name in set(old["tools"]) | set(tools) if old["tools"].get(name) != tools.get(name))
         raise CaptureError(f"the tools differ from PROVENANCE.json ({', '.join(changed)}); make a full capture")
-    stale = {name for run in old["runs"] if run["name"] in only for name in run["files"]} - set(written)
-    for name in stale:
-        (REPORTS / name).unlink(missing_ok=True)
     for run in runs:
         run["date"] = datetime.date.today().isoformat()
     order = [spec["name"] for spec in captures(Path("python"))]
     merged = [run for run in old["runs"] if run["name"] not in only] + runs
     return {**old, "runs": sorted(merged, key=lambda run: order.index(run["name"]))}
+
+
+@dataclass(frozen=True)
+class Captured:
+    """What one capture made: the tool versions, the run records and the report files."""
+
+    tools: dict
+    runs: list
+    written: dict
+
+
+def _write_partial(only: set[str], captured: Captured, private: dict[str, str]) -> None:
+    """Write a capture with ``--only``. A check that fails (tools, privacy) leaves each file as it was (R2-17)."""
+    old_files = {name for run in json.loads(PROVENANCE.read_bytes())["runs"] if run["name"] in only
+                 for name in run["files"]}
+    provenance = _merge(only, captured.tools, captured.runs)
+    text = json.dumps(provenance, indent=2, sort_keys=False) + "\n"
+    _check_private("PROVENANCE.json", text.encode(), private)
+    # Every check passed: write the new reports, remove the stale ones, then PROVENANCE.json.
+    for name, data in sorted(captured.written.items()):
+        (REPORTS / name).write_bytes(data)
+    for name in sorted(old_files - set(captured.written)):
+        (REPORTS / name).unlink(missing_ok=True)
+    PROVENANCE.write_bytes(text.encode())
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -455,12 +518,7 @@ def main(argv: list[str] | None = None) -> int:
             runs.append(record)
             written.update(outputs)
     if only is not None:
-        provenance = _merge(only, tools, runs, written)
-        text = json.dumps(provenance, indent=2, sort_keys=False) + "\n"
-        _check_private("PROVENANCE.json", text.encode(), private)
-        for name, data in sorted(written.items()):
-            (REPORTS / name).write_bytes(data)
-        PROVENANCE.write_bytes(text.encode())
+        _write_partial(only, Captured(tools=tools, runs=runs, written=written), private)
         print(f"wrote {len(written)} files to {REPORTS.relative_to(REPO_ROOT)} and PROVENANCE.json")
         return 0
     if REPORTS.exists():

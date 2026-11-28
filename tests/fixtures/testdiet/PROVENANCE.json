@@ -192,6 +192,58 @@
       ]
     },
     {
+      "project": "projects/pytest_shapes",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            ".",
+            "--junitxml",
+            "junit.xml",
+            "--doctest-modules",
+            "tests",
+            "src/pkg",
+            "src/calc.py"
+          ],
+          "env": {},
+          "exit_code": 0
+        },
+        {
+          "kind": "list",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            ".",
+            "--collect-only",
+            "-q",
+            "--doctest-modules",
+            "tests",
+            "src/pkg",
+            "src/calc.py"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "name": "pytest_shapes",
+      "files": [
+        "pytest_shapes.list.txt",
+        "pytest_shapes.total.txt",
+        "pytest_shapes.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
       "project": "projects/vitest",
       "commands": [
         {
@@ -605,6 +657,74 @@
         "nextest.total.txt",
         "nextest.xml"
       ]
+    },
+    {
+      "project": "projects/nextest",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-fail-fast",
+            "--run-ignored",
+            "all"
+          ],
+          "env": {},
+          "exit_code": 100
+        },
+        {
+          "kind": "list",
+          "argv": [
+            "cargo",
+            "nextest",
+            "list",
+            "--run-ignored",
+            "all"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        ".config/nextest.toml: [profile.default.junit] path = \"junit.xml\""
+      ],
+      "name": "nextest_ignored",
+      "files": [
+        "nextest_ignored.list.txt",
+        "nextest_ignored.total.txt",
+        "nextest_ignored.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/nextest",
+      "commands": [
+        {
+          "kind": "list",
+          "argv": [
+            "cargo",
+            "nextest",
+            "list",
+            "--message-format",
+            "json"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        ".config/nextest.toml: [profile.default.junit] path = \"junit.xml\""
+      ],
+      "changes": [
+        "The JSON listing keeps only rust-suites, and in each test case only the fields ignored and filter-match. The build data holds paths of the toolchain of the machine."
+      ],
+      "name": "nextest_json",
+      "files": [
+        "nextest_json.list.txt"
+      ],
+      "date": "2026-11-27"
     }
   ]
 }
