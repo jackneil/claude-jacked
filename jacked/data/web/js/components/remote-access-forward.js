@@ -9,35 +9,45 @@
 const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'jacked counts a raw TCP forward of tailscale serve, so this setting is locked. The note below shows the fix.';
 
 // The first sentences of the forward note. Each lead claims only what jacked
-// read (rulings R3-c, R4-c and R4-d): a fresh read, a read before Tailscale
-// stopped or before the CLI went missing, its own saved record that did not
-// read, or a kept answer after a check that could not read the config. With
-// an unreadable record and a second cause, the lead names both (R4-e).
+// read (rulings R3-c, R4-c, R4-d and R5-h): a fresh read, a read before
+// Tailscale stopped or before the CLI went missing, its own saved record that
+// did not read, or a kept answer after a check that could not read the config.
+// A forward to a host name never says that the target is this dashboard:
+// jacked does not look up the name (ruling V2). With an unreadable record and
+// a second cause, the lead names both (R4-e).
 function _remoteAccessTcpForwardLead(fix) {
     const refused = 'every change that comes in through this machine, also from the browser on this machine.';
+    const byName = 'a raw TCP forward to a host name on the dashboard port. jacked does not look up that name, so it counts the forward as one to this dashboard.';
     if (!fix.kept && fix.by_name) {
-        // jacked does not look up the name (ruling V2), so it cannot say where the traffic goes.
-        return `The tailscale serve config has a raw TCP forward to a host name on the dashboard port. jacked does not look up that name, so it counts the forward as one to this dashboard. Because of this, jacked refuses ${refused}`;
+        return `The tailscale serve config has ${byName} Because of this, jacked refuses ${refused}`;
     }
     if (!fix.kept) {
         return `Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine. So it refuses ${refused}`;
     }
-    const lastRead = 'The last check that read the Tailscale config found a raw TCP forward of tailscale serve to this dashboard.';
+    const found = fix.by_name ? byName : 'a raw TCP forward of tailscale serve to this dashboard.';
+    const lastRead = `The last check that read the Tailscale config found ${found}`;
+    // A CLI that the trust check refused (ruling R5-b) is not a missing CLI.
+    const noCli = fix.cli_refused
+        ? 'jacked does not run the tailscale CLI that it found, because another user can change that file.'
+        : 'jacked cannot find the tailscale CLI.';
     let lead;
     if (fix.unreadable_store) {
         lead = 'jacked could not read its own saved record of a raw TCP forward of tailscale serve to this dashboard, so it counts a forward.';
         if (fix.daemon_down) lead += ' Tailscale is not running now, so no check can read the config.';
+        else if (fix.cli_not_found && fix.cli_refused) lead += ` Also, ${noCli} So no check can read the config.`;
         else if (fix.cli_not_found) lead += ' jacked also cannot find the tailscale CLI, so no check can read the config.';
     } else if (fix.daemon_down) {
         lead = `${lastRead} Tailscale is not running now, so jacked cannot read the config again.`;
+    } else if (fix.cli_not_found && fix.cli_refused) {
+        lead = `${lastRead} Now ${noCli} So jacked cannot read the config again.`;
     } else if (fix.cli_not_found) {
         lead = `${lastRead} Now jacked cannot find the tailscale CLI, so it cannot read the config again.`;
     } else {
         const reason = fix.kept_reason ? ` (${escapeHtml(fix.kept_reason)})` : '';
-        lead = `The last check found a raw TCP forward of tailscale serve to this dashboard. jacked could not read the tailscale serve config again${reason}, so it keeps that answer.`;
+        lead = `The last check found ${found.replace(/\.$/, '')}. jacked could not read the tailscale serve config again${reason}, so it keeps that answer.`;
     }
     if (fix.cli_not_found) lead += _remoteAccessCliEvidence(fix);
-    return `${lead} jacked keeps the lock until a check can read the serve config. Until then, it refuses ${refused}`;
+    return `${lead} jacked keeps the lock until a check can read the serve config${_remoteAccessCanClear(fix) ? `, or until ${_remoteAccessClearChecks(fix)}` : ''}. Until then, it refuses ${refused}`;
 }
 
 function _remoteAccessCode(text) {
@@ -48,35 +58,51 @@ function _remoteAccessList(items) {
     return (Array.isArray(items) ? items : []).map(_remoteAccessCode).join(', ');
 }
 
-// The files that jacked found, apart from the paths that it could not check
-// (ruling R4-b). A file is a sign of Tailscale, not proof that it is installed.
+function _remoteAccessHas(items) {
+    return Array.isArray(items) && items.length > 0;
+}
+
+// Ruling F3: with no CLI, two checks this far apart that find no CLI and no
+// sign clear the lock. A path that jacked could not check is a sign, so with
+// one, only a check that reads the config clears the lock (ruling R5-c).
+function _remoteAccessCanClear(fix) {
+    return Boolean(fix.cli_not_found) && !_remoteAccessHas(fix.cli_unchecked);
+}
+
+function _remoteAccessClearChecks(fix) {
+    const seconds = Number(fix.clear_seconds) || 30;
+    return `two checks, ${seconds} seconds apart, find no tailscale CLI and no sign of Tailscale`;
+}
+
+// The files and settings that jacked found, apart from the paths that it
+// could not check (rulings R4-b and R5-h). A file is a sign of Tailscale, not
+// proof that it is installed, and a registry key is a setting, not a file.
 function _remoteAccessCliEvidence(fix) {
     const found = _remoteAccessList(fix.cli_signs);
     const unchecked = _remoteAccessList(fix.cli_unchecked);
-    return (found ? ` jacked found these Tailscale files on this machine: ${found}.` : '')
-        + (unchecked ? ` jacked could not check these paths: ${unchecked}.` : '');
+    return (found ? ` jacked found these Tailscale files and settings on this machine: ${found}.` : '')
+        + (unchecked ? ` jacked could not check these paths: ${unchecked}. jacked cannot tell whether they are there.` : '');
 }
 
 // The fix of the state "no CLI found" (ruling R3-b). The folders and the fix
-// text come from the server, which takes them from the check that decided
-// the state. ``main`` comes before the HTTP-mode step, and ``tail`` (the
-// branch for no Tailscale on this machine) comes after it (ruling R4-e).
+// text come from the server. ``main`` comes before the HTTP-mode step, and
+// ``tail`` (the branch for no Tailscale on this machine) comes after it
+// (ruling R4-e). No step changes a permission: a Tailscale folder can hold
+// the node keys (ruling R5-c).
 function _remoteAccessCliFixText(fix, steps) {
     const folders = _remoteAccessList(fix.cli_folders);
-    // Constant folders of the jacked service: the card can go to a relayed tailnet
-    // device, so no text names the live PATH of this process (round 4, addition 1).
-    let main = folders
-        ? ` The jacked service looks for the tailscale CLI in these folders: ${folders}. When you start jacked from a terminal, it also looks in the folders of the PATH of that terminal.`
-        : '';
+    // Constant folders of the jacked service (round 4, addition 1). A jacked from
+    // a terminal searches its own PATH in place of the service PATH (ruling R5-h).
+    let main = folders ? ` The jacked service looks for the tailscale CLI in these folders: ${folders}.` : '';
+    if (folders && !fix.cli_refused) {
+        main += ' A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the service PATH, and then in the installer folders. For that jacked, put the tailscale CLI in a folder of that PATH, or start jacked as the service.';
+    }
     if (fix.cli_fix) main += ` To fix this, ${escapeHtml(fix.cli_fix)}. jacked then reads the config at the next check.`;
     if (steps.length) main += ` To turn off the forward, ${steps.join(', and ')}.`;
-    let tail = '';
-    if (Array.isArray(fix.cli_signs) && fix.cli_signs.length) {
-        tail += ` If Tailscale is not on this machine, remove each Tailscale file that jacked found. Then jacked clears the lock at the second check.`;
-    }
-    if (Array.isArray(fix.cli_unchecked) && fix.cli_unchecked.length) {
-        tail += ' To let jacked check a path, give the user that runs jacked read access to the folder of that path.';
-    }
+    // Only when removing what jacked found removes every sign (ruling R5-c).
+    const tail = _remoteAccessCanClear(fix) && _remoteAccessHas(fix.cli_signs)
+        ? ` If Tailscale is not on this machine, remove each Tailscale file and setting that jacked found. Then jacked clears the lock when ${_remoteAccessClearChecks(fix)}.`
+        : '';
     return { main, tail };
 }
 
@@ -110,12 +136,8 @@ function _remoteAccessTcpForwardHTML(fix) {
     } else {
         fixText = steps.length ? ` To fix this, ${steps[0]} on this machine.${steps.length > 1 ? ` Also ${steps[1]}.` : ''}` : '';
     }
-    // A fresh read of a host-name target says so in its lead.
-    const byName = fix.by_name && fix.kept
-        ? ' The forward uses a host name. jacked cannot see how Tailscale resolves that name, so it counts the forward as one to this machine.'
-        : '';
     const httpMode = fix.http_mode
         ? ` Then, to keep remote access, use HTTP mode: ${code(fix.http_mode)}.`
         : '';
-    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">${_remoteAccessTcpForwardLead(fix)}${byName}${fixText}${httpMode}${tail}</p>`;
+    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">${_remoteAccessTcpForwardLead(fix)}${fixText}${httpMode}${tail}</p>`;
 }

@@ -30,7 +30,15 @@ CLI_FIELDS = {
     "cli_unchecked": [],
     "cli_folders": ["/usr/local/bin", "/usr/bin", "/bin", "/snap/bin"],
     "cli_fix": "put the tailscale CLI, or a link to it, in /usr/local/bin",
+    "cli_refused": False,
+    "clear_seconds": 30,
 }
+REFUSED_FIX = ("reinstall Tailscale from a trusted source, with the package manager of this system, so that root "
+               "owns the tailscale CLI and each folder above it. jacked does not run a tailscale CLI that another user can change")
+CLEAR = "Then jacked clears the lock when two checks, 30 seconds apart, find no tailscale CLI and no sign of Tailscale."
+TERMINAL = ("A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the "
+            "service PATH, and then in the installer folders. For that jacked, put the tailscale CLI in a folder of "
+            "that PATH, or start jacked as the service.")
 TAIL = "jacked keeps the lock until a check can read the serve config. Until then, it refuses"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
@@ -63,35 +71,54 @@ def test_no_cli_found_names_the_folders_and_how_to_make_the_cli_findable(tmp_pat
 
     assert ("The last check that read the Tailscale config found a raw TCP forward of tailscale serve "
             "to this dashboard. Now jacked cannot find the tailscale CLI, so it cannot read the config again.") in html
-    assert ("jacked found these Tailscale files on this machine: "
+    # R5-h: files and settings (a registry key is not a file).
+    assert ("jacked found these Tailscale files and settings on this machine: "
             f"{_code('tailscaled binary /usr/sbin/tailscaled')}, {_code('state folder /var/lib/tailscale')}.") in html
-    # Round 4, addition 1: the card names the constant folders of the jacked service.
+    # R5-c: the lock clears with a read, or with two checks that find no sign (ruling F3).
+    assert ("jacked keeps the lock until a check can read the serve config, or until two checks, 30 seconds "
+            "apart, find no tailscale CLI and no sign of Tailscale. Until then, it refuses") in html
     assert ("The jacked service looks for the tailscale CLI in these folders: "
-            f"{_code('/usr/local/bin')}, {_code('/usr/bin')}, {_code('/bin')}, {_code('/snap/bin')}. "
-            "When you start jacked from a terminal, it also looks in the folders of the PATH of that terminal.") in html
+            f"{_code('/usr/local/bin')}, {_code('/usr/bin')}, {_code('/bin')}, {_code('/snap/bin')}.") in html
+    # R5-h (TERMINAL-PATH-ALSO): a terminal jacked searches its PATH in place of the service PATH.
+    assert TERMINAL in html and "also looks" not in html
     assert ("To fix this, put the tailscale CLI, or a link to it, in /usr/local/bin. "
             "jacked then reads the config at the next check.") in html
     assert f"To turn off the forward, run {_code(OFF)}." in html
-    assert ("If Tailscale is not on this machine, remove each Tailscale file that jacked found. "
-            "Then jacked clears the lock at the second check.") in html
+    assert f"If Tailscale is not on this machine, remove each Tailscale file and setting that jacked found. {CLEAR}" in html
     # R4-e: HTTP mode follows the fix of the cause, before the branch for no Tailscale.
     assert html.index(HTTP_MODE) < html.index(NOT_INSTALLED)
     # Never the time-out fix: `tailscale serve status --json` works in the owner's shell.
     assert "make sure that" not in html
     assert "did not answer in time" not in html
-    assert "jacked looks for the tailscale CLI" not in html  # the folders are the service's, not this process's
     assert EM_DASH not in html
 
 
-def test_a_path_that_jacked_could_not_check_is_not_a_found_file(tmp_path):
-    """L-1: an error is a path that jacked could not check, with its own fix."""
-    fields = dict(CLI_FIELDS, cli_signs=[], cli_unchecked=["LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)"])
+def test_a_path_that_jacked_could_not_check_keeps_the_lock_until_a_read(tmp_path):
+    """R5-c (F3, CARD-CLEAR-CLAIM): no step to change a permission, and no claim
+    that removing a file clears the lock: an unchecked path is still a sign."""
+    unchecked = "LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)"
+    for signs in ([], ["state folder /var/lib/tailscale"]):
+        fields = dict(CLI_FIELDS, cli_signs=signs, cli_unchecked=[unchecked])
+        html = _note(tmp_path, kept=True, kept_reason=CLI_REASON, **fields)
+
+        assert f"jacked could not check these paths: {_code(unchecked)}. jacked cannot tell whether they are there." in html
+        assert "jacked keeps the lock until a check can read the serve config. Until then" in html
+        advice = html.replace("PermissionError", "").lower()  # the error name of a path is no advice
+        for word in ("read access", "permission", "clears the lock", "remove each"):
+            assert word not in advice, word
+
+
+def test_a_refused_cli_names_the_cause_and_never_a_launcher(tmp_path):
+    """R5-b: the card says that jacked does not run the CLI, and gives the reinstall fix."""
+    fields = dict(CLI_FIELDS, cli_refused=True, cli_fix=REFUSED_FIX,
+                  cli_signs=["installer path that another user can change /home/linuxbrew/.linuxbrew/bin/tailscale"])
     html = _note(tmp_path, kept=True, kept_reason=CLI_REASON, **fields)
 
-    assert f"jacked could not check these paths: {_code('LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)')}." in html
-    assert "jacked found these Tailscale files" not in html
-    assert "To let jacked check a path, give the user that runs jacked read access to the folder of that path." in html
-    assert "remove each Tailscale file" not in html  # nothing was found
+    assert ("Now jacked does not run the tailscale CLI that it found, because another user can change that file. "
+            "So jacked cannot read the config again.") in html
+    assert f"To fix this, {REFUSED_FIX}. jacked then reads the config at the next check." in html
+    for word in ("shell script", "a link to it", "Add Now", "launcher", "put the tailscale CLI in a folder"):
+        assert word not in html, word
 
 
 def test_no_cli_found_with_an_unreadable_store_names_both_causes(tmp_path):
@@ -101,7 +128,7 @@ def test_no_cli_found_with_an_unreadable_store_names_both_causes(tmp_path):
     assert ("jacked could not read its own saved record of a raw TCP forward of tailscale serve to this dashboard, "
             "so it counts a forward. jacked also cannot find the tailscale CLI, so no check can read the config.") in html
     assert "The last check that read the Tailscale config found" not in html
-    assert "jacked found these Tailscale files on this machine:" in html
+    assert "jacked found these Tailscale files and settings on this machine:" in html
     assert "To fix this, put the tailscale CLI, or a link to it, in /usr/local/bin." in html
     assert "To turn off the forward" not in html
     assert EM_DASH not in html
@@ -153,6 +180,17 @@ def test_a_foreground_forward_with_tailscale_down_claims_no_saved_config(tmp_pat
     assert EM_DASH not in html
 
 
+def test_a_kept_forward_to_a_host_name_does_not_say_where_the_traffic_goes(tmp_path):
+    """R5-h (KEPT-BYNAME-LEAD): the kept lead says what R4-d says for a fresh read."""
+    for fields in ({"kept_reason": "the tailscale command failed"}, {"daemon_down": True, "kept_reason": "x"}, CLI_FIELDS):
+        html = _note(tmp_path, by_name=True, kept=True, **fields)
+
+        assert "forward of tailscale serve to this dashboard" not in html
+        assert ("found a raw TCP forward to a host name on the dashboard port. jacked does not look up that "
+                "name, so it counts the forward as one to this dashboard.") in html
+        assert html.count("host name") == 1
+
+
 def test_a_fresh_forward_to_a_host_name_does_not_say_where_the_traffic_goes(tmp_path):
     """R4-d (L-3): jacked does not look up the name (ruling V2)."""
     html = _note(tmp_path, by_name=True)
@@ -179,6 +217,9 @@ const causes = {
     'time-out': { kept_reason: 'the tailscale command did not answer in time' },
     'tailscale down': { kept_reason: 'Tailscale is not running', daemon_down: true },
     'no CLI': Object.assign({ kept_reason: 'no CLI' }, __CLI__),
+    'no CLI, a path not checked': Object.assign({ kept_reason: 'no CLI' }, __CLI__,
+        { cli_unchecked: ['LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)'] }),
+    'a refused CLI': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: true, cli_fix: __REFUSED__ }),
 };
 const rows = [];
 for (const kept of [false, true]) for (const unreadable of [false, true]) for (const cause of Object.keys(causes))
@@ -194,18 +235,29 @@ out({ rows });
 
 
 def test_every_state_claims_only_what_jacked_read(tmp_path):
-    rows = _run_js(tmp_path, _CROSS.replace("__CLI__", json.dumps(CLI_FIELDS)), js_file=FORWARD_JS)["rows"]
+    script = _CROSS.replace("__CLI__", json.dumps(CLI_FIELDS)).replace("__REFUSED__", json.dumps(REFUSED_FIX))
+    rows = _run_js(tmp_path, script, js_file=FORWARD_JS)["rows"]
 
-    assert len(rows) == 62  # 6 fresh renders, 56 kept renders
+    assert len(rows) == 90  # 6 fresh renders, 84 kept renders (6 causes)
     for row in rows:
         html, label = row["html"], {key: value for key, value in row.items() if key != "html"}
         assert EM_DASH not in html, label
         assert "holds a raw TCP forward" not in html, label
         assert "saved config" not in html, label
         assert HTTP_MODE in html, label
-        if row["cause"] == "no CLI":
+        assert "read access" not in html and "permission" not in html.replace("PermissionError", "").lower(), label  # R5-c
+        assert "also looks" not in html, label  # R5-h
+        if row["byName"] and not row["unreadable"]:
+            # R5-h, R4-d. A record that did not read holds no target, so it has no host name.
+            assert "forward of tailscale serve to this dashboard" not in html, label
+        if row["cause"].startswith("no CLI"):
             assert "cannot find the tailscale CLI" in html, label
             assert "make sure that" not in html, label
+        if row["cause"] == "no CLI, a path not checked":
+            assert "clears the lock" not in html, label  # R5-c: an unchecked path is still a sign
+        if row["cause"] == "a refused CLI":
+            assert "does not run the tailscale CLI that it found" in html, label
+            assert "shell script" not in html and "a link to it" not in html and "in place of" not in html, label
         if NOT_INSTALLED in html:
             assert html.index(HTTP_MODE) < html.index(NOT_INSTALLED), label
         if not row["kept"] and row["byName"]:
