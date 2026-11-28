@@ -9,8 +9,44 @@ import pytest
 
 from tests.unit.test_web_js_remote_access_ui import (
     EM_DASH,
+    WEB_JS,
     _run,
 )
+
+
+def test_index_loads_the_forward_text_before_the_card():
+    index = (WEB_JS.parent / "index.html").read_text(encoding="utf-8")
+
+    forward = index.index('src="/js/components/remote-access-forward.js"')
+    assert forward < index.index('src="/js/components/remote-access.js"')
+
+
+def test_no_em_dashes_in_the_forward_note_of_the_card(tmp_path):
+    """The card with the raw TCP forward note, in each state of the answer
+    (moved from test_no_em_dashes_in_user_facing_copy)."""
+    result = _run(tmp_path, r"""
+global.window.location = { hostname: 'host', port: '8321' };
+const texts = [];
+// The raw TCP forward note of tailscale serve, in each state of the answer.
+[{}, { kept: true, kept_reason: 'the tailscale command failed' },
+ { kept: true, daemon_down: true, kept_reason: 'Tailscale is not running' },
+ { kept: true, unreadable_store: true, off: [] }, { by_name: true, foreground: true },
+ { kept: true, cli_not_found: true, cli_signs: ['state folder /var/lib/tailscale'], cli_folders: ['/usr/local/bin'],
+   cli_fix: 'put the tailscale CLI, or a link to it, in /usr/local/bin' }].forEach((extra) => {
+    texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'tailscale', editable: false,
+        rawTcpForwardFix: Object.assign({ off: ['tailscale serve --tcp=8321 off'], http_mode: 'tailscale serve --bg 8321' }, extra),
+        effective: { addresses: ['127.0.0.1'], tailscale_ip: null, fallback_reason: null } }));
+});
+out({ combined: texts.join('\n') });
+""")
+    combined = result["combined"]
+    assert EM_DASH not in combined
+    assert "sends raw TCP from your tailnet" in combined
+    assert "Tailscale is not running now, so jacked cannot read the config again." in combined
+    assert "jacked could not read its own saved record of a raw TCP forward" in combined
+    assert "jacked cannot find the tailscale CLI" in combined
+    assert "holds a raw TCP forward" not in combined
+    assert "or use HTTP mode" not in combined
 
 
 class TestRawTcpForward:

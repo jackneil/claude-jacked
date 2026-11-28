@@ -62,13 +62,6 @@ def test_node_syntax_check(js_file):
     assert proc.returncode == 0, proc.stderr
 
 
-def test_index_loads_the_forward_text_before_the_card():
-    index = (WEB_JS.parent / "index.html").read_text(encoding="utf-8")
-
-    forward = index.index('src="/js/components/remote-access-forward.js"')
-    assert forward < index.index('src="/js/components/remote-access.js"')
-
-
 def test_no_em_dashes_in_user_facing_copy(tmp_path):
     """Every rendered card + confirm-dialog string must be em-dash free (LLM
     tell, banned in user-facing copy). Checks the actual emitted copy, not the
@@ -90,16 +83,6 @@ texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'all',
     effective: { addresses: ['0.0.0.0'], tailscale_ip: null, fallback_reason: null } }));
 texts.push(_remoteAccessLoadingHTML());
 texts.push(_remoteAccessErrorHTML('some failure'));
-// The raw TCP forward note of tailscale serve, in each state of the answer.
-[{}, { kept: true, kept_reason: 'the tailscale command failed' },
- { kept: true, daemon_down: true, kept_reason: 'Tailscale is not running' },
- { kept: true, unreadable_store: true, off: [] }, { by_name: true, foreground: true },
- { kept: true, cli_not_found: true, cli_signs: ['state folder /var/lib/tailscale'], cli_folders: ['/usr/local/bin'],
-   cli_fix: 'put the tailscale CLI, or a link to it, in /usr/local/bin' }].forEach((extra) => {
-    texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'tailscale', editable: false,
-        rawTcpForwardFix: Object.assign({ off: ['tailscale serve --tcp=8321 off'], http_mode: 'tailscale serve --bg 8321' }, extra),
-        effective: { addresses: ['127.0.0.1'], tailscale_ip: null, fallback_reason: null } }));
-});
 
 // Every confirm variant.
 push(_remoteAccessConfirmOptions({ enabled: false, scope: 'tailscale' }, { enabled: true, scope: 'tailscale' }, false));
@@ -121,12 +104,6 @@ out({ combined: texts.join('\n') });
     assert "will not reconnect" in combined
     # The scope-switch lockout copy cites the Tailscale address, not "turning off".
     assert "Tailscale address" in combined
-    assert "sends raw TCP from your tailnet" in combined
-    assert "Tailscale is not running now, so jacked cannot read the config again." in combined
-    assert "jacked could not read its own saved record of a raw TCP forward" in combined
-    assert "jacked cannot find the tailscale CLI" in combined
-    assert "holds a raw TCP forward" not in combined
-    assert "or use HTTP mode" not in combined
 
 
 # ---------------------------------------------------------------------------
