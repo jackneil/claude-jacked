@@ -107,13 +107,18 @@ def _safelist():
 
 
 
-# Classes with no rule on purpose, each with the reason.
+# Classes with no rule on purpose: (the reason, the "<file> <symbol>" that
+# writes the class, the test file that reads it or None).
+# test_every_fragment_and_marker_citation_is_current checks each citation.
 MARKERS = {
-    "dark": "index.html: the darkMode: 'class' switch; no dark: variant is in use",
-    "account-menu-item": "read by tests/unit/test_web_js_accounts_rerender_gate.py",
-    "reset-caption": "read by tests/unit/test_web_js_panel.py",
-    "reset-text": "read by tests/unit/test_web_js_plan_windows.py",
-    "pack-status": "js/components/settings.js:903, a marker with no rule and no reader",
+    "dark": ("the darkMode: 'class' switch; no dark: variant is in use", "index.html <html>", None),
+    "account-menu-item": ("a hook of the gate tests", "js/components/accounts.js renderAccountMenuItem()",
+                          "tests/unit/test_web_js_accounts_rerender_gate.py"),
+    "reset-caption": ("a hook of the panel tests", "js/components/usage.js renderUsageBar()",
+                      "tests/unit/test_web_js_panel.py"),
+    "reset-text": ("a hook of the plan-window tests", "js/components/usage.js renderUsageBar()",
+                   "tests/unit/test_web_js_plan_windows.py"),
+    "pack-status": ("a marker with no rule and no reader", "js/components/settings.js _renderPacksSection()", None),
 }
 
 
@@ -151,14 +156,20 @@ def test_the_class_reader_sees_each_context_shape():
 # because the CLI finds only whole words in the source. A new entry here needs
 # its classes in the safelist or a house rule for each value.
 FRAGMENTS = {
-    "provider-*": "provider-claude, -codex, -grok: house rules (panel.html); util/provider.js:66 and :77",
-    "provider-**": "accounts.js:502 and panel.js:152: provider-<name>, then ' opacity-60' or ' is-active'",
-    "claude*": "panel.js:168: the 'claude' default of provider-${...}, then ' is-active'",
-    "has-rail*": "panel.js:179: has-rail, then ' has-active' (house rules in panel.html)",
-    "flex-1**": "usage.js:151 and :167: flex-1, then ' opacity-60' and ' opacity-40' (safelisted)",
-    "break-all*": "logs-server.js:186: break-all, then ' hidden' (safelisted)",
-    "status-*": "usage-card-patch.js:56: status-checking, -done, -failed, -queued (style.css)",
-    "usage-*": "websocket.js:393: usage-checking, -done, -failed (style.css)",
+    "provider-*": ("provider-claude, -codex, -grok: house rules (panel.html)",
+                   ("js/util/provider.js providerGlyph()", "js/util/provider.js providerBadge()")),
+    "provider-**": ("provider-<name>, then ' opacity-60' or ' is-active'",
+                    ("js/components/accounts.js renderAccountCard()", "js/components/panel.js buildSingleAccountHtml()")),
+    "claude*": ("the 'claude' default of provider-${...}, then ' is-active'",
+                ("js/components/panel.js buildMultiOrgLoginHtml()",)),
+    "has-rail*": ("has-rail, then ' has-active' (house rules in panel.html)",
+                  ("js/components/panel.js buildMultiOrgLoginHtml()",)),
+    "flex-1**": ("flex-1, then ' opacity-60' and ' opacity-40' (safelisted)",
+                 ("js/components/usage.js renderUsageBar()",)),
+    "break-all*": ("break-all, then ' hidden' (safelisted)", ("js/components/logs-server.js _srvCreateLine()",)),
+    "status-*": ("status-checking, -done, -failed, -queued (style.css)",
+                 ("js/usage-card-patch.js _usageInjectOverlay()",)),
+    "usage-*": ("usage-checking, -done, -failed (style.css)", ("js/websocket.js on('usage_refresh_progress')",)),
 }
 
 
@@ -340,3 +351,57 @@ def test_every_safelisted_class_is_in_the_css():
         elif not re.search(r"(?<![\w:/\[-])" + re.escape(token) + r"(?![\w/\]-])", scope):
             stale.append(f"{token}: the class is not in {m.group(2)} of {m.group(1)}")
     assert not stale, "update the safelist citations:\n" + "\n".join(stale)
+
+
+# A citation "<file> <symbol>": a function (name()), a constant or variable
+# (name), a socket handler (on('event')) or the opening tag of a page (<tag>).
+_CITE = re.compile(r"(\S+\.(?:js|html)) (on\('[\w:-]+'\)|<\w+>|[\w$]+(?:\(\))?)$")
+
+
+def _cite_scope(cite):
+    """The source text that a citation names, or None when it is gone."""
+    m = _CITE.match(cite)
+    if not m:
+        return None
+    source = WEB / m.group(1)
+    text = _read(source) if source.is_file() else ""
+    symbol = m.group(2)
+    if symbol.startswith("on("):
+        start = text.find(f".{symbol[:-1]}")
+        if start < 0:
+            return None
+        end = text.find("\n});", start)
+        return text[start: end if end >= 0 else len(text)]
+    if symbol.startswith("<"):
+        tag = re.search(r"<" + re.escape(symbol[1:-1]) + r"\b[^>]*>", text)
+        return tag.group(0) if tag else None
+    return _symbol_scope(text, symbol.removesuffix("()"), symbol.endswith("()"))
+
+
+def test_every_fragment_and_marker_citation_is_current():
+    """A line number goes stale with the next edit above it; a symbol does not.
+
+    A fragment citation names the symbol that joins the part: the part is
+    still there, followed by a join (``${`` or ``+``). A marker citation names
+    the symbol that writes the class, and the test file that reads it.
+    """
+    stale = []
+    for key, (_why, cites) in FRAGMENTS.items():
+        part = key.rstrip("*")
+        joined = re.compile(r"(?<![\w-])" + re.escape(part) + r"""['"`]?\s*\)?\}?\s*(?:\$\{|\+)""")
+        for cite in cites:
+            scope = _cite_scope(cite)
+            if scope is None:
+                stale.append(f"{key}: {cite} is not a current '<file> <symbol>'")
+            elif not joined.search(scope):
+                stale.append(f"{key}: {cite} joins no {part!r}")
+    root = WEB.parents[2]
+    for name, (_why, cite, reader) in MARKERS.items():
+        scope = _cite_scope(cite)
+        if scope is None:
+            stale.append(f"{name}: {cite} is not a current '<file> <symbol>'")
+        elif not re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", scope):
+            stale.append(f"{name}: {cite} does not write the class")
+        if reader is not None and name not in _read(root / reader):
+            stale.append(f"{name}: {reader} does not read the class")
+    assert not stale, "update the FRAGMENTS and MARKERS citations:\n" + "\n".join(stale)
