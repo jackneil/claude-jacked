@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from jacked import git_guard
-from jacked.testdiet import cleanup, globs, history, machine, tree
+from jacked.testdiet import cleanup, globs, history, history_prune, machine, tree
 from jacked.testdiet.model import CaseResult, RunData, RunMeta, TreeId
 from tests._testdiet import git as _git
 from tests._testdiet import tree_of
@@ -618,11 +618,11 @@ def test_prune_deletes_only_runs_before_the_date_and_names_them(tmp_path):
         history.write_run(tmp_path, _meta(run_id), _data())
     stranger = tmp_path / "runs" / "notes.txt"
     stranger.write_bytes(b"not a run")
-    assert history.prune(tmp_path, date(2026, 11, 25)) == old
+    assert history_prune.prune(tmp_path, date(2026, 11, 25)) == old
     assert [r.id for r in history.iter_runs(tmp_path)] == sorted(new, reverse=True)
     left = sorted(p.name for p in (tmp_path / "runs").iterdir())
     assert left == sorted(["notes.txt"] + [f"{i}.{s}" for i in new for s in ("meta.json", "tests.json.gz")])
-    assert history.prune(tmp_path, date(2026, 11, 25)) == []
+    assert history_prune.prune(tmp_path, date(2026, 11, 25)) == []
 
 
 def test_prune_spares_a_tests_file_with_no_meta_file_that_is_younger_than_a_day(tmp_path):
@@ -631,7 +631,7 @@ def test_prune_spares_a_tests_file_with_no_meta_file_that_is_younger_than_a_day(
     (tmp_path / "runs" / f"{writing}.meta.json").unlink()  # the writer has not written it yet
     complete = history.new_run_id()
     history.write_run(tmp_path, _meta(complete), _data())
-    assert history.prune(tmp_path, date(2100, 1, 1)) == [complete]
+    assert history_prune.prune(tmp_path, date(2100, 1, 1)) == [complete]
     assert sorted(p.name for p in (tmp_path / "runs").iterdir()) == [f"{writing}.tests.json.gz"]
 
 
@@ -640,20 +640,20 @@ def test_prune_deletes_a_tests_file_with_no_meta_file_that_is_older_than_a_day(t
     history.write_run(tmp_path, _meta(stopped), _data())
     (tmp_path / "runs" / f"{stopped}.meta.json").unlink()
     now = datetime(2026, 11, 21, 10, 0, 1, tzinfo=timezone.utc)
-    assert history.prune(tmp_path, date(2026, 11, 25), now=now) == [stopped]
+    assert history_prune.prune(tmp_path, date(2026, 11, 25), now=now) == [stopped]
     assert list((tmp_path / "runs").iterdir()) == []
     history.write_run(tmp_path, _meta(stopped), _data())
     (tmp_path / "runs" / f"{stopped}.meta.json").unlink()
     young = datetime(2026, 11, 21, 9, 59, 59, tzinfo=timezone.utc)
-    assert history.prune(tmp_path, date(2026, 11, 25), now=young) == []
+    assert history_prune.prune(tmp_path, date(2026, 11, 25), now=young) == []
 
 
 def test_prune_refuses_a_naive_now(tmp_path):
     history.write_run(tmp_path, _meta("20261120T100000000000Z-00000001"), None)
     with pytest.raises(ValueError):
-        history.prune(tmp_path, date(2026, 11, 25), now=datetime(2026, 11, 26, 10, 0))
+        history_prune.prune(tmp_path, date(2026, 11, 25), now=datetime(2026, 11, 26, 10, 0))
     with pytest.raises(ValueError):  # also with no runs folder
-        history.prune(tmp_path / "empty", date(2026, 11, 25), now=datetime(2026, 11, 26, 10, 0))
+        history_prune.prune(tmp_path / "empty", date(2026, 11, 25), now=datetime(2026, 11, 26, 10, 0))
 
 
 def test_a_prune_failure_names_the_file_and_keeps_the_deleted_ids(tmp_path, monkeypatch):
@@ -669,8 +669,8 @@ def test_a_prune_failure_names_the_file_and_keeps_the_deleted_ids(tmp_path, monk
         return real_unlink(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "unlink", unlink)
-    with pytest.raises(history.PruneError) as caught:
-        history.prune(tmp_path, date(2026, 11, 25))
+    with pytest.raises(history_prune.PruneError) as caught:
+        history_prune.prune(tmp_path, date(2026, 11, 25))
     assert caught.value.deleted == [ids[0], ids[2]]
     assert caught.value.failed == [(f"{ids[1]}.meta.json", "PermissionError")]
     assert f"{ids[1]}.meta.json" in str(caught.value)
@@ -1334,9 +1334,9 @@ def test_prune_deletes_a_temporary_file_of_a_write_that_stopped(tmp_path, capsys
     for path in (stale, young, other):
         path.write_bytes(b"x")
     later = datetime.now(timezone.utc) + timedelta(hours=1)
-    assert history.prune(tmp_path, date(2026, 6, 1), now=later, dry_run=True) == []
+    assert history_prune.prune(tmp_path, date(2026, 6, 1), now=later, dry_run=True) == []
     assert stale.exists() and "would delete 1 temporary file" in capsys.readouterr().err
-    assert history.prune(tmp_path, date(2026, 6, 1), now=later) == []
+    assert history_prune.prune(tmp_path, date(2026, 6, 1), now=later) == []
     assert not stale.exists() and young.exists() and other.exists()
     assert "deleted 1 temporary file" in capsys.readouterr().err
 
@@ -1417,7 +1417,7 @@ def _validators():
     good_id = history.new_run_id()
     return [
         ("RUN_ID_RE", history.RUN_ID_RE, good_id),
-        ("_TEMP_RE", history._TEMP_RE, f".{good_id}.meta.json.abc123.tmp"),
+        ("_TEMP_RE", history_prune._TEMP_RE, f".{good_id}.meta.json.abc123.tmp"),
         ("MACHINE_ID_RE", model.MACHINE_ID_RE, "0" * 32),
         ("_SHA256_RE", history._SHA256_RE, "0" * 64),
         ("_HEX_ID_RE", history._HEX_ID_RE, "0" * 40),
@@ -1447,9 +1447,9 @@ def test_a_run_id_with_non_ascii_digits_is_refused_by_history_prune_and_run(tmp_
         history.check_id(fake)
     with pytest.raises(ValueError):
         history.load_tests(tmp_path, fake)
-    assert history.prune(tmp_path, date(2099, 1, 1), dry_run=True) == [good.id]
+    assert history_prune.prune(tmp_path, date(2099, 1, 1), dry_run=True) == [good.id]
     assert fake not in history.run_ids(tmp_path)
-    history.prune(tmp_path, date(2099, 1, 1))
+    history_prune.prune(tmp_path, date(2099, 1, 1))
     assert path.exists()
     from jacked.testdiet import views
 

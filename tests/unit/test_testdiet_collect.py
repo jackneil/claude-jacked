@@ -28,6 +28,7 @@ from jacked.testdiet import (
     baseline,
     deletions,
     history,
+    history_prune,
     ids,
     ledger,
     ledger_rows,
@@ -2273,7 +2274,7 @@ def test_prune_collections_deletes_an_ids_file_with_no_meta_file_only_after_a_da
     for name in (young_id, old_id):
         (folder / f"{name}.ids.json.gz").write_bytes(b"x")
     now = datetime(2026, 11, 27, 12, tzinfo=timezone.utc)
-    assert history.prune_collections(repo.store, now.date().replace(day=28), now=now) == [old_id]
+    assert history_prune.prune_collections(repo.store, now.date().replace(day=28), now=now) == [old_id]
     assert sorted(p.name for p in folder.iterdir()) == [f"{young_id}.ids.json.gz"]
 
 
@@ -2313,9 +2314,9 @@ def test_a_collection_that_prune_cannot_delete_gives_exit_1_and_one_line(repo, h
     kept = collect_id()
 
     def refuse(store_path, before, *, now=None, dry_run=False):
-        raise history.PruneError([], [(f"{kept}.meta.json", "PermissionError")])
+        raise history_prune.PruneError([], [(f"{kept}.meta.json", "PermissionError")])
 
-    monkeypatch.setattr(history, "prune_collections", refuse)
+    monkeypatch.setattr(history_prune, "prune_collections", refuse)
     result = invoke("prune", "--before", "2099-01-01")
     assert result.exit_code == 1
     assert f"jacked tests: cannot delete {kept}.meta.json (PermissionError)" in result.stderr.splitlines()

@@ -11,7 +11,7 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import history, record, tree, views
+from jacked.testdiet import history, history_prune, record, tree, views
 from jacked.testdiet import machine as identity
 from tests._testdiet import git as _git
 from tests._testdiet import skip_or_fail_in_ci
@@ -266,9 +266,9 @@ def test_cli_prune_prints_each_run_that_it_deletes(repo, monkeypatch):
     assert _invoke("tests", "prune", "--before", "2021-13-01").exit_code == 2
 
     def refuse(store, before, *, now=None, dry_run=False):
-        raise history.PruneError([kept[0]], [(f"{kept[1]}.meta.json\x1b[2J", "PermissionError")])
+        raise history_prune.PruneError([kept[0]], [(f"{kept[1]}.meta.json\x1b[2J", "PermissionError")])
 
-    monkeypatch.setattr(history, "prune", refuse)
+    monkeypatch.setattr(history_prune, "prune", refuse)
     failed = _invoke("tests", "prune", "--before", "2027-01-01")
     assert failed.exit_code == 1
     assert f"deleted {kept[0]}" in failed.output

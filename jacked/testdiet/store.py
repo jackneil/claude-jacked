@@ -10,7 +10,7 @@ IDs) and then ``<id>.meta.json`` (the record). The meta file is written
 last, so a collection with no meta file does not exist. A collection ID has
 the form of a run ID. A collection holds test IDs, the tree, the folder, the
 runner and the SHA-256 of the command, never the command text or the
-listing text. ``history.prune_collections`` deletes collections.
+listing text. ``history_prune.prune_collections`` deletes collections.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
 from jacked.regular_file import open_regular_fd
-from jacked.testdiet import history
+from jacked.testdiet import history, history_prune
 from jacked.testdiet.ledger_model import HEX_RE, SHA256_RE
 from jacked.testdiet.model import RUNNERS, SCHEMA, RunMeta, TreeId, clean_text
 
@@ -178,10 +178,10 @@ def prune_store(store: Path, before: date, *, dry_run: bool) -> PruneOutput:
     had_collections = bool(collection_ids(store))
     notices: list[str] = []
     found: dict[str, list[str]] = {}
-    for name, prune in (("runs", history.prune), ("collections", history.prune_collections)):
+    for name, prune in (("runs", history_prune.prune), ("collections", history_prune.prune_collections)):
         try:
             found[name] = prune(store, before, dry_run=dry_run)
-        except history.PruneError as exc:
+        except history_prune.PruneError as exc:
             found[name] = exc.deleted
             notices += [f"cannot delete {file_name} ({error})" for file_name, error in exc.failed]
     failed = bool(notices)
