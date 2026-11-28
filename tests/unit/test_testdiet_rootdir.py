@@ -35,6 +35,10 @@ def _from(config: str) -> str:
     return f"pytest took its rootdir from {config}"
 
 
+#: A monorepo: the top and the package packages/a (with a pyproject.toml) each hold tests/test_x.py.
+MONOREPO = {"pytest.ini": b"[pytest]\n", "tests/test_x.py": TEST, "packages/a/pyproject.toml": BARE,
+            "packages/a/tests/test_x.py": TEST}
+
 #: name: (the gate folder, the files of the tree, the pytest arguments, the line of collect)
 REFUSED = {
     "config-below": (".", {"tests/pytest.ini": b"[pytest]\n", "tests/test_a.py": TEST}, ["tests"],
@@ -54,7 +58,15 @@ REFUSED = {
                   "the pytest IDs are ambiguous: each file resolves from the gate folder . (or the top) and from "
                   "tests (such as test_a.py), and pytest can take tests as its rootdir (tests/pyproject.toml); "
                   "collect stores nothing and never guesses an ID across two rootdirs. Run the gate from tests, or "
-                  "from a folder whose listing names a file outside it."),
+                  "give it a selection that names a file outside tests."),
+    # The fail-closed side of the per-listing check: a one-file listing of the monorepo resolves from the top and from
+    # packages/a, so its rootdir is not known, and collect refuses it.
+    "monorepo-one-file": (".", MONOREPO, ["--import-mode=importlib", "tests"],
+                          "the pytest IDs are ambiguous: each file resolves from the gate folder . (or the top) and "
+                          "from packages/a (such as tests/test_x.py), and pytest can take packages/a as its rootdir "
+                          "(packages/a/pyproject.toml); collect stores nothing and never guesses an ID across two "
+                          "rootdirs. Run the gate from packages/a, or give it a selection that names a file outside "
+                          "packages/a."),
 }
 
 #: name: (the gate folder, the files of the tree, the pytest arguments): collect stores each one.
@@ -66,9 +78,7 @@ STORED = {
                                                 "tests/pyproject.toml": BARE}, []),
     # A monorepo: the top and a package hold tests/test_x.py. The listing also names packages/a/tests/test_x.py
     # from the top, so packages/a cannot be the rootdir of this listing.
-    "monorepo-at-the-top": (".", {"pytest.ini": b"[pytest]\n", "tests/test_x.py": TEST,
-                                  "packages/a/pyproject.toml": BARE, "packages/a/tests/test_x.py": TEST},
-                            ["--import-mode=importlib"]),
+    "monorepo-at-the-top": (".", MONOREPO, ["--import-mode=importlib"]),
 }
 
 

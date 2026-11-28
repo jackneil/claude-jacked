@@ -18,6 +18,14 @@ against the tree, and never guesses an ID across two rootdirs:
   listing too. A marker folder is a folder strictly between the top and
   the gate folder, or below the gate folder, that holds a pytest config, a
   ``pyproject.toml`` or a ``setup.py``: pytest can take it as its rootdir.
+  The check is for the whole listing, not for each ID (ruling 49, as the
+  lead amended it): when pytest's rootdir is a marker folder, each file of
+  the listing resolves from it, so the listing is ambiguous or one of its
+  files does not resolve. A listing that also names a file outside the
+  marker folder cannot come from that rootdir. The top and the gate folder
+  are not marker folders: an ID that resolves from the gate folder with no
+  prefix of the gate folder had the gate folder as its rootdir, because a
+  rootdir above it puts that prefix in the ID.
 """
 
 from __future__ import annotations
@@ -67,8 +75,8 @@ def listing_problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]
             return (f"the pytest IDs are ambiguous: each file resolves from the gate folder {one_line(folder)} "
                     f"(or the top) and from {one_line(home)} (such as {one_line(names[0])}), and pytest can take "
                     f"{one_line(home)} as its rootdir ({one_line(marker)}); collect stores nothing and never "
-                    f"guesses an ID across two rootdirs. Run the gate from {one_line(home)}, or from a folder whose "
-                    "listing names a file outside it.")
+                    f"guesses an ID across two rootdirs. Run the gate from {one_line(home)}, or give it a selection "
+                    f"that names a file outside {one_line(home)}.")
     return None
 
 
