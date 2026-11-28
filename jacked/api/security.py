@@ -200,6 +200,49 @@ def origin_allowed(
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
+# The scope key that holds the socket peer, from before the proxy-header step.
+SOCKET_PEER_KEY = "jacked.socket_peer"
+
+
+def _keep_socket_peer(scope) -> None:
+    scope[SOCKET_PEER_KEY] = scope.get("client")
+
+
+class SocketPeerMiddleware:
+    """Keep the socket peer, then run uvicorn's proxy-header step.
+
+    uvicorn's own step (``proxy_headers``) replaces ``scope["client"]`` with
+    the forwarded address before the app runs, so the app cannot see the
+    socket peer. ``jacked.api.serving.SERVER_SETTINGS`` turns that step off,
+    and this layer (the outermost one) runs the same step with the same
+    trusted host. ``scope[SOCKET_PEER_KEY]`` keeps the peer for the audit
+    line (``mutation_gate.audit_client``, ruling R3-d of Task 7b fix round 3).
+    """
+
+    def __init__(self, app, trusted_hosts: str | None = None):
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+        from jacked.api.serving import PROXY_TRUSTED_HOSTS
+
+        self.app = ProxyHeadersMiddleware(app, trusted_hosts=trusted_hosts or PROXY_TRUSTED_HOSTS)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            _keep_socket_peer(scope)
+        await self.app(scope, receive, send)
+
+
+def socket_peer(conn) -> str | None:
+    """The host of the socket peer of ``conn``, or None when no layer kept it.
+
+    >>> from types import SimpleNamespace
+    >>> socket_peer(SimpleNamespace(scope={SOCKET_PEER_KEY: ("127.0.0.1", 5)})), socket_peer(SimpleNamespace())
+    ('127.0.0.1', None)
+    """
+    peer = (getattr(conn, "scope", None) or {}).get(SOCKET_PEER_KEY)
+    return str(peer[0]) if peer else None
+
+
 class HostValidationMiddleware:
     """Pure-ASGI middleware for Host validation and cross-site writes.
 

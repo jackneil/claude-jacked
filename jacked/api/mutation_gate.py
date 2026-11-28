@@ -25,6 +25,7 @@ from jacked.api.remote_access import (
     came_through_this_machine,
     credential_mutation_decision,
     forwarding_header_names,
+    is_loopback_address,
     read_enabled_scope,
     request_is_local,
     why_not_local,
@@ -127,19 +128,27 @@ def audit_client(conn) -> str:
     """The client to name on an audit line.
 
     While a raw TCP forward of tailscale serve exists, a relayed client
-    writes its own forwarding header, and uvicorn copies that value into
-    ``conn.client`` with no check. Such a request is named
-    :data:`RELAYED_CLIENT`, so the line never names a value that the client
-    chose, and the fold per action, client and reason holds. With no raw
-    forward, the header comes from a proxy on this machine (``tailscale
-    serve`` in HTTP mode), and the address stays.
+    writes its own forwarding header, and the proxy-header step copies that
+    value into ``conn.client`` with no check when the socket peer is the
+    trusted loopback proxy. So a request with a forwarding header whose
+    socket peer (``security.socket_peer``) is this machine, or is unknown, is
+    named :data:`RELAYED_CLIENT`: the line never names a value that the
+    client chose, and the fold per action, client and reason holds. A peer
+    that is not this machine is named by its socket address, which it cannot
+    choose (ruling R3-d). With no raw forward, the header comes from a proxy
+    on this machine (``tailscale serve`` in HTTP mode), and the address stays.
     """
-    from jacked.service.serve_forward import raw_tcp_forward_found
+    from jacked.api.security import socket_peer
+    from jacked.service.serve_forward import is_this_machine, raw_tcp_forward_found
 
-    if forwarding_header_names(conn) and raw_tcp_forward_found():
-        return RELAYED_CLIENT
     client = conn.client
-    return str(client.host if client else None)
+    host = str(client.host if client else None)
+    if not (forwarding_header_names(conn) and raw_tcp_forward_found()):
+        return host
+    peer = socket_peer(conn)
+    if peer is None or is_loopback_address(peer) or is_this_machine(peer):
+        return RELAYED_CLIENT
+    return peer
 
 
 def raw_tcp_forward_relay(conn) -> bool:

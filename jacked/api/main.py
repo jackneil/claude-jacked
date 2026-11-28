@@ -32,11 +32,7 @@ from jacked.api.log_capture import server_log_buffer
 from jacked.api.loop_switches import next_tick
 from jacked.api.error_handlers import not_found_handler, value_error_handler
 from jacked.api.provider_slot_sync import sync_provider_slots
-from jacked.api.security import (
-    HostValidationMiddleware,
-    build_allowed_origins,
-    origin_allowed,
-)
+from jacked.api.security import HostValidationMiddleware, SocketPeerMiddleware, build_allowed_origins, origin_allowed
 from jacked.api.websocket import WebSocketRegistry
 from jacked.api.write_gate import MutationRefused, mutation_refused_handler, require_mutation_access
 from jacked.credentials.startup_recovery import recover_pending_switches
@@ -553,7 +549,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-# Outermost: covers HTTP and WebSocket handshakes (DNS-rebinding guard).
+# Covers HTTP and WebSocket handshakes (DNS-rebinding guard).
 app.add_middleware(HostValidationMiddleware)
 
 
@@ -779,3 +775,7 @@ if WEB_DIR.exists():
             status_code=status.HTTP_404_NOT_FOUND,
             content={"error": {"message": "Frontend not found", "code": "NOT_FOUND"}},
         )
+
+
+# Last, so it is the outermost layer: it keeps the socket peer, then runs the proxy-header step (serving.py).
+app.add_middleware(SocketPeerMiddleware)

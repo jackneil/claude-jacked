@@ -1298,10 +1298,10 @@ def test_in_scope_remote_switch_still_refuses_a_foreign_origin(app, db):
 
 
 def _proxied_client(app, peer, forwarded_for):
-    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    from jacked.api.security import SocketPeerMiddleware
 
     return TestClient(
-        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        SocketPeerMiddleware(app),
         client=(peer, 1),
         headers={**_PAGE_SESSION_HEADERS, "X-Forwarded-For": forwarded_for},
     )
@@ -1402,12 +1402,12 @@ def test_a_tailscale_serve_header_alone_is_not_a_local_switch(app, db, header, c
     addProxyForwardedHeaders). With no X-Forwarded-For, uvicorn keeps the
     127.0.0.1 peer as the client, so the header alone must refuse, and the
     audit line names the header."""
-    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    from jacked.api.security import SocketPeerMiddleware
 
     caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
     _set_remote_access(db, False, "tailscale")
     proxied = TestClient(
-        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        SocketPeerMiddleware(app),
         client=("127.0.0.1", 1),
         headers={**_PAGE_SESSION_HEADERS, **header},
     )
@@ -1426,10 +1426,10 @@ def test_a_tailscale_serve_header_alone_is_not_a_local_switch(app, db, header, c
 
 def _serve_only_client(app):
     """A 127.0.0.1 peer with only X-Forwarded-Host, through the proxy step."""
-    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    from jacked.api.security import SocketPeerMiddleware
 
     return TestClient(
-        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        SocketPeerMiddleware(app),
         client=("127.0.0.1", 1),
         headers={**_PAGE_SESSION_HEADERS, "X-Forwarded-Host": "studio.tailnet-example.ts.net"},
     )
@@ -1688,10 +1688,10 @@ _RELAYED = {"no header": {}, "tailnet X-Forwarded-For": {"X-Forwarded-For": TAIL
 
 def _relayed_client(app, headers):
     """A 127.0.0.1 peer through the proxy step, as a raw TCP forward relays it."""
-    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    from jacked.api.security import SocketPeerMiddleware
 
     return TestClient(
-        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        SocketPeerMiddleware(app),
         client=("127.0.0.1", 1),
         headers={**_PAGE_SESSION_HEADERS, **headers},
     )

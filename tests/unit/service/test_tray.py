@@ -2458,7 +2458,7 @@ class TestTrayProxyHeaderTrustIsPinned:
         thread.join(timeout=0.1)
 
         kwargs = mock_uvicorn.Config.call_args.kwargs
-        assert kwargs["proxy_headers"] is True
+        assert kwargs["proxy_headers"] is False  # the app runs the step (R3-d)
         assert kwargs["forwarded_allow_ips"] == "127.0.0.1"
 
 

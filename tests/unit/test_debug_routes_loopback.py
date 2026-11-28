@@ -2,9 +2,9 @@
 
 With remote access on, ``tailscale serve`` proxies the dashboard from
 127.0.0.1 and puts the tailnet address of its client in X-Forwarded-For.
-uvicorn trusts that header from 127.0.0.1 only (``jacked.api.serving``).
-These tests wrap the service app in the same ProxyHeadersMiddleware, so a
-request walks the same path as on the real server.
+The app trusts that header from 127.0.0.1 only (``jacked.api.serving``).
+The app runs the proxy-header step itself (``security.SocketPeerMiddleware``),
+so a request through the test client walks the same path as on the real server.
 """
 
 from __future__ import annotations
@@ -15,11 +15,9 @@ import tracemalloc
 import pytest
 from fastapi.routing import APIRoute
 from starlette.testclient import TestClient
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from jacked.api import loop_switches, memory_report
 from jacked.api.routes.debug import LOOPBACK_ONLY_TEXT, require_loopback_client
-from jacked.api.serving import SERVER_SETTINGS
 
 DEBUG_PREFIX = "/api/admin/debug"
 TAILNET_CLIENT = "100.101.102.103"
@@ -57,8 +55,7 @@ def service_app():
 
 def _behind_the_proxy(app, peer):
     """A client whose socket peer is ``peer``, through uvicorn's proxy step."""
-    proxied = ProxyHeadersMiddleware(app, trusted_hosts=SERVER_SETTINGS["forwarded_allow_ips"])
-    return TestClient(proxied, client=peer)
+    return TestClient(app, client=peer)
 
 
 # One request for each kind of debug route: a read, the memory report, and

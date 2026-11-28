@@ -2,9 +2,9 @@
 
 ``jacked.api.remote_access.request_is_local`` answers it from the
 connection: no forwarding header, and a client host that is a loopback IP
-address. These tests walk each site through uvicorn's proxy step, the path of
-the real server, with the same trusted proxy setting
-(``jacked.api.serving.SERVER_SETTINGS``).
+address. These tests walk each site through the proxy-header step of the app
+(``jacked.api.security.SocketPeerMiddleware``), the path of the real server,
+with the same trusted proxy (``jacked.api.serving.PROXY_TRUSTED_HOSTS``).
 
 The sites and their probes:
 
@@ -32,11 +32,9 @@ from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from jacked.api.main import app
 from jacked.api.routes import auth as routes_auth
-from jacked.api.serving import SERVER_SETTINGS
 from jacked.web import oauth as oauth_mod
 from jacked.web.database import Database
 
@@ -61,8 +59,8 @@ LOCAL = (("127.0.0.1", 50000), {})
 
 
 def _client(peer, headers) -> TestClient:
-    proxied = ProxyHeadersMiddleware(app, trusted_hosts=SERVER_SETTINGS["forwarded_allow_ips"])
-    return TestClient(proxied, client=peer, headers=headers)
+    """A client whose socket peer is ``peer``. The app runs the proxy-header step itself."""
+    return TestClient(app, client=peer, headers=headers)
 
 
 @pytest.fixture
@@ -265,9 +263,14 @@ CLIENT_READERS = {
         "The host decides the scope and goes into the audit line. Locality "
         "comes from request_is_local."
     ),
+    ("jacked/api/security.py", "_keep_socket_peer"): (
+        "Keeps the socket peer in the scope before the proxy-header step, for the "
+        "audit line only (R3-d). It decides nothing."
+    ),
     ("jacked/api/mutation_gate.py", "audit_client"): (
         "The host goes into an audit line only, after the gate decided. Under a "
-        "raw TCP forward with a forwarding header it is 'relayed' (L-F11)."
+        "raw TCP forward with a forwarding header it is 'relayed' when the socket "
+        "peer is this machine (L-F11, R3-d)."
     ),
 }
 
