@@ -334,6 +334,22 @@ body {
     padding: 16px;
 }
 
+/* Table headers and footers: no media query leak.
+   The user-agent style sheet of Chrome 158 gives thead and tfoot the value
+   break-inside: if(media(overflow-block: paged): avoid;). For each new thead
+   or tfoot, Chrome keeps one more media-query set and does not release it.
+   The page makes a new thead each time that it rebuilds a table (for example,
+   the decision log on each new entry), so the memory of the tab grows.
+   This author rule wins the cascade, so Chrome does not read the user-agent
+   rule. The value avoid keeps the print behavior of the user-agent rule. On a
+   screen, break-inside has no effect.
+   The same pattern: https://github.com/microsoft/vscode/issues/337444
+   The upstream issue: https://issues.chromium.org/issues/578309740
+   tests/unit/test_web_thead_media_query.py pins this rule. */
+thead, tfoot {
+    break-inside: avoid;
+}
+
 /* Table styles */
 .data-table {
     width: 100%;
