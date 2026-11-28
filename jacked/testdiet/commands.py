@@ -25,7 +25,7 @@ def recorder_group():
 
 _KINDS = _model.KINDS
 #: The runner names that a user can give ("unknown" is only what the reader finds).
-_RUNNERS = tuple(name for name in _model.RUNNERS if name != "unknown")
+_RUNNERS = _model.KNOWN_RUNNERS
 
 
 def _label_option(ctx, param, value):

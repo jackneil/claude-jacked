@@ -15,7 +15,7 @@ from pathlib import Path
 
 from jacked.testdiet import baseline, history, ids, record, store, tree
 from jacked.testdiet.ledger_model import file_of, resolve_files
-from jacked.testdiet.model import RunMeta, TreeId, error_text, git_name, one_line
+from jacked.testdiet.model import KNOWN_RUNNERS, RunMeta, TreeId, error_text, git_name, one_line
 from jacked.testdiet.treefiles import file_folder
 
 
@@ -117,6 +117,11 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
     if reason is not None:
         raise RefError(f"the run proves no tree: {reason}")
     runner = meta.runner or data.runner
+    if runner not in KNOWN_RUNNERS:
+        # R4-6: the guards of ids (the rootdir check, the in-source rules) are per runner, so a run of no known runner
+        # would skip them.
+        raise RefError("its runner is not known (the run has no --runner, and its JUnit report names no runner): "
+                       "record the gate with jacked tests run --runner NAME")
     if runner in ids.RUN_OMITS_IGNORED:
         raise RefError(f"it is a run of {runner}, whose JUnit report omits each #[ignore] test: use the collections of "
                        "the JSON listing as the refs (jacked tests collect --runner nextest -- cargo nextest list "

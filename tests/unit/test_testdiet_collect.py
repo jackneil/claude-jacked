@@ -2429,6 +2429,23 @@ def test_a_ref_that_names_a_collection_and_a_run_is_refused(repo):
         id_set(repo.store, run_id)
 
 
+@pytest.mark.parametrize("runner", ["unknown", None])
+def test_a_run_ref_whose_runner_is_not_known_is_refused(repo, runner):
+    # R4-6: a run with no --runner whose JUnit root names no runner (ids.detect_runner gives "unknown") skipped the
+    # pytest guards of ids (the rootdir check, the in-source rule). Such a run is no ref.
+    from tests._testdiet import store_run as _store_run
+
+    run_id = _store_run(repo.store, "20261127T100000", exit_code=0, tests=[make_case(SHAPE, "tests/test_shape.py", 1)],
+                        tree=repo.base_tree, commit=repo.base_commit, command_sha=GATE, runner=runner or "unknown")
+    if runner is None:
+        meta_path = next(Path(repo.store, "runs").glob(f"{run_id}.meta.json"))
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        meta["runner"] = None
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(RefError, match="its runner is not known"):
+        id_set(repo.store, run_id)
+
+
 def test_ids_refuses_an_after_ref_whose_tree_is_not_in_the_repository(repo, here):
     before = start(repo, [shape_row()])
     real = store.read_collection(repo.store, before)
