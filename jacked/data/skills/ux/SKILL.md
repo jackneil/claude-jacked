@@ -286,8 +286,8 @@ local DB with seed/fixture data (`docker compose up`, `manage.py runserver`, `np
 dev`, a `seed`/`migrate` command, `.env.local`); (3) a disposable staging. **Then, BEFORE the
 first write, you are READ-ONLY until you affirmatively confirm ALL of:** (a) **host** is
 `localhost`/`127.0.0.1`/the EXACT preview URL — never the prod domain; (b) **DB** — the running
-PROCESS is on a local/throwaway DB, read from the live process (`ps eww <pid>`,
-`/proc/<pid>/environ`) or an app endpoint, NOT a dotfile (a preview/remote URL alone does NOT
+PROCESS is on a local/throwaway DB, read from the live process (variable names only, never values: `tr '\0' '\n' < /proc/<pid>/environ | cut -d= -f1` (Linux) or `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' | sort -u` (macOS); never print a whole `ps eww` line or `cat` a `.env` file, they hold keys and database passwords) or an app
+endpoint, NOT a dotfile (a preview/remote URL alone does NOT
 prove the DB — if you can't read its env, stay read-only); (c) **outbound side-effects** —
 email/payment/webhook/third-party integrations are sandboxed or disabled (a local DB won't stop a
 real charge or email blast); (d) **you started it** — a server you merely found listening isn't
@@ -312,8 +312,8 @@ If found, use it. If multiple, ask the user. If none, ask for the URL.
 ## Step 7: Check for Login Credentials
 
 **Seed command first.** If the repo config lists `## Seed Accounts`, and the Step 6 gate passed,
-run that command against the isolated instance and use the accounts it prints. Do not ask the
-user for a login the repo can create. Never run a seed command against production.
+run that command against the isolated instance and use the accounts it prints. name the database target explicitly (host, port AND database, matching the database the gate proved), and count the rows the seed writes before and after. A seed command picks its database from its own environment or dotfiles, not from the app's, so a targetless seed can land in production even after the gate passed. Do not
+ask the user for a login the repo can create. Never run a seed command against production.
 
 If the app requires authentication to access the areas being tested, search for credentials in `.env` files before asking the user.
 
@@ -591,8 +591,8 @@ Static aspect scoring isn't enough. For EACH selected persona, pick one realisti
 - [ ] Refused / empty / partial outcome — make one non-happy outcome happen (seed it, or answer the request with `page.route(...).fulfill`). Does a notice appear IN the viewport that says what happened and what to do next? A silent no-op or a bare "0 found" is a finding.
 
 **Continuity quick check (always on when Playwright or Chrome DevTools MCP is present).** Install
-the `human-factors` sidecar (`~/.claude/skills/human-factors/continuity.js`) with
-`page.addInitScript({ path })` BEFORE `goto`, and add ~400 ms latency to API calls with
+the `human-factors` sidecar: the repo copy `.claude/skills/human-factors/continuity.js` first, else `~/.claude/skills/human-factors/continuity.js`, else `~/.agents/skills/human-factors/continuity.js` (if none exists, report "continuity checks not run: sidecar missing") with `page.addInitScript({ path })` (Chrome DevTools: `navigate_page` with
+`initScript`) BEFORE `goto`, and add ~400 ms latency to API calls with
 `page.route('**/api/**', ...)` (on localhost a remount is otherwise too fast to see).
 - [ ] First frame — cold load, wait for idle, `__hf.settle()`, `__hf.report()`. `verdicts.firstFrameReplaced` true (a placeholder or signed-out state shown, then replaced) is a finding. Judge each `firstFrameMissing` line: server-known state missing from the first frame is a flash.
 - [ ] Tab return — mid-task (click into the text field, type, tick a box), `__hf.mark()`, start `window.__awayP = __hf.away(<recheck window + 5 s>)` un-awaited (default 35000), wait that long + 100 ms, type `ZZ`, then await it and read `__hf.report()`. `flashOnReturn`, `contentLostOnReturn`, `shiftOnReturn`, `focusLostOnReturn`, `caretMovedOnReturn` or `valueLostOnReturn` true, or `ZZ` not landing in the field, is a finding. A second tab in front does NOT hide the page in automated Chrome; use `away()`.

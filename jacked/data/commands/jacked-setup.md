@@ -583,7 +583,7 @@ Start ALL of these before browser QA — a frontend pointed at a dead backend fa
 |---------|-------|---------------|--------------------|--------------|
 
 ## Seed Accounts
-<the command that creates test accounts on a LOCAL instance, with its flags, e.g. `node scripts/qa-seed-accounts.mjs --base http://localhost:3000`>
+<the command that creates test accounts on a LOCAL instance, with its flags AND its database target named explicitly (host, port and database), e.g. `PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=app_qa node scripts/qa-seed-accounts.mjs --base http://localhost:3000`>
 
 ## Recheck Window
 <e.g. "30 s (owner receipt lifetime, components/prep/owner-recheck.tsx:14)">
@@ -644,7 +644,7 @@ Start ALL of these before browser QA — a frontend pointed at a dead backend fa
 |---------|-------|---------------|--------------------|--------------|
 
 ## Seed Accounts
-<the command that creates test accounts on a LOCAL instance, with its flags, e.g. `node scripts/qa-seed-accounts.mjs --base http://localhost:3000`>
+<the command that creates test accounts on a LOCAL instance, with its flags AND its database target named explicitly (host, port and database), e.g. `PGHOST=127.0.0.1 PGPORT=55432 PGDATABASE=app_qa node scripts/qa-seed-accounts.mjs --base http://localhost:3000`>
 
 ## Recheck Window
 <e.g. "30 s (owner receipt lifetime, components/prep/owner-recheck.tsx:14)">
@@ -663,6 +663,10 @@ Start ALL of these before browser QA — a frontend pointed at a dead backend fa
 ---
 [Engine body from `~/.claude/skills/ux/SKILL.md` embedded here — everything after its `<!-- ENGINE -->` line]
 ```
+
+When you generate the qa or ux target, also copy the human-factors sidecar, because their
+continuity checks read the repo copy first and cloners may not have jacked:
+`mkdir -p .claude/skills/human-factors && cp ~/.claude/skills/human-factors/continuity.js .claude/skills/human-factors/continuity.js`.
 
 ### human-factors standalone template:
 
