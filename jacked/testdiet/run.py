@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jacked.public_errors import os_error_reason
-from jacked.testdiet import globs, history, machine, reports, summary, tree
+from jacked.testdiet import history, machine, reports, run_tree, summary, tree
 from jacked.testdiet.cleanup import remove_tree_quietly
 from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import SCHEMA, RunMeta, TreeId, emit
@@ -173,7 +173,7 @@ class _Run:
         self.run_id: str | None = None  # one ID for each run: a rebuilt meta replaces the same files
 
     def find_store(self) -> bool:
-        self.top = guard("find the work tree", lambda: _top_or_none(self.cwd), None, then=NOT_RECORDED)
+        self.top = guard("find the work tree", lambda: run_tree.top_or_none(self.cwd), None, then=NOT_RECORDED)
         if self.top is None:
             return False
         self.store = guard("find the store", lambda: tree.store_dir(self.top), None, then=NOT_RECORDED)
@@ -184,11 +184,11 @@ class _Run:
         opt, top = self.opt, self.top
         self.objects = guard("make a temporary folder",
                              lambda: Path(tempfile.mkdtemp(prefix="jacked-objects-")), None)
-        self.before = guard("read the tree", lambda: _read_tree(self.cwd, self.objects), None, then=NO_PROOF)
+        self.before = guard("read the tree", lambda: run_tree.read_tree(self.cwd, self.objects), None, then=NO_PROOF)
         self.folder = guard("find the gate folder", lambda: tree.work_folder(self.cwd), None, then=NO_PROOF)
         # No folder, no command identity: such a run can never prove a tree.
         self.sha = tree.command_sha(self.argv, folder=self.folder) if self.folder is not None else None
-        self.inputs_sha = guard("hash the input files", lambda: hash_inputs(top, opt.inputs),
+        self.inputs_sha = guard("hash the input files", lambda: run_tree.hash_inputs(top, opt.inputs),
                                 INPUTS_UNAVAILABLE if opt.inputs else None, then=NO_PROOF)
         self.report_dir, self.report, self.child_argv = _placeholder(self.argv)
         if not opt.junit and not any(reports.JUNIT_PLACEHOLDER in arg for arg in self.argv):
@@ -222,14 +222,14 @@ class _Run:
             if self.report_dir is not None:
                 remove_tree_quietly(self.report_dir)
                 self.report_dir = None
-            after = guard("read the tree", lambda: _read_tree(self.cwd, self.objects, quiet=self.before is None),
+            after = guard("read the tree", lambda: run_tree.read_tree(self.cwd, self.objects, quiet=self.before is None),
                           None, then=NO_PROOF)
-            self.changed = _tree_changed(self.before, after)
+            self.changed = run_tree.tree_changed(self.before, after)
             self.inputs_changed = guard("hash the input files again",
-                                        lambda: _inputs_changed(top, opt.inputs, self.inputs_sha), None,
+                                        lambda: run_tree.inputs_changed(top, opt.inputs, self.inputs_sha), None,
                                         then=NO_PROOF)
             if self.changed:
-                guard("list the changed paths", lambda: _print_changes(self.cwd, self.before, after, self.objects),
+                guard("list the changed paths", lambda: run_tree.print_changes(self.cwd, self.before, after, self.objects),
                       None)
             # No stop from here on: a signal between the tests file and the meta
             # file, or after write_run, would leave an orphan or a second record.
@@ -321,17 +321,6 @@ class _Run:
             remove_tree_quietly(self.objects)
 
 
-def _inputs_changed(top: Path, inputs: Sequence[str], before: str | None) -> bool | None:
-    """True when the gate changed the ``--input`` files, and one line says so. None with no fingerprint."""
-    if not inputs or before is None or before == INPUTS_UNAVAILABLE:
-        return None
-    if globs.inputs_fingerprint(top, inputs) == before:
-        return False
-    emit("the gate changed the --input files, so this run cannot prove a tree. Make the gate write "
-         "them outside the --input globs.")
-    return True
-
-
 def _placeholder(argv: list[str]) -> tuple[Path | None, Path | None, list[str]]:
     """The report folder, the report path and the child argv. A folder that cannot be made is logged."""
     return reports.placeholder(argv, lambda: guard("make the report folder", reports.make_report_folder, None,
@@ -352,54 +341,3 @@ def _write_record(store: Path, meta: RunMeta, data, recorder: float) -> bool:
         return False
     emit(f"recorded {meta.id}, verdict {meta.verdict}, recorder {recorder:.1f} s.")
     return True
-
-
-def _read_tree(cwd: Path, objects: Path | None, *, quiet: bool = False) -> TreeId | None:
-    """The tree identity. When there is none, one line says why, unless ``quiet``."""
-    found, problem = tree.tree_state(cwd, objects=objects)
-    if found is None and not quiet:
-        emit(tree.no_tree_line(problem))
-    return found
-
-
-def hash_inputs(top: Path, inputs: Sequence[str]) -> str | None:
-    """The ``--input`` fingerprint. Each glob that matches no regular file gives one line."""
-    sha, empty = globs.input_fingerprint(top, inputs)
-    for pattern in empty:
-        emit(f"no regular file matches the --input pattern {pattern!r}. "
-             "It is in the fingerprint as a pattern with no file.")
-    return sha
-
-
-def _top_or_none(cwd: Path) -> Path | None:
-    """The top of the work tree, or None. With None, one line names the git failure."""
-    try:
-        return tree.work_tree_top(cwd)
-    except tree.TreeError as exc:
-        emit(f"{exc}. The gate runs, and the run is not recorded.")
-        return None
-
-
-def _tree_changed(before: TreeId | None, after: TreeId | None) -> bool | None:
-    """False only when both identities exist and are equal. None when one of them is missing."""
-    if before is None or after is None:
-        return None
-    return before != after
-
-
-def _print_changes(cwd: Path, before: TreeId, after: TreeId, objects: Path | None) -> None:
-    if before.tree == after.tree:
-        emit("the gate changed the HEAD commit. The content of the tree is the same. "
-             "This run cannot prove a tree. Make the gate keep HEAD as it is.")
-        return
-    try:
-        paths = tree.changed_paths(cwd, before, after, objects=objects)
-    except tree.TreeError:
-        emit("the gate changed the work tree. The changed paths are not available. "
-             "This run cannot prove a tree. Run git status to see the changed paths.")
-        return
-    count = "1 path" if len(paths) == 1 else f"{len(paths)} paths"
-    emit(f"the gate changed {count} in the work tree. This run cannot prove a tree:")
-    for path in paths:
-        emit(f"  {path}")
-    emit("add these paths to .gitignore, or make the gate write them outside the work tree.")

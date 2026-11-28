@@ -172,7 +172,7 @@ def _seen_answer(command: list[str], inputs, any_machine: bool):
 
     from jacked.testdiet import machine as _machine
     from jacked.testdiet import record as _record
-    from jacked.testdiet import run as _run
+    from jacked.testdiet import run_tree as _run_tree
     from jacked.testdiet import tree as _tree
 
     try:
@@ -190,7 +190,7 @@ def _seen_answer(command: list[str], inputs, any_machine: bool):
             return None
         return _record.seen_answer(_tree.store_dir(top), current,
                                    _tree.command_sha(command, folder=folder), folder=folder,
-                                   inputs_sha=_run.hash_inputs(top, inputs),
+                                   inputs_sha=_run_tree.hash_inputs(top, inputs),
                                    machine_id=machine_id, any_machine=any_machine)
     except _tree.TreeError as exc:
         _model.emit(f"{exc}.")
