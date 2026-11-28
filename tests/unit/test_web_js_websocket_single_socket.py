@@ -16,10 +16,11 @@ Skipped when node is not on PATH.
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests._node_page_harness import node_program, run_node
 
 WEBSOCKET_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js" / "websocket.js"
 
@@ -27,101 +28,10 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not i
 
 # eval is safe here: it only executes first-party source checked into this
 # repo, and it is the only way to load a non-module browser script in node.
-# `const jackedWS` does not leak out of eval, so the eval exports it.
+# `const jackedWS` does not leak out of eval, so the eval exports it. The
+# fake clock and the fake WebSocket are in tests/_node_page_harness.py.
 _HARNESS = r"""
-const fs = require('fs');
-const realSetImmediate = setImmediate;
-
-// Every error that a timer callback, an event handler or a promise throws.
-// The page code catches handler errors and logs them, so the harness reads
-// console.error too. _run() fails a test whose list is not the expected one.
-const errors = [];
-const noteError = (e) => errors.push(String((e && e.stack) || e).split('\n')[0]);
-process.on('unhandledRejection', noteError);
-
-// Fake clock: setTimeout callbacks run only when the test advances time.
-let now = 0;
-let nextTimerId = 1;
-const timers = new Map();  // id -> { at, fn }
-global.setTimeout = (fn, ms) => {
-    const id = nextTimerId++;
-    timers.set(id, { at: now + (ms || 0), fn });
-    return id;
-};
-global.clearTimeout = (id) => { timers.delete(id); };
-Date.now = () => now;
-// Move the clock with no timer callback, as a hidden tab that the browser
-// throttles does.
-const skip = (ms) => { now += ms; };
-const flush = () => new Promise((resolve) => realSetImmediate(resolve));
-async function advance(ms) {
-    const end = now + ms;
-    for (;;) {
-        await flush();
-        let dueId = null;
-        let due = null;
-        for (const [id, t] of timers) {
-            if (t.at <= end && (due === null || t.at < due.at)) { dueId = id; due = t; }
-        }
-        if (due === null) break;
-        timers.delete(dueId);
-        now = Math.max(now, due.at);
-        try {
-            const r = due.fn();
-            if (r && typeof r.catch === 'function') r.catch(noteError);
-        } catch (e) {
-            noteError(e);
-        }
-    }
-    now = end;
-    await flush();
-}
-
-// Fake WebSocket. close() is asynchronous, as in browsers.
-const sockets = [];
-class FakeWebSocket {
-    constructor(url) {
-        this.url = url;
-        this.readyState = FakeWebSocket.CONNECTING;
-        this.onopen = null;
-        this.onmessage = null;
-        this.onclose = null;
-        this.onerror = null;
-        sockets.push(this);
-    }
-    close() {
-        if (this.readyState === FakeWebSocket.CLOSING || this.readyState === FakeWebSocket.CLOSED) return;
-        this.readyState = FakeWebSocket.CLOSING;
-        setTimeout(() => {
-            this.readyState = FakeWebSocket.CLOSED;
-            if (this.onclose) this.onclose({ type: 'close' });
-        }, 0);
-    }
-    // Test hooks: the server side of one socket.
-    _serverOpen() {
-        if (this.readyState !== FakeWebSocket.CONNECTING) return;
-        this.readyState = FakeWebSocket.OPEN;
-        if (this.onopen) this.onopen({ type: 'open' });
-    }
-    _serverMessage(obj) {
-        if (this.readyState !== FakeWebSocket.OPEN) return;
-        if (this.onmessage) this.onmessage({ data: JSON.stringify(obj) });
-    }
-    _serverDrop() {
-        if (this.readyState === FakeWebSocket.CLOSED) return;
-        this.readyState = FakeWebSocket.CLOSED;
-        if (this.onclose) this.onclose({ type: 'close' });
-    }
-}
-FakeWebSocket.CONNECTING = 0;
-FakeWebSocket.OPEN = 1;
-FakeWebSocket.CLOSING = 2;
-FakeWebSocket.CLOSED = 3;
-global.WebSocket = FakeWebSocket;
-
-// The server: it accepts every pending socket and broadcasts to every open one.
-const serverAcceptAll = () => sockets.forEach((s) => s._serverOpen());
-const serverBroadcast = (obj) => sockets.forEach((s) => s._serverMessage(obj));
+const serverBroadcast = serverSend;
 const openCount = () => sockets.filter((s) => s.readyState === FakeWebSocket.OPEN).length;
 const liveCount = () => sockets.filter(
     (s) => s.readyState === FakeWebSocket.OPEN || s.readyState === FakeWebSocket.CONNECTING).length;
@@ -149,36 +59,16 @@ global._startHealthPolling = () => {
 };
 const endHealthPoll = () => { healthPollRunning = false; };
 const wake = () => (docListeners.visibilitychange || []).forEach((fn) => fn());
-console.log = () => {};
-console.warn = () => {};
-console.error = (...args) => noteError(args.map((a) => (a && a.stack) ? String(a.stack).split('\n')[0] : String(a)).join(' '));
 
 eval(fs.readFileSync(__TARGET__, 'utf8') + '\n;globalThis.jackedWS = jackedWS;');
-
-const out = (o) => process.stdout.write('\n' + JSON.stringify(Object.assign({}, o, { __errors: errors })) + '\n');
-(async () => {
-__SNIPPET__
-})().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });
 """
 
 
 def _run(tmp_path, snippet, errors=()):
     """Run a snippet. It fails when the page threw or logged an error that
     is not in ``errors`` (substrings, in order)."""
-    program = _HARNESS.replace("__TARGET__", json.dumps(str(WEBSOCKET_JS))).replace("__SNIPPET__", snippet)
-    script = tmp_path / "ws_harness.js"
-    script.write_bytes(program.encode("utf-8"))
-    proc = subprocess.run(
-        ["node", str(script)], capture_output=True, text=True,
-        encoding="utf-8", timeout=30,
-    )
-    assert proc.returncode == 0, f"node failed:\nstderr={proc.stderr}\nstdout={proc.stdout}"
-    lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
-    result = json.loads(lines[-1])
-    seen = result.pop("__errors", [])
-    assert len(seen) == len(errors) and all(e in s for e, s in zip(errors, seen)), (
-        f"unexpected page errors: {seen}")
-    return result
+    body = _HARNESS.replace("__TARGET__", json.dumps(str(WEBSOCKET_JS)))
+    return run_node(tmp_path, node_program(body, snippet), "ws_harness.js", errors=errors, timeout=30)
 
 
 def test_five_wakes_while_connecting_leave_one_socket_open(tmp_path):

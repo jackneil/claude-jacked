@@ -2,9 +2,10 @@
 
 The web UI is plain browser JS with no bundler, so the push tests drive
 ``node`` from pytest. One eval loads the real scripts of SOURCES in one
-scope, as the browser loads them into one global scope. The harness gives
-them a fake ``WebSocket``, a fake clock (``setTimeout`` and
-``setInterval``), a minimal DOM and a ``fetch`` that records each path.
+scope, as the browser loads them into one global scope. The shared core
+(the fake clock, the fake ``WebSocket`` and the error list) is in
+tests/_node_page_harness.py. This harness adds a minimal DOM and a
+``fetch`` that records each path.
 ``#content`` counts each ``innerHTML`` write, which is one rebuild of the
 view.
 
@@ -14,8 +15,9 @@ and test_web_js_push_credentials.py (the credentials notice).
 """
 
 import json
-import subprocess
 from pathlib import Path
+
+from tests._node_page_harness import node_program, run_node
 
 
 WEB_JS = Path(__file__).resolve().parents[1] / "jacked" / "data" / "web" / "js"
@@ -42,103 +44,7 @@ POLL_PATHS = {ACCOUNTS, SESSIONS, CREDENTIAL}
 
 
 
-# eval is safe here: it only executes first-party source checked into this
-# repo, and it is the only way to load non-module browser scripts in node.
 _HARNESS = r"""
-const fs = require('fs');
-const realSetImmediate = setImmediate;
-
-// Every error that a timer callback, an event handler or a promise throws.
-// The page code catches handler errors and logs them, so the harness reads
-// console.error too. _run() fails a test whose list is not the expected one.
-const errors = [];
-const noteError = (e) => errors.push(String((e && e.stack) || e).split('\n')[0]);
-process.on('unhandledRejection', noteError);
-
-// Fake clock: timer callbacks run only when the test advances time.
-let now = 0;
-let nextTimerId = 1;
-const timers = new Map();  // id -> { at, fn, every }
-global.setTimeout = (fn, ms) => {
-    const id = nextTimerId++;
-    timers.set(id, { at: now + (ms || 0), fn, every: 0 });
-    return id;
-};
-global.setInterval = (fn, ms) => {
-    const id = nextTimerId++;
-    timers.set(id, { at: now + ms, fn, every: ms });
-    return id;
-};
-global.clearTimeout = (id) => { timers.delete(id); };
-global.clearInterval = (id) => { timers.delete(id); };
-Date.now = () => now;
-const intervalCount = () => [...timers.values()].filter((t) => t.every > 0).length;
-const flush = async () => {
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => realSetImmediate(resolve));
-};
-async function advance(ms) {
-    const end = now + ms;
-    for (;;) {
-        await flush();
-        let dueId = null;
-        let due = null;
-        for (const [id, t] of timers) {
-            if (t.at <= end && (due === null || t.at < due.at)) { dueId = id; due = t; }
-        }
-        if (due === null) break;
-        now = Math.max(now, due.at);
-        if (due.every > 0) due.at = now + due.every; else timers.delete(dueId);
-        try {
-            const r = due.fn();
-            if (r && typeof r.catch === 'function') r.catch(noteError);
-        } catch (e) {
-            noteError(e);
-        }
-    }
-    now = end;
-    await flush();
-}
-
-// Fake WebSocket, as in test_web_js_websocket_single_socket.py.
-const sockets = [];
-class FakeWebSocket {
-    constructor(url) {
-        this.readyState = FakeWebSocket.CONNECTING;
-        sockets.push(this);
-    }
-    close() {
-        if (this.readyState >= FakeWebSocket.CLOSING) return;
-        this.readyState = FakeWebSocket.CLOSING;
-        setTimeout(() => {
-            this.readyState = FakeWebSocket.CLOSED;
-            if (this.onclose) this.onclose({ type: 'close' });
-        }, 0);
-    }
-    _serverOpen() {
-        if (this.readyState !== FakeWebSocket.CONNECTING) return;
-        this.readyState = FakeWebSocket.OPEN;
-        if (this.onopen) this.onopen({ type: 'open' });
-    }
-    _serverMessage(obj) {
-        if (this.readyState === FakeWebSocket.OPEN && this.onmessage) {
-            this.onmessage({ data: JSON.stringify(obj) });
-        }
-    }
-    _serverDrop() {
-        if (this.readyState === FakeWebSocket.CLOSED) return;
-        this.readyState = FakeWebSocket.CLOSED;
-        if (this.onclose) this.onclose({ type: 'close' });
-    }
-}
-FakeWebSocket.CONNECTING = 0;
-FakeWebSocket.OPEN = 1;
-FakeWebSocket.CLOSING = 2;
-FakeWebSocket.CLOSED = 3;
-global.WebSocket = FakeWebSocket;
-const serverAcceptAll = () => sockets.forEach((s) => s._serverOpen());
-const serverSend = (obj) => sockets.forEach((s) => s._serverMessage(obj));
-const serverDropAll = () => sockets.forEach((s) => s._serverDrop());
-
 // A minimal DOM.
 const elements = {};
 function makeEl(id) {
@@ -195,9 +101,6 @@ global.escapeHtml = (s) => String(s == null ? '' : s);
 // test_web_js_accounts_rerender_gate.py.
 let renderSeq = 0;
 global.renderAccounts = () => '<div>' + (++renderSeq) + '</div>';
-console.log = () => {};
-console.warn = () => {};
-console.error = (...args) => noteError(args.map((a) => (a && a.stack) ? String(a.stack).split('\n')[0] : String(a)).join(' '));
 
 // fetch records each path and answers with an empty value of its shape.
 // A test can set the account list that /api/auth/accounts answers.
@@ -224,7 +127,6 @@ eval(__SOURCES__ + '\n;globalThis.jackedWS = jackedWS;'
 const window_ = window;
 window_.jackedState.sessionStalenessMs = 3600000;
 
-const out = (o) => process.stdout.write('\n' + JSON.stringify(Object.assign({}, o, { __errors: errors })) + '\n');
 const take = () => fetches.splice(0, fetches.length);
 // Advance the clock while the server sends its keepalive ping every 30 s,
 // as jacked/api/main.py does, so the silence watchdog keeps the socket.
@@ -242,9 +144,6 @@ async function openSocket() {
     take();
     rebuilds = 0;
 }
-(async () => {
-__SNIPPET__
-})().catch((e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });
 """
 
 
@@ -253,20 +152,8 @@ def _run(tmp_path, snippet, errors=()):
     """Run a snippet. It fails when the page threw or logged an error that
     is not in ``errors`` (substrings, in order)."""
     sources = "\n;\n".join(p.read_text(encoding="utf-8") for p in SOURCES)
-    program = _HARNESS.replace("__SOURCES__", json.dumps(sources)).replace("__SNIPPET__", snippet)
-    script = tmp_path / "push_harness.js"
-    script.write_bytes(program.encode("utf-8"))
-    proc = subprocess.run(
-        ["node", str(script)], capture_output=True, text=True,
-        encoding="utf-8", timeout=60,
-    )
-    assert proc.returncode == 0, f"node failed:\nstderr={proc.stderr}\nstdout={proc.stdout}"
-    lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
-    result = json.loads(lines[-1])
-    seen = result.pop("__errors", [])
-    assert len(seen) == len(errors) and all(e in s for e, s in zip(errors, seen)), (
-        f"unexpected page errors: {seen}")
-    return result
+    program = node_program(_HARNESS, snippet, sources=sources)
+    return run_node(tmp_path, program, "push_harness.js", errors=errors)
 
 
 def _deliver(tmp_path, event, payload=None):
