@@ -141,7 +141,7 @@ def script(text: str) -> tuple[list[Declaration], str | None]:
         skipped = head["fn"].startswith("x") or bool(_JS_SKIPS & set(mods))
         found.append(Declaration(text[start + 1:name_end - 1], _count(_JS_ASSERT, text, name_end, end),
                                  skipped, cases, _unread(end, cases), _print(text, index, name_end, end),
-                                 _item(text, index, (head.start(), start), (name_end, end))))
+                                 functools.partial(_item, text, index, (head.start(), start), (name_end, end))))
     return found, index.damage_reason(text)
 
 
@@ -297,7 +297,8 @@ def go(text: str) -> tuple[list[Declaration], str | None]:
         found.append(Declaration(head["name"], _count(asserts, text, brace, end), skipped, cases,
                                  _unread(end, cases) if end >= 0 else (BODY_NOT_READ,),
                                  _print(text, index, brace, end),
-                                 _item(text, index, (head.start(), head.start("name")), (head.end("name"), end))))
+                                 functools.partial(_item, text, index, (head.start(), head.start("name")),
+                                                   (head.end("name"), end))))
     return found, index.damage_reason(text)
 
 
@@ -332,5 +333,6 @@ def rust(text: str) -> tuple[list[Declaration], str | None]:
         first = _attributes_start(text, opens, head.start())
         found.append(Declaration(fn["name"], _count(_RUST_ASSERT, text, brace, end), ignored, 1, _unread(end, 1),
                                  _print(text, index, brace, end),
-                                 _item(text, index, (first, fn.start("name")), (fn.end("name"), end))))
+                                 functools.partial(_item, text, index, (first, fn.start("name")),
+                                                   (fn.end("name"), end))))
     return found, index.damage_reason(text)

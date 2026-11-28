@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import re
 import sys
 import unicodedata
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
@@ -308,8 +309,9 @@ class Declaration:
 
     ``asserts``, ``skipped`` and ``cases`` are None when the source cannot
     give them. ``unread`` holds the reason of each None value. ``body`` is
-    the ``body_print`` of the body, or None when the body is not read. ``item``
-    is the print of the whole test with its name removed (``renamegate``), or None.
+    the ``body_print`` of the body, or None when the body is not read.
+    ``item_of`` computes ``item`` on its first read: only the rename gate
+    reads it, and the loss report scans each test of each file.
     """
 
     name: str
@@ -318,7 +320,12 @@ class Declaration:
     cases: int | None = 1
     unread: tuple[str, ...] = ()
     body: str | None = None
-    item: str | None = None
+    item_of: Callable[[], str | None] | None = field(default=None, compare=False, repr=False)
+
+    @functools.cached_property
+    def item(self) -> str | None:
+        """The print of the whole test with its name removed (``renamegate``), or None."""
+        return None if self.item_of is None else self.item_of()
 
 
 def body_print(text: str) -> str:

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from jacked.testdiet import baseline, ledger_rows, loss_scan, privacy, renamegate, tree
+from jacked.testdiet import baseline, ledger_rows, loss_braces, loss_scan, privacy, renamegate, tree
 from jacked.testdiet.idset import IdSet, Sides
 from jacked.testdiet.ledger_model import LedgerPlace, file_of
 from jacked.testdiet.model import TreeId
@@ -329,6 +329,20 @@ def test_a_proposed_protected_rename_keeps_its_test_and_passes_the_id_check(tmp_
 def _items(path: str, text: str) -> dict[str, str | None]:
     found, _ = loss_scan.scan_file(path, text)
     return {item.name: item.item for item in found}
+
+
+def test_the_scanners_compute_the_item_print_only_when_it_is_read(monkeypatch):
+    # F5 of the review: the loss report scans each test of each file, and only the rename gate reads the item print.
+    # So a scan computes it on the first read, and never before.
+    made = []
+    for module, name in ((loss_scan, "_nameless"), (loss_braces, "_item")):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda *args, real=real: made.append(args) or real(*args))
+    python, _ = loss_scan.scan_file("tests/test_a.py", "def test_a():\n    assert 1\n\n\ndef test_b():\n    assert 2\n")
+    script, _ = loss_scan.scan_file("src/a.test.js", "test('a', () => {\n  expect(1).toBe(1);\n});\n")
+    assert len(python) == 2 and len(script) == 1 and made == []
+    assert python[0].item is not None and script[0].item is not None and len(made) == 2
+    assert python[0].item == python[0].item and len(made) == 2  # one computation for each declaration
 
 
 @pytest.mark.parametrize("path,old,same,other", [

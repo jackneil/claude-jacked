@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import functools
 import re
 import warnings
 
@@ -167,7 +168,12 @@ def _python_body(body: list[ast.stmt], prefix: str, skipped: bool, cases: int | 
             found.append(Declaration(prefix + node.name, asserts, skipped or _decorated_skip(node) or in_body,
                                      number, () if number is not None else (COMPUTED_CASES,),
                                      body_print("".join(ast.dump(stmt) for stmt in node.body)),
-                                     body_print(ast.dump(_nameless(node)))))
+                                     functools.partial(_item_print, node)))
+
+
+def _item_print(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """The item print of the test function ``node`` (``Declaration.item``)."""
+    return body_print(ast.dump(_nameless(node)))
 
 
 def _nameless(node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:
