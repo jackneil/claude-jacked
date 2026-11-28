@@ -129,8 +129,9 @@ def nextest_ids(text: str) -> list[str]:
         for name, case in cases.items():
             match = case.get("filter-match") if isinstance(case, dict) else None
             status = match.get("status") if isinstance(match, dict) else None
-            if status not in ("matches", "mismatch"):
-                raise ListingFormError(_UNKNOWN_SHAPE)
+            if status not in ("matches", "mismatch") or (status == "mismatch"
+                                                          and not isinstance(match.get("reason"), str)):
+                raise ListingFormError(_UNKNOWN_SHAPE)  # never guess (ruling 42 c)
             if status == "matches" or match.get("reason") == "ignored":
                 found.append(f"{binary} {name}")
     return found

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -458,6 +459,6 @@ def test_the_run_counts_and_the_file_column_count_tests_as_the_runner_does(proje
 
     data = read_junit(fixture_reports(project), root=fixture_project(project), report_root=REPORT_ROOT)
     total = (Path(__file__).resolve().parents[1] / "fixtures" / "testdiet" / "reports" / f"{project}.total.txt")
-    assert "3 passed" in total.read_text(encoding="utf-8")
-    assert summary.counts_of(data)["passed"] == 3
-    assert {row["file"]: row["tests"] for row in views._file_rows(data.tests)} == {"src/duplicate.test.js": 3}
+    passed = int(re.search(r"(\d+) passed", total.read_text(encoding="utf-8")).group(1))  # the runner's own total
+    assert summary.counts_of(data)["passed"] == passed == 3
+    assert {row["file"]: row["tests"] for row in views._file_rows(data.tests)} == {"src/duplicate.test.js": passed}

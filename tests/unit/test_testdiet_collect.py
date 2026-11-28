@@ -338,6 +338,17 @@ def test_an_interrupt_before_the_list_command_stores_nothing_and_gives_130(repo,
 
 # --------------------------------------------------------------------------- ruling 42: nextest JSON listing
 
+
+def test_a_batch_that_deletes_an_ignored_nextest_test_with_no_row_is_a_problem(world):
+    # Ruling 42: the JSON collection shows the #[ignore] test, so its removal needs a row.
+    listed = listing.ids_from_listing("nextest", (REPORTS / "nextest_json.list.txt").read_text(), root=world.top)
+    ignored = "sample tests::skipped"
+    sides = Sides(side(world, listed, runner="nextest"), side(world, [i for i in listed if i != ignored],
+                                                             runner="nextest"))
+    problems = reconcile(sides, make_ledger(world, []), 2, world.place)
+    assert f"the test {ignored} is gone after batch 2, and no applied delete, consolidate or rename row of batch 2 " \
+           "or before names it" in texts(problems)
+
 JSON_LISTER = ("import pathlib, sys\n"
                "sys.stdout.write(pathlib.Path(sys.argv[1]).read_text())\n")
 
@@ -915,6 +926,80 @@ def test_the_pytest_test_files_come_from_the_python_files_of_the_project_config(
     cases = [make_case(f"{gone}::test_one", gone, 0.1), make_case("tests/test_keep2.py::test_k", "tests/test_keep2.py", 0.1)]
     found = texts(_deletion(repo, files, cases, gone, "pytest"))
     assert found == ([] if shown is None else [pytest_in_source(gone, shown)])
+
+
+@pytest.mark.parametrize("pattern,kept", [("?*.py", False), ("[!t]*.py", False), ("*.py", False),
+                                           ("test_*.py", True), ("tests.py", True), ("*_test.py", True)])
+def test_a_pattern_that_matches_a_production_name_names_no_test_file(pattern, kept):
+    # The ruling 41 amendment: the check reads what a pattern matches, not its syntax (?*.py got past that).
+    from jacked.testdiet import pytest_files
+
+    assert pytest_files._patterns(pattern) == ((pattern,) if kept else ())
+
+
+@pytest.mark.parametrize("pattern", ["?*.py", "[!t]*.py"])
+def test_a_production_module_stays_in_source_under_a_broad_pattern(repo, pattern):
+    files = {"pytest.ini": f"[pytest]\npython_files = {pattern}\n".encode(), "src/calc.py": b"def test_one():\n    pass\n",
+             "tests/test_keep2.py": b"def test_k():\n    pass\n"}
+    cases = [make_case("src/calc.py::test_one", "src/calc.py", 0.1),
+             make_case("tests/test_keep2.py::test_k", "tests/test_keep2.py", 0.1)]
+    assert texts(_deletion(repo, files, cases, "src/calc.py", "pytest")) == [
+        pytest_in_source("src/calc.py", "no pattern of pytest.ini")]
+
+
+def test_a_batch_commit_that_widens_python_files_deletes_nothing_more(repo):
+    # The ruling 41 amendment: a file is a test file only when the config of base_tree names it too.
+    for path, data in {"pytest.ini": b"[pytest]\npython_files = test_*.py\n",
+                       "tests/check_a.py": b"def test_one():\n    pass\n"}.items():
+        (repo.top / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / path).write_bytes(data)
+    _, base = commit_all(repo.repo, "the base tree: python_files names test_*.py")
+    (repo.top / "pytest.ini").write_bytes(b"[pytest]\npython_files = test_*.py check_*.py\n")
+    commit, wide = commit_all(repo.repo, "batch 1 widens python_files")
+    after = commit_without(repo, "tests/check_a.py")
+    test_id = "tests/check_a.py::test_one"
+    sides = Sides(IdSet(ids=Counter({test_id: 1}), tree=TreeId(commit=commit, tree=wide, clean=True), command_sha=GATE,
+                        states=None, files=frozenset({"tests/check_a.py"}), runner="pytest"),
+                  IdSet(ids=Counter(), tree=after, command_sha=GATE, states=None, files=frozenset(), runner="pytest"))
+    ledger_value = make_ledger(repo, [], base_tree=base)
+    found = deletions.deleted_problems(sides, Check(ledger=ledger_value, place=repo.place), 1, lambda: None)
+    assert texts(found) == [pytest_in_source("tests/check_a.py", "test_*.py of pytest.ini, in base_tree")]
+    ledger_value["base_tree"] = wide  # the same config in both trees: the file is a test file
+    assert deletions.deleted_problems(sides, Check(ledger=ledger_value, place=repo.place), 1, lambda: None) == []
+
+
+#: The configs of the real-pytest check, each with python_files = check_*.py tests.py (setup.cfg: a pattern with a /).
+_REAL_CONFIGS = {
+    "pytest.ini": b"[pytest]\npython_files = check_*.py tests.py\n",
+    "pytest.toml": b"[pytest]\npython_files = [\"check_*.py\", \"tests.py\"]\n",
+    "pyproject.toml": b"[tool.pytest.ini_options]\npython_files = \"check_*.py tests.py\"\n",
+    "tox.ini": b"[pytest]\npython_files = check_*.py tests.py\n",
+    "setup.cfg": b"[tool:pytest]\npython_files = suite/check_*.py tests.py\n",
+    "none": None,
+}
+
+
+@pytest.mark.parametrize("config", sorted(_REAL_CONFIGS))
+def test_the_patterns_match_the_files_that_a_real_pytest_collects(repo, config):
+    # The lead's check of ruling 41: a real pytest run in the project decides which files it collects.
+    project = repo.top / "proj"
+    names = ["suite/check_a.py", "other/check_b.py", "app/tests.py", "suite/test_c.py", "lib/d_test.py",
+             "src/calc.py", "src/models.py"]
+    for index, name in enumerate(names):
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_bytes(f"def test_{index}():\n    pass\n".encode())
+    if _REAL_CONFIGS[config] is not None:
+        (project / config).write_bytes(_REAL_CONFIGS[config])
+    _, tree_hash = commit_all(repo.repo, f"a project with {config}")
+    env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
+    proc = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
+                           "-p", "no:randomly"], cwd=project, env=env, capture_output=True, text=True, timeout=120)
+    collected = {line.split("::", 1)[0] for line in proc.stdout.splitlines() if "::" in line}
+    assert collected, proc.stdout + proc.stderr
+    from jacked.testdiet import pytest_files
+
+    rule = pytest_files.file_rule(repo.top, tree_hash, "proj")
+    assert {name for name in names if rule.is_test_file(f"proj/{name}")} == collected
 
 
 def test_the_config_of_the_gate_folder_wins_over_the_config_above_it(repo):

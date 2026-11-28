@@ -17,8 +17,11 @@ search goes from the gate folder up to the top, as pytest 9 does
 
 With no config, the patterns are the pytest default (``test_*.py``,
 ``*_test.py``). A config that cannot be read fails closed to the default.
-A pattern whose name part is only stars (``*.py``, ``*``) names every
-``.py`` file, so it names no test file. A pattern matches as pytest's
+A pattern that matches a plainly production name of ``PROBE_NAMES``
+(``*.py``, ``?*.py``, ``[!t]*.py``) names production files too, so it
+names no test file: a file that only it matches is in-source (the ruling
+41 amendment, from a security review of the first rule, which read the
+syntax of the pattern and missed ``?*.py``). A pattern matches as pytest's
 ``fnmatch_ex`` does: a pattern with no ``/`` matches the file name, and
 one with a ``/`` matches the end of the path.
 """
@@ -27,7 +30,6 @@ from __future__ import annotations
 
 import configparser
 import fnmatch
-import re
 import shlex
 import tomllib
 from dataclasses import dataclass
@@ -39,7 +41,17 @@ from jacked.testdiet import tree
 CONFIG_NAMES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 #: The ``python_files`` default of pytest.
 DEFAULT_PATTERNS = ("test_*.py", "*_test.py")
-_EVERY_FILE = re.compile(r"\*+(\.py)?")
+#: Plainly production file names. A python_files pattern that matches one of them names production code,
+#: so it is dropped and fails closed. Each name is here for a reason:
+#: ``__init__.py`` (a package), ``conftest.py`` (pytest's own fixtures, never a test module),
+#: ``setup.py`` (packaging), ``models.py`` and ``views.py`` (a Django app), ``calc.py`` (the sample
+#: production module of these tests), ``main.py`` and ``app.py`` (an entry point), ``utils.py`` (a
+#: helper), ``settings.py`` (configuration), and ``a.py`` (a name with one letter: a pattern that
+#: matches it matches almost any name).
+PROBE_NAMES = ("__init__.py", "conftest.py", "setup.py", "models.py", "views.py", "calc.py", "main.py", "app.py",
+               "utils.py", "settings.py", "a.py")
+#: The folders that the probe names sit in for a pattern with a ``/``: the top, a source folder, a nested package.
+_PROBE_FOLDERS = ("", "src/", "src/pkg/sub/")
 
 
 class _Unreadable(ValueError):
@@ -135,9 +147,9 @@ def _config(name: str, data: bytes) -> dict | None:
 
 
 def _patterns(value) -> tuple[str, ...]:
-    """The test-file patterns of a ``python_files`` value, with each pattern that names every file left out.
+    """The test-file patterns of a ``python_files`` value, with each pattern that names production code left out.
 
-    >>> _patterns(None), _patterns("tests.py  test_*.py"), _patterns(["*.py", "check_*.py"]), _patterns("*.py")
+    >>> _patterns(None), _patterns("tests.py  test_*.py"), _patterns(["*.py", "check_*.py"]), _patterns("?*.py")
     (('test_*.py', '*_test.py'), ('tests.py', 'test_*.py'), ('check_*.py',), ())
     """
     if value is None:
@@ -151,4 +163,14 @@ def _patterns(value) -> tuple[str, ...]:
         items = value
     else:
         return DEFAULT_PATTERNS
-    return tuple(item for item in items if not _EVERY_FILE.fullmatch(PurePosixPath(item).name))
+    return tuple(item for item in items if not names_production(item))
+
+
+def names_production(pattern: str) -> bool:
+    """True when ``pattern`` matches a name of ``PROBE_NAMES`` (in a probe folder, for a pattern with a ``/``).
+
+    >>> [names_production(p) for p in ("*.py", "?*.py", "[!t]*.py", "test_*.py", "tests.py", "*_test.py")]
+    [True, True, True, False, False, False]
+    """
+    probe = FileRule((pattern,), "probe")
+    return any(probe.is_test_file(folder + name) for folder in _PROBE_FOLDERS for name in PROBE_NAMES)

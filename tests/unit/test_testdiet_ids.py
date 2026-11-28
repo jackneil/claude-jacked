@@ -80,6 +80,8 @@ def _json(**over) -> str:
     "{", '{"rust-suites": []}', '{"x": 1}', '{"rust-suites": {"sample": {"testcases": []}}}',
     '{"rust-suites": {"sample": {"testcases": {"t": {"filter-match": {"status": "maybe"}}}}}}',
     '{"rust-suites": {"sample": {"testcases": {"t": {}}}}}',
+    '{"rust-suites": {"sample": {"testcases": {"t": {"filter-match": {"status": "mismatch", "reason": 5}}}}}}',
+    '{"rust-suites": {"sample": {"testcases": {"t": {"filter-match": {"status": "mismatch"}}}}}}',
 ])
 def test_a_nextest_json_listing_of_a_shape_that_the_reader_does_not_know_is_refused(text):
     with pytest.raises(ListingFormError, match="nextest JSON listing"):
