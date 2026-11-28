@@ -1,0 +1,4 @@
+app/tests.py::test_2
+suite/check_a.py::test_0
+
+2 tests collected in 0.01s

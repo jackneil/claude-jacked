@@ -45,6 +45,7 @@ from jacked.testdiet.idset import IdSet, RefError, Sides, id_set, side_files
 from jacked.testdiet.ledger_model import Check, baseline_files, file_of, resolve_files
 from jacked.testdiet.model import ListingError, TreeId, one_line
 from jacked.testdiet.reconcile import reconcile
+from tests._testdiet_captures import Step, captured, live_mismatches, stale_scenarios
 from tests._testdiet import (
     REPORT_ROOT,
     REPORTS,
@@ -1134,22 +1135,53 @@ def test_read_ini_reads_each_shape_as_the_pinned_iniconfig_reads_it(text):
     assert found == expected
 
 
-def _real_collect(project: Path) -> subprocess.CompletedProcess:
-    env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
-    return subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
-                           "-p", "no:randomly"], cwd=project, env=env, capture_output=True, text=True, timeout=120)
+#: The files of the project of test_the_patterns_match_the_files_that_a_real_pytest_collects.
+_REAL_NAMES = ["suite/check_a.py", "other/check_b.py", "app/tests.py", "suite/test_c.py", "lib/d_test.py",
+               "src/calc.py", "src/models.py"]
+_LIST_ARGS = ("--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly")
+#: The project of test_the_doctest_glob_of_addopts_names_the_file_that_a_real_pytest_collects.
+_DOCTEST_PROJECT = {"proj/README.md": b"A guide.\n\n>>> 1 + 1\n2\n", "proj/notes.md": b"No doctest here.\n",
+                    "proj/pytest.ini": b"[pytest]\naddopts = --doctest-glob='*.md'\n"}
+
+
+def _config_project(config: str, refused: bool) -> dict[str, bytes]:
+    """The files of the project ``proj`` of a config of ``_REAL_CONFIGS`` or ``_REFUSED_CONFIGS``."""
+    if refused:
+        return {"proj/tests/check_a.py": b"def test_a():\n    pass\n",
+                f"proj/{config.split('-', 1)[0]}": _REFUSED_CONFIGS[config]}
+    files = {f"proj/{name}": f"def test_{index}():\n    pass\n".encode() for index, name in enumerate(_REAL_NAMES)}
+    if _REAL_CONFIGS[config] is not None:
+        files[f"proj/{config.split('-', 1)[0]}"] = _REAL_CONFIGS[config]
+    return files
+
+
+def _config_scenarios() -> dict[str, list[Step]]:
+    found = {f"real-{config}": [Step(_config_project(config, False), _LIST_ARGS, "stdout", "proj")]
+             for config in _REAL_CONFIGS}
+    found.update({f"refused-{config}": [Step(_config_project(config, True), _LIST_ARGS, "stdout", "proj")]
+                  for config in _REFUSED_CONFIGS})
+    found["doctest-glob-md"] = [Step(_DOCTEST_PROJECT, _LIST_ARGS, "stdout", "proj")]
+    return found
+
+
+def _real_collect(repo: World, name: str) -> subprocess.CompletedProcess:
+    """Write and commit the files of the scenario ``name``, and give the captured real pytest listing of them.
+
+    Return the commit, and the listing as a finished process (stdout, exit code).
+    """
+    (step,), ((path, code),) = CAPTURE_SCENARIOS[name], captured("pytest_configs", name)
+    for file_name, data in step.files.items():
+        (repo.top / file_name).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / file_name).write_bytes(data)
+    return subprocess.CompletedProcess(args=[], returncode=code, stdout=path.read_text(encoding="utf-8"), stderr="")
 
 
 @pytest.mark.parametrize("config", sorted(_REFUSED_CONFIGS))
 def test_a_config_that_pytest_refuses_gives_the_default_and_says_that_it_cannot_be_read(repo, config):
     # So the fail-closed default never stands for a config that a real gate runs with.
-    project = repo.top / "proj"
-    (project / "tests").mkdir(parents=True)
-    (project / "tests" / "check_a.py").write_bytes(b"def test_a():\n    pass\n")
     name = config.split("-", 1)[0]
-    (project / name).write_bytes(_REFUSED_CONFIGS[config])
+    proc = _real_collect(repo, f"refused-{config}")
     _, tree_hash = commit_all(repo.repo, f"a project with {config}")
-    proc = _real_collect(project)
     assert proc.returncode not in (0, 5), proc.stdout + proc.stderr
     from jacked.testdiet import pytest_files
 
@@ -1160,22 +1192,33 @@ def test_a_config_that_pytest_refuses_gives_the_default_and_says_that_it_cannot_
 @pytest.mark.parametrize("config", sorted(_REAL_CONFIGS))
 def test_the_patterns_match_the_files_that_a_real_pytest_collects(repo, config):
     # The lead's check of ruling 41: a real pytest run in the project decides which files it collects.
-    project = repo.top / "proj"
-    names = ["suite/check_a.py", "other/check_b.py", "app/tests.py", "suite/test_c.py", "lib/d_test.py",
-             "src/calc.py", "src/models.py"]
-    for index, name in enumerate(names):
-        (project / name).parent.mkdir(parents=True, exist_ok=True)
-        (project / name).write_bytes(f"def test_{index}():\n    pass\n".encode())
-    if _REAL_CONFIGS[config] is not None:
-        (project / config.split("-", 1)[0]).write_bytes(_REAL_CONFIGS[config])
+    proc = _real_collect(repo, f"real-{config}")
     _, tree_hash = commit_all(repo.repo, f"a project with {config}")
-    proc = _real_collect(project)
     collected = {line.split("::", 1)[0] for line in proc.stdout.splitlines() if "::" in line}
     assert collected, proc.stdout + proc.stderr
     from jacked.testdiet import pytest_files
 
     rule = pytest_files.file_rule(repo.top, tree_hash, "proj")
-    assert {name for name in names if rule.is_test_file(f"proj/{name}")} == collected
+    assert {name for name in _REAL_NAMES if rule.is_test_file(f"proj/{name}")} == collected
+
+
+#: name: the steps of its capture (tests/fixtures/testdiet/capture_runs.py, the family pytest_configs). The tests of
+#: the configs read the listing of a real pytest from the capture. test_the_captures_are_the_runs_of_these_configs
+#: fails when a project or the pytest version is not the one of the capture, and the live test runs real pytest on
+#: one config of each behavior.
+CAPTURE_SCENARIOS = _config_scenarios()
+
+
+def test_the_captures_are_the_runs_of_these_configs():
+    assert stale_scenarios("pytest_configs", CAPTURE_SCENARIOS) == []
+
+
+@pytest.mark.parametrize("name", ["real-pytest.ini", "real-pytest.ini-inline-hash", "refused-pytest.toml-text",
+                                  "doctest-glob-md"])
+def test_live_real_pytest_gives_the_captured_listing(tmp_path, name):
+    # The live contract test: one config of each behavior (python_files, an inline comment of iniconfig, a config
+    # that pytest refuses, a doctest glob of addopts) runs real pytest, and its listing is the listing of the capture.
+    assert live_mismatches("pytest_configs", CAPTURE_SCENARIOS, [name], tmp_path) == []
 
 
 @pytest.mark.parametrize("pattern", ["repo/*.py", "{top}/*.py", "repo/src/*.py"])
@@ -1250,13 +1293,8 @@ def test_a_collection_side_names_the_doctest_text_file_of_its_id(repo, config, s
 
 def test_the_doctest_glob_of_addopts_names_the_file_that_a_real_pytest_collects(repo):
     # R3-4: a real pytest with --doctest-glob='*.md' in addopts gives README.md::README.md, and the rule names it.
-    project = repo.top / "proj"
-    project.mkdir()
-    (project / "README.md").write_bytes(b"A guide.\n\n>>> 1 + 1\n2\n")
-    (project / "notes.md").write_bytes(b"No doctest here.\n")
-    (project / "pytest.ini").write_bytes(b"[pytest]\naddopts = --doctest-glob='*.md'\n")
+    proc = _real_collect(repo, "doctest-glob-md")
     _, tree_hash = commit_all(repo.repo, "a project with a doctest in README.md")
-    proc = _real_collect(project)
     assert "README.md::README.md" in proc.stdout.splitlines(), proc.stdout + proc.stderr
     from jacked.testdiet import pytest_files
 

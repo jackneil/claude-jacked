@@ -1,0 +1,252 @@
+{
+ "date": "2026-11-28",
+ "pytest": "9.0.3",
+ "python": "3.12.12",
+ "scenarios": {
+  "doctest-glob-md": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "doctest-glob-md.0.txt"
+   ],
+   "sha256": "9b33f63c65ea77e2b047e63fedeb42ccbbd0da3480cf938eb083a2a6091a4315"
+  },
+  "real-.pytest.ini": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-.pytest.ini.0.txt"
+   ],
+   "sha256": "3549f7e91b4e991aad36406c6a94fa56becbd39b034e2ab4d6018a1b7ce7caee"
+  },
+  "real-.pytest.toml": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-.pytest.toml.0.txt"
+   ],
+   "sha256": "0a6e2c32a41d3d3024ba057bf31db6abe7f812209715f396c82cb41a14088a64"
+  },
+  "real-none": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-none.0.txt"
+   ],
+   "sha256": "9142617e0ee4582e94f64620ee445db64753a085db23b2954846a5669f38fec9"
+  },
+  "real-pyproject.toml": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pyproject.toml.0.txt"
+   ],
+   "sha256": "82dc731ae8eef65f510593c41846a6553d8e95d4e04c9652140e6ca999545514"
+  },
+  "real-pyproject.toml-native": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pyproject.toml-native.0.txt"
+   ],
+   "sha256": "a3b801cd34ca08b284de97f5ffecee3479f8538ac301b69b4a8a750fb8767049"
+  },
+  "real-pyproject.toml-native-empty-ini": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pyproject.toml-native-empty-ini.0.txt"
+   ],
+   "sha256": "d7e095602e59cb1ec443cf3db5703b1f2ff80a519974d7cdb60f247befa711cf"
+  },
+  "real-pytest.ini": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pytest.ini.0.txt"
+   ],
+   "sha256": "5221903990a5452a5ff73e6a9286ea514fb197fe87760277c724652bb0b55e96"
+  },
+  "real-pytest.ini-checkout-folder": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pytest.ini-checkout-folder.0.txt"
+   ],
+   "sha256": "1eb0246ae3f9b68d87488d73c69d6111d01f135d06d0bd6e5d62e1e14c112b4b"
+  },
+  "real-pytest.ini-continuation-comment": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pytest.ini-continuation-comment.0.txt"
+   ],
+   "sha256": "c5e7455def890cd994a8936152cd5756eef8d826b92c6c632c1a002a2905f6ca"
+  },
+  "real-pytest.ini-default-section": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pytest.ini-default-section.0.txt"
+   ],
+   "sha256": "9003f0cc2ed7ff304a0ee0e3e7fe9604d9c9ec077f7d2b9eb533911ddec33ee7"
+  },
+  "real-pytest.ini-inline-hash": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pytest.ini-inline-hash.0.txt"
+   ],
+   "sha256": "5f6f6742d7107d6a78f0d224aea0adcb05a26d685fbf42e780186403de3ea667"
+  },
+  "real-pytest.ini-inline-semicolon": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pytest.ini-inline-semicolon.0.txt"
+   ],
+   "sha256": "c569f2f53a5600566e8f5891cb8949cccd169a1191090f5678615ff5cda53c64"
+  },
+  "real-pytest.toml": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-pytest.toml.0.txt"
+   ],
+   "sha256": "db01a10089b844d2f35a96cce9a6c631fe560d22889d314dc469a263cc985250"
+  },
+  "real-setup.cfg": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-setup.cfg.0.txt"
+   ],
+   "sha256": "2c9fa9be1e9924eb07984459e463eb025453df2a098decaedc6db8ceb68f852a"
+  },
+  "real-setup.cfg-both-sections": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-setup.cfg-both-sections.0.txt"
+   ],
+   "sha256": "29bde5629565e13621f14489cbf97d5460871771622b43fea0e7fc37145cb9ea"
+  },
+  "real-tox.ini": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "real-tox.ini.0.txt"
+   ],
+   "sha256": "f224d28a248db8dd9d29a267fa6290258339ce6ec2444483ed5b461331945fbd"
+  },
+  "refused-pyproject.toml-both": {
+   "exit": [
+    4
+   ],
+   "outputs": [
+    "refused-pyproject.toml-both.0.txt"
+   ],
+   "sha256": "456488de3ee4a452462e01dc7819143bff62fac88cc56a40978a4585a1e9b9c9"
+  },
+  "refused-pyproject.toml-ini-options-list": {
+   "exit": [
+    1
+   ],
+   "outputs": [
+    "refused-pyproject.toml-ini-options-list.0.txt"
+   ],
+   "sha256": "cc59e5eb8eab9a69fbb6dc2ccb5791b31c4f9283e41c8c40635bd3f5b806afbb"
+  },
+  "refused-pyproject.toml-native-number": {
+   "exit": [
+    1
+   ],
+   "outputs": [
+    "refused-pyproject.toml-native-number.0.txt"
+   ],
+   "sha256": "32055d15194678b83ecbc3136cb22203c318e798d8e6627acbf00225548153fc"
+  },
+  "refused-pyproject.toml-tool-pytest-text": {
+   "exit": [
+    1
+   ],
+   "outputs": [
+    "refused-pyproject.toml-tool-pytest-text.0.txt"
+   ],
+   "sha256": "e9adf6e0182c42df8e8da705d130e08ce2b1a1ae6e1adf58cf6800c67ad116f3"
+  },
+  "refused-pyproject.toml-tool-text": {
+   "exit": [
+    1
+   ],
+   "outputs": [
+    "refused-pyproject.toml-tool-text.0.txt"
+   ],
+   "sha256": "9bd7c56833a1eb3edc5b6cf6ac23827bfd4874161dc67ecaa6b17d35e30da925"
+  },
+  "refused-pytest.ini-open-quote": {
+   "exit": [
+    2
+   ],
+   "outputs": [
+    "refused-pytest.ini-open-quote.0.txt"
+   ],
+   "sha256": "1ccba20f3a168ca3b1bd864b4dd4b39e761f8e7aafcb6000ed00b5bbb7b4b12f"
+  },
+  "refused-pytest.ini-two-names": {
+   "exit": [
+    4
+   ],
+   "outputs": [
+    "refused-pytest.ini-two-names.0.txt"
+   ],
+   "sha256": "f15f3c4984bcdef926a030c9d4953d16502b50cbddc55097fbcb2882e69d2fe2"
+  },
+  "refused-pytest.toml-not-a-table": {
+   "exit": [
+    1
+   ],
+   "outputs": [
+    "refused-pytest.toml-not-a-table.0.txt"
+   ],
+   "sha256": "7719973b9b507ce657c86cdfa03b6520d425d45af488d7aed156db5d5450feb1"
+  },
+  "refused-pytest.toml-text": {
+   "exit": [
+    1
+   ],
+   "outputs": [
+    "refused-pytest.toml-text.0.txt"
+   ],
+   "sha256": "e321f05cdd9ff74b25fe51380d226bff77f4ad58755e6db9419b65030f764b7d"
+  },
+  "refused-setup.cfg-plain-section": {
+   "exit": [
+    1
+   ],
+   "outputs": [
+    "refused-setup.cfg-plain-section.0.txt"
+   ],
+   "sha256": "46e573774e52c5fa16c1e8e9edb520ca73885d76b1fb1c1b9d4cbf7520029927"
+  }
+ },
+ "script": "tests/fixtures/testdiet/capture_runs.py",
+ "system": "Darwin arm64"
+}

@@ -87,9 +87,17 @@ def run_steps(steps: Sequence[Step], top: Path) -> list[tuple[bytes, int]]:
 
 
 def scrub(data: bytes, top: Path) -> bytes:
-    """Replace the root of the run with ``/work``, and each host name, time stamp and duration with a fixed value."""
-    for root in sorted({str(top), os.path.realpath(top)}, key=len, reverse=True):
-        data = data.replace(root.encode(), REPORT_ROOT.encode())
+    """Replace the folders of this machine and each host name, time stamp and duration with a fixed value.
+
+    The root of the run becomes ``/work``, the Python environment ``/venv`` and the Python installation ``/python``
+    (a traceback names their files), and the home folder ``/home/user``.
+    """
+    roots = {str(top): REPORT_ROOT, os.path.realpath(top): REPORT_ROOT, sys.prefix: "/venv",
+             os.path.realpath(sys.prefix): "/venv", sys.base_prefix: "/python",
+             os.path.realpath(sys.base_prefix): "/python", str(Path.home()): "/home/user",
+             os.path.realpath(Path.home()): "/home/user"}
+    for root in sorted(roots, key=len, reverse=True):
+        data = data.replace(root.encode(), roots[root].encode())
     data = re.sub(rb'hostname="[^"]*"', f'hostname="{HOST}"'.encode(), data)
     data = re.sub(rb'timestamp="[^"]*"', f'timestamp="{STAMP}"'.encode(), data)
     data = re.sub(rb' time="[^"]*"', b' time="0.001"', data)

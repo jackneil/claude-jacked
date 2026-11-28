@@ -43,6 +43,7 @@ from tests._testdiet_captures import CAPTURES, output_name, run_steps, scenario_
 #: family: the test module that holds its scenarios (the mapping ``CAPTURE_SCENARIOS``).
 FAMILIES = {
     "rename_facts": "tests.unit.test_testdiet_rename_facts",
+    "pytest_configs": "tests.unit.test_testdiet_collect",
     "real_batch": "tests.unit.test_testdiet_real_batch",
     "rootdir": "tests.unit.test_testdiet_rootdir",
 }
