@@ -32,6 +32,7 @@ SOURCES = [
     WEB_JS / "components" / "usage-windows.js",
     WEB_JS / "components" / "token-pills.js",
     WEB_JS / "components" / "auto-swap.js",
+    WEB_JS / "components" / "auto-swap-pause.js",
     WEB_JS / "components" / "accounts.js",
     WEB_JS / "components" / "account-status.js",
     WEB_JS / "components" / "sessions.js",

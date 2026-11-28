@@ -22,6 +22,7 @@ SOURCES = [
     WEB_JS / "app.js",
     WEB_JS / "accounts-gate.js",
     WEB_JS / "components" / "auto-swap.js",
+    WEB_JS / "components" / "auto-swap-pause.js",
     WEB_JS / "components" / "account-actions.js",
     WEB_JS / "websocket.js",
     WEB_JS / "account-push.js",

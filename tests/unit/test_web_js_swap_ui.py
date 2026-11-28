@@ -145,7 +145,9 @@ if (TARGET.endsWith('websocket.js')) {
 
 
 def _run_js(tmp_path, snippet, js_file=AUTO_SWAP_JS):
-    program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + snippet
+    # auto-swap.js draws its pause block with auto-swap-pause.js, as on the page.
+    also = f"eval(fs.readFileSync({json.dumps(str(AUTO_SWAP_JS.with_name('auto-swap-pause.js')))}, 'utf8'));\n" if js_file == AUTO_SWAP_JS else ""
+    program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + also + snippet
     script = tmp_path / "harness.js"
     script.write_text(program, encoding="utf-8")
     proc = subprocess.run(
@@ -159,7 +161,7 @@ def _run_js(tmp_path, snippet, js_file=AUTO_SWAP_JS):
 
 @pytest.mark.parametrize(
     "js_file",
-    [AUTO_SWAP_JS, ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, WEBSOCKET_JS, UTILS_JS],
+    [AUTO_SWAP_JS, AUTO_SWAP_JS.with_name("auto-swap-pause.js"), ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, WEBSOCKET_JS, UTILS_JS],
     ids=lambda p: p.name,
 )
 def test_node_syntax_check(js_file):
