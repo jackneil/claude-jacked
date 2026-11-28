@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -34,6 +35,7 @@ from jacked.testdiet import (
     ledger_rows,
     listing,
     privacy,
+    record,
     store,
     tree,
     treefiles,
@@ -113,10 +115,40 @@ def invoke(*args: str):
 
 
 def collect_id(*argv: str) -> str:
-    """Run ``jacked tests collect --runner pytest`` in the current folder and return the collection ID."""
+    """Run ``jacked tests collect --runner pytest`` in the current folder and return the collection ID.
+
+    With no ``argv`` (the default ``lister()``) in the clean top folder of a work tree, it writes the
+    record of collect straight into the store (``_listing_record``): most tests need only the record of a
+    collection. test_the_direct_record_of_the_lister_is_the_record_of_collect proves that the two are equal.
+    """
+    if not argv:
+        found = _listing_record(Path.cwd())
+        if found is not None:
+            return found
     result = invoke("collect", "--runner", "pytest", "--", *(argv or lister()))
     assert result.exit_code == 0, result.stderr
     return result.stdout.splitlines()[-1]
+
+
+def _listing_record(cwd: Path) -> str | None:
+    """Write the collection that ``collect`` writes for ``lister()`` in ``cwd``, and return its ID.
+
+    None when ``cwd`` is not the top folder of the work tree or the tree has changes that are not committed:
+    then ``collect_id`` runs the real command, with its own checks and lines.
+    """
+    top = tree.work_tree_top(cwd)
+    if Path(os.path.realpath(cwd)) != Path(os.path.realpath(top)) or git(top, "status", "--porcelain",
+                                                                             "--untracked-files=all"):
+        return None
+    commit, tree_hash = git(top, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    found = []
+    for path in sorted((top / "tests").glob("test_*.py")):  # the lines that LISTER prints
+        found += [f"tests/{path.name}::{name}" for name in re.findall(r"^def (test_\w+)", path.read_text(), re.M)]
+    collection = store.Collection(id=history.new_run_id(), created=record.now_utc(), runner="pytest", folder=".",
+                                  command_sha=tree.command_sha(lister(), folder="."),
+                                  tree=TreeId(commit=commit, tree=tree_hash, clean=True), ids=tuple(sorted(found)))
+    store.write_collection(tree.store_dir(top), collection)
+    return collection.id
 
 
 def side(world: World, test_ids, *, tree_hash: str | None = None, states=None, folder: str = ".",
@@ -208,6 +240,16 @@ def test_file_of_gives_none_for_an_id_whose_head_is_not_a_file_of_the_tree():
 def here(world, monkeypatch) -> World:
     monkeypatch.chdir(world.top)
     return world
+
+
+def test_the_direct_record_of_the_lister_is_the_record_of_collect(repo, here):
+    # collect_id() writes the record of the default lister straight into the store, so this pins it to the
+    # record of the real command: each field but the ID and the time.
+    real = invoke("collect", "--runner", "pytest", "--", *lister())
+    assert real.exit_code == 0, real.stderr
+    records = [store.read_collection(repo.store, ref) for ref in (real.stdout.splitlines()[-1], collect_id())]
+    fields = [{k: v for k, v in vars(found).items() if k not in ("id", "created")} for found in records]
+    assert fields[0] == fields[1] and len(fields[0]["ids"]) == len(BASE_IDS), fields
 
 
 def test_collect_stores_the_ids_with_the_tree_the_folder_and_the_command(repo, here):
