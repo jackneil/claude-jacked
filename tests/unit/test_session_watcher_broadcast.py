@@ -97,10 +97,37 @@ def test_an_ended_session_broadcasts_once(db):
     assert len(_sessions_changed(calls)) == 1
 
 
-def test_a_heartbeat_inside_an_active_session_broadcasts_nothing(db):
-    _session(db, "sess-live", idle_minutes=1)
-    calls = _drive(db, [lambda: db.heartbeat_session("sess-live")])
+def _activity_steps(db, session_id, minutes):
+    """Seed a session at a start time, and return one action per step: each
+    sets the activity time to the start plus that many minutes."""
+    start = datetime.now(timezone.utc) - timedelta(minutes=1)
+    _session(db, session_id)
+
+    def _at(offset):
+        def _write():
+            with db._writer() as conn:
+                conn.execute("UPDATE session_accounts SET last_activity_at = ? WHERE session_id = ?",
+                             ((start + timedelta(minutes=offset)).isoformat(), session_id))
+        return _write
+
+    _at(0)()
+    return [_at(offset) for offset in minutes]
+
+
+def test_a_heartbeat_within_the_floor_of_the_last_broadcast_broadcasts_nothing(db):
+    """Heartbeats that stay under the floor (5 min) of the value that the
+    last broadcast carried send nothing (Task 2 ruling, as amended)."""
+    calls = _drive(db, _activity_steps(db, "sess-live", [1, 2.5, 4.5]))
     assert _sessions_changed(calls) == []
+
+
+def test_a_heartbeat_past_the_floor_of_the_last_broadcast_broadcasts_once(db):
+    """Each step is under the floor, but the steps add up: the heartbeat that
+    is 5 min past the last value sent broadcasts once, and that value is the
+    new base. The page then patches the "ago" time in place (the gate test
+    test_a_heartbeat_only_change_patches_the_time_and_does_no_dom_write)."""
+    calls = _drive(db, _activity_steps(db, "sess-live", [3, 6, 8, 10]))
+    assert len(_sessions_changed(calls)) == 1
 
 
 def test_a_heartbeat_after_six_idle_minutes_broadcasts_once(db):

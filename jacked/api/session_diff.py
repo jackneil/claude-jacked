@@ -15,11 +15,12 @@ The hash removes these columns, and only these columns:
   heartbeat and the hook observation update, ``write_span`` when it touches
   an open span, ``Database.heartbeat_session`` and
   ``Database.bump_all_stale_sessions`` (the sweeper). The page shows it only
-  as an "ago" age and as a sort key. The activity rule below sends only a
-  step of the floor or more (a resurrection). A shorter step sends nothing,
-  so the page reads the session states again once at the activity time plus
-  the floor (``_noteSessionFades`` in ``js/components/sessions.js``). The
-  age and the order on the page can lag by up to the floor.
+  as an "ago" age and as a sort key. The activity rule below sends a move of
+  the floor or more. The watcher compares each read with the state that it
+  last broadcast (``_watch_database`` in ``jacked.api.watchers``), so
+  heartbeats add up: the one that is the floor past the last value sent
+  broadcasts, and the age and the order on the page lag by less than the
+  floor.
 * ``observed_at``: each observation writes it. It is the publish time of
   the credential snapshot that the hook read (``write_span`` and the hook
   observation update, both with ``COALESCE``). The page does not show it.
@@ -32,9 +33,10 @@ a scope, an evidence value, an observation state, a repo or a subagent tag.
 
 ``changed`` is True when a session enters or leaves the set, when its hash
 changes, or when its activity time moves forward by the floor or more. The
-last case is a resurrection: a page with the shortest staleness setting
-(``MIN_SESSION_STALENESS_MINUTES`` in ``jacked.web.database``) can have
-dropped that session already.
+floor is the shortest staleness setting (``MIN_SESSION_STALENESS_MINUTES``
+in ``jacked.web.database``): a page with that setting can have dropped the
+session already (a resurrection), and an active session gets a broadcast
+once for each floor of activity, so its age and its order stay current.
 
 >>> rows = [{"session_id": "s1", "account_id": 1,
 ...          "detected_at": "2026-11-26T10:00:00+00:00",

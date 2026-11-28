@@ -31,32 +31,17 @@ function _sessionAgoHtml(ms, attrs, cls) {
     return timeValueSpan(ms, 'ago', attrs, cls);
 }
 
-// The resurrection floor of the server (jacked/api/session_diff.py). The
-// server sends sessions_changed for an activity step of the floor or more,
-// and nothing for a shorter step.
-const SESSION_READ_FLOOR_MS = 5 * 60000;
-
 /**
- * Note two times of each shown session.
- *   - The fade time: its activity time plus the page's staleness setting.
- *     The server leaves a session out of the session states from that time
- *     on (COALESCE(last_activity_at, detected_at) > cutoff).
- *   - The read time: its activity time plus the floor, when that time is
- *     after the last read of the session states. Until then, the session can
- *     have new activity with no push, so its "ago" age and its order lag.
- *     After it, a new step is a floor or more past the copy of the page,
- *     and the server pushes it. So an idle session costs one read, and an
- *     active session costs one read for each floor.
+ * Note the fade time of each shown session: its activity time plus the
+ * page's staleness setting. The server leaves a session out of the session
+ * states from that time on (COALESCE(last_activity_at, detected_at) > cutoff).
  */
 function _noteSessionFades(sessions) {
     if (typeof noteTimeBoundary !== 'function') return;
     const staleness = Number(window.jackedState.sessionStalenessMs) || 0;
-    const readAt = Number(window.jackedState.sessionsReadAt) || 0;
     for (const s of sessions) {
         const ms = _sessionActivityMs(s);
-        if (!Number.isFinite(ms)) continue;
-        if (staleness > 0) noteTimeBoundary(ms + staleness, true);
-        if (ms + SESSION_READ_FLOOR_MS > readAt) noteTimeBoundary(ms + SESSION_READ_FLOOR_MS, 'read');
+        if (Number.isFinite(ms) && staleness > 0) noteTimeBoundary(ms + staleness, true);
     }
 }
 

@@ -105,7 +105,10 @@ async def _watch_database(app, db_obj, spec: _WatchSpec, interval: int) -> None:
     cheaply that another connection wrote to the database. After each such
     write, a worker thread reads the state (``spec.read``). The first read
     seeds the comparison and sends nothing, so a change in the first
-    interval after start is a change from the seed and sends. The
+    interval after start is a change from the seed and sends. Each later
+    read is compared with the state that the watcher last sent (or the
+    seed), not with the last read: a read that sends nothing keeps that
+    base, so small steps add up until ``spec.diff`` sees a change. The
     data_version mark moves only after a read succeeds, so a read that fails
     (for example ``database is locked``) is done again on the next cycle and
     the change is not lost. When the seed read fails, the read that seeds
@@ -136,9 +139,13 @@ async def _watch_database(app, db_obj, spec: _WatchSpec, interval: int) -> None:
         if not state["seeded"]:
             events = list(spec.seed_events) if state["seed_failed"] else []
             state["seeded"], state["seed_failed"] = True, False
+            state["previous"] = current
         else:
             events = spec.diff(state["previous"], current)
-        state["previous"] = current
+            # The base of the comparison is the state that was last sent. A
+            # read that sends nothing keeps it, so small steps add up.
+            if events:
+                state["previous"] = current
         registry: WebSocketRegistry = getattr(app.state, "ws_registry", None)
         if not events or not registry or registry.client_count == 0:
             return
@@ -175,16 +182,17 @@ async def session_accounts_watch_loop(app, interval: int = 3):
 
     After each write to the database (``_watch_database``), a worker thread
     reads ``get_active_session_states`` with the longest staleness window.
-    ``jacked.api.session_diff`` compares the read with the previous one. The
-    loop broadcasts only when a session enters or leaves the set, when a
-    column that the page can show changes, or when an idle session becomes
-    active again (a resurrection).
+    ``jacked.api.session_diff`` compares the read with the state that the
+    loop last broadcast. The loop broadcasts only when a session enters or
+    leaves the set, when a column that the page can show changes, or when
+    the activity time of a session is the floor (5 min) or more past the
+    value of the last broadcast.
 
-    The loop has no timer broadcast. A heartbeat inside an active session
-    sends nothing. The page removes a session that passes its own staleness
-    setting at that time, with no message from the server, and reads the
-    session states again one floor after a shown activity time
-    (``session_diff``).
+    The loop has no timer broadcast. A heartbeat within the floor of the last
+    broadcast sends nothing; the heartbeat that passes it sends once, so the
+    "ago" age and the order on the page lag by less than the floor. The page
+    removes a session that passes its own staleness setting at that time,
+    with no message from the server.
 
     The seed, retry and log rules are those of ``_watch_database``: when the
     seed read fails, the read that seeds later broadcasts once.
