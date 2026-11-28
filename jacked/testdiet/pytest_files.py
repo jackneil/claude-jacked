@@ -35,12 +35,13 @@ one with a ``/`` matches the end of the path.
 from __future__ import annotations
 
 import fnmatch
+import functools
 import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import pytest_ini, tree
+from jacked.testdiet import pytest_ini, tree, treefiles
 
 #: The pytest config files of one folder, in the order of pytest 9 (``locate_config``).
 CONFIG_NAMES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
@@ -121,22 +122,84 @@ def _matches(patterns: tuple[str, ...], path: str) -> bool:
 def file_rule(top: Path, tree_hash: str, folder: str) -> FileRule:
     """The test-file patterns of a gate in ``folder`` (from the top), from the config in the tree ``tree_hash``."""
     for directory in _folders(folder):
-        for name in CONFIG_NAMES:
-            path = name if directory == "." else f"{directory}/{name}"
-            code, data = tree.git(Path(top), "cat-file", "blob", f"{tree_hash}:{path}")
-            if code != 0:
-                continue
-            try:
-                found = _config(name, data)
-                if found is not None:
-                    values, mode = found
-                    globs = DEFAULT_DOCTEST_GLOBS + _doctest_globs(values.get("addopts"), mode)
-                    return FileRule(_patterns(values.get("python_files"), mode), path, globs)
-            except (_Unreadable, TypeError, AttributeError, ValueError):
-                # A config that pytest refuses, or a value of a type that no rule here expects: fail closed
-                # to the default, never "a check of the batch stopped" (R3-6).
-                return FileRule(DEFAULT_PATTERNS, f"the pytest default, because {path} cannot be read")
+        found = folder_config(top, tree_hash, directory)
+        if found is not None:
+            return found[1]
     return FileRule(DEFAULT_PATTERNS, "the pytest default")
+
+
+def path_rules(top: Path, tree_hash: str, folder: str, path: str) -> list[FileRule]:
+    """Ruling 48 (a): the rule of the gate folder, and the rule of each config below it on the way to ``path``.
+
+    pytest takes its config from the folder of its arguments, and a record
+    holds no command text, so a file is a test file only when each of these
+    rules names it: it fails closed. ``path`` is from the top.
+    """
+    rules = [file_rule(top, tree_hash, folder)]
+    base = "" if folder in ("", ".") else f"{folder}/"
+    if not path.startswith(base):
+        return rules
+    parts = PurePosixPath(path[len(base):]).parts[:-1]
+    for end in range(1, len(parts) + 1):
+        found = folder_config(top, tree_hash, base + "/".join(parts[:end]))
+        if found is not None:
+            rules.append(found[1])
+    return rules
+
+
+def folder_config(top: Path, tree_hash: str, directory: str) -> tuple[str, FileRule] | None:
+    """The pytest config file of ``directory`` itself and its rule, or None when the folder holds no pytest config.
+
+    The file is the first of ``CONFIG_NAMES`` that holds pytest config, as
+    pytest reads one folder. A tree hash names its content, so the answer
+    for one folder is kept.
+    """
+    return _folder_config(str(Path(top)), tree_hash, directory)
+
+
+@functools.lru_cache(maxsize=256)
+def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileRule] | None:
+    for name in CONFIG_NAMES:
+        path = name if directory == "." else f"{directory}/{name}"
+        code, data = tree.git(Path(top), "cat-file", "blob", f"{tree_hash}:{path}")
+        if code != 0:
+            continue
+        try:
+            found = _config(name, data)
+            if found is not None:
+                values, mode = found
+                globs = DEFAULT_DOCTEST_GLOBS + _doctest_globs(values.get("addopts"), mode)
+                return path, FileRule(_patterns(values.get("python_files"), mode), path, globs)
+        except (_Unreadable, TypeError, AttributeError, ValueError):
+            # A config that pytest refuses, or a value of a type that no rule here expects: fail closed
+            # to the default, never "a check of the batch stopped" (R3-6).
+            return path, FileRule(DEFAULT_PATTERNS, f"the pytest default, because {path} cannot be read")
+    return None
+
+
+def rootdir_shift(top: Path, tree_hash: str, folder: str, files) -> tuple[str, str] | None:
+    """Ruling 48 (b): (a file, the config of a subfolder) when pytest named its files from that subfolder.
+
+    ``files`` are the files of the pytest IDs, as pytest names them. A file
+    that the tree holds from the gate folder, or from the top (ruling 36),
+    is not a shift. A file that the tree holds only below a subfolder of the
+    gate folder whose own pytest config made pytest take that rootdir is a
+    shift: ``collect`` refuses it and never guesses an ID across two rootdirs.
+    """
+    entries = treefiles.tree_entries(top, tree_hash)
+    base = "" if folder in ("", ".") else f"{folder}/"
+    homes = sorted({path.rsplit("/", 1)[0] for path in entries
+                    if path.startswith(base) and "/" in path[len(base):]
+                    and PurePosixPath(path).name in CONFIG_NAMES})
+    for name in sorted(files):
+        if f"{base}{name}" in entries or name in entries:
+            continue
+        for home in homes:
+            if f"{home}/{name}" in entries:
+                config = folder_config(top, tree_hash, home)
+                if config is not None:
+                    return name, config[0]
+    return None
 
 
 def _folders(folder: str) -> list[str]:

@@ -68,7 +68,10 @@ def _pytest_in_source(check: Check, sides: Sides, deleted: Sequence[str], batch:
     The patterns come from the pytest config of the before tree, from the
     gate folder up (``pytest_files.file_rule``). The amendment: a file is a
     test file only when the config of ``base_tree`` names it too, so a batch
-    commit that widens ``python_files`` deletes nothing more. A file that is
+    commit that widens ``python_files`` deletes nothing more. Ruling 48 (a):
+    each pytest config on the path from the gate folder down to the file
+    must name it too, because pytest takes its config from the folder of
+    its arguments, which a record cannot show. A file that is
     not ``.py`` is a test file only when a doctest glob names it (R3-4):
     ``test*.txt``, or a ``--doctest-glob`` of the ``addopts`` of the config.
     """
@@ -76,11 +79,14 @@ def _pytest_in_source(check: Check, sides: Sides, deleted: Sequence[str], batch:
     if not files:
         return []
     top, folder, before = Path(check.place.top), sides.before.folder, sides.before.tree.tree
-    rules = [(pytest_files.file_rule(top, before, folder), "")]
+    trees = [(before, "")]
     if check.ledger["base_tree"] != before:
-        rules.append((pytest_files.file_rule(top, check.ledger["base_tree"], folder), ", in base_tree"))
+        trees.append((check.ledger["base_tree"], ", in base_tree"))
     problems = []
     for path in files:
+        # Ruling 48 (a): each config on the path from the gate folder down to the file, in both trees.
+        rules = [(rule, where) for tree_hash, where in trees
+                 for rule in pytest_files.path_rules(top, tree_hash, folder, path)]
         refused = next(((rule, where) for rule, where in rules if not rule.names(path)), None)
         if refused is not None:
             shown = one_line(refused[0].shown(path) + refused[1])

@@ -1160,6 +1160,51 @@ def test_the_doctest_glob_of_addopts_names_the_file_that_a_real_pytest_collects(
                                                                           "d").names("proj/README.md")
 
 
+@pytest.mark.parametrize("gone,shown", [
+    # Ruling 48 (a): a file is a test file only when every config from the gate folder down to its folder names it.
+    ("proj/tests/test_b.py", "check_*.py test_check_*.py of proj/tests/pytest.ini"),
+    ("proj/tests/check_a.py", "test_*.py *_test.py of the pytest default"),
+    ("proj/tests/test_check_c.py", None),
+    ("proj/other/test_d.py", None),
+])
+def test_each_config_on_the_path_from_the_gate_folder_must_name_the_file(repo, gone, shown):
+    files = {"proj/tests/pytest.ini": b"[pytest]\npython_files = check_*.py test_check_*.py\n", gone:
+             b"def test_one():\n    pass\n", "proj/keep/test_keep2.py": b"def test_k():\n    pass\n"}
+    for path, data in files.items():
+        (repo.top / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / path).write_bytes(data)
+    commit, tree_hash = commit_all(repo.repo, "a config below the gate folder")
+    after = commit_without(repo, gone)
+    name = gone.removeprefix("proj/")
+    sides = Sides(IdSet(ids=Counter({f"{name}::test_one": 1}), tree=TreeId(commit=commit, tree=tree_hash, clean=True),
+                        command_sha=GATE, states=None, files=frozenset({name}), folder="proj", runner="pytest"),
+                  IdSet(ids=Counter(), tree=after, command_sha=GATE, states=None, files=frozenset(), folder="proj",
+                        runner="pytest"))
+    ledger_value = make_ledger(repo, [], base_tree=tree_hash)
+    found = deletions.deleted_problems(sides, Check(ledger=ledger_value, place=repo.place), 1, lambda: None)
+    assert texts(found) == ([] if shown is None else [pytest_in_source(gone, shown)])
+
+
+def test_collect_refuses_a_pytest_listing_whose_rootdir_is_a_subfolder_with_its_own_config(repo, here,
+                                                                                           monkeypatch):
+    # Ruling 48 (b), the round 3 probe: "pytest tests" with a tests/pytest.ini takes the rootdir tests/, so the IDs
+    # name test_calc.py, not tests/test_calc.py. collect refuses the run and names that config; it never guesses.
+    (repo.top / "tests" / "pytest.ini").write_bytes(b"[pytest]\npython_files = test_*.py\n")
+    commit_all(repo.repo, "a config in tests/")
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")  # a real pytest writes no __pycache__ into the tree
+    argv = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
+            "tests"]
+    result = invoke("collect", "--runner", "pytest", "--", *argv)
+    assert result.exit_code == 1, result.stderr
+    assert has_line(result, "the pytest IDs name their files from tests, not from the gate folder . (such as "
+                            "test_calc.py): pytest took its rootdir from tests/pytest.ini, so run the gate from "
+                            "tests; collect stores nothing"), result.stderr
+    assert store.collection_ids(repo.place.store) == set()
+    # The control: with no path argument, pytest keeps its rootdir at the gate folder, and collect stores the IDs.
+    result = invoke("collect", "--runner", "pytest", "--", *argv[:-1])
+    assert result.exit_code == 0, result.stderr
+
+
 def test_the_config_of_the_gate_folder_wins_over_the_config_above_it(repo):
     from jacked.testdiet import pytest_files
 

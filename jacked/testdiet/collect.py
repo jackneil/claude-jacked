@@ -25,7 +25,7 @@ from pathlib import Path
 
 import click
 
-from jacked.testdiet import checkrecord, history, ids, listing, process, record, store, tree
+from jacked.testdiet import checkrecord, history, ids, listing, process, pytest_files, record, store, tree
 from jacked.testdiet.ledger import (
     link_problem,
     load_ledger,
@@ -38,6 +38,7 @@ from jacked.testdiet.ledger_model import (
     LedgerError,
     LedgerPlace,
     Problem,
+    file_of,
     is_hex,
     is_run_folder,
 )
@@ -153,6 +154,11 @@ def _collect(argv: list[str], cwd: Path, runner: str, signals: process.Signals) 
         emit("the list command changed the tree, so collect stores nothing. Add the files that it writes to "
              ".gitignore.")
         return 1, None
+    if runner == "pytest":
+        shift = _rootdir_shift(top, before.tree, folder, found)
+        if shift is not None:
+            emit(shift)
+            return 1, None
     collection = store.Collection(id=history.new_run_id(), created=record.now_utc(), runner=runner,
                                   folder=folder, command_sha=tree.command_sha(list(argv), folder=folder),
                                   tree=before, ids=tuple(found))
@@ -283,6 +289,19 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
         return 1
     emit(f"batch {batch} checked; commit the ledger before the next collect.")
     return 0
+
+
+def _rootdir_shift(top: Path, tree_hash: str, folder: str, found: Sequence[str]) -> str | None:
+    """Ruling 48 (b): the line of a pytest listing whose files come from a subfolder with its own config, or None."""
+    files = {file_of("pytest", test_id) for test_id in found} - {None}
+    shift = pytest_files.rootdir_shift(top, tree_hash, folder, files)
+    if shift is None:
+        return None
+    name, config = shift
+    home = config.rsplit("/", 1)[0]
+    return (f"the pytest IDs name their files from {one_line(home)}, not from the gate folder {one_line(folder)} "
+            f"(such as {one_line(name)}): pytest took its rootdir from {one_line(config)}, so run the gate from "
+            f"{one_line(home)}; collect stores nothing and never guesses an ID across two rootdirs.")
 
 
 def _check_refs(request: IdsRequest, led: _Ledger) -> tuple[list[Problem], Sides | None]:
