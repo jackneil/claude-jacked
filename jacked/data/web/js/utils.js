@@ -91,25 +91,6 @@ function formatTimeRemaining(seconds) {
 }
 
 // ---------------------------------------------------------------------------
-// ISO timestamp time-ago (used by sessions and accounts)
-// ---------------------------------------------------------------------------
-function formatTimeAgo(isoStr) {
-    try {
-        const then = parseUTCDate(isoStr);
-        const diffMs = Date.now() - then.getTime();
-        if (diffMs < 0) return '';
-        const mins = Math.floor(diffMs / 60000);
-        if (mins < 1) return 'just now';
-        if (mins < 60) return `${mins}m ago`;
-        const hrs = Math.floor(mins / 60);
-        if (hrs < 24) return `${hrs}h ago`;
-        return `${Math.floor(hrs / 24)}d ago`;
-    } catch {
-        return '';
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Time values in rendered markup
 //
 // A text that changes with the clock ("5m ago", a countdown, a time left)

@@ -27,9 +27,7 @@ function renderSwapPauseState(s) {
             if (typeof noteTimeBoundary === 'function') noteTimeBoundary(pauseEnd.getTime());
             // The time left is a time value (utils.js): formatTimeElements()
             // fills it, so the markup does not change each minute.
-            pauseLabel = typeof timeValueSpan === 'function'
-                ? timeValueSpan(pauseEnd.getTime(), 'pause-left')
-                : escapeHtml(timeValueTextFallback(remainMs));
+            pauseLabel = timeValueSpan(pauseEnd.getTime(), 'pause-left');
         }
     }
 
@@ -60,10 +58,4 @@ function renderSwapPauseState(s) {
             </div>
         </div>
     `;
-}
-
-/** The pause time left ("1h 5m", "12m") when utils.js is not loaded. */
-function timeValueTextFallback(remainMs) {
-    const remainMin = Math.ceil(remainMs / 60000);
-    return remainMin >= 60 ? `${Math.floor(remainMin / 60)}h ${remainMin % 60}m` : `${remainMin}m`;
 }

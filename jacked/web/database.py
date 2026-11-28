@@ -2815,20 +2815,6 @@ class Database:
             )
             return cursor.lastrowid or 0
 
-    def list_agent_invocations(self, limit: int = 100) -> list[dict]:
-        """List recent agent invocations.
-
-        >>> db = Database(":memory:")
-        >>> db.list_agent_invocations()
-        []
-        """
-        with self._reader() as conn:
-            cursor = conn.execute(
-                "SELECT * FROM agent_invocations ORDER BY timestamp DESC LIMIT ?",
-                (limit,),
-            )
-            return [dict(row) for row in cursor.fetchall()]
-
     # ==================================================================
     # Hook Executions
     # ==================================================================
@@ -2910,28 +2896,6 @@ class Database:
                 ),
             )
             return cursor.lastrowid or 0
-
-    def list_lessons(
-        self, status: Optional[str] = None, limit: int = 100
-    ) -> list[dict]:
-        """List lessons, optionally filtered by status.
-
-        >>> db = Database(":memory:")
-        >>> db.list_lessons()
-        []
-        """
-        with self._reader() as conn:
-            if status:
-                cursor = conn.execute(
-                    "SELECT * FROM lessons WHERE status = ? ORDER BY updated_at DESC LIMIT ?",
-                    (status, limit),
-                )
-            else:
-                cursor = conn.execute(
-                    "SELECT * FROM lessons ORDER BY updated_at DESC LIMIT ?",
-                    (limit,),
-                )
-            return [dict(row) for row in cursor.fetchall()]
 
     def update_lesson(self, lesson_id: int, **kwargs: Any) -> bool:
         """Update a lesson.

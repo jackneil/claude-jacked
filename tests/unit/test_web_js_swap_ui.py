@@ -29,11 +29,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Minimal DOM/window/api stubs, then a direct (sloppy-mode) eval of the
-# target file so its function declarations leak into module scope where
-# the appended test snippet can call them. eval is safe here: it only
-# executes first-party component source checked into this repo (the
-# files under test), never external or user-supplied input — and it is
-# the only way to load non-module browser scripts for unit testing.
+# target file (auto-swap.js after utils.js and before its split scripts, as
+# on the page; escapeHtml stays the string stub) into module scope. eval is
+# safe here: it only executes first-party component source checked into
+# this repo (the files under test), never external or user-supplied input,
+# and it is the only way to load non-module browser scripts for unit testing.
 _HARNESS = r"""
 const fs = require('fs');
 const TARGET = __TARGET__;
@@ -139,10 +139,7 @@ const SRC = fs.readFileSync(TARGET, 'utf8');
 if (TARGET.endsWith('websocket.js')) {
     eval(SRC + '\n;global.__jackedWS = jackedWS;');
 } else {
-    // auto-swap.js with its split scripts (the pause block, the decision
-    // detail row and the swap log), as on the page.
-    const split = (name) => fs.readFileSync(TARGET.replace(/auto-swap\.js$/, name), 'utf8');
-    eval(TARGET.endsWith('auto-swap.js') ? [SRC, split('auto-swap-pause.js'), split('decision-detail.js'), split('swap-log.js')].join('\n;\n') : SRC);
+    eval(TARGET.endsWith('auto-swap.js') ? [fs.readFileSync(TARGET.replace(/components[\\/]auto-swap\.js$/, 'utils.js'), 'utf8'), SRC, ...['auto-swap-pause.js', 'decision-detail.js', 'swap-log.js'].map((n) => fs.readFileSync(TARGET.replace(/auto-swap\.js$/, n), 'utf8'))].join('\n;\n') + '\n;escapeHtml = global.escapeHtml;' : SRC);
 }
 """
 
@@ -162,8 +159,7 @@ def _run_js(tmp_path, snippet, js_file=AUTO_SWAP_JS):
 
 @pytest.mark.parametrize(
     "js_file",
-    [AUTO_SWAP_JS, AUTO_SWAP_JS.with_name("auto-swap-pause.js"), AUTO_SWAP_JS.with_name("decision-detail.js"),
-     ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, WEBSOCKET_JS, UTILS_JS],
+    [AUTO_SWAP_JS, *(AUTO_SWAP_JS.with_name(n) for n in ("auto-swap-pause.js", "decision-detail.js", "swap-log.js")), ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, WEBSOCKET_JS, UTILS_JS],
     ids=lambda p: p.name,
 )
 def test_node_syntax_check(js_file):
