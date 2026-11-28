@@ -20,7 +20,7 @@ from typing import TypeVar
 
 from jacked.public_errors import describe
 from jacked.testdiet import history, junit, tree
-from jacked.testdiet.views import recorded_count
+from jacked.testdiet.views_render import recorded_count
 from jacked.testdiet import machine as identity
 from jacked.testdiet.model import (
     DEFAULT_TOP,

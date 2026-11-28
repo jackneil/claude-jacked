@@ -11,7 +11,7 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import history, history_prune, record, tree, views
+from jacked.testdiet import history, history_prune, record, tree, views, views_render
 from jacked.testdiet import machine as identity
 from tests._testdiet import git as _git
 from tests._testdiet import skip_or_fail_in_ci
@@ -67,14 +67,14 @@ def test_files_for_half_counts_the_fewest_files_that_hold_half_the_seconds(store
     assert [r["seconds"] for r in result["files"]] == [10.0, 5.0, 3.0, 1.0, 1.0, None]
     assert result["files_for_half"] == 1
     assert result["file_count"] == 6
-    assert "files that hold half the seconds: 1 of 6" in views.render_profile(result)
+    assert "files that hold half the seconds: 1 of 6" in views_render.render_profile(result)
 
 
 def test_profile_uses_the_machine_of_the_newest_full_run_and_prints_it(store):
     result = views.profile(store)
     newest_full = next(m for m in history.iter_runs(store) if m.kind == "full")
     assert (result["machine"], result["run"]) == ("local", newest_full.id)
-    assert "machine: local (the machine of the newest full run)" in views.render_profile(result)
+    assert "machine: local (the machine of the newest full run)" in views_render.render_profile(result)
     # A newer targeted run of ci does not move the view. A newer full run does.
     store_run(store, "20261126T080000", exit_code=0, tests=[make_case("ci::t", "t.py", 1.0)],
               kind="targeted", machine="ci", machine_id=None, source="record", command_sha=None)
@@ -92,7 +92,7 @@ def test_profile_reads_a_record_of_a_different_machine_with_the_machine_flag(sto
     assert result["machine"] == "ci" and result["run"] == ci_full[0].id
     assert result["total_test_seconds"] == 1.5
     assert {r["file"] for r in result["files"]} == {"tests/test_calc.py"}
-    assert "machine: ci (the machine label that you gave)" in views.render_profile(result)
+    assert "machine: ci (the machine label that you gave)" in views_render.render_profile(result)
     with pytest.raises(views.ViewError, match="no run of the machine nobody"):
         views.profile(store, machine="nobody")
     local_run = views.profile(store)["run"]
@@ -138,15 +138,15 @@ def test_setup_share_is_none_for_a_junit_record(store):
     for machine in (None, "ci"):
         result = views.profile(store, machine=machine)
         assert "setup_share" in result and result["setup_share"] is None
-        assert "setup share" not in views.render_profile(result)
-        assert json.loads(views.to_json(result))["setup_share"] is None
+        assert "setup share" not in views_render.render_profile(result)
+        assert json.loads(views_render.to_json(result))["setup_share"] is None
 
 
 def test_json_output_is_not_shortened_and_the_text_says_what_it_hides(store, repo):
     result = views.profile(store, top=2)
     assert len(result["files"]) == 6 and len(result["tests"]) == 7
     assert result["hidden_rows"] == {"files": 4, "tests": 5}
-    text = views.render_profile(result)
+    text = views_render.render_profile(result)
     assert "4 more files are not shown" in text and "5 more tests are not shown" in text
     assert "tests/test_c.py" not in text
     # The command: --json holds every row, also with --top.
@@ -166,8 +166,8 @@ def test_no_view_prints_a_machine_id(store, capsys):
     for machine in (None, "ci"):
         p = views.profile(store, machine=machine, top=None)
         h = views.history(store, machine=machine)
-        print(views.render_profile(p), views.to_json(p), views.render_history(h),
-              views.to_json(h))
+        print(views_render.render_profile(p), views_render.to_json(p), views_render.render_history(h),
+              views_render.to_json(h))
     out, err = capsys.readouterr()
     for text in (out, err):
         assert LOCAL_ID not in text and LOCAL_TWIN_ID not in text
@@ -183,8 +183,8 @@ def test_history_groups_red_runs_by_failing_set(store):
     # The red runs hold no default-branch value: the count is empty, not 0.
     assert (group["trees_unknown"], group["on_default_branch"], group["on_default_branch_unknown"]) == \
         (0, None, 3)
-    assert "on the default branch: not recorded (3 runs)," in views.render_history(result)
-    assert FAILING_ID in views.render_history(result)
+    assert "on the default branch: not recorded (3 runs)," in views_render.render_history(result)
+    assert FAILING_ID in views_render.render_history(result)
     # The ci record with the same set is a run of a different machine.
     ci = views.history(store, machine="ci")["failing_sets"]
     assert [(s["sig"], s["runs"]) for s in ci] == [(group["sig"], 1)]
@@ -194,7 +194,7 @@ def test_history_lists_a_tree_that_ran_green_two_times(store):
     result = views.history(store)
     assert result["repeated_green"] == [{"tree": TREE_1, "command_sha": COMMAND, "runs": 3}]
     assert TREE_2 not in json.dumps(result["repeated_green"])  # red runs are not green
-    assert f"3 runs, tree {TREE_1[:12]}" in views.render_history(result)
+    assert f"3 runs, tree {TREE_1[:12]}" in views_render.render_history(result)
     assert views.history(store, machine="ci")["repeated_green"] == []
 
 
@@ -217,7 +217,7 @@ def test_history_counts_each_verdict(store):
     ci = views.history(store, machine="ci")
     assert ci["verdicts"] == {"passed": 1, "failed": 0, "conflict": 1, "no-data": 1, "unknown": 1}
     assert ci["failing_counts"] == [1, 0, 0]  # the run with no report has no count
-    assert "verdicts: passed 3, failed 3, conflict 0, no-data 0, unknown 0" in views.render_history(local)
+    assert "verdicts: passed 3, failed 3, conflict 0, no-data 0, unknown 0" in views_render.render_history(local)
     # --days keeps the runs of the last N days by the run-ID time.
     now = datetime(2026, 11, 25, 12, tzinfo=timezone.utc)
     assert views.history(store, days=3, now=now)["verdicts"]["failed"] == 1
@@ -231,13 +231,13 @@ def test_a_test_with_no_seconds_is_not_counted_as_zero_seconds(store):
     assert result["tests_without_seconds"] == 1
     assert result["files"][-1] == {"file": "tests/test_f.py", "seconds": None, "tests": 1}
     assert result["tests"][-1] == {"id": "tests/test_f.py::test_no_time", "seconds": None}
-    line = next(x for x in views.render_profile(result).splitlines() if "test_f.py " in x + " ")
+    line = next(x for x in views_render.render_profile(result).splitlines() if "test_f.py " in x + " ")
     assert "0" not in line.replace("tests/test_f.py", "")
     only = store_run(store, "20261126T080000", exit_code=0, tests=[make_case("n::t", "n.py", None)])
     empty = views.profile(store, only)
     assert (empty["total_test_seconds"], empty["files_for_half"]) == (None, None)
-    assert "test seconds: no time recorded\n" in views.render_profile(empty) + "\n"
-    assert json.loads(views.to_json(empty))["total_test_seconds"] is None
+    assert "test seconds: no time recorded\n" in views_render.render_profile(empty) + "\n"
+    assert json.loads(views_render.to_json(empty))["total_test_seconds"] is None
 
 
 def test_profile_says_no_kind_for_a_run_that_has_no_kind(store):
@@ -245,10 +245,10 @@ def test_profile_says_no_kind_for_a_run_that_has_no_kind(store):
     run_id = store_run(store, "20261126T090000", exit_code=0, tests=[make_case("k::t", "k.py", 1.0)], kind=None)
     result = views.profile(store, run_id)
     assert result["kind"] is None
-    header = next(x for x in views.render_profile(result).splitlines() if x.startswith("run: "))
+    header = next(x for x in views_render.render_profile(result).splitlines() if x.startswith("run: "))
     assert "kind not given, verdict passed" in header
     assert "kind ," not in header
-    assert json.loads(views.to_json(result))["kind"] is None
+    assert json.loads(views_render.to_json(result))["kind"] is None
 
 
 def test_cli_prune_prints_each_run_that_it_deletes(repo, monkeypatch):
@@ -350,11 +350,11 @@ def test_profile_of_a_run_with_no_tests_file_has_empty_counts(store):
     no_report = next(m.id for m in history.iter_runs(store) if m.verdict == "no-data")
     for run_id in (no_report, _damaged(store)):
         result = views.profile(store, run_id)
-        data = json.loads(views.to_json(result))
+        data = json.loads(views_render.to_json(result))
         assert (data["file_count"], data["tests_without_seconds"], data["files_for_half"],
                 data["total_test_seconds"]) == (None, None, None, None)
         assert data["files"] == [] and data["tests"] == []
-        text = views.render_profile(result)
+        text = views_render.render_profile(result)
         assert "the run has no tests file." in text
         assert " of 0" not in text and "None" not in text
 
@@ -386,14 +386,14 @@ def test_a_bad_machine_label_or_identity_reads_as_empty_and_the_run_stays(repo):
     # The run with no identity is its own machine; its other machines hold "(no label)".
     other = views.history(store, machine="local")
     assert other["runs"] == 1 and other["other_machines"] == ["(no label)"]
-    assert "(no label)" in views.render_history(other)
+    assert "(no label)" in views_render.render_history(other)
     assert views.profile(store, no_label)["machine"] is None
 
 
 def test_a_line_break_in_a_test_id_cannot_add_a_line(store):
     store_run(store, "20261126T080000", exit_code=1,
               tests=[make_case("t::x\nmachine: ci (fake)", "t\nf.py", 1.0, "failed")])
-    for text in (views.render_profile(views.profile(store)), views.render_history(views.history(store))):
+    for text in (views_render.render_profile(views.profile(store)), views_render.render_history(views.history(store))):
         assert not any(line.startswith("machine: ci") for line in text.splitlines())
         assert "t::x\\nmachine: ci (fake)" in text
 
@@ -449,9 +449,9 @@ def test_profile_says_no_time_recorded_when_no_file_has_seconds(store):
                      tests=[make_case("n::t", "n.py", None), make_case("m::t", "m.py", None)])
     result = views.profile(store, only)
     assert (result["files_for_half"], result["total_test_seconds"]) == (None, None)
-    text = views.render_profile(result)
+    text = views_render.render_profile(result)
     assert _one_line(text, "files that hold half") == "files that hold half the seconds: no time recorded"
-    assert json.loads(views.to_json(result))["files_for_half"] is None
+    assert json.loads(views_render.to_json(result))["files_for_half"] is None
 
 
 def test_profile_says_every_file_took_0_seconds_when_the_times_are_0(store):
@@ -459,7 +459,7 @@ def test_profile_says_every_file_took_0_seconds_when_the_times_are_0(store):
                      tests=[make_case("n::t", "n.py", 0.0), make_case("m::t", "m.py", 0.0)])
     result = views.profile(store, only)
     assert (result["files_for_half"], result["total_test_seconds"]) == (None, 0.0)
-    text = views.render_profile(result)
+    text = views_render.render_profile(result)
     assert _one_line(text, "files that hold half") == "files that hold half the seconds: every file took 0 seconds"
     assert _one_line(text, "test seconds") == "test seconds: 0"
 
@@ -469,12 +469,12 @@ def test_profile_says_every_file_with_a_time_took_0_seconds_when_some_files_have
                      tests=[make_case("n::t", "n.py", 0.0), make_case("m::t", "m.py", None)])
     result = views.profile(store, only)
     assert (result["files_for_half"], result["total_test_seconds"]) == (None, 0.0)
-    line = _one_line(views.render_profile(result), "files that hold half")
+    line = _one_line(views_render.render_profile(result), "files that hold half")
     assert line == "files that hold half the seconds: every file with a time took 0 seconds"
 
 
 def test_profile_table_rows_with_no_seconds_say_no_time(store):
-    text = views.render_profile(views.profile(store))
+    text = views_render.render_profile(views.profile(store))
     rows = [x.split() for x in text.splitlines() if x.lstrip().startswith("no time ")]
     assert rows == [["no", "time", "1", "tests/test_f.py"], ["no", "time", "tests/test_f.py::test_no_time"]]
 
@@ -484,7 +484,7 @@ def test_profile_repeat_line_with_no_wall_time_says_no_time_recorded(store):
     assert result["repeats"]
     result["repeats"][0].update(wall_min=None, wall_max=None, test_seconds_min=None, test_seconds_max=None)
     tree = result["repeats"][0]["tree"][:12]
-    (line,) = [x for x in views.render_profile(result).splitlines() if f", {tree} " in x]
+    (line,) = [x for x in views_render.render_profile(result).splitlines() if f", {tree} " in x]
     assert "wall no time recorded, test seconds no time recorded," in line
     assert " -" not in line and "- " not in line
 
@@ -492,20 +492,20 @@ def test_profile_repeat_line_with_no_wall_time_says_no_time_recorded(store):
 def test_history_size_line_of_a_folder_that_cannot_be_read(store):
     result = views.history(store)
     result["size_bytes"] = None
-    line = _one_line(views.render_history(result), "size of the history")
+    line = _one_line(views_render.render_history(result), "size of the history")
     assert line == "size of the history: the folder cannot be read"
     result["size_bytes"] = 0
-    assert _one_line(views.render_history(result), "size of") == "size of the history: 0 bytes"
+    assert _one_line(views_render.render_history(result), "size of") == "size of the history: 0 bytes"
 
 
 def test_history_failing_set_counts_that_only_some_runs_hold(store):
     result = views.history(store)
     group = result["failing_sets"][0]
     group.update(trees=1, trees_unknown=2, on_default_branch=1, on_default_branch_unknown=2)
-    line = views.render_history(result)
+    line = views_render.render_history(result)
     assert "trees: 1 (2 not recorded), on the default branch: 1 (2 not recorded)," in line
     group.update(trees=None, trees_unknown=3, on_default_branch=0, on_default_branch_unknown=0)
-    line = views.render_history(result)
+    line = views_render.render_history(result)
     assert "trees: not recorded (3 runs), on the default branch: 0," in line
 
 
@@ -582,7 +582,7 @@ def test_a_record_with_no_start_time_verdict_or_source_prints_text(tmp_path):
         for key in ("started", "verdict", "source"):
             raw.pop(key)
         path.write_bytes(_json.dumps(raw).encode("ascii"))
-    texts = [views.render_profile(views.profile(store)), views.render_history(views.history(store))]
+    texts = [views_render.render_profile(views.profile(store)), views_render.render_history(views.history(store))]
     meta = next(m for m in history.iter_runs(store) if m.id == now)
     texts += [_record.seen_line(meta), _record.repeat_notice(store, meta)]
     for text in texts:

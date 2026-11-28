@@ -223,6 +223,7 @@ def _store_or_exit() -> Path:
 def profile_command(run_id, machine, top, as_json):
     """Show where the time of a run goes, by file and by test."""
     from jacked.testdiet import views as _views
+    from jacked.testdiet import views_render as _render
 
     store = _store_or_exit()
     try:
@@ -230,7 +231,7 @@ def profile_command(run_id, machine, top, as_json):
     except _views.ViewError as exc:
         _model.emit(str(exc))
         raise SystemExit(1)
-    click.echo(_views.to_json(result) if as_json else _views.render_profile(result))
+    click.echo(_render.to_json(result) if as_json else _render.render_profile(result))
 
 
 @recorder_group.command(name="history")
@@ -242,6 +243,7 @@ def profile_command(run_id, machine, top, as_json):
 def history_command(machine, days, as_json):
     """Show the runs of one machine: verdicts, failing sets, flaky tests and green repeats."""
     from jacked.testdiet import views as _views
+    from jacked.testdiet import views_render as _render
 
     store = _store_or_exit()
     try:
@@ -249,7 +251,7 @@ def history_command(machine, days, as_json):
     except _views.ViewError as exc:
         _model.emit(str(exc))
         raise SystemExit(1)
-    click.echo(_views.to_json(result) if as_json else _views.render_history(result))
+    click.echo(_render.to_json(result) if as_json else _render.render_history(result))
 
 
 @recorder_group.command(name="prune")

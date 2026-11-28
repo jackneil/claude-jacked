@@ -1098,6 +1098,7 @@ def test_a_recorder_step_error_logs_no_traceback_at_warning(repo, monkeypatch, c
 
 def test_the_notice_and_history_give_one_summary_of_a_failing_set(tmp_path):
     from jacked.testdiet import views
+    from jacked.testdiet import views_render
     from tests._testdiet import make_case, store_run
 
     store = tmp_path / "store"
@@ -1109,9 +1110,9 @@ def test_the_notice_and_history_give_one_summary_of_a_failing_set(tmp_path):
     notice = record.repeat_notice(store, meta).splitlines()[0]
     assert "on the default branch: not recorded (2 runs)" in notice and " 0 " not in notice
     assert "trees: 1 (1 not recorded)" in notice
-    text = views.render_history(views.history(store))
+    text = views_render.render_history(views.history(store))
     assert "trees: 1 (1 not recorded), on the default branch: not recorded (3 runs)" in text
-    assert views.recorded_count(None, 1, 1) == "not recorded (1 run)"
+    assert views_render.recorded_count(None, 1, 1) == "not recorded (1 run)"
 
 
 @ROOT_OR_WINDOWS
