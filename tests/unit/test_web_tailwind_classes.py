@@ -13,7 +13,8 @@ import re
 
 import pytest
 
-from tests._js_class_lexer import GLUED_PARTS, UTILITY_ROOTS, VARIANTS, Lexer, bare_utility, js_class_tokens, utility_parts
+from tests._js_class_lexer import GLUED_PARTS, Lexer, js_class_tokens
+from tests._tailwind_utility_parts import UTILITY_ROOTS, VARIANTS, bare_utility, utility_parts
 from tests.unit.test_web_tailwind_build import CONFIG, CSS, HOUSE_CSS, WEB, _page_parts, _pages, _read, _scripts
 
 
