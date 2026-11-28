@@ -12,11 +12,11 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import baseline, ids, loss, pytest_files, tree
+from jacked.testdiet import baseline, ids, loss, pytest_files, tree, treefiles
 from jacked.testdiet.idset import Sides, deleted_paths, side_paths
 from jacked.testdiet.ledger import run_folder
 from jacked.testdiet.ledger_model import Check, Problem, baseline_files, is_run_file
-from jacked.testdiet.model import SCRIPT_FILE_RE, git_name, one_line
+from jacked.testdiet.model import SCRIPT_FILE_RE, one_line
 
 #: The files that a batch can delete with a folder that it emptied of its tests (ruling 34).
 EMPTIED_FOLDER_FILES = ("__init__.py", "conftest.py")
@@ -93,23 +93,16 @@ def _vitest_in_source(top: Path, tree_hash: str, paths: Sequence[str]) -> set[st
     """Each script file of ``paths`` whose body in ``tree_hash`` holds ``ids.VITEST_IN_SOURCE``.
 
     No path goes on a command line (R2-14: Windows limits one to 32,767
-    characters): one ``git ls-tree -r -z`` gives the blob of each path, and
+    characters): the one listing of the tree (``treefiles.tree_entries``,
+    which ``side_paths`` read too, R3-7) gives the blob of each path, and
     ``loss.read_blobs`` reads the bodies with one ``git cat-file --batch``
     on standard input. A git failure raises, so the batch fails closed.
     """
     scripts = {path for path in paths if SCRIPT_FILE_RE.search(path)}
     if not scripts:
         return set()
-    code, out = tree.git(top, "ls-tree", "-r", "-z", "--end-of-options", tree_hash)
-    if code != 0:
-        raise tree.TreeError(f"git ls-tree exited with {code}; a tree object can be missing")
-    blobs: dict[str, str] = {}
-    for item in out.split(b"\0"):
-        meta, _, name = item.partition(b"\t")
-        fields = meta.split()
-        path = git_name(name)
-        if len(fields) == 3 and fields[1] == b"blob" and path in scripts:
-            blobs[path] = fields[2].decode("ascii")
+    entries = treefiles.tree_entries(top, tree_hash)
+    blobs = {path: entries[path] for path in scripts if entries.get(path)}
     bodies = loss.read_blobs(top, sorted(set(blobs.values())), {})
     marker = ids.VITEST_IN_SOURCE.encode()
     return {path for path, blob in blobs.items() if marker in bodies[blob].tobytes()}

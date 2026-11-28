@@ -1163,6 +1163,32 @@ def test_the_deletion_rule_reads_the_before_tree_of_a_subfolder_gate_one_time(re
     assert found == [] and calls.count(tree_hash) == 1
 
 
+def test_a_vitest_batch_in_a_subfolder_lists_the_before_tree_one_time(repo, monkeypatch):
+    # R3-7: side_paths and the vitest in-source check read one listing of the before tree. The R2-13 test patched
+    # only treefiles.tree_paths, so it could not see the second "git ls-tree -r" of _vitest_in_source.
+    (repo.top / "app" / "src").mkdir(parents=True)
+    (repo.top / "app" / "src" / "a.test.js").write_bytes(b"test('a', () => {});\n")
+    commit, tree_hash = commit_all(repo.repo, "a vitest gate in app")
+    after = commit_without(repo, "app/src/a.test.js")
+    test_id = "src/a.test.js > a"
+    sides = Sides(IdSet(ids=Counter({test_id: 1}), tree=TreeId(commit=commit, tree=tree_hash, clean=True),
+                        command_sha=GATE, states=None, files=frozenset({"src/a.test.js"}), folder="app",
+                        runner="vitest"),
+                  IdSet(ids=Counter(), tree=after, command_sha=GATE, states=None, files=frozenset(), folder="app",
+                        runner="vitest"))
+    listed = []
+    real = tree.git
+
+    def spy(top, *args, **kwargs):
+        if "ls-tree" in args and tree_hash in args:
+            listed.append(args)
+        return real(top, *args, **kwargs)
+
+    monkeypatch.setattr(tree, "git", spy)
+    found = deletions.deleted_problems(sides, Check(ledger=make_ledger(repo, []), place=repo.place), 1, lambda: None)
+    assert found == [] and len(listed) == 1, listed
+
+
 @pytest.mark.parametrize("name", ["src/a b.js", pytest.param("src/a\nb.js", marks=pytest.mark.skipif(
     os.name == "nt", reason="Windows refuses a file name with a newline")), "src/caf\u00e9.js"])
 def test_the_vitest_in_source_check_reads_the_body_of_any_path(repo, monkeypatch, name):

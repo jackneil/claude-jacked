@@ -13,9 +13,11 @@ is a read of git tree objects, never of the work tree.
 
 from __future__ import annotations
 
+import functools
 import logging
 from collections.abc import Callable, Container, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 
 from jacked.testdiet import tree
 from jacked.testdiet.model import emit, error_text, git_name, one_line
@@ -23,13 +25,43 @@ from jacked.testdiet.model import emit, error_text, git_name, one_line
 logger = logging.getLogger(__name__)
 
 
+def tree_entries(top: Path, tree_hash: str) -> Mapping[str, str | None]:
+    """Each path of the tree ``tree_hash`` and its blob ID (None for a submodule), from one ``git ls-tree -r``.
+
+    R3-7: a tree hash names its content, so the listing of one tree is read
+    one time for a process (the newest few trees are kept), and each reader
+    of that tree shares it: the deletion rule resolves the files of the
+    before tree and reads its script bodies with one listing. A git failure
+    raises ``TreeError`` and is not kept.
+    """
+    return _entries(str(Path(top)), tree_hash)
+
+
+@functools.lru_cache(maxsize=8)
+def _entries(top: str, tree_hash: str) -> Mapping[str, str | None]:
+    code, out = tree.git(Path(top), "ls-tree", "-r", "-z", "--end-of-options", tree_hash)
+    if code != 0:
+        raise tree.TreeError(f"git ls-tree exited with {code}; a tree object can be missing")
+    found: dict[str, str | None] = {}
+    for item in out.split(b"\0"):
+        if not item:
+            continue
+        meta, _, name = item.partition(b"\t")
+        fields = meta.split()
+        found[git_name(name)] = fields[2].decode("ascii") if len(fields) == 3 and fields[1] == b"blob" else None
+    return MappingProxyType(found)
+
+
 def tree_paths(top: Path, tree_hash: str, env: Mapping[str, str] | None = None) -> frozenset[str]:
     """Return the path of each file of the tree ``tree_hash``, from the top of the work tree.
 
     ``env`` lets git read objects that are not in the repository (the
-    objects of a tree with changes, ``tree.object_env``). A git failure,
-    a missing tree object too, raises ``TreeError``.
+    objects of a tree with changes, ``tree.object_env``). With no ``env``,
+    the paths come from ``tree_entries``. A git failure, a missing tree
+    object too, raises ``TreeError``.
     """
+    if env is None:
+        return frozenset(tree_entries(top, tree_hash))
     code, out = tree.git(Path(top), "ls-tree", "-r", "-z", "--name-only", "--end-of-options", tree_hash, env=env)
     if code != 0:
         raise tree.TreeError(f"git ls-tree exited with {code}; a tree object can be missing")
