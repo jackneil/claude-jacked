@@ -109,3 +109,14 @@ def test_a_host_name_that_is_a_field_of_the_evidence_is_not_a_private_value(monk
     data = baseline_file.evidence_bytes(good())
     assert baseline_file.private_line(data, full=True) is None
     assert check(good())[0] is not None and check(good(), full=True)[0] is not None
+
+
+@pytest.mark.parametrize("runs", [
+    [{"id": NEWER, "tests": [["tests/test_calc.py::test_adds", "green"]]}],   # a state that is not a state
+    [{"id": NEWER, "tests": [["tests/test_calc.py::test_adds"]]}],            # a case with no state
+    [{"id": NEWER, "tests": "all"}],                                          # no list of cases
+])
+def test_an_other_run_whose_cases_are_not_in_the_form_gives_the_runs_line(runs):
+    # The cases of each other run of the base tree are [test ID, state] (the dead-target check reads them).
+    assert check({**good(), "runs": runs}) == (None, "the baseline evidence is not in the form of jacked tests ledger "
+                                                     f"baseline (the field runs): {WRITE}")
