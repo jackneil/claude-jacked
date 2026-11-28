@@ -36,6 +36,7 @@ tailscale CLI at all (Tailscale is not installed), which is logged once.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import ipaddress
 import logging
 import os
@@ -189,7 +190,7 @@ class ServeForwardProbe:
         try:
             port = self._port()
             self._load(port)
-            answer, cause = self._read()
+            answer, cause = self._read(port)
             self._apply(port, answer, cause)
         except Exception as exc:  # noqa: BLE001 - a check must never stay "running"
             logger.warning("A tailscale serve check failed (%s). The answer stays as it is.", type(exc).__name__)
@@ -198,9 +199,10 @@ class ServeForwardProbe:
                 self._checked_at = self._clock()
                 self._checking = False
 
-    def _read(self) -> tuple[ServeAnswer | None, str | None]:
+    def _read(self, port: int) -> tuple[ServeAnswer | None, str | None]:
         try:
-            return serve_config.read_serve_config(self._run or _run_cli, self._local())
+            local = dataclasses.replace(self._local(), port=port)
+            return serve_config.read_serve_config(self._run or _run_cli, local)
         except Exception as exc:  # noqa: BLE001 - a CLI step that raises is no answer
             return None, type(exc).__name__
 
@@ -454,13 +456,13 @@ def raw_tcp_forward_found() -> bool:
 
 
 def is_this_machine(ip: str) -> bool:
-    """Whether ``ip`` is an address of this machine (a bind-plan address, or one a socket can bind).
+    """Whether ``ip`` is an address of this machine (a bind-plan address, or ``serve_config.is_own_address``).
 
     tailscaled dials a raw TCP forward from this machine, so a relayed
     connection comes from an address of this machine. A host-name target is
     not resolved (``serve_config``), so the test is on the client address.
     """
-    return ip in plan_addresses().addresses or serve_config.can_bind(ip)
+    return ip in plan_addresses().addresses or serve_config.is_own_address(ip)
 
 
 def raw_tcp_forward_fix() -> dict | None:

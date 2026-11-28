@@ -33,12 +33,18 @@ are no answer.
 
 from __future__ import annotations
 
+import errno
 import ipaddress
 import json
+import logging
 import socket
 import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 CLI_TIMEOUT_SECONDS = 3.0
 SERVE_STATUS_ARGS = ["serve", "status", "--json"]
@@ -53,38 +59,105 @@ _DAEMON_DOWN = "failed to connect to local tailscale"
 _DAEMON_UP = ("appears to be running as", "permission denied", "access is denied", "failed to enumerate")
 
 
-def can_bind(ip: str) -> bool:
-    """Whether ``ip`` is an address of this machine: a socket can bind to it.
+# The bind() errors that prove an address is not one of this machine, with
+# the Windows codes (WSAEADDRNOTAVAIL, WSAEAFNOSUPPORT). Every other error
+# fails closed (ruling F2 of Task 7b fix round 2).
+_NOT_OWN_ERRNOS = frozenset({errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, 10049, 10047})
+_warned_errors: set[str] = set()
 
-    An IPv4-mapped IPv6 address is tested as its IPv4 form. Anything that is
-    not an IP address is not.
-    """
+
+def _address(ip: str):
+    """The IP address in ``ip`` (an IPv4-mapped one as IPv4, a zone kept), else None."""
     try:
         address = ipaddress.ip_address(ip)
     except ValueError:
+        return None
+    return getattr(address, "ipv4_mapped", None) or address
+
+
+def _family(address) -> int:
+    return socket.AF_INET6 if address.version == 6 else socket.AF_INET
+
+
+def can_bind(ip: str) -> bool:
+    """Whether a socket can bind to ``ip``, so that it is an address of this machine.
+
+    Only EADDRNOTAVAIL and EAFNOSUPPORT prove that the address is foreign.
+    Any other error (EMFILE, ENFILE, EADDRINUSE, ...) counts as this machine
+    (fail closed), with one values-free WARNING for each error name. An
+    IPv4-mapped IPv6 address is tested as its IPv4 form. Anything that is not
+    an IP address is not.
+    """
+    address = _address(ip)
+    if address is None:
         return False
-    mapped = getattr(address, "ipv4_mapped", None)
-    address = mapped or address
-    family = socket.AF_INET6 if address.version == 6 else socket.AF_INET
     try:
-        with socket.socket(family, socket.SOCK_STREAM) as sock:
+        with socket.socket(_family(address), socket.SOCK_STREAM) as sock:
             sock.bind((str(address), 0))
+    except OSError as exc:
+        if exc.errno in _NOT_OWN_ERRNOS:
+            return False
+        name = errno.errorcode.get(exc.errno or 0, type(exc).__name__)
+        if name not in _warned_errors:
+            _warned_errors.add(name)
+            logger.warning(
+                "Could not test whether a client address is on this machine (%s). "
+                "jacked counts it as this machine.",
+                name,
+            )
+        return True
+    return True
+
+
+def _nonlocal_bind(version: int) -> bool:
+    """Whether Linux lets a socket bind any address (``net.ipv4.ip_nonlocal_bind``)."""
+    if not sys.platform.startswith("linux"):
+        return False
+    family = "ipv4" if version == 4 else "ipv6"
+    try:
+        return Path(f"/proc/sys/net/{family}/ip_nonlocal_bind").read_text().strip() == "1"
     except OSError:
         return False
-    return True
+
+
+def is_own_address(ip: str) -> bool:
+    """Whether ``ip`` is an address of this machine.
+
+    The bind test (:func:`can_bind`) decides. With ``ip_nonlocal_bind`` on
+    (Linux: keepalived and HAProxy hosts), a bind works for any address.
+    Then a UDP socket connects to ``ip`` (this sends no packet): an address
+    of this machine is its own source address. That test can only change a
+    "this machine" answer to "not this machine". An error in it keeps the
+    bind answer.
+    """
+    if not can_bind(ip):
+        return False
+    address = _address(ip)
+    if not _nonlocal_bind(address.version):
+        return True
+    try:
+        with socket.socket(_family(address), socket.SOCK_DGRAM) as sock:
+            sock.connect((str(address), 9))
+            source = sock.getsockname()[0]
+    except OSError:
+        return True
+    return _address(str(source).split("%", 1)[0]) == _address(str(address).split("%", 1)[0])
 
 
 @dataclass(frozen=True)
 class LocalAddresses:
-    """The addresses that this dashboard listens on (the bind plan).
+    """Where this dashboard listens (the bind plan).
 
     ``any_address`` is True when the plan listens on ``0.0.0.0``: then every
-    address of this machine (``is_local``) reaches the dashboard.
+    address of this machine (``is_local``, else :func:`is_own_address`)
+    reaches the dashboard. ``port`` is the service port: a target with a
+    named port counts on it.
     """
 
     addresses: frozenset[str] = frozenset()
     any_address: bool = False
-    is_local: Callable[[str], bool] = can_bind
+    is_local: Callable[[str], bool] | None = None
+    port: int | None = None
 
 
 @dataclass(frozen=True)
@@ -131,36 +204,37 @@ def _forwards(node, scope: str = "top", key: str | None = None) -> list[tuple[st
     return found
 
 
-def _split(target: str) -> tuple[str, int] | None:
-    """``(host, port)`` of a ``host:port`` target, else None (a ``unix:`` path, no port)."""
+def _split(target: str) -> tuple[str, str] | None:
+    """``(host, port text)`` of a ``host:port`` target, else None (a ``unix:`` path, no port)."""
     if target.startswith("unix:"):
         return None
     host, sep, port_text = target.rpartition(":")
-    if not sep:
+    if not sep or not port_text:
         return None
-    try:
-        return host.strip("[]"), int(port_text)
-    except ValueError:
-        return None
+    return host.strip("[]"), port_text
 
 
-def _reaches_this_machine(ip_text: str, local: LocalAddresses) -> bool:
-    """Whether a connection to ``ip_text`` reaches a listener of this dashboard.
+def _plain(address) -> str:
+    return str(address).split("%", 1)[0]
+
+
+def _reaches_this_machine(address, local: LocalAddresses) -> bool:
+    """Whether a connection to ``address`` reaches a listener of this dashboard.
 
     Loopback and unspecified addresses (``0.0.0.0``, ``::``) dial this
     machine. A bind-plan address is this dashboard. With a plan on
-    ``0.0.0.0``, any address of this machine is.
+    ``0.0.0.0``, any address of this machine is. The address test gets the
+    address with its IPv6 zone.
     """
-    address = ipaddress.ip_address(ip_text)
     forms = [address]
     mapped = getattr(address, "ipv4_mapped", None)
     if mapped is not None:
         forms.append(mapped)
     if any(form.is_loopback or form.is_unspecified for form in forms):
         return True
-    if any(str(form) in local.addresses for form in forms):
+    if any(_plain(form) in local.addresses for form in forms):
         return True
-    return local.any_address and local.is_local(str(address))
+    return local.any_address and (local.is_local or is_own_address)(str(address))
 
 
 def target_reach(target: str, local: LocalAddresses = LocalAddresses()) -> tuple[int, bool] | None:
@@ -169,7 +243,9 @@ def target_reach(target: str, local: LocalAddresses = LocalAddresses()) -> tuple
     An empty host dials this machine. A host name (anything that is not an
     IP literal, such as ``localhost``, ``127.1`` or ``2130706433``) counts,
     with no lookup, and ``by name`` is True. An IP literal counts when it
-    reaches a listener of this dashboard (:func:`_reaches_this_machine`).
+    reaches a listener of this dashboard (:func:`_reaches_this_machine`). A
+    port that is not a number (a service name such as ``http-alt``, which
+    Go resolves) counts on the service port (``local.port``), with no lookup.
 
     >>> [target_reach(t) for t in ("127.0.0.1:8321", "[::1]:8321", ":8321", "0.0.0.0:8321")]
     [(8321, False), (8321, False), (8321, False), (8321, False)]
@@ -177,17 +253,22 @@ def target_reach(target: str, local: LocalAddresses = LocalAddresses()) -> tuple
     [(8321, True), (8321, True), (8321, True)]
     >>> [target_reach(t) for t in ("unix:/run/x.sock", "100.64.0.9:8321", "127.0.0.1", "h:port")]
     [None, None, None, None]
+    >>> target_reach("h:port", LocalAddresses(port=8321)), target_reach("127.0.0.1:http-alt", LocalAddresses(port=8321))
+    ((8321, True), (8321, False))
     >>> target_reach("100.64.12.7:8321", LocalAddresses(frozenset({"127.0.0.1", "100.64.12.7"})))
     (8321, False)
     """
     split = _split(target)
     if split is None:
         return None
-    host, port = split
+    host, port_text = split
+    port = int(port_text) if port_text.isascii() and port_text.isdigit() else local.port
+    if port is None:
+        return None
     if not host:
         return port, False
     try:
-        address = str(ipaddress.ip_address(host.split("%", 1)[0]))
+        address = ipaddress.ip_address(host)
     except ValueError:
         return port, True
     return (port, False) if _reaches_this_machine(address, local) else None

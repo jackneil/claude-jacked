@@ -461,15 +461,21 @@ def tailscale_serve_config(monkeypatch):
     Call it with the config (a dict, dumped as JSON) or with a callable that
     stands in for the CLI. Keyword arguments go to the probe (``local``,
     ``store``). The service port is 8321 and no bind plan is
-    active, so ``serve_forward.service_port()`` is 8321. Returns the probe.
+    active, so ``serve_forward.service_port()`` is 8321. The address test
+    (``serve_config.is_own_address``) is a loopback-only fake, so no answer
+    depends on the addresses of the host. Returns the probe.
     """
     import json
 
-    from jacked.service import bind, serve_forward
+    from jacked.api.remote_access import is_loopback_address
+    from jacked.service import bind, serve_config, serve_forward
     from jacked.service.serve_config import LocalAddresses
 
     monkeypatch.setattr(bind, "_active_plan", None)
     monkeypatch.setenv("JACKED_PORT", "8321")
+    # Never the host's own interfaces: only loopback is "this machine" here.
+    # A test that needs another answer patches serve_config.is_own_address.
+    monkeypatch.setattr(serve_config, "is_own_address", is_loopback_address)
 
     def install(config, **options):
         if callable(config):

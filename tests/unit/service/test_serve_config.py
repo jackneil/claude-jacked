@@ -1,6 +1,6 @@
 """The parser of ``jacked.service.serve_config``: which targets reach this machine.
 
-A fake CLI and a fake resolver only: no test reaches tailscale or DNS.
+A fake CLI only: no test reaches tailscale or DNS.
 """
 
 from __future__ import annotations
@@ -87,6 +87,146 @@ def test_can_bind_knows_loopback_and_refuses_a_foreign_address():
     assert can_bind("::ffff:127.0.0.1") is True
     assert can_bind("192.0.2.123") is False  # TEST-NET-1: never assigned here
     assert can_bind("not an address") is False
+
+
+# --- The address test fails closed (S-F2, L-F9, ruling F2) and ignores ----------
+# --- ip_nonlocal_bind (S-F9) -----------------------------------------------------
+
+
+def _patch_sockets(monkeypatch, fake):
+    """Replace the socket module that serve_config sees, never the process-wide one."""
+    import socket
+    from types import SimpleNamespace
+
+    from jacked.service import serve_config
+
+    names = ("AF_INET", "AF_INET6", "SOCK_STREAM", "SOCK_DGRAM")
+    monkeypatch.setattr(serve_config, "socket", SimpleNamespace(socket=fake, **{n: getattr(socket, n) for n in names}))
+
+
+class _Socket:
+    """A fake socket: ``bind`` and ``connect`` raise or record, ``getsockname`` answers."""
+
+    def __init__(self, bind_error=None, source=None, connect_error=None):
+        self.bind_error, self.source, self.connect_error = bind_error, source, connect_error
+
+    def __call__(self, family=None, kind=None):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def bind(self, address):
+        if self.bind_error is not None:
+            raise self.bind_error
+
+    def connect(self, address):
+        if self.connect_error is not None:
+            raise self.connect_error
+
+    def getsockname(self):
+        return (self.source, 50000)
+
+
+@pytest.mark.parametrize("code", ["EMFILE", "ENFILE", "EADDRINUSE", "EACCES", "ENOBUFS"])
+def test_a_bind_error_that_is_not_about_the_address_counts_as_this_machine(monkeypatch, caplog, code):
+    """Ruling F2: only EADDRNOTAVAIL and EAFNOSUPPORT prove an address is foreign."""
+    import errno
+    import logging
+
+    from jacked.service import serve_config
+
+    number = getattr(errno, code)
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(number, "test")))
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+
+    assert serve_config.can_bind("100.64.0.9") is True
+    assert serve_config.can_bind("100.64.0.10") is True
+    lines = [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_config"]
+    assert len(lines) == 1 and f"({code})" in lines[0]
+    assert "100.64" not in lines[0]
+
+
+@pytest.mark.parametrize("code", ["EADDRNOTAVAIL", "EAFNOSUPPORT"])
+def test_only_a_foreign_address_error_says_not_this_machine(monkeypatch, code):
+    import errno
+
+    from jacked.service import serve_config
+
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(getattr(errno, code), "test")))
+
+    assert serve_config.can_bind("100.64.0.9") is False
+
+
+@pytest.mark.parametrize("code", [10049, 10047])
+def test_the_windows_codes_of_a_foreign_address_say_not_this_machine(monkeypatch, code):
+    from jacked.service import serve_config
+
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(code, "test")))
+
+    assert serve_config.can_bind("100.64.0.9") is False
+
+
+def test_with_nonlocal_bind_on_a_foreign_address_is_not_this_machine(monkeypatch):
+    """S-F9: with ip_nonlocal_bind on, bind() works for any address. The UDP
+    route test (no packet) then says which address is really this machine."""
+    from jacked.service import serve_config, serve_forward
+
+    monkeypatch.setattr(serve_config, "_nonlocal_bind", lambda version: True)
+    _patch_sockets(monkeypatch, _Socket(source="192.0.2.5"))
+
+    assert serve_forward.is_this_machine("192.0.2.123") is False
+    assert serve_forward.is_this_machine("192.0.2.5") is True
+
+
+def test_with_nonlocal_bind_on_a_route_error_keeps_the_bind_answer(monkeypatch):
+    import errno
+
+    from jacked.service import serve_config
+
+    monkeypatch.setattr(serve_config, "_nonlocal_bind", lambda version: True)
+    _patch_sockets(monkeypatch, _Socket(connect_error=OSError(errno.EHOSTUNREACH, "test")))
+
+    assert serve_config.is_own_address("192.0.2.123") is True
+
+
+def test_the_address_test_knows_loopback_and_a_foreign_address():
+    from jacked.service.serve_config import is_own_address
+
+    assert is_own_address("127.0.0.1") is True
+    assert is_own_address("::ffff:127.0.0.1") is True
+    assert is_own_address("192.0.2.123") is False
+    assert is_own_address("not an address") is False
+
+
+# --- Hand-written serve config (S-F8) ------------------------------------------
+
+
+def test_a_named_port_counts_as_a_forward_to_the_service_port():
+    """Go's dialer resolves a service name such as http-alt. jacked does not
+    look it up: a forward with a named port counts on the service port."""
+    from jacked.service import serve_forward
+
+    config = {"TCP": {"443": {"TCPForward": "127.0.0.1:http-alt"}}}
+    probe = serve_forward.ServeForwardProbe(
+        run=lambda args, timeout: subprocess.CompletedProcess(args, 0, json.dumps(config), ""),
+        spawn=lambda check: check(), watch_spawn=lambda loop: None,
+        port=lambda: PORT, local=LocalAddresses,
+    )
+
+    assert probe.state(PORT) == serve_forward.FORWARDED
+    assert probe.fix_for(PORT)["off"] == ("tailscale serve --tcp=443 off",)
+
+
+def test_a_zoned_address_reaches_the_address_test_with_its_zone():
+    seen = []
+    own = LocalAddresses(frozenset({"::"}), any_address=True, is_local=lambda ip: seen.append(ip) or True)
+
+    assert target_reach(f"[fe80::1%en0]:{PORT}", own) == (PORT, False)
+    assert seen == ["fe80::1%en0"]
 
 
 # --- No CLI and no tailscaled are good answers (review M4) ----------------------

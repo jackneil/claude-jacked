@@ -896,7 +896,7 @@ def test_under_a_forward_by_name_a_client_at_any_address_of_this_machine_is_rela
 
     lan = "192.0.2.44"
     tailscale_serve_config({"TCP": {"443": {"TCPForward": "studio.tailnet-example.ts.net:8321"}}})
-    monkeypatch.setattr(serve_config, "can_bind", lambda ip: ip == lan)
+    monkeypatch.setattr(serve_config, "is_own_address", lambda ip: ip == lan)
     _remote_access(db, True, "all")
 
     relayed = _client((lan, 50000), {}).put("/api/claude-settings/raw", json=HOOK)
@@ -906,3 +906,82 @@ def test_under_a_forward_by_name_a_client_at_any_address_of_this_machine_is_rela
     assert relayed.json()["error"]["code"] == "RAW_TCP_FORWARD"
     assert direct.status_code == 200, direct.text
     assert len(settings_writes) == 1
+
+
+# --- Fix round 2: the address test fails closed (S-F2, L-F9) and the fixture ---
+# --- never reads the host's own interfaces (L-F8) --------------------------------
+
+
+def test_the_serve_config_fixture_never_reads_the_host_interfaces(tailscale_serve_config, monkeypatch):
+    """L-F8: under the fixture, the address test is a loopback-only fake,
+    whatever addresses this host has. A socket that binds any address (a
+    host whose own address is the example one) must not change the answer."""
+    from jacked.service import serve_config, serve_forward
+
+    tailscale_serve_config({})
+    _patch_sockets(monkeypatch, _AnyAddressSocket)
+
+    assert serve_forward.is_this_machine(TAILNET_IP) is False
+    assert serve_forward.is_this_machine("127.0.0.1") is True
+    assert serve_config.target_reach(f"{TAILNET_IP}:8321", serve_config.LocalAddresses(any_address=True)) is None
+
+
+def _patch_sockets(monkeypatch, fake):
+    """Replace the socket module that serve_config sees, never the process-wide one."""
+    import socket
+    from types import SimpleNamespace
+
+    from jacked.service import serve_config
+
+    names = ("AF_INET", "AF_INET6", "SOCK_STREAM", "SOCK_DGRAM")
+    monkeypatch.setattr(serve_config, "socket", SimpleNamespace(socket=fake, **{n: getattr(socket, n) for n in names}))
+
+
+class _AnyAddressSocket:
+    def __init__(self, *args):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def bind(self, address):
+        pass
+
+
+def test_a_bind_error_under_a_forward_refuses_a_client_at_a_lan_address(
+    db, settings_writes, tailscale_serve_config, monkeypatch
+):
+    """S-F2: the plan is on 0.0.0.0 and a forward names a host. A bind that
+    fails with EADDRINUSE (the ephemeral ports are used up) does not prove
+    that the client address is foreign, so the request is refused."""
+    import errno
+
+    from jacked.service import serve_config
+
+    tailscale_serve_config({"TCP": {"443": {"TCPForward": "studio.tailnet-example.ts.net:8321"}}})
+    monkeypatch.setattr(serve_config, "is_own_address", _REAL_IS_OWN_ADDRESS)
+
+    class _BusySocket(_AnyAddressSocket):
+        def bind(self, address):
+            raise OSError(errno.EADDRINUSE, "Address already in use")
+
+    _patch_sockets(monkeypatch, _BusySocket)
+    _remote_access(db, True, "all")
+
+    response = _client(("192.0.2.44", 50000), {}).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 403, response.text
+    assert response.json()["error"]["code"] == "RAW_TCP_FORWARD"
+    assert settings_writes == []
+
+
+def _real_is_own_address():
+    from jacked.service import serve_config
+
+    return serve_config.is_own_address
+
+
+_REAL_IS_OWN_ADDRESS = _real_is_own_address()
