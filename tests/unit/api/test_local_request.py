@@ -998,7 +998,7 @@ _REAL_IS_OWN_ADDRESS = _real_is_own_address()
 def _switch_hint_for_a_forward() -> str:
     import re
 
-    source = (PACKAGE / "data" / "web" / "js" / "components" / "accounts.js").read_text(encoding="utf-8")
+    source = (PACKAGE / "data" / "web" / "js" / "components" / "account-switch-hint.js").read_text(encoding="utf-8")
     return re.search(r'raw_tcp_forward: "([^"]*)"', source).group(1)
 
 

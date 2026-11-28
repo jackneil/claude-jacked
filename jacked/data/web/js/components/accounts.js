@@ -372,29 +372,6 @@ function renderAccountMenu(acct) {
     `;
 }
 
-// Why this browser may not switch accounts, in the user's words. One sentence
-// per server reason, used twice each: as the disabled button's tooltip and as
-// the single muted hint on the accounts view. The three denials have different
-// fixes (flip a toggle, widen a scope, turn off a raw TCP forward of tailscale
-// serve), so they must not share a sentence.
-// No em-dashes: this is user-facing copy.
-const CREDENTIAL_SWITCH_HINTS = {
-    remote_access_off: "Account switching from this browser is off. Turn on remote access under Settings > Advanced on the host machine.",
-    outside_scope: "This browser's address is outside the remote access scope. Widen the scope under Settings > Advanced on the host machine.",
-    raw_tcp_forward: "Account switching is off while jacked counts a raw TCP forward of tailscale serve to this dashboard. Settings > Advanced shows the steps that remove the lock in this state. Then, to keep remote access, use HTTP mode.",
-};
-
-// An older server sends no reason with the denial; the toggle is the likelier
-// cause and the safer thing to point at, so it is the fallback.
-function credentialSwitchHint() {
-    const reason = window.jackedState.credentialActivationReason;
-    // Own-property lookup only: a reason the server never sends must not
-    // resolve through Object.prototype into a title attribute.
-    return Object.prototype.hasOwnProperty.call(CREDENTIAL_SWITCH_HINTS, reason)
-        ? CREDENTIAL_SWITCH_HINTS[reason]
-        : CREDENTIAL_SWITCH_HINTS.remote_access_off;
-}
-
 /**
  * Render the action row for an account card: the one action people take often
  * (Use Account) on the left, everything else behind the kebab on the right.

@@ -35,6 +35,7 @@ SOURCES = [
     WEB_JS / "components" / "swap-log.js",
     WEB_JS / "components" / "accounts.js",
     WEB_JS / "components" / "account-status.js",
+    WEB_JS / "components" / "account-switch-hint.js",
     WEB_JS / "components" / "sessions.js",
     WEB_JS / "components" / "account-actions.js",
     WEB_JS / "app.js",

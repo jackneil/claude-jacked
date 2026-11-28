@@ -348,8 +348,8 @@ def test_the_403_copy_and_the_switch_hint_point_to_the_steps_of_the_state():
     from jacked.api.remote_access import RAW_TCP_FORWARD_MESSAGE
     from jacked.api.routes.settings_remote import _TCP_FORWARD_MESSAGE
 
-    accounts = (WEB_JS / "components" / "accounts.js").read_text(encoding="utf-8")
-    hint = re.search(r'raw_tcp_forward: "([^"]*)"', accounts).group(1)
+    hints = (WEB_JS / "components" / "account-switch-hint.js").read_text(encoding="utf-8")
+    hint = re.search(r'raw_tcp_forward: "([^"]*)"', hints).group(1)
 
     for text in (RAW_TCP_FORWARD_MESSAGE, _TCP_FORWARD_MESSAGE, hint):
         assert "holds a raw TCP forward" not in text
