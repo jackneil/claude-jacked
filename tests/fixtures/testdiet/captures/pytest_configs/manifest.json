@@ -7,6 +7,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "fa184bd8faf0dfbf73020265069c9e2b109b21a0a54ef45c94a2e836d628083b"
+   ],
    "outputs": [
     "doctest-glob-md.0.txt"
    ],
@@ -15,6 +18,9 @@
   "real-.pytest.ini": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
    ],
    "outputs": [
     "real-.pytest.ini.0.txt"
@@ -25,6 +31,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
+   ],
    "outputs": [
     "real-.pytest.toml.0.txt"
    ],
@@ -33,6 +42,9 @@
   "real-none": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "a0236f2c249d236e0ceb29b2edf09da30a573ad3320db31dd3996bea355f1d6e"
    ],
    "outputs": [
     "real-none.0.txt"
@@ -43,6 +55,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
+   ],
    "outputs": [
     "real-pyproject.toml.0.txt"
    ],
@@ -51,6 +66,9 @@
   "real-pyproject.toml-native": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
    ],
    "outputs": [
     "real-pyproject.toml-native.0.txt"
@@ -61,6 +79,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
+   ],
    "outputs": [
     "real-pyproject.toml-native-empty-ini.0.txt"
    ],
@@ -69,6 +90,9 @@
   "real-pytest.ini": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
    ],
    "outputs": [
     "real-pytest.ini.0.txt"
@@ -79,6 +103,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "e7f4308e1eb6bc373836b5cf4ba67128f5cf330970343e70a680ec5ec73b17d8"
+   ],
    "outputs": [
     "real-pytest.ini-checkout-folder.0.txt"
    ],
@@ -87,6 +114,9 @@
   "real-pytest.ini-continuation-comment": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "566d9361337670ef570acfcb96f490a99b460e893f52dc1b5941f3115272faba"
    ],
    "outputs": [
     "real-pytest.ini-continuation-comment.0.txt"
@@ -97,6 +127,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "a0236f2c249d236e0ceb29b2edf09da30a573ad3320db31dd3996bea355f1d6e"
+   ],
    "outputs": [
     "real-pytest.ini-default-section.0.txt"
    ],
@@ -105,6 +138,9 @@
   "real-pytest.ini-inline-hash": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
    ],
    "outputs": [
     "real-pytest.ini-inline-hash.0.txt"
@@ -115,6 +151,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
+   ],
    "outputs": [
     "real-pytest.ini-inline-semicolon.0.txt"
    ],
@@ -123,6 +162,9 @@
   "real-pytest.toml": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
    ],
    "outputs": [
     "real-pytest.toml.0.txt"
@@ -133,6 +175,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "e7f4308e1eb6bc373836b5cf4ba67128f5cf330970343e70a680ec5ec73b17d8"
+   ],
    "outputs": [
     "real-setup.cfg.0.txt"
    ],
@@ -141,6 +186,9 @@
   "real-setup.cfg-both-sections": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
    ],
    "outputs": [
     "real-setup.cfg-both-sections.0.txt"
@@ -151,6 +199,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "7b1c4a854160a081c1e110ca2e3fb0cb43e1c1e495b3146d6f8067b32df875d6"
+   ],
    "outputs": [
     "real-tox.ini.0.txt"
    ],
@@ -159,6 +210,9 @@
   "refused-pyproject.toml-both": {
    "exit": [
     4
+   ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
    ],
    "outputs": [
     "refused-pyproject.toml-both.0.txt"
@@ -169,6 +223,9 @@
    "exit": [
     1
    ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   ],
    "outputs": [
     "refused-pyproject.toml-ini-options-list.0.txt"
    ],
@@ -177,6 +234,9 @@
   "refused-pyproject.toml-native-number": {
    "exit": [
     1
+   ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
    ],
    "outputs": [
     "refused-pyproject.toml-native-number.0.txt"
@@ -187,6 +247,9 @@
    "exit": [
     1
    ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   ],
    "outputs": [
     "refused-pyproject.toml-tool-pytest-text.0.txt"
    ],
@@ -195,6 +258,9 @@
   "refused-pyproject.toml-tool-text": {
    "exit": [
     1
+   ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
    ],
    "outputs": [
     "refused-pyproject.toml-tool-text.0.txt"
@@ -205,6 +271,9 @@
    "exit": [
     2
    ],
+   "output_sha256": [
+    "70de14bdcb3bf57d4de81f83a482674a43b59120a58e68245ed809b0f815eab6"
+   ],
    "outputs": [
     "refused-pytest.ini-open-quote.0.txt"
    ],
@@ -213,6 +282,9 @@
   "refused-pytest.ini-two-names": {
    "exit": [
     4
+   ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
    ],
    "outputs": [
     "refused-pytest.ini-two-names.0.txt"
@@ -223,6 +295,9 @@
    "exit": [
     1
    ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   ],
    "outputs": [
     "refused-pytest.toml-not-a-table.0.txt"
    ],
@@ -231,6 +306,9 @@
   "refused-pytest.toml-text": {
    "exit": [
     1
+   ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
    ],
    "outputs": [
     "refused-pytest.toml-text.0.txt"
@@ -241,6 +319,9 @@
    "exit": [
     1
    ],
+   "output_sha256": [
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+   ],
    "outputs": [
     "refused-setup.cfg-plain-section.0.txt"
    ],
@@ -249,6 +330,9 @@
   "sub-gate-list": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "f60ecf0c69eec9c507bf0e0e43d37edd324fba5c4498b15c53cc5a292cd5e33b"
    ],
    "outputs": [
     "sub-gate-list.0.txt"
@@ -259,6 +343,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "09d8808764327200729b0c9987c5830e5a0456e8ccdc87f8a1fea9ea6f59d520"
+   ],
    "outputs": [
     "sub-gate-new-file-run.0.xml"
    ],
@@ -267,6 +354,9 @@
   "sub-gate-run": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "45420a72d4d01aede6c6c54b14e5fd0dc5c5903e65ab8fe0d59bd411151241e3"
    ],
    "outputs": [
     "sub-gate-run.0.xml"
@@ -277,6 +367,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "4cad153cbe2b0f8ed383865ec36207899b2de9bd5b184d87a6e1c34aacc93796"
+   ],
    "outputs": [
     "world-config-below.0.txt"
    ],
@@ -285,6 +378,9 @@
   "world-config-below-control": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "337c24ba6b67ba087345f501de3a32f533c53d935b2beb835d4f02b31c83d0cc"
    ],
    "outputs": [
     "world-config-below-control.0.txt"

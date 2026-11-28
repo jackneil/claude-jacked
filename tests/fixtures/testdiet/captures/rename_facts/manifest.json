@@ -8,6 +8,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "a6c765938ae69647fc1fafff11bfbc6e230810afc7a5c764259274bf00a6dc54",
+    "15e12acb4ab59e5b9f8061425685507382dc5b89ee22fac10544a86210c34c4b"
+   ],
    "outputs": [
     "another-test-with-a-decorator.0.xml",
     "another-test-with-a-decorator.1.xml"
@@ -18,6 +22,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "a6c765938ae69647fc1fafff11bfbc6e230810afc7a5c764259274bf00a6dc54",
+    "15e12acb4ab59e5b9f8061425685507382dc5b89ee22fac10544a86210c34c4b"
    ],
    "outputs": [
     "another-test-with-a-default.0.xml",
@@ -30,6 +38,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "047aee6ebe8a23006351c49b7b2b0119bc99a007d1af6259d7f589b44adf63d0"
+   ],
    "outputs": [
     "autouse-fixture.0.xml",
     "autouse-fixture.1.xml"
@@ -40,6 +52,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "54de0a5a7a1347e3399eb2498e7b8ba79dc19aa81c8da1983e280eec56b91166"
    ],
    "outputs": [
     "built-name.0.xml",
@@ -52,6 +68,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "e204a827d525e101045bf1c2e3ab123df9d9045df0a1491603ec2cc1b62d17b1",
+    "8fb3eaf087b613592d9e3a72fe8333a2beff5f9f249f4fbb6da948d6f9e83bc4"
+   ],
    "outputs": [
     "class-base.0.xml",
     "class-base.1.xml"
@@ -62,6 +82,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "e204a827d525e101045bf1c2e3ab123df9d9045df0a1491603ec2cc1b62d17b1",
+    "a23916c202a52e512babdcbd9b9774fda90128bc342b86516176f1ceab9fda0d"
    ],
    "outputs": [
     "class-base-that-is-not-a-test.0.xml",
@@ -74,6 +98,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "e204a827d525e101045bf1c2e3ab123df9d9045df0a1491603ec2cc1b62d17b1",
+    "a71a0adf94a16fd7ce1db82c2455d6fac339f658fe5e153f583e40aa094bf6e8"
+   ],
    "outputs": [
     "class-base-with-a-skip-mark.0.xml",
     "class-base-with-a-skip-mark.1.xml"
@@ -84,6 +112,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "e204a827d525e101045bf1c2e3ab123df9d9045df0a1491603ec2cc1b62d17b1",
+    "f4b65685f53f5caf3cc301f542767c5e0d4a2c7786ebd780fb0604cb1397135c"
    ],
    "outputs": [
     "class-pytestmark.0.xml",
@@ -96,6 +128,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "e204a827d525e101045bf1c2e3ab123df9d9045df0a1491603ec2cc1b62d17b1",
+    "8fb3eaf087b613592d9e3a72fe8333a2beff5f9f249f4fbb6da948d6f9e83bc4"
+   ],
    "outputs": [
     "class-pytestmark-usefixtures.0.xml",
     "class-pytestmark-usefixtures.1.xml"
@@ -106,6 +142,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "a228e21792013024626cce2f5279b37f01e70754f5b644cc4f271dfb33a583f9",
+    "39b4634af98164351ca40c8cc53084a6bc3205e828c94037ed3b43bece60bf8c"
    ],
    "outputs": [
     "class-rename-alone.0.xml",
@@ -118,6 +158,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "e204a827d525e101045bf1c2e3ab123df9d9045df0a1491603ec2cc1b62d17b1",
+    "b4b86f99b0a10b8716f35e33cd49258c9db72c87c2e9ecf64b0164dcb01edab9"
+   ],
    "outputs": [
     "class-skip.0.xml",
     "class-skip.1.xml"
@@ -128,6 +172,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "e204a827d525e101045bf1c2e3ab123df9d9045df0a1491603ec2cc1b62d17b1",
+    "8fb3eaf087b613592d9e3a72fe8333a2beff5f9f249f4fbb6da948d6f9e83bc4"
    ],
    "outputs": [
     "class-xfail.0.xml",
@@ -141,6 +189,12 @@
     0,
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "724d4ce30b1cb055bf9171659f6e2bd75a5fb81f035479503910f99630f38577",
+    "54de0a5a7a1347e3399eb2498e7b8ba79dc19aa81c8da1983e280eec56b91166",
+    "255b4e872a6d67e848f5f759440cf0d2e1b2c217c2e67b8e769c1f5d5323c662"
    ],
    "outputs": [
     "collection-module-pytestmark.0.xml",
@@ -156,6 +210,11 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "724d4ce30b1cb055bf9171659f6e2bd75a5fb81f035479503910f99630f38577",
+    "255b4e872a6d67e848f5f759440cf0d2e1b2c217c2e67b8e769c1f5d5323c662"
+   ],
    "outputs": [
     "collection-no-gate-run.0.xml",
     "collection-no-gate-run.1.txt",
@@ -170,6 +229,12 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "724d4ce30b1cb055bf9171659f6e2bd75a5fb81f035479503910f99630f38577",
+    "571970ddbe71979df03c1af90c994d17bc73ea5b7628094b46c7ce7d1336d708",
+    "255b4e872a6d67e848f5f759440cf0d2e1b2c217c2e67b8e769c1f5d5323c662"
+   ],
    "outputs": [
     "collection-plain-rename.0.xml",
     "collection-plain-rename.1.txt",
@@ -183,6 +248,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "54de0a5a7a1347e3399eb2498e7b8ba79dc19aa81c8da1983e280eec56b91166"
+   ],
    "outputs": [
     "globals-key.0.xml",
     "globals-key.1.xml"
@@ -193,6 +262,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "571970ddbe71979df03c1af90c994d17bc73ea5b7628094b46c7ce7d1336d708"
    ],
    "outputs": [
     "harmless-autouse-fixture.0.xml",
@@ -205,6 +278,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "571970ddbe71979df03c1af90c994d17bc73ea5b7628094b46c7ce7d1336d708"
+   ],
    "outputs": [
     "helper-class.0.xml",
     "helper-class.1.xml"
@@ -215,6 +292,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "571970ddbe71979df03c1af90c994d17bc73ea5b7628094b46c7ce7d1336d708"
    ],
    "outputs": [
     "helper-def.0.xml",
@@ -227,6 +308,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "a23916c202a52e512babdcbd9b9774fda90128bc342b86516176f1ceab9fda0d"
+   ],
    "outputs": [
     "if-branch-that-is-false.0.xml",
     "if-branch-that-is-false.1.xml"
@@ -237,6 +322,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "571970ddbe71979df03c1af90c994d17bc73ea5b7628094b46c7ce7d1336d708"
    ],
    "outputs": [
     "if-branch-that-is-true.0.xml",
@@ -249,6 +338,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "bdeb3dbef282fbe956209806234570952ebe588c20c1d2ce7bbf8bc461ee9f83"
+   ],
    "outputs": [
     "if-condition.0.xml",
     "if-condition.1.xml"
@@ -259,6 +352,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "c6333b5d09aeed9c120289b1471601c6c4800c49a0f48e5c5f4e9c5e1fd8ef44"
    ],
    "outputs": [
     "import-alias.0.xml",
@@ -271,6 +368,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "54de0a5a7a1347e3399eb2498e7b8ba79dc19aa81c8da1983e280eec56b91166"
+   ],
    "outputs": [
     "module-pytestmark.0.xml",
     "module-pytestmark.1.xml"
@@ -281,6 +382,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "0de925072087116d6fb13119820c97229c4a8b00c4835b43855f7e827c1e77c8"
    ],
    "outputs": [
     "module-pytestmark-added.0.xml",
@@ -293,6 +398,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "571970ddbe71979df03c1af90c994d17bc73ea5b7628094b46c7ce7d1336d708"
+   ],
    "outputs": [
     "module-pytestmark-usefixtures.0.xml",
     "module-pytestmark-usefixtures.1.xml"
@@ -303,6 +412,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "571970ddbe71979df03c1af90c994d17bc73ea5b7628094b46c7ce7d1336d708"
    ],
    "outputs": [
     "new-import.0.xml",
@@ -315,6 +428,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "1eb153cdf4fff685f16dbf2d2b2b30741bf2e8d6cb3502984ada39bdc2fba17b",
+    "4f0226819e1c59487fa2bcfbe81a7dc8e3b329a5162c9b700780817f8cdbcca8"
+   ],
    "outputs": [
     "parametrize-drop.0.xml",
     "parametrize-drop.1.xml"
@@ -325,6 +442,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "571970ddbe71979df03c1af90c994d17bc73ea5b7628094b46c7ce7d1336d708"
    ],
    "outputs": [
     "plain-rename.0.xml",
@@ -337,6 +458,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "cb63a457a0a4361a952705f55a651fe716dae97ca7b12a73ea96f29730325223",
+    "54de0a5a7a1347e3399eb2498e7b8ba79dc19aa81c8da1983e280eec56b91166"
+   ],
    "outputs": [
     "skip-to-skip.0.xml",
     "skip-to-skip.1.xml"
@@ -347,6 +472,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "c6333b5d09aeed9c120289b1471601c6c4800c49a0f48e5c5f4e9c5e1fd8ef44"
    ],
    "outputs": [
     "star-import.0.xml",
@@ -359,6 +488,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "54de0a5a7a1347e3399eb2498e7b8ba79dc19aa81c8da1983e280eec56b91166"
+   ],
    "outputs": [
     "tuple-target.0.xml",
     "tuple-target.1.xml"
@@ -370,6 +503,10 @@
     0,
     0
    ],
+   "output_sha256": [
+    "69575b5d4a97b474f4fc768afacbb846ce868a112a545d6d657642724a0c6690",
+    "0fb8f1ab9fd98d3d6ba99d3abadcdf01eafe65d2ccef36b0a4c812826e476d39"
+   ],
    "outputs": [
     "with-block.0.xml",
     "with-block.1.xml"
@@ -380,6 +517,10 @@
    "exit": [
     0,
     0
+   ],
+   "output_sha256": [
+    "96cc551b325653bbf4b228c1172a999f38c995c3e75bbfb9d2576d93222d82d9",
+    "605c5227853db1e7bdfda3e609201f03ffd24439f767e38daee983ca865cbc74"
    ],
    "outputs": [
     "xfail-to-xfail.0.xml",

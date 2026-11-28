@@ -272,14 +272,19 @@ def test_nextest_reads_the_facts_from_its_gate_runs_parser_shape(top, name):
     assert found == ([] if why is None else [("R001", gate_line(*NEXTEST_IDS, why))]), found
 
 
-def _run_fields(top: Path, run_id: str) -> tuple:
-    """The fields of a run that ``ids`` reads: its kind, verdict, runner, tree, counts and cases.
+#: The fields of a run that differ between two records of one tree by their nature: the record ID, the start, the
+#: measured times and loads, the command (a replay or a direct record), and the identity of the machine.
+PER_RUN = ("id", "started", "command_sha", "wall_seconds", "child_cpu_seconds", "load_start", "load_end",
+           "seconds_reported", "machine_id")
 
-    The report time (``seconds_reported``) is not one of them.
-    """
+
+def _run_fields(top: Path, run_id: str) -> tuple:
+    """Each field of a run record except ``PER_RUN``, and its cases. The tree is (tree, clean): each record has its own
+    commit of the same tree, and the gate runs of a rename fact are filtered on ``clean``."""
     meta = store.run_meta(store.read_runs(tree.store_dir(top)), run_id)
-    return (meta.kind, meta.verdict, meta.runner, meta.tree.tree, meta.counts,
-            history.load_tests(tree.store_dir(top), run_id).tests)
+    fields = {name: value for name, value in vars(meta).items() if name not in PER_RUN}
+    fields["tree"] = (meta.tree.tree, meta.tree.clean)
+    return fields, history.load_tests(tree.store_dir(top), run_id).tests
 
 
 def _collection_fields(top: Path, collection_id: str) -> tuple:

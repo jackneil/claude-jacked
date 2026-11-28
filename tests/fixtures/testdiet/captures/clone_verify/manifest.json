@@ -7,6 +7,9 @@
    "exit": [
     0
    ],
+   "output_sha256": [
+    "37150371112588828ef4ef203d07a8d5ef71599160957506e702b5c10d5941dc"
+   ],
    "outputs": [
     "fresh-clone-shift.0.txt"
    ],

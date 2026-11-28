@@ -24,6 +24,7 @@ compares the cases with the captures.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import importlib
 import json
 import platform
@@ -71,7 +72,8 @@ def capture(family: str) -> int:
                 if private_hits(data.decode("utf-8", "replace"), machine):
                     raise CaptureError(f"{output} still holds a private value of this machine; nothing written")
                 outputs[output] = data
-            entries[name] = {"sha256": scenario_sha(steps), "outputs": names, "exit": [code for _, code in found]}
+            entries[name] = {"sha256": scenario_sha(steps), "outputs": names, "exit": [code for _, code in found],
+                             "output_sha256": [hashlib.sha256(data).hexdigest() for data, _ in found]}
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.iterdir():
         old.unlink()

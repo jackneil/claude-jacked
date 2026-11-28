@@ -18,7 +18,7 @@ from pathlib import Path
 from jacked.testdiet import tree
 from jacked.testdiet.ledger_model import LedgerPlace
 from tests._testdiet import git, hermetic_git, make_case, make_repo, repo_shape, shape_store, shape_top, store_run
-from tests.unit.test_testdiet_ledger import make_row
+from tests.unit.test_testdiet_ledger import commit_all, make_row
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE / "fixtures" / "testdiet" / "projects" / "pytest_coverage"
@@ -54,13 +54,6 @@ class CoverageWorld:
     @property
     def ledger_path(self) -> Path:
         return self.ledger_dir / "ledger.json"
-
-
-def commit_all(repo: Path, message: str) -> tuple[str, str]:
-    git(repo, "add", "-A")
-    git(repo, "commit", "-q", "--allow-empty", "-m", message)
-    commit, tree_hash = git(repo, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
-    return commit, tree_hash
 
 
 def coverage_ledger(base_tree: str, after_tree: str | None, baseline: str, *, before: str | None = None) -> dict:

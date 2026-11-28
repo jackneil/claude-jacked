@@ -88,7 +88,7 @@ def _run(top: Path, files: Mapping[str, bytes], runner: str, report: bytes, code
     order = next(_ORDER)
     return store_run(tree.store_dir(top), f"20261128T{12 + order // 3600:02d}{order // 60 % 60:02d}{order % 60:02d}",
                      exit_code=code, tests=read_junit([path], root=top, runner=runner).tests, tree=at.tree,
-                     commit=at.commit, command_sha=RUN_SHA, runner=runner)
+                     commit=at.commit, command_sha=RUN_SHA, runner=runner, interrupted=False)
 
 
 def _collect(top: Path, files: Mapping[str, bytes], runner: str, text: str) -> str:

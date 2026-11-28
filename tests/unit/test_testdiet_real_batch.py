@@ -111,9 +111,10 @@ def _batch(scratch, monkeypatch, spec: tuple, name: str, before_ids=None):
     ``spec`` is (the files, the doctest globs of the gate, the deleted file, its test ID). ``name`` is the scenario of
     the captured gates. ``before_ids`` runs just before ``jacked tests ids``.
     """
-    files, globs, gone, test_id = spec
+    _, _, gone, test_id = spec
     top = make_repo(scratch / "repo")
-    tree_files = {"tests/test_keep.py": KEEP, "README.md": DOCTEST, gone: DOCTEST, **files}
+    # The tree of the first gate of the captured scenario, so the scenario hash covers the tree that this commits.
+    tree_files = CAPTURE_SCENARIOS[name][0].files
     for path, data in tree_files.items():
         (top / path).parent.mkdir(parents=True, exist_ok=True)
         (top / path).write_bytes(data)

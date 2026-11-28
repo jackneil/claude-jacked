@@ -226,10 +226,15 @@ TOTAL_LINE = {
 }
 
 
+def rewrite_host(data: bytes) -> bytes:
+    """Replace each hostname attribute of a JUnit file with ``REPORT_HOST``. The scrub of the scenario captures uses it."""
+    return re.sub(rb'hostname="[^"]*"', b'hostname="' + REPORT_HOST.encode() + b'"', data)
+
+
 def _rewrite(data: bytes, roots: list[str]) -> bytes:
     for root in roots:
         data = data.replace(root.encode(), REPORT_ROOT.encode())
-    return re.sub(rb'hostname="[^"]*"', b'hostname="' + REPORT_HOST.encode() + b'"', data)
+    return rewrite_host(data)
 
 
 def _check_private(label: str, data: bytes, private: dict[str, str]) -> None:
@@ -369,6 +374,82 @@ def _write_partial(only: set[str], captured: Captured, private: dict[str, str]) 
     PROVENANCE.write_bytes(text.encode())
 
 
+def _run_env(tmp: Path, bin_dir: Path) -> dict[str, str]:
+    """The environment of the sample runs: the tools of ``bin_dir`` first, and each cache in ``tmp``."""
+    env = {
+        **os.environ,
+        **RUN_ENV,
+        "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+        "GOPATH": str(tmp / "gopath"),
+        "GOCACHE": str(tmp / "gocache"),
+        "GOFLAGS": "-mod=mod",
+        "GOTOOLCHAIN": "local",
+        "npm_config_update_notifier": "false",
+        # Each cache, log and downloaded interpreter stays in the
+        # temporary folder.
+        "npm_config_cache": str(tmp / "npm-cache"),
+        "UV_CACHE_DIR": str(tmp / "uv-cache"),
+        "UV_PYTHON_INSTALL_DIR": str(tmp / "uv-python"),
+    }
+    for var in ("PYTHONPATH", "VIRTUAL_ENV", "PYTEST_ADDOPTS"):
+        env.pop(var, None)
+    return env
+
+
+def _capture_runs(tmp: Path, only: set[str] | None, private: dict[str, str]) -> Captured:
+    """Install the tools into ``tmp`` and capture each sample run (or each run of ``only``)."""
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir()
+    tools: dict = {
+        "gotestsum": install_gotestsum(tmp, bin_dir),
+        "cargo-nextest": install_nextest(tmp, bin_dir),
+    }
+    env = _run_env(tmp, bin_dir)
+    python, py_info = install_python(tmp, env)
+    tools.update(py_info)
+    tools.update(tool_versions(env, python, tmp))
+    runs = []
+    written: dict[str, bytes] = {}
+    specs = [spec for spec in captures(python) if only is None or spec["name"] in only]
+    if only is not None and only - {spec["name"] for spec in specs}:
+        raise CaptureError(f"no sample run is named {', '.join(sorted(only - {s['name'] for s in specs}))}")
+    for spec in specs:
+        record, outputs = capture_one(spec, tmp, env, private)
+        record["name"] = spec["name"]
+        record["files"] = sorted(outputs)
+        runs.append(record)
+        written.update(outputs)
+    return Captured(tools=tools, runs=runs, written=written)
+
+
+def _write_all(captured: Captured, private: dict[str, str]) -> None:
+    """Write each output of a full capture into ``REPORTS``, and its ``PROVENANCE.json``."""
+    if REPORTS.exists():
+        shutil.rmtree(REPORTS)
+    REPORTS.mkdir()
+    for name, data in sorted(captured.written.items()):
+        (REPORTS / name).write_bytes(data)
+    provenance = {
+        "date": datetime.date.today().isoformat(),
+        "cutoff": CUTOFF,
+        "script": "tests/fixtures/testdiet/capture.py",
+        "system": f"{platform.system()} {platform.machine()}",
+        "tools": captured.tools,
+        "python_packages": {name: {"version": v, "published": d} for name, (v, d) in PYTHON_PACKAGES.items()},
+        "npm_packages": {name: {"version": v, "published": d} for name, (v, d) in NPM_PACKAGES.items()},
+        "docs": DOCS,
+        "environment": RUN_ENV,
+        "changes": [
+            f"The absolute root of the temporary project is replaced by {REPORT_ROOT}.",
+            f"Each hostname attribute is replaced by {REPORT_HOST}.",
+        ],
+        "runs": captured.runs,
+    }
+    text = json.dumps(provenance, indent=2, sort_keys=False) + "\n"
+    _check_private("PROVENANCE.json", text.encode(), private)
+    PROVENANCE.write_bytes(text.encode())
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["coverage"]:
@@ -378,73 +459,12 @@ def main(argv: list[str] | None = None) -> int:
     only = _only(argv)
     private = {"host": socket.gethostname(), "login": getpass.getuser(), "home": str(Path.home())}
     with tempfile.TemporaryDirectory(prefix="testdiet-capture-") as tmp_name:
-        tmp = Path(tmp_name).resolve()
-        bin_dir = tmp / "bin"
-        bin_dir.mkdir()
-        tools: dict = {
-            "gotestsum": install_gotestsum(tmp, bin_dir),
-            "cargo-nextest": install_nextest(tmp, bin_dir),
-        }
-        env = {
-            **os.environ,
-            **RUN_ENV,
-            "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
-            "GOPATH": str(tmp / "gopath"),
-            "GOCACHE": str(tmp / "gocache"),
-            "GOFLAGS": "-mod=mod",
-            "GOTOOLCHAIN": "local",
-            "npm_config_update_notifier": "false",
-            # Each cache, log and downloaded interpreter stays in the
-            # temporary folder.
-            "npm_config_cache": str(tmp / "npm-cache"),
-            "UV_CACHE_DIR": str(tmp / "uv-cache"),
-            "UV_PYTHON_INSTALL_DIR": str(tmp / "uv-python"),
-        }
-        for var in ("PYTHONPATH", "VIRTUAL_ENV", "PYTEST_ADDOPTS"):
-            env.pop(var, None)
-        python, py_info = install_python(tmp, env)
-        tools.update(py_info)
-        tools.update(tool_versions(env, python, tmp))
-        runs = []
-        written: dict[str, bytes] = {}
-        specs = [spec for spec in captures(python) if only is None or spec["name"] in only]
-        if only is not None and only - {spec["name"] for spec in specs}:
-            raise CaptureError(f"no sample run is named {', '.join(sorted(only - {s['name'] for s in specs}))}")
-        for spec in specs:
-            record, outputs = capture_one(spec, tmp, env, private)
-            record["name"] = spec["name"]
-            record["files"] = sorted(outputs)
-            runs.append(record)
-            written.update(outputs)
+        captured = _capture_runs(Path(tmp_name).resolve(), only, private)
     if only is not None:
-        _write_partial(only, Captured(tools=tools, runs=runs, written=written), private)
-        print(f"wrote {len(written)} files to {REPORTS.relative_to(REPO_ROOT)} and PROVENANCE.json")
-        return 0
-    if REPORTS.exists():
-        shutil.rmtree(REPORTS)
-    REPORTS.mkdir()
-    for name, data in sorted(written.items()):
-        (REPORTS / name).write_bytes(data)
-    provenance = {
-        "date": datetime.date.today().isoformat(),
-        "cutoff": CUTOFF,
-        "script": "tests/fixtures/testdiet/capture.py",
-        "system": f"{platform.system()} {platform.machine()}",
-        "tools": tools,
-        "python_packages": {name: {"version": v, "published": d} for name, (v, d) in PYTHON_PACKAGES.items()},
-        "npm_packages": {name: {"version": v, "published": d} for name, (v, d) in NPM_PACKAGES.items()},
-        "docs": DOCS,
-        "environment": RUN_ENV,
-        "changes": [
-            f"The absolute root of the temporary project is replaced by {REPORT_ROOT}.",
-            f"Each hostname attribute is replaced by {REPORT_HOST}.",
-        ],
-        "runs": runs,
-    }
-    text = json.dumps(provenance, indent=2, sort_keys=False) + "\n"
-    _check_private("PROVENANCE.json", text.encode(), private)
-    PROVENANCE.write_bytes(text.encode())
-    print(f"wrote {len(written)} files to {REPORTS.relative_to(REPO_ROOT)} and PROVENANCE.json")
+        _write_partial(only, captured, private)
+    else:
+        _write_all(captured, private)
+    print(f"wrote {len(captured.written)} files to {REPORTS.relative_to(REPO_ROOT)} and PROVENANCE.json")
     return 0
 
 

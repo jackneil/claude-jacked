@@ -13,6 +13,7 @@
     "coverage": "https://coverage.readthedocs.io/en/latest/cmd.html#xml-reporting-coverage-xml"
   },
   "project": "projects/pytest_coverage",
+  "project_sha256": "9a2cd90b1c7b1308366f22df3dcc2d0ea076ec1cf6b2a6c4f148226d030765d9",
   "runs": [
     {
       "name": "before",

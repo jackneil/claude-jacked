@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import datetime
 import getpass
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -46,8 +47,8 @@ OUT = HERE / "coverage"
 REMOVED = "tests/test_divide.py"
 
 sys.path.insert(0, str(REPO_ROOT))
-from jacked.testdiet.privacy import Machine  # noqa: E402
-from tests._testdiet import REPORT_ROOT, private_hits  # noqa: E402
+from tests._testdiet import REPORT_ROOT  # noqa: E402
+from tests.fixtures.testdiet.capture import _check_private  # noqa: E402 -- one privacy check for each capture
 from tests.fixtures.testdiet.capture_tools import CaptureError, run_command  # noqa: E402
 
 #: The packages of the capture, read from this environment (``uv.lock`` pins them).
@@ -64,7 +65,16 @@ def _argv() -> list[str]:
             "--cov=.", "--cov-report=xml:coverage.xml", "-q", "tests"]
 
 
-def _run(work: Path, env: dict[str, str], roots: list[str]) -> bytes:
+def project_sha(root: Path) -> str:
+    """The SHA-256 of the sample project: each file path from ``root`` and its bytes, in path order. No bytecode."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+        digest.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def run_once(work: Path, env: dict[str, str], roots: list[str]) -> bytes:
+    """Run pytest-cov in ``work`` and return its Cobertura file, with each of ``roots`` replaced by the report root."""
     proc = run_command(_argv(), work, env, check=False)
     if proc.returncode != 0:
         raise CaptureError(f"the coverage run exited {proc.returncode}\n{(proc.stdout + proc.stderr).decode()}")
@@ -75,11 +85,6 @@ def _run(work: Path, env: dict[str, str], roots: list[str]) -> bytes:
     return data
 
 
-def _check_private(label: str, data: bytes, private: dict[str, str]) -> None:
-    if private_hits(data.decode("utf-8", errors="replace"), Machine(**private)):
-        raise CaptureError(f"{label} still holds a private value of this machine; nothing written")
-
-
 def main() -> int:
     private = {"host": socket.gethostname(), "login": getpass.getuser(), "home": str(Path.home())}
     env = {name: value for name, value in os.environ.items() if name not in DROP}
@@ -88,9 +93,9 @@ def main() -> int:
         work = tmp / "work"
         shutil.copytree(PROJECT, work)
         roots = sorted({str(work), str(work.resolve())}, key=len, reverse=True)
-        before = _run(work, env, roots)
+        before = run_once(work, env, roots)
         (work / REMOVED).unlink()
-        after = _run(work, env, roots)
+        after = run_once(work, env, roots)
     versions = {name: importlib.metadata.version(name) for name in PACKAGES}
     argv = ["python", *_argv()[1:]]
     provenance = {
@@ -101,6 +106,7 @@ def main() -> int:
         "packages": versions,
         "docs": DOCS,
         "project": "projects/pytest_coverage",
+        "project_sha256": project_sha(PROJECT),
         "runs": [{"name": "before", "argv": argv, "file": "before.xml"},
                  {"name": "after", "argv": argv, "removed": [REMOVED], "file": "after.xml"}],
         "changes": [f"The absolute root of the temporary project is replaced by {REPORT_ROOT}."],

@@ -9,6 +9,11 @@
     0,
     0
    ],
+   "output_sha256": [
+    "33ba3dae2dd26e242846cb96193b0d2171a8a9d4dbcfa9d0e3a207ef3a03bbc7",
+    "757354a00d54e9bbfc37b31617933fc423e356cacaf8244c5feac3737856a275",
+    "594a481862f85c62df2b921a31a8d9efd3ea9d29e242fbdc7f2566c169935fcc"
+   ],
    "outputs": [
     "collect-addopts-glob-names-it.0.xml",
     "collect-addopts-glob-names-it.1.txt",
@@ -21,6 +26,11 @@
     0,
     0,
     0
+   ],
+   "output_sha256": [
+    "95319d60343866322f499e861c31a42c55e5ff1efb6ec4991e10f682ba44b2d4",
+    "33ccde66e5dbcc87fc3f59b0038277c7bb9bce7e60afc01af79596be4a697b21",
+    "364c15e5d3d4a4dfd2393374ae3b06b1d9c2d4254b143f753ca5bd4a0df2f8b8"
    ],
    "outputs": [
     "collect-addopts-glob-replaces-the-default.0.xml",
@@ -35,6 +45,11 @@
     0,
     0
    ],
+   "output_sha256": [
+    "e21d925f31b9fb746eb723e4b4b4b818abf1d3e91fd3ca57f48a66e54f5de795",
+    "d8bfb551a05b4bba780505442c3430e494a2bd630266ddf83552ee9d9138ddda",
+    "364c15e5d3d4a4dfd2393374ae3b06b1d9c2d4254b143f753ca5bd4a0df2f8b8"
+   ],
    "outputs": [
     "collect-default-glob-in-a-dotted-folder.0.xml",
     "collect-default-glob-in-a-dotted-folder.1.txt",
@@ -47,6 +62,11 @@
     0,
     0,
     0
+   ],
+   "output_sha256": [
+    "7e5203480e1cf8d5e23277403b2da19dce2d63f285062ee2c13895fa32a0d46b",
+    "594a481862f85c62df2b921a31a8d9efd3ea9d29e242fbdc7f2566c169935fcc",
+    "364c15e5d3d4a4dfd2393374ae3b06b1d9c2d4254b143f753ca5bd4a0df2f8b8"
    ],
    "outputs": [
     "collect-only-the-gate-glob-names-it.0.xml",
@@ -61,6 +81,11 @@
     0,
     0
    ],
+   "output_sha256": [
+    "5be91ec0d29730ef911cf5acc6e6e031f1e44bd22b635f873b32702e0208349e",
+    "5be91ec0d29730ef911cf5acc6e6e031f1e44bd22b635f873b32702e0208349e",
+    "a23916c202a52e512babdcbd9b9774fda90128bc342b86516176f1ceab9fda0d"
+   ],
    "outputs": [
     "config-unreadable.0.xml",
     "config-unreadable.1.xml",
@@ -73,6 +98,11 @@
     0,
     0,
     0
+   ],
+   "output_sha256": [
+    "33ba3dae2dd26e242846cb96193b0d2171a8a9d4dbcfa9d0e3a207ef3a03bbc7",
+    "33ba3dae2dd26e242846cb96193b0d2171a8a9d4dbcfa9d0e3a207ef3a03bbc7",
+    "7e5203480e1cf8d5e23277403b2da19dce2d63f285062ee2c13895fa32a0d46b"
    ],
    "outputs": [
     "run-addopts-glob-names-it.0.xml",
@@ -87,6 +117,11 @@
     0,
     0
    ],
+   "output_sha256": [
+    "95319d60343866322f499e861c31a42c55e5ff1efb6ec4991e10f682ba44b2d4",
+    "95319d60343866322f499e861c31a42c55e5ff1efb6ec4991e10f682ba44b2d4",
+    "a23916c202a52e512babdcbd9b9774fda90128bc342b86516176f1ceab9fda0d"
+   ],
    "outputs": [
     "run-addopts-glob-replaces-the-default.0.xml",
     "run-addopts-glob-replaces-the-default.1.xml",
@@ -99,6 +134,11 @@
     0,
     0,
     0
+   ],
+   "output_sha256": [
+    "e21d925f31b9fb746eb723e4b4b4b818abf1d3e91fd3ca57f48a66e54f5de795",
+    "e21d925f31b9fb746eb723e4b4b4b818abf1d3e91fd3ca57f48a66e54f5de795",
+    "a23916c202a52e512babdcbd9b9774fda90128bc342b86516176f1ceab9fda0d"
    ],
    "outputs": [
     "run-default-glob-in-a-dotted-folder.0.xml",
@@ -113,6 +153,11 @@
     0,
     0
    ],
+   "output_sha256": [
+    "7e5203480e1cf8d5e23277403b2da19dce2d63f285062ee2c13895fa32a0d46b",
+    "7e5203480e1cf8d5e23277403b2da19dce2d63f285062ee2c13895fa32a0d46b",
+    "a23916c202a52e512babdcbd9b9774fda90128bc342b86516176f1ceab9fda0d"
+   ],
    "outputs": [
     "run-only-the-gate-glob-names-it.0.xml",
     "run-only-the-gate-glob-names-it.1.xml",
@@ -123,6 +168,9 @@
   "shifted-unreadable": {
    "exit": [
     0
+   ],
+   "output_sha256": [
+    "48cf275ac930e393d71de27a46c0c44014f18665c2f9785eb5742b7927feff79"
    ],
    "outputs": [
     "shifted-unreadable.0.xml"

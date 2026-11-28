@@ -7,8 +7,9 @@ tests replay the captures (``REPLAY`` and ``PRINT``), so they start no pytest of
 
 Two kinds of test keep the captures true:
 
-- ``stale_scenarios`` compares the SHA-256 of each scenario and the pytest version with the manifest of the family.
-  A changed scenario, a new scenario or another pytest fails until you capture again. It starts no process.
+- ``stale_scenarios`` compares the SHA-256 of each scenario, of each of its outputs, and the pytest version with the
+  manifest of the family. A changed scenario, a new scenario, an edited output or another pytest fails until you
+  capture again. It starts no process.
 - The live test of each family (its name starts with ``test_live_``) runs real pytest on some scenarios of the family
   (``live_mismatches``) and compares the cases of each output with the cases of the capture.
 """
@@ -30,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from tests._testdiet import FIXTURES, REPORT_ROOT
+from tests.fixtures.testdiet.capture import rewrite_host
 
 CAPTURES = FIXTURES / "captures"
 CAPTURE_SCRIPT = "tests/fixtures/testdiet/capture_runs.py"
@@ -39,7 +41,7 @@ REPLAY = [sys.executable, "-c", "import shutil, sys; shutil.copyfile(sys.argv[1]
 PRINT = [sys.executable, "-c", "import sys; sys.stdout.write(open(sys.argv[1], encoding='utf-8').read()); "
          "sys.exit(int(sys.argv[2]))"]
 #: The fixed values of the fields that change from run to run.
-HOST, STAMP = "gate.example", "2026-11-28T12:00:00.000000+00:00"
+STAMP = "2026-11-28T12:00:00.000000+00:00"
 
 
 @dataclass(frozen=True)
@@ -98,7 +100,7 @@ def scrub(data: bytes, top: Path) -> bytes:
              os.path.realpath(Path.home()): "/home/user"}
     for root in sorted(roots, key=len, reverse=True):
         data = data.replace(root.encode(), roots[root].encode())
-    data = re.sub(rb'hostname="[^"]*"', f'hostname="{HOST}"'.encode(), data)
+    data = rewrite_host(data)
     data = re.sub(rb'timestamp="[^"]*"', f'timestamp="{STAMP}"'.encode(), data)
     data = re.sub(rb' time="[^"]*"', b' time="0.001"', data)
     return re.sub(rb" in \d+\.\d+s\b", b" in 0.01s", data)
@@ -131,8 +133,23 @@ def stale_scenarios(family: str, scenarios: Mapping[str, Sequence[Step]]) -> lis
         entry = found["scenarios"].get(name)
         if entry is None or entry.get("sha256") != scenario_sha(steps):
             lines.append(f"the scenario {name} of {family} is not the scenario of its capture")
+            continue
+        lines += _stale_outputs(family, entry)
     lines += [f"the capture {name} of {family} has no scenario" for name in sorted(set(found["scenarios"]) - set(scenarios))]
     return lines + ([f"run: uv run python {CAPTURE_SCRIPT} {family}"] if lines else [])
+
+
+def _stale_outputs(family: str, entry: Mapping) -> list[str]:
+    """One line for each output of a scenario whose bytes are not the bytes of its capture (a hand edit, for example)."""
+    shas = entry.get("output_sha256")
+    if not isinstance(shas, list) or len(shas) != len(entry["outputs"]):
+        return [f"the manifest of {family} has no SHA-256 of the outputs of {entry['outputs'][0].split('.')[0]}"]
+    lines = []
+    for output, sha in zip(entry["outputs"], shas):
+        path = CAPTURES / family / output
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+            lines.append(f"the output {output} of {family} is not the output of its capture")
+    return lines
 
 
 def cases_of(data: bytes, out: str) -> Counter:
