@@ -68,6 +68,7 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
     flow.read(current)
     problems = flow.id_lines()
     context = _Batch(number=batch, before=before, after=after, quiet=frozenset(flow.quiet_ids))
+    problems += flow.chain_lines  # never quiet: a chain back to the old ID makes the split row quiet too
     for label, row in current:
         if label not in flow.quiet_rows:
             problems += _row_of_the_batch(label, row, context) + flow.row_lines.get(label, [])
@@ -105,6 +106,9 @@ class _Flow:
     #: R5-5: the IDs and the rows of a chain through a split, which give no line of their own.
     quiet_ids: set[str] = field(default_factory=set)
     quiet_rows: set[str] = field(default_factory=set)
+    #: R5-5: the cause line of each chain, one for each split row. Each quiet ID comes from one, so a quiet batch is
+    #: never silent.
+    chain_lines: list[Problem] = field(default_factory=list)
 
     def read(self, current: Sequence[tuple[str, Mapping]]) -> None:
         renames = []
@@ -145,8 +149,9 @@ class _Flow:
         for label, row in renames:
             for new in sorted(set(row["renamed_to"]) - {row["id"]}) if row["id"] in split else []:
                 if new in self.renamed_away:
-                    self._row(label, f"the new ID {one_line(new)} of this row is renamed again in batch {self.batch}: "
-                                     f"a split of the tests of {one_line(row['id'])} names the final IDs of its tests")
+                    self.chain_lines.append(Problem(label, f"the new ID {one_line(new)} of this row is renamed again "
+                                                           f"in batch {self.batch}: a split of the tests of "
+                                                           f"{one_line(row['id'])} names the final IDs of its tests"))
                     self.quiet_ids.add(new)
         grown = bool(self.quiet_ids)
         while grown:

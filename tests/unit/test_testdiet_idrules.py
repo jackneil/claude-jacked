@@ -212,6 +212,14 @@ CASES = {
     "R5-5-a-split-through-a-longer-chain": (
         lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y]), _rename("R003", X, [Z]), _rename("R004", Z, [W])],
         [*BASE, A], [*_without(BASE, A), Y, W], 1, {("R001", _chain_line(X, A))}),
+    # The advisor's probe of 142a96f3: a chain back to the old ID of the split made the split row quiet too, so its
+    # cause line was dropped and the batch passed. The cause line now never goes quiet.
+    "R5-5-a-chain-back-to-the-old-id-of-the-split": (
+        lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y]), _rename("R003", X, [A])], [*BASE, A],
+        _without(BASE, A), 1, {("R001", _chain_line(X, A))}),
+    "R5-5-a-delete-and-a-chain-back-to-the-old-id": (
+        lambda: [applied("R001", A, kind="shape", keeper=None), _rename("R002", A, [X]), _rename("R003", X, [A])],
+        [*BASE, A], _without(BASE, A), 1, {("R002", _chain_line(X, A))}),
     "R5-5-a-delete-of-a-test-that-was-not-there": (
         lambda: [applied("R001", Z, kind="shape", keeper=None)], BASE, BASE, 1,
         {("R001", f"the row cuts the test {Z}, and it is not a test before batch 1")}),

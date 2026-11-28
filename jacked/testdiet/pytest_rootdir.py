@@ -100,11 +100,13 @@ def run_problem(top: Path, tree_hash: str, folder: str, test_ids: Iterable[str])
 def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
     """The file of each pytest run ID, as pytest named it.
 
-    Only an ID whose file part (the text before the first ``::``) is empty
-    gives the empty name, which the check refuses: JUnit writes an empty
-    class name, so a class gives ``.TestGroup``. An ID with no ``::`` (a
+    An ID whose file part (the text before the first ``::``) is empty gives
+    the empty name, which the check refuses: JUnit writes an empty class
+    name, so a class gives ``.TestGroup``. An ID with no ``::`` (a
     module-level skip gives ``tests/test_mod.py``) resolves as each other ID
-    does (R5-1).
+    does (R5-1). When it names no file, it has no file part either (a
+    function under ``-c`` outside, a plugin item), so it gives the empty
+    name too.
 
     >>> sorted(_run_files({"tests/test_a.py": None, "b/test_c.py": None, "README.md": None},
     ...                   ["test_a::test_x", "test_a.TestG::test_y", "b/test_c.py::test_z", "README.md::README.md"]))
@@ -115,6 +117,8 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
     ['']
     >>> sorted(_run_files({"tests/test_imp.py": None}, ["tests/test_imp.py", "test_imp"]))
     ['test_imp.py', 'tests/test_imp.py']
+    >>> sorted(_run_files({"b/test_x.py": None}, ["test_one"])), sorted(_run_files({}, ["plugin_item"]))
+    ([''], [''])
     """
     tree: _DottedTree | None = None  # built on the first ID that needs it
     named: dict[str, set[str]] = {}  # R5-9: one resolve of each dotted name (a class has many IDs)
@@ -138,7 +142,7 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
             if head not in named:
                 tree = tree or _DottedTree(entries)
                 named[head] = tree.named_below(head)
-            files |= named[head]
+            files |= named[head] or ({""} if separator not in test_id else set())
     return files
 
 

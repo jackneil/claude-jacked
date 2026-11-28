@@ -35,11 +35,12 @@ def verify_command(path: Path) -> int:
         top = tree.work_tree_top(Path(os.getcwd()))
         given = Path(os.path.abspath(path))
         place = LedgerPlace(store=tree.store_dir(top), ledger_dir=given.parent, top=top)
-        folder = run_folder(place)  # R5-9: one read of the run folder, for each step below
-        ledger, line = committed_ledger(place, given.name, folder)
-    except LinkError as exc:  # the line of verify_ledger for a linked folder, one time
-        print_problems([Problem(None, f"the ledger cannot be checked: {exc}")])
-        return 1
+        try:
+            folder = run_folder(place)  # R5-9: one read of the run folder, for each step below
+        except LinkError as exc:  # the line of verify_ledger for a linked folder, one time
+            print_problems([Problem(None, f"the ledger cannot be checked: {exc}")])
+            return 1
+        ledger, line = committed_ledger(place, given.name, folder)  # a linked ledger.json: "cannot be read"
     except (LedgerError, tree.TreeError, OSError) as exc:
         # git's error line can hold the home path: the line goes through the redaction of print_problems.
         print_problems([Problem(None, f"the ledger cannot be read: {error_text(exc)}")])

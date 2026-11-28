@@ -768,12 +768,14 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - The trees and the applied rows of each batch must agree with its record. The one change that a record allows is the restore of a cut test.
   - In a restore, the old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
 - The ledger and its proof patches must hold no home path, host name or login of this machine.
+- `ledger verify` reads the ledger and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.
 
 `jacked tests collect --runner NAME -- LISTCMD...` runs the list command of a runner on a clean tree. It stores the test IDs of the listing as an ID collection. The collection holds the tree, the folder and the SHA-256 of the command. `collect` prints the collection ID as its last line. A listing with an error line stores nothing, and the line names the line number, never the text.
 
 - For pytest, the file part of each ID must be in the tree from the gate folder or from the top. pytest names each file from its rootdir, and a config, a `pyproject.toml` or a `setup.py` in another folder can move it.
   - So `collect` refuses a listing that pytest named from another folder, and a test file that git does not track.
   - It also refuses an ambiguous listing: one whose files are also in another folder that pytest can take as its rootdir.
+  - It refuses an ID with an empty file part too. The cause can be `pytest -c`, `pytest --rootdir`, or a plugin item that has no file.
   - A full pytest run gets the same check: the run is recorded, and `ids` does not accept it as a ref.
 - For nextest, `collect` reads the JSON listing (`cargo nextest list --message-format json`). It is the one listing that shows `#[ignore]` tests, so the refs of a nextest batch are collections.
 
@@ -783,6 +785,7 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
 - A batch never deletes production code. Each file that it deletes must hold a test. The exceptions are the `__init__.py` and the `conftest.py` of a test folder that the batch removes.
   - A file whose tests are in-source unit tests is production code, so a batch never deletes it. Examples are a Rust unit-test module and a vitest in-source file.
   - A `.py` file of pytest tests that no `python_files` pattern names is in-source too. It is a test file only when each pytest config from the gate folder down to its folder names it.
+  - A pytest file that is not `.py` is a test file only when a doctest glob names it. A glob that matches a production name, such as `*`, names no test file.
 - jest and go list no ID for each test, and `vitest list` omits skipped tests. So the refs of their batches are runs of the full gate, from batch 1 on.
 
 To use the recorder in a gate script and keep the script working with an older jacked, use this gate line. When the `tests` group is not there, it runs the bare command and prints one line:

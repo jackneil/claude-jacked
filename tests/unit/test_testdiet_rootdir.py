@@ -276,6 +276,11 @@ RUNS = {
     # R4-3: JUnit gives an empty class name (test_one) and ".TestGroup" for a class.
     "config-option-outside": ({"a/pytest.ini": b"[pytest]\n", "b/test_x.py": CLASS_TEST},
                               ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=RUN_TAIL)),
+    # The advisor's probe of R5-1: with functions only, JUnit gives the ID test_one (no "::", and no file part), and
+    # since bdb1f384 it resolved to no file, so the run got no line. A plugin item of the session does the same.
+    "config-option-outside-functions-only": ({"a/pytest.ini": b"[pytest]\n", "b/test_x.py": TEST},
+                                             ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=RUN_TAIL)),
+    "plugin-item-with-no-file": (PLUGIN_ITEM, ["tests"], EMPTY.format(tail=RUN_TAIL)),
     "one-rootdir": ({"tests/test_a.py": CLASS_TEST}, ["tests"], None),
     "module-level-skips": (MODULE_SKIPS, ["tests"], None),
     # R5-4: a function with the name of its module gives the JUnit ID test_a::test_a in a shifted run. It is no
@@ -319,7 +324,8 @@ def test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded(scratch,
 
 
 @pytest.mark.parametrize("name", ["shifted", "ambiguous", "shifted-two-folders", "config-option-outside",
-                                  "shifted-dotted-folder"])
+                                  "shifted-dotted-folder", "config-option-outside-functions-only",
+                                  "plugin-item-with-no-file"])
 def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch, monkeypatch, name):
     files, args, line = RUNS[name]
     _, result = _run_gate(scratch, monkeypatch, files, args)
