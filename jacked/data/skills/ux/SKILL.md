@@ -20,6 +20,10 @@ If this command was invoked via a local config wrapper (you see a `## Repo Confi
 - **Component Paths** listed? → Use as focus hints for which pages to prioritize in Step 3. These may be per-app (e.g. ``apps/desktop/src/...` (desktop)``) when the repo has `apps/*/` — treat each app's paths as scoping hints for the app that owns the changed file
 - **Credential Hints** listed? → Use those variable names in Step 4 credential search
 - **UX Focus Areas** listed? → Emphasize those aspects in your test plan across all agents
+- **`## Personas`** listed? → Use them in Step 4 instead of the generic pool
+- **`## Seed Accounts`** command listed? → In Step 7, run it on the isolated instance (Step 6 gate) instead of searching env files or asking for a login
+- **`## Recheck Window`** set? → Use it (plus 5 s) as the `away()` time in the continuity quick check
+- **`## Copy & Intake Rules`** listed? → Give them verbatim to every agent that checks copy, labels, disclaimers or forms, and flag violations against them
 
 If the config overlay date is more than 90 days old, mention: "Your `/ux` config is over 90 days old — consider running `/jacked-setup ux` to refresh it."
 
@@ -110,6 +114,13 @@ Map changed files to affected pages/flows using file paths and conversation cont
 
 If no UI files changed, tell the user and ask if they still want to proceed.
 
+**Flow-risk trigger:** if a changed file handles sign-in, sessions, drafts, navigation or
+history, offline, consent, or a third-party handoff (OAuth, EHR, payment, email link): grep the
+diff for `visibilitychange`, `pageshow`, `pagehide`, `sessionStorage`, `localStorage`,
+`router.`, `history.`, `redirect`, `authorize`, `window.open`, `setTimeout`, `setInterval`.
+Any hit → also run the `human-factors` skill probes A, B and C on the affected flows, beside
+this review. Announce it in the cross-page analysis.
+
 ### Detect New Features (Discoverability trigger)
 
 Also run both commands — the first catches staged new files, the second catches untracked (created but not yet staged) new files:
@@ -199,6 +210,9 @@ If cross-page impact detected:
 ## Step 4: Select UX Personas
 
 Select 2-3 personas that match the project's target users. These personas shape HOW agents evaluate their assigned aspects — they don't replace the 7 aspects, they add evaluative bias.
+
+**Repo personas win.** When the repo config has a `## Personas` section, use those personas
+(and their `## Seed Accounts`) instead of the generic pool below, and skip Selection Logic.
 
 ### Persona Pool
 
@@ -295,6 +309,10 @@ never the process-DB / outbound / you-started checks).
 If found, use it. If multiple, ask the user. If none, ask for the URL.
 
 ## Step 7: Check for Login Credentials
+
+**Seed command first.** If the repo config lists `## Seed Accounts`, and the Step 6 gate passed,
+run that command against the isolated instance and use the accounts it prints. Do not ask the
+user for a login the repo can create. Never run a seed command against production.
 
 If the app requires authentication to access the areas being tested, search for credentials in `.env` files before asking the user.
 
@@ -569,6 +587,16 @@ Static aspect scoring isn't enough. For EACH selected persona, pick one realisti
 - [ ] Loading state — is there a distinct loading indicator during async work (not a frozen or blank screen)?
 - [ ] Empty state — when there's no data yet, is there a helpful message and a clear next action (not a bare empty container)?
 - [ ] Error state — when an operation fails, is there a distinct, recoverable error screen (not a silent failure or raw stack trace)?
+- [ ] Refused / empty / partial outcome — make one non-happy outcome happen (seed it, or answer the request with `page.route(...).fulfill`). Does a notice appear IN the viewport that says what happened and what to do next? A silent no-op or a bare "0 found" is a finding.
+
+**Continuity quick check (always on when Playwright or Chrome DevTools MCP is present).** Install
+the `human-factors` sidecar (`~/.claude/skills/human-factors/continuity.js`) with
+`page.addInitScript({ path })` BEFORE `goto`, and add ~400 ms latency to API calls with
+`page.route('**/api/**', ...)` (on localhost a remount is otherwise too fast to see).
+- [ ] First frame — cold load, wait for idle, `__hf.settle()`, `__hf.report()`. `verdicts.firstFrameReplaced` true (a placeholder or signed-out state shown, then replaced) is a finding. Judge each `firstFrameMissing` line: server-known state missing from the first frame is a flash.
+- [ ] Tab return — mid-task (text typed, box ticked), note focus and caret, `__hf.mark()`, then `await __hf.away(<recheck window + 5 s>)` (default 35000). `flashOnReturn`, `contentLostOnReturn` or `shiftOnReturn` true is a finding; lost focus or caret is a finding. A second tab in front does NOT hide the page in automated Chrome; use `away()`.
+- [ ] Back / Forward — leave the page through a real link, press Back, then Forward. Is the state and scroll position still there? `bfcache.pageshowPersisted` all false means the back-forward cache was not exercised: say "not tested", never "pass".
+- [ ] Layout shift — `shifts.unexpectedTotal` counts shifts with no input in the previous 500 ms. Any shift that moves content the user is reading or about to click is a finding.
 
 ### Accessibility
 - [ ] Take a snapshot (accessibility tree) — check semantic structure
@@ -615,7 +643,7 @@ For each expected entry point page:
 
 #### Return Navigation
 - [ ] Is there a visible Back button, breadcrumb, or close affordance?
-- [ ] Does the browser Back button work correctly (no broken history stack)?
+- [ ] Does the browser Back button work correctly (no broken history stack)? (The state-preserving Back / Forward check runs on every page in Robustness & States.)
 - [ ] After completing the primary action, where does the user land? Is it the right place?
 - [ ] Are there cross-links to related features that naturally follow from using this one?
 
@@ -659,6 +687,7 @@ Structure your findings like this:
   - Steps: [how to reproduce]
   - Expected: [what should happen]
   - Actual: [what happens]
+  - Confirmed by acting: [yes — you performed the steps and saw it / no — reasoning or code reading only, so it is a hypothesis]
 
 ### Passed Checks
 - [List what looks good]

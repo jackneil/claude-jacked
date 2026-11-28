@@ -31,6 +31,8 @@ If this command was invoked via a local config wrapper (you see a `## Repo Confi
 - **Component Paths** may be per-app (e.g. ``apps/desktop/src/...` (desktop)``) when the repo has `apps/*/` — treat each app's paths as scoping hints for the app that owns the changed file
 - **Credential Hints** listed? → Use those variable names in Step 5 credential search
 - **Framework-Specific Checks** listed? → Add them to Step 6 QA pass (in addition to standard checks)
+- **`## Seed Accounts`** command listed? → In Step 5, run it on the isolated instance (Step 4 gate) instead of searching env files or asking for a login
+- **`## Recheck Window`** set? → Use it (plus 5 s) as the `away()` time in the tab-return edge case
 
 If the config overlay date is more than 90 days old, mention: "Your `/qa` config is over 90 days old — consider running `/jacked-setup qa` to refresh it."
 
@@ -154,6 +156,10 @@ If a server is found, use it. If multiple are found, ask the user which one. If 
 
 ## Step 5: Check for Login Credentials
 
+**Seed command first.** If the repo config lists `## Seed Accounts` and the Step 4 isolation gate
+passed, run that command against the isolated instance and use the accounts it prints. Never
+run a seed command against production.
+
 If the app requires authentication to access the areas being tested, search for credentials in `.env` files before asking the user.
 
 **Find the repo root**:
@@ -228,6 +234,8 @@ A failed API call is a leading cause of "the UI looks broken" and is invisible t
 - Long text: Does overflow handling work?
 - Special characters: Do inputs handle `<script>`, quotes, unicode?
 - Rapid interactions: Double-clicking, fast navigation
+- Refused or empty outcome: make one non-happy response happen (`page.route(...).fulfill` with a 403, 429, 500, an empty list, or `{ ok: false }` in a 200). Does a notice appear in the viewport that says what happened and what to do next? A silent no-op is a finding.
+- Tab return and Back (Playwright or Chrome DevTools MCP): install `~/.claude/skills/human-factors/continuity.js` with `page.addInitScript({ path })` before `goto`, add ~400 ms latency with `page.route('**/api/**', ...)`, get mid-task (text typed), `__hf.mark()`, `await __hf.away(35000)` (or the repo's recheck window + 5 s), then `__hf.report()`. `verdicts.flashOnReturn`, `contentLostOnReturn` or `shiftOnReturn` true, or lost focus or caret, is a finding. Then leave through a link and press Back: is the state still there? A second tab in front does NOT hide the page in automated Chrome, so use `away()`. Full procedure: the `human-factors` skill, probe A.
 
 ### Responsive (if applicable)
 - Resize the browser to mobile width (375px) and check layout
