@@ -51,6 +51,9 @@ NOT_LOCAL = {
     # addProxyForwardedHeaders). Either header alone is enough to refuse.
     "X-Forwarded-Host only": (("127.0.0.1", 50000), {"X-Forwarded-Host": "studio.tailnet-example.ts.net"}),
     "X-Forwarded-Proto only": (("127.0.0.1", 50000), {"X-Forwarded-Proto": "https"}),
+    # Review L2: a proxy that sets only Via or X-Real-IP is a proxy too.
+    "Via only": (("127.0.0.1", 50000), {"Via": "1.1 tinyproxy (tinyproxy/1.11.1)"}),
+    "X-Real-IP only": (("127.0.0.1", 50000), {"X-Real-IP": "127.0.0.1"}),
 }
 LOCAL = (("127.0.0.1", 50000), {})
 

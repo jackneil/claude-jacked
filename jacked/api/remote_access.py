@@ -42,8 +42,20 @@ TAILSCALE_ULA = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 # tailscale serve sets X-Forwarded-Host on every proxied request,
 # X-Forwarded-Proto over TLS, and X-Forwarded-For only with its serve context:
 # tailscale's ipn/ipnlocal/serve.go, function addProxyForwardedHeaders. So
-# X-Forwarded-For alone is not enough to see the proxy.
-FORWARDING_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded")
+# X-Forwarded-For alone is not enough to see the proxy. The other names are
+# what common proxies set (review L2 of PR-2): Via (RFC 9110, tinyproxy,
+# Squid), X-Real-IP (an nginx proxy_set_header, Traefik), the X-Forwarded-*
+# set of Apache mod_proxy and Traefik, the client-address headers of
+# Cloudflare (and cloudflared), Akamai and Fastly, Envoy's external address,
+# and CDN-Loop (RFC 8586). A browser sends none of them. A proxy that sets no
+# header at all cannot be seen by this rule (README, the remote access section).
+FORWARDING_HEADERS = (
+    "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
+    "via", "x-real-ip", "x-forwarded-server", "x-forwarded-port", "x-forwarded-prefix",
+    "x-forwarded-ssl", "x-forwarded-scheme", "x-forwarded-uri", "x-original-forwarded-for",
+    "x-client-ip", "x-cluster-client-ip", "true-client-ip", "cf-connecting-ip",
+    "fastly-client-ip", "x-envoy-external-address", "cdn-loop",
+)
 
 # The two scope values the settings UI can persist. Anything else (a corrupted
 # row, a hand-edited DB, an older build) is read as the narrow one.
@@ -214,7 +226,7 @@ def is_loopback_address(host: str | None) -> bool:
 
 # The values-free causes that why_not_local gives. An audit line uses them.
 ADDRESS_NOT_LOCAL = "not loopback"
-HOST_NOT_LOOPBACK = "host not loopback"
+HOST_NAME_NOT_LOCAL = "host not loopback"
 RAW_TCP_FORWARD = "raw tcp forward from tailscale serve"
 
 
@@ -231,8 +243,8 @@ def why_not_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) ->
     ``WebSocket``), after uvicorn's proxy step. The request is local only
     when all three are true:
 
-    - It carries none of ``X-Forwarded-For``, ``X-Forwarded-Host``,
-      ``X-Forwarded-Proto`` and ``Forwarded`` (:data:`FORWARDING_HEADERS`).
+    - It carries none of the forwarding headers of :data:`FORWARDING_HEADERS`
+      (``X-Forwarded-For``, ``X-Forwarded-Host``, ``Forwarded``, ``Via``, ...).
       A request with one came through a proxy, and its client is behind the
       proxy. uvicorn copies the value that a loopback proxy forwards into
       ``conn.client`` with no check, so that value does not prove where the
@@ -250,7 +262,7 @@ def why_not_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) ->
       (``security.host_is_loopback``). A page that a rebinding attack
       served keeps its own name (``evil.local``) in the Host header, also
       when its requests reach jacked from loopback (review V2). The cause
-      is :data:`HOST_NOT_LOOPBACK`.
+      is :data:`HOST_NAME_NOT_LOCAL`.
     - No raw TCP forward of ``tailscale serve`` goes to this service's port
       (``jacked.service.serve_forward``). Such a forward relays raw TCP with
       no header, so every tailnet device connects from 127.0.0.1. The cause
@@ -284,7 +296,7 @@ def why_not_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) ->
     if not is_loopback_address(client.host if client else None):
         return ADDRESS_NOT_LOCAL
     if not host_is_loopback(conn.headers.get("host")):
-        return HOST_NOT_LOOPBACK
+        return HOST_NAME_NOT_LOCAL
     if (raw_tcp_forward or _raw_tcp_forward_found)():
         return RAW_TCP_FORWARD
     return None

@@ -17,7 +17,7 @@ from fastapi.routing import APIRoute
 from starlette.testclient import TestClient
 
 from jacked.api import loop_switches, memory_report
-from jacked.api.routes.debug import LOOPBACK_ONLY_TEXT, require_loopback_client
+from jacked.api.routes.debug import DEBUG_LOCK_TEXT, LOOPBACK_ONLY_TEXT, require_loopback_client
 
 DEBUG_PREFIX = "/api/admin/debug"
 TAILNET_CLIENT = "100.101.102.103"
@@ -284,7 +284,8 @@ def test_a_raw_tcp_forward_refuses_every_debug_route(
     response = client.request(method, path)
 
     assert response.status_code == 403
-    assert response.json() == {"detail": LOOPBACK_ONLY_TEXT}
+    # Review V7: the operator can be on the host, so the copy names the lock.
+    assert response.json() == {"detail": DEBUG_LOCK_TEXT}
     assert not tracemalloc.is_tracing()
     assert loop_switches.paused() == []
     denied = [line for line in _audit_lines(caplog) if "DENIED" in line]

@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from jacked.api.remote_access import (
     ADDRESS_NOT_LOCAL,
+    HOST_NAME_NOT_LOCAL,
     RAW_TCP_FORWARD,
     RAW_TCP_FORWARD_MESSAGE,
     REASON_RAW_TCP_FORWARD,
@@ -105,6 +106,34 @@ def log_denial(
         suffix,
     )
     _denial_log_state[key] = (now, 0)
+
+
+def local_denial(conn) -> tuple[str, str] | None:
+    """``(reason, detail)`` of the audit line when ``conn`` is not local, else None.
+
+    The one map from the cause of ``remote_access.why_not_local`` to the
+    values-free reason and detail of :func:`log_denial`, for each gate that
+    refuses a request that is not local (the debug routes and the
+    remote-access setting).
+
+    >>> from types import SimpleNamespace as Conn
+    >>> local_denial(Conn(client=Conn(host='100.64.0.9'), headers={}))
+    ('not_loopback', '')
+    >>> local_denial(Conn(client=Conn(host='127.0.0.1'), headers={'via': '1.1 proxy'}))
+    ('forwarded', 'forwarded: via')
+    >>> local_denial(Conn(client=Conn(host='127.0.0.1'), headers={'host': 'evil.local'}))
+    ('host_not_loopback', 'host not loopback')
+    """
+    cause = why_not_local(conn)
+    if cause is None:
+        return None
+    if cause == ADDRESS_NOT_LOCAL:
+        return "not_loopback", ""
+    if cause == HOST_NAME_NOT_LOCAL:
+        return "host_not_loopback", cause
+    if cause == RAW_TCP_FORWARD:
+        return "raw_tcp_forward", cause
+    return "forwarded", cause
 
 
 def forwarded_detail(conn) -> str:

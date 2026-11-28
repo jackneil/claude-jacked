@@ -26,16 +26,52 @@ from fastapi.responses import JSONResponse, Response
 from starlette.requests import HTTPConnection
 
 from jacked.api import loop_switches, memory_report, threaded_json
-from jacked.api.mutation_gate import audit_client, log_denial
-from jacked.api.remote_access import ADDRESS_NOT_LOCAL, RAW_TCP_FORWARD, why_not_local
+from jacked.api.mutation_gate import audit_client, local_denial, log_denial
+from jacked.api.security import build_allowed_origins, origin_allowed
+from jacked.service.serve_forward import service_port
 
 logger = logging.getLogger(__name__)
 
 LOOPBACK_ONLY_TEXT = "This diagnostic route answers only on the host machine."
+# The copy of a refusal under the raw TCP forward lock (review V7): the
+# operator who reads it can be on the host, so it names the lock and the card
+# with its steps. No em-dash: the text is user-facing.
+DEBUG_LOCK_TEXT = (
+    "jacked counts a raw TCP forward to this dashboard (tailscale serve in TCP mode, or "
+    "tailscaled in userspace-networking mode), so this diagnostic route refuses every "
+    "request, also from this machine. Settings > Advanced shows the steps that remove the lock."
+)
+# A request by a name that is not loopback (review V2).
+LOOPBACK_NAME_TEXT = (
+    "This diagnostic route answers only at a loopback address of the host machine, "
+    "such as http://127.0.0.1 or http://localhost."
+)
+# A request that a page of another site sent (review L1).
+CROSS_SITE_TEXT = "This diagnostic route refuses a request that a page of another site sends."
+_DENIAL_TEXT = {"raw_tcp_forward": DEBUG_LOCK_TEXT, "host_not_loopback": LOOPBACK_NAME_TEXT, "cross_site": CROSS_SITE_TEXT}
+# The values of Sec-Fetch-Site that a page of another site gives (Fetch Metadata).
+_OTHER_SITE = ("cross-site", "same-site")
+
+
+def _cross_site(conn: HTTPConnection) -> bool:
+    """Whether a browser marks the request as sent by a page of another site.
+
+    Fetch Metadata: ``Sec-Fetch-Site`` is ``cross-site`` or ``same-site`` for
+    a request that another page starts, also a no-cors image load. A foreign
+    ``Origin`` says the same for a browser that sends no Fetch Metadata. curl
+    and a typed address send neither (review L1).
+    """
+    if conn.headers.get("sec-fetch-site", "").lower() in _OTHER_SITE:
+        return True
+    origin = conn.headers.get("origin")
+    if not origin:
+        return False
+    allowed = getattr(conn.app.state, "allowed_origins", None) or build_allowed_origins("127.0.0.1", service_port())
+    return not origin_allowed(origin, conn.headers.get("host", ""), allowed)
 
 
 def require_loopback_client(conn: HTTPConnection) -> None:
-    """Refuse a request that is not local, with a 403.
+    """Refuse a request that is not local, or that a page of another site sent, with a 403.
 
     A plain ``def``: the check and its audit line can read a file (the saved
     forward state), so FastAPI runs it in its thread pool, never on the event
@@ -46,31 +82,24 @@ def require_loopback_client(conn: HTTPConnection) -> None:
     refused. A request that carries a forwarding header is refused, also when
     the forwarded value is a loopback address: its client is behind a proxy.
     A caller on the host connects direct and sends no forwarding header.
+    The routes of this router read, write and run costly work (the census,
+    the trace snapshot), so a page of another site in the browser on the host
+    must not reach them, also with a no-cors GET (:func:`_cross_site`).
     """
-    cause = why_not_local(conn)
-    if cause is not None:
-        # One values-free audit line, folded like every other refusal: the
-        # action, the client, and why (the header names, never their values).
-        route = conn.scope.get("route")
-        action = f"{conn.scope.get('method', 'WEBSOCKET')} {getattr(route, 'path', conn.url.path)}"
-        if cause == ADDRESS_NOT_LOCAL:
-            reason, detail = "not_loopback", ""
-        elif cause == RAW_TCP_FORWARD:
-            reason, detail = "raw_tcp_forward", cause
-        else:
-            reason, detail = "forwarded", cause
-        log_denial(
-            action,
-            audit_client(conn),
-            reason,
-            detail,
-            subject="debug request",
-        )
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=LOOPBACK_ONLY_TEXT,
-            headers={"Cache-Control": "no-store"},
-        )
+    denial = local_denial(conn) or (("cross_site", "") if _cross_site(conn) else None)
+    if denial is None:
+        return
+    # One values-free audit line, folded like every other refusal: the
+    # action, the client, and why (the header names, never their values).
+    reason, detail = denial
+    route = conn.scope.get("route")
+    action = f"{conn.scope.get('method', 'WEBSOCKET')} {getattr(route, 'path', conn.url.path)}"
+    log_denial(action, audit_client(conn), reason, detail, subject="debug request")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=_DENIAL_TEXT.get(reason, LOOPBACK_ONLY_TEXT),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 router = APIRouter(prefix="/admin/debug", dependencies=[Depends(require_loopback_client)])

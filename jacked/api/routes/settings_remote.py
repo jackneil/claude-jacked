@@ -85,7 +85,7 @@ def _is_loopback_client(request: Request) -> bool:
 
 
 def _settings_local_only(request: Request) -> JSONResponse:
-    """403 for a write attempted from anywhere but the host.
+    """403 for a write attempted from anywhere but the host, with its audit line.
 
     ``raw_tcp_forward`` tells the page when a raw TCP forward of tailscale
     serve exists. A request that came in through this machine under such a
@@ -93,9 +93,14 @@ def _settings_local_only(request: Request) -> JSONResponse:
     refused too (``mutation_gate.raw_tcp_forward_relay``), and
     ``raw_tcp_forward_relayed`` is True.
     """
-    from jacked.api.mutation_gate import raw_tcp_forward_relay
+    from jacked.api.mutation_gate import audit_client, local_denial, log_denial, raw_tcp_forward_relay
     from jacked.service.serve_fix import raw_tcp_forward_fix
 
+    # One values-free audit line, folded like every other refusal (review V3).
+    reason, detail = local_denial(request) or ("not_loopback", "")
+    route = request.scope.get("route")
+    action = f"{request.method} {getattr(route, 'path', request.url.path)}"
+    log_denial(action, audit_client(request), reason, detail, subject="remote-access setting change")
     fix = raw_tcp_forward_fix()
     relayed = fix is not None and raw_tcp_forward_relay(request)
     return JSONResponse(
