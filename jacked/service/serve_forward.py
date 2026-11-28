@@ -73,6 +73,8 @@ PENDING = "no check yet"
 KEPT_AFTER_RESTART = "kept after a restart"
 # The cause of a store that did not read (``serve_store``): fail closed.
 STORE_UNREADABLE = "saved state unreadable"
+# The logged state of a port whose forward the store kept from before a start.
+_LOADED = "loaded"
 
 # The INFO line of a good answer with no config read (L-F2, L-F5).
 _NOTE_TEXT = {
@@ -156,6 +158,7 @@ class ServeForwardProbe:
         self._claimed_at = 0.0
         self._stuck_logged = False
         self._keeping = False
+        self._kept_logged = False
         self._unreadable_store = False
         self._no_cli_since: float | None = None
         self._cli_warned = False
@@ -180,9 +183,11 @@ class ServeForwardProbe:
                 self._answer, self._keeping = ServeAnswer({port: fix}), True
                 self._cause = STORE_UNREADABLE if unreadable else KEPT_AFTER_RESTART
                 self._unreadable_store = unreadable
+                # A clear logs "is gone"; the first failed check logs its cause type.
+                self._logged.setdefault(port, _LOADED)
         logger.warning(
             "A raw TCP forward of tailscale serve to port %d was seen before this start. jacked "
-            "keeps refusing local-only actions until a check reads the config.",
+            "keeps refusing every change that comes in through this machine until a check reads the config.",
             port,
         )
 
@@ -221,8 +226,8 @@ class ServeForwardProbe:
             seen = previous is not None and port in previous.ports
             answer, cause = self._hold(seen, answer, cause)
             keep = answer is None and seen
-            start_keeping = keep and not self._keeping
-            self._keeping = keep
+            start_keeping = keep and not self._kept_logged
+            self._keeping = self._kept_logged = keep
             if keep:
                 self._answer, self._cause = ServeAnswer({port: previous.ports[port]}), cause
             else:
@@ -387,7 +392,8 @@ class ServeForwardProbe:
             steps.append("run " + " and ".join(f"`{command}`" for command in fix["off"]))
         if fix["foreground"]:
             steps.append("stop the `tailscale serve` command that runs in the foreground")
-        return ", and ".join(steps)
+        # A store that did not read has no commands: `tailscale serve status` shows them.
+        return ", and ".join(steps) or "run `tailscale serve status` and turn off each raw TCP forward to this port"
 
     def _log_change(self, port: int, state: str, cause: str | None) -> None:
         if state == UNKNOWN and cause == PENDING:
@@ -402,13 +408,13 @@ class ServeForwardProbe:
             logger.warning(
                 "tailscale serve forwards raw TCP to port %d. Tailnet devices then "
                 "connect through this machine, so jacked refuses every change that "
-                "comes in through this machine. Fix: %s, or use HTTP mode: "
-                "`tailscale serve --bg %d`.",
+                "comes in through this machine. Fix: %s. Then, to keep remote access, "
+                "use HTTP mode: `tailscale serve --bg %d`.",
                 port,
                 self._fix_text(port),
                 port,
             )
-        elif state == NOT_FORWARDED and before == FORWARDED:
+        elif state == NOT_FORWARDED and before in (FORWARDED, _LOADED):
             logger.warning(
                 "The raw TCP forward of tailscale serve to port %d is gone. "
                 "Local actions from this machine are allowed again.",
