@@ -101,12 +101,12 @@ module.exports = {
         'bg-violet-900/50', // js/components/installations.js renderGlobalInstallationCard(): its color, skill chip color
         'text-violet-300', // js/components/installations.js renderGlobalInstallationCard(): its color, skill chip color
         'border-violet-700', // js/components/installations.js renderGlobalInstallationCard(): its color, skill chip color
-        'bg-red-900/30', // js/components/installations.js strikeColor
-        'border-red-700/50', // js/components/installations.js strikeColor
-        'bg-yellow-900/30', // js/components/installations.js strikeColor
-        'border-yellow-700/50', // js/components/installations.js strikeColor
-        'bg-slate-700/50', // js/components/installations.js strikeColor
-        'border-slate-600/50', // js/components/installations.js strikeColor
+        'bg-red-900/30', // js/components/installations-lessons.js strikeColor
+        'border-red-700/50', // js/components/installations-lessons.js strikeColor
+        'bg-yellow-900/30', // js/components/installations-lessons.js strikeColor
+        'border-yellow-700/50', // js/components/installations-lessons.js strikeColor
+        'bg-slate-700/50', // js/components/installations-lessons.js strikeColor
+        'border-slate-600/50', // js/components/installations-lessons.js strikeColor
         'bg-red-900/10', // js/components/logs-hooks.js loadHookLogsData(): hook row ternaries
         'text-red-300', // js/components/logs-server.js _SRV_LEVEL_CLASS.CRITICAL: _SRV_LEVEL_CLASS
         'font-bold', // js/components/logs-server.js _SRV_LEVEL_CLASS.CRITICAL: _SRV_LEVEL_CLASS
