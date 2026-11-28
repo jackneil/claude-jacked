@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from jacked.testdiet import privacy, tree, treefiles, treelookup
@@ -33,6 +33,7 @@ from jacked.testdiet.ledger_model import (
     Check,
     LinkError,
     MissingObject,
+    Problem,
     has_text,
     is_hex,
     open_no_link,
@@ -160,13 +161,14 @@ def _commits(check: Check, label: str, row: Mapping) -> None:
 
 
 def _no_commit(top: Path, value, what: str) -> str:
-    """The line of a proof commit that git cannot find: for a commit ID, the cause and the fix.
+    """The line of a proof commit that git cannot find: in a shallow clone, the cause and the fix.
 
-    A shallow clone, a rebase or a squash drops a commit of the run, so a
-    commit ID that git does not hold names that cause; a value that is not a
-    commit ID is not a commit at all.
+    A shallow clone (``treefiles.is_shallow``) does not hold each commit of
+    the branch, so a commit ID that it lacks names that cause. A full clone
+    holds each commit of its branch, so a commit ID that it lacks (a typo,
+    or a commit that a squash dropped) is not a commit of the repository.
     """
-    if is_hex(value):
+    if is_hex(value) and treefiles.is_shallow(top):
         return f"{what} {treefiles.NOT_IN_CLONE}"
     return f"{what} is not a commit of the repository"
 
@@ -185,6 +187,31 @@ def _chain_commit(check: Check, label: str, row: Mapping, names: tuple[str, str]
     if diff:
         check.add(label, f"the proof commit {name} is not a commit of the chain: its tree differs from the {side} "
                          f"tree of batch {batch} outside the run files")
+
+
+def counted_patch_problems(ledger_dir: Path, rows: Sequence[tuple[str, Mapping]]) -> list[Problem]:
+    """``ids``: the full privacy check on the proof patch of each row in ``rows``, on the machine that records them.
+
+    It looks for each private value of this machine (the login too), as the
+    writer of the evidence does. verify then checks a patch for the home
+    path and the host name only (``patch_problem``). A patch that is not
+    there, or that is not a regular file, is left to verify.
+    """
+    problems = []
+    machine = privacy.machine_values()
+    for label, row in rows:
+        proof, key = row.get("proof"), row.get("key")
+        if not (isinstance(proof, Mapping) and isinstance(key, str) and KEY_RE.fullmatch(key)):
+            continue
+        try:
+            fd = open_no_link(Path(ledger_dir), ("proofs", f"{key}.patch"))
+        except (OSError, LinkError):
+            continue
+        with os.fdopen(fd, "rb") as handle:
+            data = handle.read()
+        if privacy.private_hits(data.decode("utf-8", "replace"), machine, allowed=LEDGER_WORDS):
+            problems.append(Problem(label, "the proof patch file holds a private value of this machine"))
+    return problems
 
 
 def _is_commit(top: Path, value) -> bool:

@@ -469,3 +469,17 @@ def test_ids_rewrites_the_evidence_when_the_store_has_a_new_run_of_the_base_tree
     commit_all(world.repo, "the ledger of batch 2 and the new evidence")
     assert invoke("ledger", "verify", str(ledger_file(world))).stderr.splitlines() == [
         "jacked tests: the ledger is ready: 2 rows."]
+
+
+def test_ids_runs_the_full_check_on_the_proof_patch_of_each_counted_row(world, monkeypatch):
+    # The lead's ruling: ids, on the recording machine, runs the full privacy check (the login too) on the proof
+    # patch of each row that it counts, as for the evidence. verify then checks only the home path and the host.
+    monkeypatch.setattr(privacy, "machine_values", lambda: GITHUB)
+    row = prove(world, make_row("R001", "tests/test_shape.py::test_shape_one", kind="shape", batch=1),
+                subject="passed", patch=b"--- a/srv/runner/x.py\n+++ b/srv/runner/x.py\n")
+    before = start(world, [row])
+    after = apply_batch(world, 1, lambda: git(world.repo, "rm", "-q", "tests/test_shape.py"))
+    result = check_ids(before, after, ledger_file(world))
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == ["jacked tests: R001: the proof patch file holds a private value of this "
+                                          "machine"], result.stderr

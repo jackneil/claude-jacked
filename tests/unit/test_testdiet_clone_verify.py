@@ -251,6 +251,8 @@ def test_a_shallow_clone_that_lacks_the_chain_names_the_cause_and_the_fix_in_eac
     lines = result.stderr.splitlines()
     assert result.exit_code == 1 and lines, result.stderr
     assert all(NOT_IN_CLONE in line for line in lines), result.stderr
+    # The proof commits of the speed row are beyond the depth: a shallow clone names the cause for them too.
+    assert f"jacked tests: R002: the proof commit subject {NOT_IN_CLONE}" in lines, result.stderr
 
 
 def test_a_shallow_clone_deep_enough_to_hold_the_chain_passes(world, tmp_path, monkeypatch):
@@ -268,7 +270,13 @@ def test_a_squash_that_drops_the_batch_commits_is_refused_with_the_same_cause(wo
     git(world.repo, "commit", "-q", "-m", "the run in one commit")
     result = verify_in(clone(world, tmp_path / "squashed", "--branch", "squashed", "--single-branch"), monkeypatch)
     lines = result.stderr.splitlines()
-    assert result.exit_code == 1 and lines and all(NOT_IN_CLONE in line for line in lines), result.stderr
+    # A full clone that lacks a proof commit says that it is not a commit of the repository (the lead's ruling); each
+    # tree of the chain that it lacks names the cause and the fix.
+    commits = [line for line in lines if "the proof commit" in line]
+    assert commits == ["jacked tests: R002: the proof commit subject is not a commit of the repository",
+                       "jacked tests: R002: the proof commit after is not a commit of the repository"], result.stderr
+    others = [line for line in lines if line not in commits]
+    assert result.exit_code == 1 and others and all(NOT_IN_CLONE in line for line in others), result.stderr
 
 
 def test_a_report_ledger_that_needs_no_missing_object_passes_in_a_shallow_clone(world, tmp_path, monkeypatch):

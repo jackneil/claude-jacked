@@ -17,6 +17,9 @@ The rules:
   form, with the before tree of batch N as the tree of its batch.
 - The deletion rules (``jacked.testdiet.deletions``): a run never deletes
   production code.
+- The privacy of each proof patch of a counted row
+  (``ledger_proofs.counted_patch_problems``): the full check, the login
+  too, on the machine that records the run.
 - The rename gate of a protected test (``jacked.testdiet.renamegate``): a
   rename of a protected test that changes more than its name (its body, or
   the cases that the runs show) needs the approval of a cut.
@@ -28,7 +31,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from jacked.testdiet import baseline, deadtarget, ledger_rows, renamegate, store
+from jacked.testdiet import baseline, deadtarget, ledger_proofs, ledger_rows, renamegate, store
 from jacked.testdiet.deletions import deleted_problems
 from jacked.testdiet.idrules import counted_rows, id_problems
 from jacked.testdiet.idset import Sides
@@ -50,6 +53,8 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
     try:
         ledger_rows.check_static(check, Path(place.top))
         found += _static_problems(check, batch)
+        # The full privacy check of the proof patches, on the machine that records them (verify checks less).
+        found += ledger_proofs.counted_patch_problems(Path(place.ledger_dir), counted_rows(check.rows, batch))
         found += _unread_rows(ledger, check.rows) + _baseline_coverage(sides, batch, base)
         dead = _dead_target_problems(sides, check, batch, base)
         found += id_problems(sides, check.rows, batch)
