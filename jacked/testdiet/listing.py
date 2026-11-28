@@ -2,15 +2,28 @@
 
 ``jacked tests collect`` reads its list command with ``ids_from_listing``.
 The listing command of each runner is in the table of ``jacked.testdiet.ids``.
+The listing of nextest is its JSON listing (ruling 42): the text listing
+omits each ``#[ignore]`` test, and the JSON listing marks it.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
-from jacked.testdiet.ids import relative_path
+from jacked.testdiet.ids import FILE_SEPARATORS, relative_path
 from jacked.testdiet.model import SCRIPT_FILE_RE, ListingError
+
+#: The list command of nextest that collect reads (ruling 42).
+NEXTEST_JSON_COMMAND = "cargo nextest list --message-format json"
+_UNKNOWN_SHAPE = ("the nextest JSON listing has a shape that collect does not know: it needs rust-suites, each with "
+                  "testcases and their filter-match")
+
+
+class ListingFormError(ValueError):
+    """A listing that is not in the form that collect reads (ruling 42). The message is one line, no listing text."""
+
 
 #: A line of ``playwright test --list``: the file, the line and the column, then the titles.
 _PLAYWRIGHT_LOCATION = re.compile(r"^(?P<file>.+?):[0-9]+:[0-9]+(?P<rest> › .*)$")
@@ -23,8 +36,6 @@ def _listing_error(runner: str, line: str) -> bool:
                     or re.search(r"\d+ errors? (in|during)", stripped))
     if runner == "go":
         return bool(re.match(r"^(FAIL\b|#|go: |can't load package)", stripped))
-    if runner == "nextest":
-        return bool(re.match(r"^error(\[|:)", stripped))
     return bool(re.match(r"^(Error\b|FAIL\b|SyntaxError\b)", stripped))
 
 
@@ -39,6 +50,8 @@ def ids_from_listing(runner: str, text: str, *, root: Path) -> list[str]:
     >>> ids_from_listing("pytest", "a.py::t\\n\\n1 test collected in 0.01s\\n", root=Path("."))
     ['a.py::t']
     """
+    if runner == "nextest":
+        return nextest_ids(text)
     ids: list[str] = []
     pending: list[str] = []
     first_pending = 0
@@ -53,10 +66,10 @@ def ids_from_listing(runner: str, text: str, *, root: Path) -> list[str]:
             in_ids = in_ids and not (runner == "pytest" and ids)
             continue
         if runner == "pytest":
-            if in_ids and "::" in stripped:
+            if in_ids and FILE_SEPARATORS["pytest"] in stripped:
                 ids.append(stripped)
         elif runner == "vitest":
-            head, sep, _ = stripped.partition(" > ")
+            head, sep, _ = stripped.partition(FILE_SEPARATORS["vitest"])
             if sep and SCRIPT_FILE_RE.search(head):
                 ids.append(stripped)
         elif runner == "jest":
@@ -75,12 +88,49 @@ def ids_from_listing(runner: str, text: str, *, root: Path) -> list[str]:
             elif re.fullmatch(r"(Test|Benchmark|Example|Fuzz)\w*", stripped):
                 first_pending = first_pending if pending else number
                 pending.append(stripped)
-        elif runner == "nextest":
-            if re.fullmatch(r"\S+ \S+", stripped):
-                ids.append(stripped)
         else:
             ids.append(stripped)
     if pending:
         raise ListingError(f"the {runner} listing has test names with no package line, from line {first_pending}",
                            line=first_pending)
     return ids
+
+
+def nextest_ids(text: str) -> list[str]:
+    """The test IDs (``binary-id name``) of a JSON listing of nextest (ruling 42).
+
+    It keeps each test whose ``filter-match`` is ``matches``, or ``mismatch``
+    with the reason ``ignored``: an ``#[ignore]`` test is in the gate. A test
+    with another mismatch reason is outside the gate. A text listing, and a
+    JSON shape that the reader does not know, raise ``ListingFormError``. An
+    empty listing (a build that failed prints to standard error) has no ID.
+
+    >>> nextest_ids('{"rust-suites": {"c": {"testcases": {"t": {"filter-match": {"status": "matches"}}}}}}')
+    ['c t']
+    """
+    stripped = text.strip()
+    if not stripped:
+        return []
+    if not stripped.startswith("{"):
+        raise ListingFormError("the nextest listing is not the JSON listing, which shows each #[ignore] test: give "
+                               f"{NEXTEST_JSON_COMMAND}")
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        raise ListingFormError(_UNKNOWN_SHAPE) from None
+    suites = data.get("rust-suites") if isinstance(data, dict) else None
+    if not isinstance(suites, dict):
+        raise ListingFormError(_UNKNOWN_SHAPE)
+    found: list[str] = []
+    for binary, suite in suites.items():
+        cases = suite.get("testcases") if isinstance(suite, dict) else None
+        if not isinstance(cases, dict):
+            raise ListingFormError(_UNKNOWN_SHAPE)
+        for name, case in cases.items():
+            match = case.get("filter-match") if isinstance(case, dict) else None
+            status = match.get("status") if isinstance(match, dict) else None
+            if status not in ("matches", "mismatch"):
+                raise ListingFormError(_UNKNOWN_SHAPE)
+            if status == "matches" or match.get("reason") == "ignored":
+                found.append(f"{binary} {name}")
+    return found

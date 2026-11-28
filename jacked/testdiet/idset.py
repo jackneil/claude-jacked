@@ -72,7 +72,9 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
     A run must have the kind full (``--kind full``), pass
     ``record.ran_clean``, have a clean tree, and have test data. A collection of a runner whose listing omits skipped tests
     (``ids.LISTING_OMITS_SKIPPED``) is refused: such a runner has run refs
-    only, from batch 1 on (ruling 37). A ref that names no collection and no
+    only, from batch 1 on (ruling 37). A run of a runner whose JUnit omits
+    each ``#[ignore]`` test (``ids.RUN_OMITS_IGNORED``, nextest) is refused:
+    it has collection refs only (ruling 42). A ref that names no collection and no
     run, or both, a damaged collection, and a run that fails these checks
     raise ``RefError``.
     """
@@ -115,6 +117,10 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
     if reason is not None:
         raise RefError(f"the run proves no tree: {reason}")
     runner = meta.runner or data.runner
+    if runner in ids.RUN_OMITS_IGNORED:
+        raise RefError(f"it is a run of {runner}, whose JUnit report omits each #[ignore] test: use the collections of "
+                       "the JSON listing as the refs (jacked tests collect --runner nextest -- cargo nextest list "
+                       "--message-format json), from batch 1 on")
     states: dict[str, tuple[str, ...]] = {}
     counts: Counter[str] = Counter()
     files: set[str] = set()

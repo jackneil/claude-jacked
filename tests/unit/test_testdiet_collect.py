@@ -324,6 +324,44 @@ def test_an_interrupt_before_the_list_command_stores_nothing_and_gives_130(repo,
     assert result.stdout == "" and store.collection_ids(repo.store) == set()
 
 
+# --------------------------------------------------------------------------- ruling 42: nextest JSON listing
+
+JSON_LISTER = ("import pathlib, sys\n"
+               "sys.stdout.write(pathlib.Path(sys.argv[1]).read_text())\n")
+
+
+def test_collect_of_nextest_reads_the_json_listing_and_keeps_the_ignored_test(repo, here):
+    listing_file = REPORTS / "nextest_json.list.txt"
+    result = invoke("collect", "--runner", "nextest", "--", sys.executable, "-c", JSON_LISTER, str(listing_file))
+    assert result.exit_code == 0, result.stderr
+    found = store.read_collection(repo.store, result.stdout.splitlines()[-1])
+    assert "sample tests::skipped" in found.ids and len(found.ids) == 7
+
+
+def test_collect_of_nextest_refuses_the_text_listing_by_its_form(repo, here):
+    result = invoke("collect", "--runner", "nextest", "--", sys.executable, "-c", JSON_LISTER,
+                    str(REPORTS / "nextest.list.txt"))
+    assert result.exit_code == 1 and result.stdout == ""
+    assert result.stderr.splitlines() == [
+        "jacked tests: the nextest listing is not the JSON listing, which shows each #[ignore] test: give cargo "
+        "nextest list --message-format json, so collect stores nothing."]
+    assert store.collection_ids(repo.store) == set()
+
+
+@pytest.mark.parametrize("name", ["--before", "--after"])
+def test_ids_refuses_a_nextest_run_ref_from_batch_1(repo, here, name):
+    first, second = _batch_with_run_refs(repo)
+    before = _run_ref(repo, "20261127T100000", first, **({"runner": "nextest"} if name == "--before" else {}))
+    after = _run_ref(repo, "20261127T110000", second, gone={SHAPE}, **({"runner": "nextest"} if name == "--after"
+                                                                       else {}))
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    ref = before if name == "--before" else after
+    assert has_line(result, f"{name} {ref}: it is a run of nextest, whose JUnit report omits each #[ignore] test: use "
+                            "the collections of the JSON listing as the refs (jacked tests collect --runner nextest -- "
+                            "cargo nextest list --message-format json), from batch 1 on")
+
+
 def test_collect_refuses_a_tree_that_is_not_clean(repo, here):
     (repo.top / "notes.txt").write_bytes(b"not committed\n")
     result = invoke("collect", "--runner", "pytest", "--", *lister())
@@ -764,7 +802,13 @@ def _deletion(world: World, files: dict[str, bytes], cases, gone: str, runner: s
     rows = [applied(f"R{n:03d}", case.id, kind="the-past", keeper=None)
             for n, case in enumerate((c for c in cases if c.file == gone), 1)]
     ledger = make_ledger(world, rows, base_tree=tree_hash, baseline_run=before)
-    return reconcile(Sides(id_set(world.store, before), id_set(world.store, after)), ledger, 1, world.place)
+    if runner in ids.RUN_OMITS_IGNORED:  # ruling 42: collection refs only; the baseline run names the files
+        at = TreeId(commit=commit, tree=tree_hash, clean=True)
+        sides = Sides(id_set(world.store, _collection(world, at, [case.id for case in cases], runner)),
+                      id_set(world.store, _collection(world, after_tree, [case.id for case in kept], runner)))
+    else:
+        sides = Sides(id_set(world.store, before), id_set(world.store, after))
+    return reconcile(sides, ledger, 1, world.place)
 
 
 def _crate_cases():

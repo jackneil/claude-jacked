@@ -6,13 +6,14 @@ project, so that a check of removed and added tests can compare them.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
 import pytest
 
 from jacked.testdiet.ids import detect_runner, normalize
-from jacked.testdiet.listing import ids_from_listing
+from jacked.testdiet.listing import ListingFormError, ids_from_listing
 from jacked.testdiet.junit import read_junit
 from jacked.testdiet.model import ListingError
 from jacked.testdiet.privacy import Machine
@@ -38,15 +39,63 @@ def _listed(capture: str, runner: str | None = None) -> list[str]:
     return ids_from_listing(runner or capture, fixture_listing(capture), root=Path(REPORT_ROOT))
 
 
+#: The captures of a runner whose list command is not the default (ruling 42: the JSON listing of nextest,
+#: and the run with --run-ignored all, which reports the #[ignore] test that the listing holds).
+CAPTURES = {"nextest": ("nextest_ignored", "nextest_json")}
+
+
 @pytest.mark.parametrize("runner", LISTED_BY_NAME)
 def test_ids_of_the_report_equal_ids_of_the_listing(runner):
-    cases = _read(runner).tests
+    report, listed_capture = CAPTURES.get(runner, (runner, runner))
+    cases = _read(report).tests
     if runner in LISTING_OMITS_SKIPPED:
         assert any(case.state == "skipped" for case in cases)
         cases = [case for case in cases if case.state != "skipped"]
-    listed = _listed(runner)
+    listed = _listed(listed_capture, runner)
     assert len(listed) == len(set(listed))
     assert sorted(listed) == sorted(case.id for case in cases)
+
+
+def test_the_nextest_json_listing_holds_the_ignored_test_that_the_default_run_omits():
+    # Ruling 42, on the captures: the default run (and the text listing) omit tests::skipped (#[ignore]).
+    listed = _listed("nextest_json", "nextest")
+    default = {case.id for case in _read("nextest").tests}
+    assert set(listed) - default == {"sample tests::skipped"} and default <= set(listed)
+    assert "sample tests::skipped" not in fixture_listing("nextest")
+
+
+@pytest.mark.parametrize("text", [fixture_listing("nextest"), "sample tests::passes\n"])
+def test_a_nextest_text_listing_is_refused_by_its_form(text):
+    with pytest.raises(ListingFormError, match="the nextest listing is not the JSON listing"):
+        ids_from_listing("nextest", text, root=Path(REPORT_ROOT))
+
+
+def _json(**over) -> str:
+    data = json.loads(fixture_listing("nextest_json"))
+    data.update(over)
+    return json.dumps(data)
+
+
+@pytest.mark.parametrize("text", [
+    "{", '{"rust-suites": []}', '{"x": 1}', '{"rust-suites": {"sample": {"testcases": []}}}',
+    '{"rust-suites": {"sample": {"testcases": {"t": {"filter-match": {"status": "maybe"}}}}}}',
+    '{"rust-suites": {"sample": {"testcases": {"t": {}}}}}',
+])
+def test_a_nextest_json_listing_of_a_shape_that_the_reader_does_not_know_is_refused(text):
+    with pytest.raises(ListingFormError, match="nextest JSON listing"):
+        ids_from_listing("nextest", text, root=Path(REPORT_ROOT))
+
+
+def test_the_nextest_reader_keeps_matches_and_ignored_and_drops_another_mismatch():
+    data = json.loads(fixture_listing("nextest_json"))
+    cases = data["rust-suites"]["sample"]["testcases"]
+    cases["tests::passes"]["filter-match"] = {"status": "mismatch", "reason": "string"}
+    # The real listing has more fields: the reader reads only the ones that it needs.
+    data["rust-build-meta"] = {"target-directory": "/work/target"}
+    data["rust-suites"]["sample"]["binary-path"] = "/work/target/debug/deps/sample"
+    listed = ids_from_listing("nextest", json.dumps(data), root=Path(REPORT_ROOT))
+    assert "sample tests::passes" not in listed and "sample tests::skipped" in listed
+    assert ids_from_listing("nextest", "", root=Path(REPORT_ROOT)) == []
 
 
 def test_jest_lists_files_only_and_each_report_file_is_listed():
@@ -125,7 +174,6 @@ def test_a_listing_of_a_module_that_cannot_import_raises_listing_error():
 @pytest.mark.parametrize("runner,line", [
     ("vitest", "Error: Failed to load url ./missing.js"),
     ("go", "FAIL\texample.com/sample/calc [build failed]"),
-    ("nextest", "error[E0425]: cannot find value `x` in this scope"),
     ("playwright", "Error: No tests found"),
     ("jest", "Error: Could not find a config file"),
 ])

@@ -11,7 +11,7 @@ vitest     ``src/a.test.js > group > test``                 ``vitest list --no-s
 jest       ``src/a.test.js > group > test``                 ``jest --listTests`` (files only)
 playwright ``tests/a.spec.js › group › test``               ``playwright test --list``
 go         ``example.com/mod/pkg.TestA/sub``                ``go test -list . ./...`` (top level only)
-nextest    ``crate tests::test_a`` (binary ID, test name)   ``cargo nextest list``
+nextest    ``crate tests::test_a`` (binary ID, test name)   ``cargo nextest list --message-format json``
 ========== ================================================ =====================
 
 The jest ID needs these jest-junit settings: ``addFileAttribute`` true,
@@ -49,6 +49,9 @@ from jacked.testdiet.treefiles import TreeView
 #: The runners whose listing omits each skipped test (``vitest list``, also with ``--no-staticParse``).
 #: A collection of such a runner cannot show the removal of a skipped test, so it has run refs only (ruling 37).
 LISTING_OMITS_SKIPPED = ("vitest",)
+#: The runners whose JUnit report omits each ``#[ignore]`` test of a default run (nextest). A run of such a
+#: runner cannot show the removal of an ignored test, so it has collection refs only (ruling 42).
+RUN_OMITS_IGNORED = ("nextest",)
 #: The separator after the file in the ID of each runner whose ID starts with its file: ``normalize``
 #: writes it, and ``ledger_model.file_of`` reads it (quality F12: one source).
 FILE_SEPARATORS = {"pytest": "::", "vitest": " > ", "jest": " > ", "playwright": " \u203a "}
