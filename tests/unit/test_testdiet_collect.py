@@ -715,6 +715,42 @@ def test_two_speed_rows_cannot_merge_two_protected_tests(world):
     assert static_merge_line(NEW) in texts(problems, "R001") and static_merge_line(NEW) in texts(problems, "R002")
 
 
+def heir_line(test_id: str, key: str, batch: int, old: str) -> str:
+    """The line of a row of an ID that an earlier protected row renamed to (F4 of the review)."""
+    return (f"the test {test_id} is protected: the protected row {key} of batch {batch} renamed {old} to it, so this "
+            "row needs protected, as each row of a protected test does")
+
+
+#: F4 of the review: batch 1 renames the protected SUBTRACTS to NEW with the same body; NEW is protected from then on.
+HEIR, SECOND_HEIR = "tests/test_calc.py::test_other_name", "tests/test_calc.py::test_third_name"
+
+
+@pytest.mark.parametrize("later", ["delete", "consolidate", "retain-rename", "speed-split"])
+def test_a_test_that_a_protected_row_renamed_stays_protected_in_a_later_batch(world, later):
+    rename = applied("R001", SUBTRACTS, mark="retain", kind=None, renamed_to=[NEW], protected="security")
+    row = {"delete": applied("R002", NEW, batch=2),
+           "consolidate": applied("R002", NEW, mark="consolidate", batch=2),
+           "retain-rename": applied("R002", NEW, mark="retain", kind=None, renamed_to=[HEIR], batch=2),
+           "speed-split": applied("R002", NEW, mark="speed", kind=None, renamed_to=[HEIR, SECOND_HEIR], batch=2)}[later]
+    after = (BASE_IDS - {SUBTRACTS}) | ({HEIR} if "rename" in later or "split" in later else set())
+    after |= {SECOND_HEIR} if later == "speed-split" else set()
+    problems = check(world, (BASE_IDS - {SUBTRACTS}) | {NEW}, after, [rename, row], batch=2)
+    assert heir_line(NEW, "R001", 1, SUBTRACTS) in texts(problems, "R002"), texts(problems)
+
+
+def test_a_protected_heir_row_gets_the_gates_of_a_protected_row(world):
+    # With protected on the later row, the cut gate applies (a protected delete must be proposed) and the heir line
+    # goes. A row of the heir that cuts and renames nothing, and a row of batch 1 itself, need no protected.
+    rename = applied("R001", SUBTRACTS, mark="retain", kind=None, renamed_to=[NEW], protected="security")
+    cut = applied("R002", NEW, batch=2, protected="security")
+    problems = check(world, (BASE_IDS - {SUBTRACTS}) | {NEW}, BASE_IDS - {SUBTRACTS}, [rename, cut], batch=2)
+    assert "a protected delete row must have the status proposed" in texts(problems, "R002"), texts(problems)
+    assert not any("needs protected" in text for text in texts(problems)), texts(problems)
+    kept = applied("R002", NEW, mark="tier", kind=None, batch=2, tier_runner="nightly", tier_cadence="each night")
+    problems = check(world, (BASE_IDS - {SUBTRACTS}) | {NEW}, (BASE_IDS - {SUBTRACTS}) | {NEW}, [rename, kept], batch=2)
+    assert not any("needs protected" in text for text in texts(problems)), texts(problems)
+
+
 @pytest.mark.parametrize("mark", ["retain", "consolidate"])
 def test_one_row_whose_new_id_has_two_tests_after_the_batch(world, mark):
     # R3-11, and ruling 46 as amended in round 4: a rename of one test gives its new ID one test (it keeps the

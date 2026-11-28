@@ -792,6 +792,7 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
 - A rename of a protected test needs the approval of a cut, unless the new test is the old test apart from its name.
   - The body must be the same, with the marks of the test itself. The runs of the batch must show the same cases for the old ID and the new ID, with the same state for each case.
   - The old ID must have a case that passed. A skipped, xfail or failed old test shows no context in its runs.
+  - A test stays protected after a protected row renames it. A later row that cuts or renames the new ID needs `protected` too.
   - A ref that is a collection shows no states, so `ids` reads the newest full gate run of that tree. With no such run, run the gate on that tree with `jacked tests run --kind full`.
   - `ids` refuses such a row when the body or the cases differ, or when it cannot read them. Give the row the status `proposed`, and keep the test.
 - A batch never deletes production code. Each file that it deletes must hold a test. The exceptions are the `__init__.py` and the `conftest.py` of a test folder that the batch removes.

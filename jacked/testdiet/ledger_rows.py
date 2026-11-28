@@ -76,6 +76,7 @@ def check_static(check: Check, top: Path) -> None:
     for label, row in check.rows:
         _row_rules(check, label, row, top)
     _renames(check)
+    _heirs(check)
     _areas(check, top)
     _failing_sets(check)
     _privacy(check, rows)
@@ -193,6 +194,31 @@ def _row_rules(check: Check, label: str, row: Mapping, top: Path) -> None:
             check.add(label, "a proposed row has no batch")
     if mark == "tier" and not (has_text(row.get("tier_runner")) and has_text(row.get("tier_cadence"))):
         check.add(label, "a tier row needs tier_runner and tier_cadence")
+
+
+def _heirs(check: Check) -> None:
+    """F4 of the review: an ID that an applied protected row renamed or split to stays protected.
+
+    A row of a later batch, or of no batch, that cuts that ID or renames it
+    needs ``protected`` too. With it, the gates of a protected row apply:
+    a cut must be proposed, and a rename goes through the rename gate.
+    """
+    heirs: dict[str, tuple[str, Mapping]] = {}
+    for label, row in check.rows:
+        if row["status"] == "applied" and isinstance(row.get("batch"), int):
+            for new in protected_renames(row):
+                heirs.setdefault(new, (label, row))
+    for label, row in check.rows:
+        origin = heirs.get(row["id"])
+        if origin is None or row.get("protected") is not None:
+            continue
+        first_label, first = origin
+        later = not isinstance(row.get("batch"), int) or row["batch"] > first["batch"]
+        renames = any(new != row["id"] for new in row.get("renamed_to") or [])
+        if later and (row["mark"] in CUTS or renames):
+            check.add(label, f"the test {one_line(row['id'])} is protected: the protected row {one_line(first_label)} "
+                             f"of batch {first['batch']} renamed {one_line(first['id'])} to it, so this row needs "
+                             "protected, as each row of a protected test does")
 
 
 def _renames(check: Check) -> None:
