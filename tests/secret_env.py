@@ -35,6 +35,8 @@ import os
 import re
 from collections.abc import MutableMapping
 
+import pytest
+
 SECRET_WORDS = frozenset({
     "KEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "PAT", "AUTH",
     "PASSPHRASE", "COOKIE", "AUTHORIZATION",
@@ -102,3 +104,12 @@ def scrub_secret_env(environ: MutableMapping[str, str] | None = None) -> list[st
     for name in removed:
         environ.pop(name, None)
     return removed
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_secret_env():
+    """Remove each secret variable again, before the first test of the session.
+
+    tests/conftest.py imports this fixture, so pytest uses it for each test.
+    """
+    scrub_secret_env()
