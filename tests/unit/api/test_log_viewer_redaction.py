@@ -380,6 +380,10 @@ def _forms():
         pytest.param(_WIN_HOME, r"open C:\Users\owner2\x and C:/Users/owner2/y", r"open C:\Users\owner2\x and C:/Users/owner2/y",
                      id="Windows longer name"),
         pytest.param(HOME, "open /home/owner2/x", "open /home/owner2/x", id="POSIX longer name"),
+        pytest.param(HOME, "a=/home/owner, b:/home/owner; c>/home/owner| d=/home/owner:x e@/home/owner>",
+                     "a=~, b:~; c>~| d=~:x e@~>", id="POSIX then other punctuation"),
+        pytest.param(HOME, "keep /home/owner.bak/x and /home/owner-old", "keep /home/owner.bak/x and /home/owner-old",
+                     id="POSIX longer name with a period or a hyphen"),
     ]
 
 

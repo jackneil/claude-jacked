@@ -327,9 +327,12 @@ def _home_forms(*values: str) -> tuple[str, ...]:
     return tuple(sorted((form for form in forms if len(form) > 1), key=len, reverse=True))
 
 
-# Where a home path ends: the end of the text, a separator, a quote, whitespace,
-# a period or a closing bracket. So a longer folder name is not the home folder.
-_HOME_END = r"(?=$|[\\/'\"\s.)\]}])"
+# A home path ends at any character that cannot go on with a folder name: the
+# end of the text, a separator, a quote, whitespace, a closing bracket or other
+# punctuation, or a period that ends a sentence. A longer folder name
+# ("owner2", "owner-old", "owner.bak") is not the home folder. A negative
+# test, so that a character that this list forgets still ends the path (fail closed).
+_HOME_END = r"(?![\w-]|\.[\w-])"
 _WINDOWS_PATH = re.compile(r"[A-Za-z]:[\\/]|\\")
 
 
@@ -340,8 +343,8 @@ def _hide_home(text: str, homes: tuple[str, ...] | None = None) -> str:
     ``homes`` gives them (:func:`_home_forms`). A Windows path matches in any
     case.
 
-    >>> _hide_home("open /home/a/x and /home/ab/y, in /home/a.", ("/home/a",))
-    'open ~/x and /home/ab/y, in ~.'
+    >>> _hide_home("open /home/a/x and /home/ab/y, in /home/a. Not /home/a.bak", ("/home/a",))
+    'open ~/x and /home/ab/y, in ~. Not /home/a.bak'
     """
     if homes is None:
         homes = _home_forms(os.environ.get("HOME") or "", os.environ.get("USERPROFILE") or "")
