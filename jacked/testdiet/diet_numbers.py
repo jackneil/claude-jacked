@@ -107,13 +107,23 @@ def control(runs: tuple[RunData, RunData], ledger: Mapping, changed: frozenset[s
 
 
 def saving(runs: tuple[RunData, RunData], ctl: Control, noise: float | None) -> Saving:
-    """The saving of the touched tests against the control ``ctl`` and the noise ``noise`` (a fraction, or None)."""
-    sums = []
+    """The saving of the touched tests against the control ``ctl`` and the noise ``noise`` (a fraction, or None).
+
+    A saving needs two things: the touched tests got faster than the
+    control by more than the noise, and the run total (the test seconds of
+    each test of the run) fell by more than the noise. The second rule
+    keeps a cost that moved from a touched test to a kept test (the first
+    next user of a shared fixture, for example) from showing as a saving.
+    The noise is a spread of whole-run test seconds, so it applies to the
+    run total as it is.
+    """
+    sums, totals = [], []
     for data in runs:
         seconds = seconds_by_test(data)
         touched = [value for test_id, value in seconds.items()
                    if test_id not in ctl.members and test_id not in ctl.unplaced and value is not None]
         sums.append(sum(touched) if touched else None)
+        totals.append(sum(value for value in seconds.values() if value is not None))
     before, after = sums[0], sums[1] if sums[1] is not None else (0.0 if sums[0] is not None else None)
     ratio = _ratio(before, after)
     if ctl.ratio is None:
@@ -122,8 +132,12 @@ def saving(runs: tuple[RunData, RunData], ctl: Control, noise: float | None) -> 
         verdict, why = "not measurable", "the touched tests have no seconds in the baseline"
     elif noise is None:
         verdict, why = "not measurable", "noise not measured"
+    elif ratio < ctl.ratio * (1 - noise) and not totals[1] < totals[0] * (1 - noise):
+        verdict, why = "not measurable", ("the touched tests got faster, but the run total did not fall by more than "
+                                          "the noise: the cost moved to other tests")
     elif ratio < ctl.ratio * (1 - noise):
-        verdict, why = "saving", "the touched tests got faster than the control by more than the noise"
+        verdict, why = "saving", ("the touched tests got faster than the control, and the run total fell, each by "
+                                  "more than the noise")
     elif ratio < ctl.ratio:
         verdict, why = "not measurable", "the difference from the control is within the noise"
     else:

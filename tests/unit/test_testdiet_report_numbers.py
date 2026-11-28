@@ -119,6 +119,38 @@ def test_a_saving_with_no_noise_measure_is_not_measurable():
     assert (found.verdict, found.why) == ("not measurable", "noise not measured")
 
 
+def _moved(row_after: float | None, noise: float):
+    # The probe of the tail review: a row test gives its setup cost to a control test, the first next user of a
+    # session fixture. The run total stays 105.0 s.
+    control = {f"tests/test_k{n}.py::test_k": 0.1 for n in range(1000)}
+    files = {test_id: test_id.split("::")[0] for test_id in [*control, "tests/test_row.py::test_row"]}
+    base = _data(*control.items(), ("tests/test_row.py::test_row", 5.0))
+    after = {**control, "tests/test_k0.py::test_k": 5.0}
+    final = _data(*after.items(), *([("tests/test_row.py::test_row", row_after)] if row_after is not None else []))
+    ledger = {"rows": [make_row("R001", "tests/test_row.py::test_row", mark="speed", kind=None)]}
+    ctl = diet_numbers.control((base, final), ledger, frozenset({"tests/test_row.py"}), files)
+    return diet_numbers.saving((base, final), ctl, noise)
+
+
+@pytest.mark.parametrize("row_after, noise", [(0.1, 0.02), (0.1, 0.05), (None, 0.05)],
+                         ids=["speed-noise-2", "speed-noise-5", "delete"])
+def test_a_cost_that_moved_to_a_control_test_is_not_a_saving(row_after, noise):
+    # My reading of the lead's ruling: the run total must fall by more than the noise too.
+    found = _moved(row_after, noise)
+    assert found.verdict == "not measurable" and "run total" in found.why, found
+
+
+def test_a_jitter_of_a_small_touched_test_is_not_a_saving():
+    # 0.40 s to 0.34 s beside 300 s of control that does not change: the run noise is 3%.
+    files = {"tests/test_a.py::test_a": "tests/test_a.py", "tests/test_s.py::test_s": "tests/test_s.py"}
+    base = _data(("tests/test_a.py::test_a", 300.0), ("tests/test_s.py::test_s", 0.40))
+    final = _data(("tests/test_a.py::test_a", 300.0), ("tests/test_s.py::test_s", 0.34))
+    ledger = {"rows": [make_row("R001", "tests/test_s.py::test_s", mark="speed", kind=None)]}
+    ctl = diet_numbers.control((base, final), ledger, frozenset({"tests/test_s.py"}), files)
+    found = diet_numbers.saving((base, final), ctl, 0.03)
+    assert found.verdict == "not measurable" and "run total" in found.why, found
+
+
 # --------------------------------------------------------------------------- the noise
 
 

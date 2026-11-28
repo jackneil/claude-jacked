@@ -813,7 +813,7 @@ jacked tests report --ledger docs/test-diet/2026-11-27-trim/ledger.json --after 
 `jacked tests report --ledger PATH [--after RUN_ID] --out PATH` writes the HTML report of a /test-diet run. It shows the evidence and the proof of each cut, the lines of loss, the coverage block and the numbers. It holds no failure text, and it loads nothing from the network.
 
 - `report --after RUN_ID` is the final gate: a run that proves its tree, with the gate command, the folder and the machine of the baseline run, on the after tree of the last batch. With no `report --after`, the report compares no times.
-- A saving counts only when the touched tests get faster than a control by more than the noise of the repeat runs. The control is each test in no row and in a file that the branch did not change. Else the report says "not measurable".
+- A saving counts only when the touched tests get faster than a control by more than the noise of the repeat runs, and the run total falls by more than the noise too. The control is each test in no row and in a file that the branch did not change. A cost that moved to a kept test is not a saving. Else the report says "not measurable".
 - `report` refuses a ledger or a value that holds a private value of this machine, and the line names the field.
 
 To use the recorder in a gate script and keep the script working with an older jacked, use this gate line. When the `tests` group is not there, it runs the bare command and prints one line:
