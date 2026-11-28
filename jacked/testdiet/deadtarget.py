@@ -25,7 +25,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import tree, treelookup
+from jacked.testdiet import tree, treefiles, treelookup
 from jacked.testdiet.ledger_model import Check, baseline_files, is_hex
 from jacked.testdiet.model import git_name, one_line
 
@@ -61,6 +61,10 @@ def check_dead_targets(check: Check) -> None:
         return
     top = check.place.top
     base_tree = check.ledger["base_tree"]
+    if not treefiles.has_tree(top, base_tree):
+        for label, _ in rows:
+            check.add(label, f"the base tree {treefiles.NOT_IN_CLONE}")
+        return
     # Ruling 36: the file of a test is a path from the top, in the base tree (a gate in a folder names it
     # from that folder).
     paths = baseline_files(top, base_tree, base)
@@ -75,6 +79,9 @@ def check_dead_targets(check: Check) -> None:
             continue
         entry = check.batches.get(row.get("batch"))
         link_tree = entry["before"] if entry is not None else base_tree
+        if not treefiles.has_tree(top, link_tree):
+            check.add(label, f"the before tree of batch {row.get('batch')} {treefiles.NOT_IN_CLONE}")
+            continue
         kind, path, name = form
         if kind == "path":
             for text in _path_problems(top, base_tree, base.commit, path):
@@ -97,8 +104,14 @@ def _path_problems(top: Path, base_tree: str, base_commit: str, path: str) -> li
         problems.append(f"the dead target {one_line(path)} is in the base tree, so it is not dead")
     code, out = tree.git(top, "log", "--diff-filter=D", "--format=%H", "-n", "1", base_commit, "--",
                          f":(literal){path}")
-    if code != 0:
+    if code != 0 and not treefiles.has_tree(top, base_commit):
+        problems.append(f"the base commit {treefiles.NOT_IN_CLONE}")
+    elif code != 0:
         problems.append(f"git cannot read the history of the base commit (git log exited with {code})")
+    elif not out.strip() and treefiles.is_shallow(top):
+        # The edge of a shallow clone hides the parent of a commit, so the log shows no deletion: say why.
+        problems.append(f"the history of the base commit, where a commit deleted {one_line(path)}, "
+                        f"{treefiles.NOT_IN_CLONE}")
     elif not out.strip():
         problems.append(f"the dead target {one_line(path)} was never deleted in the history of the base commit")
     return problems

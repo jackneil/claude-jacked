@@ -22,7 +22,16 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
-from jacked.testdiet import baseline, batch_history, deadtarget, ledger_proofs, ledger_rows, privacy, tree
+from jacked.testdiet import (
+    baseline,
+    batch_history,
+    deadtarget,
+    ledger_proofs,
+    ledger_rows,
+    privacy,
+    tree,
+    treefiles,
+)
 from jacked.testdiet.ledger_model import (  # noqa: F401 -- the public names of the ledger
     AREA_STATES,
     BATCH_FIELDS,
@@ -160,17 +169,6 @@ def outside_run_folder(place: LedgerPlace, expected: str, actual: str) -> list[s
     return outside_paths(Path(place.top), run_folder(place), expected, actual)
 
 
-#: The one line of ``verify_ledger`` in a shallow clone: it names the cause and the fix, never a generic failure.
-SHALLOW = ("this clone is shallow, so it does not hold the commits of the chain of the run: fetch the full history "
-           "of the branch (git fetch --unshallow, or fetch-depth: 0 in actions/checkout), then run ledger verify")
-
-
-def is_shallow(top: Path) -> bool:
-    """True when the repository of ``top`` is a shallow clone (``git rev-parse --is-shallow-repository``)."""
-    code, out = tree.git(Path(top), "rev-parse", "--is-shallow-repository")
-    return code == 0 and out.strip() == b"true"
-
-
 #: The default of ``verify_ledger``: it reads the run folder itself.
 _READ_FOLDER = object()
 
@@ -184,8 +182,6 @@ def verify_ledger(ledger, place: LedgerPlace, *, folder: str | None | object = _
     """
     if not isinstance(ledger, Mapping):
         return [Problem(None, "the ledger is not a JSON object")]
-    if is_shallow(Path(place.top)):
-        return [Problem(None, SHALLOW)]
     check = Check(ledger=ledger, place=place)
     try:
         ledger_rows.check_static(check, Path(place.top))
@@ -236,7 +232,7 @@ def _chain(check: Check, folder: str | None | object) -> None:
     if not outside:
         _links(check, base)
     if is_hex(check.final_tree) and tree.rev(check.place.top, f"{check.final_tree}^{{tree}}") is None:
-        check.add(None, "the final tree of the chain is not in the repository")
+        check.add(None, f"the final tree of the chain {treefiles.NOT_IN_CLONE}")
     elif not outside and is_hex(check.final_tree):
         _head_link(check)
 
@@ -347,7 +343,7 @@ def link_problem(top: Path, folder: str, trees: tuple[str, str], names: tuple[st
     try:
         diff = outside_paths(top, folder, expected, found)
     except MissingObject:
-        return f"a tree of the chain is not in the repository ({subject} or {expected_name})", False
+        return f"a tree of the chain ({subject} or {expected_name}) {treefiles.NOT_IN_CLONE}", False
     if not diff:
         return None, True
     count = f"{len(diff)} path" + ("" if len(diff) == 1 else "s")

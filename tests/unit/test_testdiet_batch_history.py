@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from jacked.testdiet import batch_history
+from jacked.testdiet import batch_history, treefiles
 from tests._testdiet import git, hermetic_git, make_repo
 
 FOLDER = "docs/test-diet/run-1"
@@ -110,10 +110,14 @@ def test_a_row_that_is_new_or_changed_in_a_batch_is_refused_and_an_evidence_edit
         assert found == [GONE.format(n=2).replace("the row R001 is gone", such)]
 
 
+CANNOT_READ = ", so ids and ledger verify cannot read the rows that ids checked for that batch"
+
+
 @pytest.mark.parametrize("damage,reason", [
-    ("no-tree", "is not in the repository"),
-    ("no-ledger", "holds no ledger.json in the run folder"),
-    ("bad-ledger", "holds a ledger that cannot be read (LedgerError: the ledger is not a JSON object)"),
+    # A tree that the clone does not hold names the cause and the fix (a shallow clone, a squash).
+    ("no-tree", treefiles.NOT_IN_CLONE),
+    ("no-ledger", "holds no ledger.json in the run folder" + CANNOT_READ),
+    ("bad-ledger", "holds a ledger that cannot be read (LedgerError: the ledger is not a JSON object)" + CANNOT_READ),
 ])
 def test_an_after_tree_that_holds_no_readable_ledger_gives_one_line(top, damage, reason):
     # The check fails closed: a batch whose history git cannot show is a problem, never a pass.
@@ -122,5 +126,4 @@ def test_an_after_tree_that_holds_no_readable_ledger_gives_one_line(top, damage,
     else:
         after = _after_tree(top, None if damage == "no-ledger" else b"[1]\n")
     found = batch_history.history_problems(_ledger(), {2: {"before": BEFORE, "after": after}}, (top, FOLDER), 2)
-    assert [p.text for p in found] == [f"batch 2: the after tree of its entry {reason}, so ids and ledger verify "
-                                       "cannot read the rows that ids checked for that batch"]
+    assert [p.text for p in found] == [f"batch 2: the after tree of its entry {reason}"]

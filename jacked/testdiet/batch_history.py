@@ -44,7 +44,7 @@ def ledger_at(top: Path, tree_hash: str, folder: str) -> tuple[Mapping | None, s
     out = treefiles.blob_at(top, tree_hash, f"{folder}/{LEDGER_NAME}")
     if out is None:
         if tree.rev(Path(top), f"{tree_hash}^{{tree}}") is None:
-            return None, "is not in the repository"
+            return None, treefiles.NOT_IN_CLONE
         return None, "holds no ledger.json in the run folder"
     try:
         return parse_ledger(out), None
@@ -119,8 +119,10 @@ def history_problems(ledger: Mapping, entries: Mapping[int, Mapping], read_place
     for number in sorted(entries):
         committed, reason = ledger_at(Path(top), entries[number]["after"], folder)
         if committed is None:
-            problems.append(Problem(None, f"batch {number}: the after tree of its entry {reason}, so ids and ledger "
-                                          "verify cannot read the rows that ids checked for that batch"))
+            # A tree that the clone does not hold names the cause and the fix; else ids could not read the rows.
+            tail = "" if reason == treefiles.NOT_IN_CLONE else (", so ids and ledger verify cannot read the rows that "
+                                                                 "ids checked for that batch")
+            problems.append(Problem(None, f"batch {number}: the after tree of its entry {reason}{tail}"))
             continue
         changes = _row_changes((number, upto), committed, ledger)
         if changes:

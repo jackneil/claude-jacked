@@ -4,9 +4,10 @@ Each earlier batch is history: the applied rows of a batch must be the rows of
 that batch in the ledger of its after tree (``batch_history.history_problems``).
 The trees of the batch entries and the ledger blobs in those trees are in git,
 so the history check gives one result in each clone that holds the commits of
-the branch. The baseline of a cut row is a run file too: ``ids`` of batch 1
-writes its evidence (``baseline.json``), and the ledger holds its SHA-256. A
-shallow clone gives one line that names the cause and the fix. Each test makes
+the branch. The baseline of a cut row is a run file too: ``ids`` writes its
+evidence (``baseline.json``), and the ledger holds its SHA-256. An object that
+verify needs and the clone lacks (a shallow clone, a squash) gives a line that
+names the cause and the fix. Each test makes
 a real run (real ``collect`` and ``ids``) in clone A and runs ``ledger verify``
 in a real ``git clone`` of it.
 """
@@ -30,21 +31,21 @@ from tests.unit.test_testdiet_collect import (
     invoke,
     ledger_file,
     start,
+    write_ledger,
 )
 from tests.unit.test_testdiet_ledger import (
     FAKE_MACHINE,
     RUN_FOLDER,
     World,
     commit_all,
+    dead_row,
+    make_ledger,
     make_row,
     make_world,
     prove,
 )
 from tests.unit.test_testdiet_rootdir import _from, _shift
 
-#: The one line of ledger verify in a shallow clone.
-SHALLOW = ("this clone is shallow, so it does not hold the commits of the chain of the run: fetch the full history "
-           "of the branch (git fetch --unshallow, or fetch-depth: 0 in actions/checkout), then run ledger verify")
 #: The new name of test_subtracts after the rename of batch 1.
 RENAMED = "tests/test_calc.py::test_minus"
 
@@ -211,10 +212,70 @@ def test_ledger_verify_passes_in_a_fresh_clone_for_a_ready_ledger_with_a_cut_row
     assert result.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], result.stderr
 
 
-def test_a_shallow_clone_gives_one_line_that_names_the_cause_and_the_fix(world, tmp_path, monkeypatch):
-    # A CI checkout with a depth of 1 holds only the newest commit. verify never passes there and never gives a
-    # generic failure: one line names the cause and the fix.
+#: The end of each line for an object of the chain that a clone does not hold (a shallow clone, a squash).
+NOT_IN_CLONE = ("is not in this clone, which does not hold the commits of the run: fetch the full history of the branch "
+                "(git fetch --unshallow, or fetch-depth: 0 in actions/checkout); a rebase or a squash that drops the "
+                "batch commits has the same cause")
+
+
+def _depth(world: World) -> int:
+    """The depth of a clone that holds each commit from the base commit to HEAD."""
+    return int(git(world.repo, "rev-list", "--count", f"{world.base_commit}..HEAD")) + 1
+
+
+def test_a_shallow_clone_that_lacks_the_chain_names_the_cause_and_the_fix_in_each_line(world, tmp_path, monkeypatch):
+    # The lead's ruling: refuse only when an object that verify needs is missing, with the cause and the fix. A CI
+    # checkout with a depth of 1 lacks the trees of the batches: never a generic failure, and never a pass.
     ready_cut_run(world)
     result = verify_in(clone(world, tmp_path / "shallow", "--depth", "1"), monkeypatch)
-    assert result.exit_code == 1, result.stderr
-    assert result.stderr.splitlines() == [f"jacked tests: {SHALLOW}"], result.stderr
+    lines = result.stderr.splitlines()
+    assert result.exit_code == 1 and lines, result.stderr
+    assert all(NOT_IN_CLONE in line for line in lines), result.stderr
+
+
+def test_a_shallow_clone_deep_enough_to_hold_the_chain_passes(world, tmp_path, monkeypatch):
+    ready_cut_run(world)
+    result = verify_in(clone(world, tmp_path / "deep-enough", "--depth", str(_depth(world))), monkeypatch)
+    assert result.exit_code == 0 and result.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], \
+        result.stderr
+
+
+def test_a_squash_that_drops_the_batch_commits_is_refused_with_the_same_cause(world, tmp_path, monkeypatch):
+    ready_cut_run(world)
+    branch = git(world.repo, "rev-parse", "--abbrev-ref", "HEAD")
+    git(world.repo, "checkout", "-q", "-b", "squashed", world.base_commit)
+    git(world.repo, "merge", "-q", "--squash", branch)
+    git(world.repo, "commit", "-q", "-m", "the run in one commit")
+    result = verify_in(clone(world, tmp_path / "squashed", "--branch", "squashed", "--single-branch"), monkeypatch)
+    lines = result.stderr.splitlines()
+    assert result.exit_code == 1 and lines and all(NOT_IN_CLONE in line for line in lines), result.stderr
+
+
+def test_a_report_ledger_that_needs_no_missing_object_passes_in_a_shallow_clone(world, tmp_path, monkeypatch):
+    # A report ledger is in no commit and has no batch; with base_tree the tree of HEAD, it needs nothing that a
+    # clone of depth 1 lacks.
+    ready_run(world)
+    second = clone(world, tmp_path / "shallow", "--depth", "1")
+    folder = Path(tree.common_dir(tree.work_tree_top(second))) / "jacked-test-diet" / "2026-11-28-trim"
+    folder.mkdir(parents=True)
+    value = make_ledger(None, [make_row("R001", SUBTRACTS, mark="retain", kind=None)],
+                        base_tree=git(second, "rev-parse", "HEAD^{tree}"))
+    (folder / "ledger.json").write_text(json.dumps(value), encoding="utf-8")
+    monkeypatch.chdir(second)
+    result = invoke("ledger", "verify", str(folder / "ledger.json"))
+    assert result.exit_code == 0, result.stderr
+
+
+def test_a_dead_target_at_the_edge_of_a_shallow_clone_names_the_cause_not_a_wrong_answer(world, tmp_path,
+                                                                                         monkeypatch):
+    # The base commit deleted src/legacy.py. In a clone whose edge is the base commit, git sees no parent of it, so
+    # the log shows no deletion: verify names the missing history, and never says "was never deleted".
+    path = write_ledger(world, make_ledger(world, [dead_row(world, "src/legacy.py")]))
+    commit_all(world.repo, "the ledger with a dead-target row")
+    assert invoke("ledger", "verify", str(path)).exit_code == 0
+    edge = verify_in(clone(world, tmp_path / "edge", "--depth", str(_depth(world))), monkeypatch)
+    lines = edge.stderr.splitlines()
+    assert edge.exit_code == 1 and any("R002" in line and NOT_IN_CLONE in line for line in lines), edge.stderr
+    assert not any("was never deleted" in line for line in lines), edge.stderr
+    deep = verify_in(clone(world, tmp_path / "deep", "--depth", str(_depth(world) + 1)), monkeypatch)
+    assert deep.exit_code == 0, deep.stderr

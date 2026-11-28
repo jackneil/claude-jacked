@@ -771,7 +771,7 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - So a row that a later commit adds to a batch, edits or removes is a problem.
   - The one change that the history allows is the restore of a cut test. The old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
   - This check reads only git, so it gives one result in each clone that holds the commits of the branch.
-  - A shallow clone does not hold those commits. Then `ledger verify` gives one line with the fix: `git fetch --unshallow`, or `fetch-depth: 0` in `actions/checkout`.
+  - `ledger verify` refuses only when it needs an object that the clone does not hold, for example in a shallow clone or after a squash. Each such line names the fix: `git fetch --unshallow`, or `fetch-depth: 0` in `actions/checkout`. A shallow clone that holds the chain passes.
 - The ledger, its baseline evidence and its proof patches must hold no home path or host name of the machine that runs `ledger verify`.
   - `ids` and `ledger baseline` write the ledger and the evidence, so they also refuse the login of the machine in a path.
 - `ledger verify` reads the ledger, the baseline evidence and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.

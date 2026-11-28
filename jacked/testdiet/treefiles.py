@@ -83,6 +83,23 @@ FILE_ROOTS = {"pytest": "folder", "vitest": "folder", "jest": "folder", "playwri
               "go": "top", "nextest": "top"}
 
 
+#: The end of a line for an object that ``ledger verify`` needs and this clone does not hold.
+NOT_IN_CLONE = ("is not in this clone, which does not hold the commits of the run: fetch the full history of the branch "
+                "(git fetch --unshallow, or fetch-depth: 0 in actions/checkout); a rebase or a squash that drops the "
+                "batch commits has the same cause")
+
+
+def has_tree(top: Path, tree_hash: str) -> bool:
+    """True when the repository of ``top`` holds the tree (or the commit) ``tree_hash``."""
+    return tree.rev(Path(top), f"{tree_hash}^{{tree}}") is not None
+
+
+def is_shallow(top: Path) -> bool:
+    """True when the repository of ``top`` is a shallow clone (``git rev-parse --is-shallow-repository``)."""
+    code, out = tree.git(Path(top), "rev-parse", "--is-shallow-repository")
+    return code == 0 and out.strip() == b"true"
+
+
 def file_folder(runner: str | None, folder: str | None) -> str:
     """The folder that the case files of ``runner`` are named from: the gate folder, or "." for a "top" runner.
 

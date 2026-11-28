@@ -152,11 +152,18 @@ def _commits(check: Check, label: str, row: Mapping) -> None:
         entry = check.batches.get(row.get("batch"))
         for name, side in (("subject", "before"), ("after", "after")):
             if not _is_commit(top, commits[name]):
-                check.add(label, f"the proof commit {name} is not a commit of the repository")
+                check.add(label, _no_commit(top, commits[name], f"the proof commit {name}"))
             elif entry is not None:
                 _chain_commit(check, label, row, (name, side))
     elif not _is_commit(top, proof.get("commit")):
-        check.add(label, "the proof commit is not a commit of the repository")
+        check.add(label, _no_commit(top, proof.get("commit"), "the proof commit"))
+
+
+def _no_commit(top: Path, value, what: str) -> str:
+    """The line of a proof commit that git cannot find: in a shallow clone, the cause and the fix."""
+    if is_hex(value) and treefiles.is_shallow(top):
+        return f"{what} {treefiles.NOT_IN_CLONE}"
+    return f"{what} is not a commit of the repository"
 
 
 def _chain_commit(check: Check, label: str, row: Mapping, names: tuple[str, str]) -> None:
@@ -167,7 +174,8 @@ def _chain_commit(check: Check, label: str, row: Mapping, names: tuple[str, str]
         diff = outside_paths(top, check.folder, check.batches[batch][side],
                              tree.rev(top, f"{row['proof']['commits'][name]}^{{tree}}"))
     except MissingObject:
-        check.add(label, f"the {side} tree of batch {batch} is not in the repository")
+        check.add(label, f"the {side} tree of batch {batch} or the {name} commit of the proof "
+                         f"{treefiles.NOT_IN_CLONE}")
         return
     if diff:
         check.add(label, f"the proof commit {name} is not a commit of the chain: its tree differs from the {side} "
@@ -207,7 +215,9 @@ def _one_blob(check: Check, label: str, row: Mapping, name: str) -> None:
         check.add(label, f"the {name} blob names a different file than the file of the {what} in the baseline")
     for what, tree_hash in _trees(check, row, name):
         found = tree.rev(top, f"{tree_hash}:{path}")
-        if found != entry["blob"]:
+        if found is None and not treefiles.has_tree(top, tree_hash):
+            check.add(label, f"the {what} {treefiles.NOT_IN_CLONE}")  # never "an older body": the tree is not here
+        elif found != entry["blob"]:
             check.add(label, f"the {name} blob is not the body of {one_line(path)} in the {what}: the proof ran "
                              "on an older body. Run the proof again.")
 

@@ -20,7 +20,7 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import baseline, ledger, ledger_proofs, ledger_rows, privacy, tree
+from jacked.testdiet import baseline, ledger, ledger_proofs, ledger_rows, privacy, tree, treefiles
 from jacked.testdiet.model import VERDICTS
 from jacked.testdiet.privacy import Machine
 from tests._testdiet import git, hermetic_git, make_case, make_repo, skip_or_fail_in_ci, store_run
@@ -1147,7 +1147,7 @@ def test_a_tree_of_the_chain_that_git_cannot_find_is_refused(repo):
     # The line names both trees of the link (pinned: the reviewers found it unpinned).
     data = make_ledger(repo, [_tier(1)], batches={"1": _entry("ab" * 20, "cd" * 20)})
     problems = ledger.verify_ledger(data, repo.place)
-    assert "a tree of the chain is not in the repository (the before tree of batch 1 or base_tree)" in texts(
+    assert f"a tree of the chain (the before tree of batch 1 or base_tree) {treefiles.NOT_IN_CLONE}" in texts(
         problems, None)
 
 
@@ -1155,8 +1155,8 @@ def test_a_missing_tree_of_a_later_link_names_the_after_tree_of_the_batch_before
     data = make_ledger(repo, [_tier(1), _tier(2, "R002")],
                        batches={"1": _entry(repo.base_tree, repo.base_tree), "2": _entry("ab" * 20, "cd" * 20)})
     problems = ledger.verify_ledger(data, repo.place)
-    assert "a tree of the chain is not in the repository (the before tree of batch 2 or the after tree of batch 1)" in (
-        texts(problems, None))
+    assert (f"a tree of the chain (the before tree of batch 2 or the after tree of batch 1) {treefiles.NOT_IN_CLONE}"
+            in texts(problems, None))
 
 
 def test_an_applied_row_whose_batch_has_no_entry_is_refused(repo):
@@ -1467,7 +1467,8 @@ def test_a_missing_batch_tree_in_a_chain_proof_does_not_stop_the_other_checks(re
     data["rows"].append(covered_row(repo, key="R002"))
     del data["rows"][1]["proof"]["blobs"]["keeper"]
     problems = ledger.verify_ledger(data, repo.place)
-    assert "the after tree of batch 1 is not in the repository" in texts(problems, "R001")
+    assert (f"the after tree of batch 1 or the after commit of the proof {treefiles.NOT_IN_CLONE}"
+            in texts(problems, "R001"))
     assert "the proof needs the keeper blob" in texts(problems, "R002")
     assert not any("a check of the ledger stopped" in t for t in texts(problems, None))
 
@@ -1552,7 +1553,7 @@ def test_a_git_time_out_in_a_link_of_the_chain_is_a_stopped_check(repo, monkeypa
     monkeypatch.setattr(tree, "changed_paths", _time_out)
     problems = ledger.verify_ledger(data, repo.place)
     assert STOPPED in texts(problems, None)
-    assert not any("is not in the repository" in t for t in texts(problems))
+    assert not any(treefiles.NOT_IN_CLONE in t for t in texts(problems))
 
 
 def test_a_git_time_out_in_a_chain_proof_is_a_stopped_check(repo, monkeypatch):
@@ -1561,7 +1562,7 @@ def test_a_git_time_out_in_a_chain_proof_is_a_stopped_check(repo, monkeypatch):
     monkeypatch.setattr(tree, "changed_paths", _time_out)
     problems = ledger.verify_ledger(data, repo.place)
     assert STOPPED in texts(problems, None)
-    assert not any("is not in the repository" in t for t in texts(problems))
+    assert not any(treefiles.NOT_IN_CLONE in t for t in texts(problems))
 
 
 def test_outside_paths_tells_a_missing_tree_from_a_git_failure(repo, monkeypatch):
