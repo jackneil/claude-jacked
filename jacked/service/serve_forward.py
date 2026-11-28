@@ -74,6 +74,8 @@ KEPT_AFTER_RESTART = "kept after a restart"
 STORE_UNREADABLE = "saved state unreadable"
 # The logged state of a port whose forward the store kept from before a start.
 _LOADED = "loaded"
+# The disk state of a store that holds text that jacked did not write: no fix equals it.
+_REWRITE = object()
 
 # The INFO line of a good answer with no config read (L-F2, L-F5).
 _NOTE_TEXT = {
@@ -159,7 +161,7 @@ class ServeForwardProbe:
         self._no_cli_since: float | None = None
         self._cli_warned = False
         self._loaded = False
-        self._saved: dict | None = None
+        self._saved: dict | object | None = None
         self._note: str | None = None
         self._watch_stop: threading.Event | None = None
         self._logged: dict[int, str] = {}
@@ -173,8 +175,10 @@ class ServeForwardProbe:
         if fix is None:
             return
         unreadable = bool(fix.pop("unreadable", False))
+        rewrite = bool(fix.pop("rewrite", False)) or unreadable
         with self._lock:
-            self._saved = fix
+            # A good read writes or removes a file with dropped text (ruling R3-h).
+            self._saved = _REWRITE if rewrite else fix
             if self._answer is None:
                 self._answer, self._keeping = ServeAnswer({port: fix}), True
                 self._cause = STORE_UNREADABLE if unreadable else KEPT_AFTER_RESTART

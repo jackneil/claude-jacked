@@ -98,6 +98,8 @@ class SeenStore:
         """The stored fix of ``port``, or None when no file exists. This call never raises.
 
         A record that does not read gives a copy of :data:`UNREADABLE` (fail closed).
+        A record that held a dropped off command has ``"rewrite": True``, so the
+        next good read writes the file again (ruling R3-h).
         """
         try:
             data = json.loads(_read_regular_file(self.file(port)).decode("utf-8"))
@@ -111,6 +113,7 @@ class SeenStore:
             return self._unreadable(port, "a shape that jacked does not write")
         if dropped:
             logger.warning("Dropped %d stored off command(s) that jacked does not write.", dropped)
+            fix["rewrite"] = True
         return fix
 
     def _unreadable(self, port: int, cause: str) -> dict:
