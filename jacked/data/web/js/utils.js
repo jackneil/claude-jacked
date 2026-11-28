@@ -116,7 +116,7 @@ function formatTimeAgo(isoStr) {
 // renders as an empty element with an absolute time in data-ts (epoch
 // milliseconds) and a format kind in data-fmt. formatTimeElements() fills the
 // text. So the markup of a view changes only when its data changes, and the
-// accounts view can skip a rebuild with the same markup (app.js).
+// accounts view can skip a rebuild with the same markup (accounts-gate.js).
 //
 // A branch or a class that changes with the clock stays in the markup. The
 // render notes the time of each such change with noteTimeBoundary(), and the

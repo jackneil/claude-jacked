@@ -87,7 +87,7 @@ function renderUsageBar(percentage, resetTime, elapsedFraction, label, opts) {
         // The dashboard marker is a time value: data-ts (the reset) and
         // data-window (the window length) let formatTimeElements() (utils.js)
         // move it, and the accounts view compares its markup without the
-        // left offset (app.js). The compact panel has no formatter.
+        // left offset (accounts-gate.js). The compact panel has no formatter.
         const winSecs = opts && opts.windowSeconds;
         const timeAttrs = !compact && Number.isFinite(resetMs) && Number(winSecs) > 0
             ? ` data-ts="${resetMs}" data-fmt="elapsed" data-window="${Number(winSecs)}"`

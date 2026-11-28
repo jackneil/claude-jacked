@@ -435,7 +435,7 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
     if (!ids.length || typeof loadAccounts !== 'function') return;
     const find = (id) => (window.jackedState.accounts || []).find((a) => a.id === id);
     const before = new Map(ids.map((id) => [id, _usageCardShape(find(id))]));
-    // The gate's view of the page before the new values arrive (app.js).
+    // The gate's view of the page before the new values arrive (accounts-gate.js).
     const snapshot = typeof accountsGateSnapshot === 'function' ? accountsGateSnapshot() : null;
     await loadAccounts();
     // A bulk usage refresh draws every card itself when it finishes.
@@ -565,7 +565,7 @@ function _usageRemoveOverlay(card) {
  * poll fields). The details section (usage.per_model, usage.extra_usage) is
  * drawn only by the accounts_usage_changed path. keeper_state is not here:
  * the bars read it, but the menu dot draws it too, and the patch does not
- * draw the dot. The gate (app.js syncAccountsGateAfterPatch) reads this
+ * draw the dot. The gate (accounts-gate.js syncAccountsGateAfterPatch) reads this
  * list: it follows a patch only when these fields explain all of the change.
  */
 const USAGE_PATCH_FIELDS = [
@@ -981,7 +981,7 @@ jackedWS.on('usage_poll_updated', (msg) => {
     var d = msg.payload || msg;
     if (!d.account_id || !d.account_data) return;
 
-    // The gate's view of the page before the merge (app.js).
+    // The gate's view of the page before the merge (accounts-gate.js).
     var card = document.querySelector('[data-account-id="' + d.account_id + '"]');
     var snapshot = card && typeof accountsGateSnapshot === 'function' ? accountsGateSnapshot() : null;
 
@@ -1070,7 +1070,7 @@ document.addEventListener('visibilitychange', () => {
         // authorization page in ANOTHER TAB, so switching back here fires this
         // handler mid-flow, at the precise moment the user returns holding the
         // code. renderRoute() on the open accounts route now goes through the
-        // gate (drawAccountsView, app.js), which carries #oauth-flow-status
+        // gate (drawAccountsView, accounts-gate.js), which carries #oauth-flow-status
         // across a rebuild; the guard stays so that no refetch and no rebuild
         // runs under a live flow at all. startPolling() guards on this same
         // flag for the same reason.
