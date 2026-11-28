@@ -57,7 +57,7 @@ def _started_option(ctx, param, value):
 @click.option("--input", "inputs", multiple=True, metavar="GLOB",
               help="A file that the gate reads and git does not see. Its fingerprint is recorded.")
 @click.option("--kind", type=click.Choice(_KINDS), default=None,
-              help="A label for the views only.")
+              help="A label for the views. jacked tests ids accepts only a run of the kind full.")
 @click.option("--label", default=None, callback=_label_option,
               help="A free name for the run, for the views (history, profile). [A-Za-z0-9._-]+.")
 @click.option("--runner", type=click.Choice(_RUNNERS), default=None,
@@ -85,7 +85,8 @@ def run_command(ctx, junit, inputs, kind, label, runner, strict, command):
 @recorder_group.command(name="record")
 @click.option("--junit", "junit", multiple=True, required=True, metavar="PATH",
               type=click.Path(dir_okay=False, path_type=Path), help="A JUnit file of the run.")
-@click.option("--kind", type=click.Choice(_KINDS), default=None, help="A label for the views only.")
+@click.option("--kind", type=click.Choice(_KINDS), default=None,
+              help="A label for the views. jacked tests ids accepts only a run of the kind full.")
 @click.option("--label", default=None, callback=_label_option,
               help="A free name for the run, for the views (history, profile). [A-Za-z0-9._-]+.")
 @click.option("--runner", type=click.Choice(_RUNNERS), default=None,

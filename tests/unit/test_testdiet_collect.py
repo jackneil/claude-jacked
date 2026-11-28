@@ -975,6 +975,10 @@ _REAL_CONFIGS = {
     "pyproject.toml": b"[tool.pytest.ini_options]\npython_files = \"check_*.py tests.py\"\n",
     "tox.ini": b"[pytest]\npython_files = check_*.py tests.py\n",
     "setup.cfg": b"[tool:pytest]\npython_files = suite/check_*.py tests.py\n",
+    # The files that the pinned pytest reads and that the ruling's list did not name (my labelled extension).
+    ".pytest.ini": b"[pytest]\npython_files = check_*.py tests.py\n",
+    ".pytest.toml": b"[pytest]\npython_files = [\"check_*.py\", \"tests.py\"]\n",
+    "pyproject.toml-native": b"[tool.pytest]\npython_files = [\"check_*.py\", \"tests.py\"]\n",
     "none": None,
 }
 
@@ -989,7 +993,7 @@ def test_the_patterns_match_the_files_that_a_real_pytest_collects(repo, config):
         (project / name).parent.mkdir(parents=True, exist_ok=True)
         (project / name).write_bytes(f"def test_{index}():\n    pass\n".encode())
     if _REAL_CONFIGS[config] is not None:
-        (project / config).write_bytes(_REAL_CONFIGS[config])
+        (project / config.split("-", 1)[0]).write_bytes(_REAL_CONFIGS[config])
     _, tree_hash = commit_all(repo.repo, f"a project with {config}")
     env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
     proc = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
@@ -1044,7 +1048,8 @@ def test_the_deletion_rule_reads_the_before_tree_of_a_subfolder_gate_one_time(re
     assert found == [] and calls.count(tree_hash) == 1
 
 
-@pytest.mark.parametrize("name", ["src/a b.js", "src/a\nb.js", "src/caf\u00e9.js"])
+@pytest.mark.parametrize("name", ["src/a b.js", pytest.param("src/a\nb.js", marks=pytest.mark.skipif(
+    os.name == "nt", reason="Windows refuses a file name with a newline")), "src/caf\u00e9.js"])
 def test_the_vitest_in_source_check_reads_the_body_of_any_path(repo, monkeypatch, name):
     # R2-14: the bodies come from git cat-file --batch on standard input, so no deleted path goes on a command
     # line (Windows limits one to 32,767 characters, and a large batch of script files passed that).
@@ -1465,6 +1470,23 @@ def _flip(value):
 
 
 PROPOSED = make_row("R003", SUBJECT, mark="delete", kind="covered", keeper=KEEPER, status="proposed")
+
+
+@pytest.mark.parametrize("number", [0, -1])
+def test_an_applied_row_with_a_batch_below_1_cannot_explain_a_removal(repo, here, number):
+    # The advisor's check of R2-1: batch 0 and -1 have no entry, so history never reads them.
+    first = _batch_1_done(repo)
+
+    def add(value):
+        value["rows"].append(make_row("R009", SUBJECT, mark="retain", kind=None, status="applied", batch=number,
+                                      renamed_to=[KEEPER]))
+
+    _, result = later_batch(repo, 2, first, both(drop_subtracts(repo), drop_adds(repo)), add)
+    assert result.exit_code == 1, result.stderr
+    # The row shape check refuses the batch, so the row is never counted (a pin of that guard).
+    assert has_line(result, "R009: the row cannot be read, so the ID check cannot count it")
+    assert has_line(result, f"the test {SUBJECT} is gone after batch 2, and no applied delete")
+    assert set(read_ledger(repo)["batches"]) == {"1"}
 
 
 @pytest.mark.parametrize("case", ["added-rename", "added-cut", "edited-cut", "flipped-proposed"])

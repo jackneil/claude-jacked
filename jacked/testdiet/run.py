@@ -81,7 +81,8 @@ def run_gate(argv: Sequence[str], *, cwd: Path, junit: Sequence[str] = (), input
     files that the gate reads and that git does not see; their fingerprint
     goes into the record. A relative glob starts at the top of the work tree.
     An argument that holds ``{junit}`` gets the path of a private report file
-    in its place. ``kind`` is "full" or "targeted", a label for the views only.
+    in its place. ``kind`` is "full" or "targeted", a label for the views;
+    ``jacked tests ids`` accepts only a run of the kind full.
 
     A bad ``kind``, ``label`` or ``runner`` raises ``ValueError`` before the
     gate starts. Outside a git repository the gate runs and nothing is
