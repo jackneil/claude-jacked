@@ -15,7 +15,6 @@ of batch N can be the before ref of batch N+1.
 
 from __future__ import annotations
 
-import json
 import os
 import dataclasses
 import subprocess
@@ -31,7 +30,6 @@ from jacked.testdiet.ledger import (
     link_problem,
     load_ledger,
     parse_batches,
-    parse_ledger,
     print_problems,
     run_folder,
     save_ledger,
@@ -42,9 +40,9 @@ from jacked.testdiet.ledger_model import (
     Problem,
     is_hex,
     is_run_folder,
-    row_digest,
 )
 from jacked.testdiet.model import ListingError, emit, error_text, git_name, one_line
+from jacked.testdiet.batch_history import LEDGER_NAME, committed_problems, history_problems
 from jacked.testdiet.idset import RefError, Sides, id_set
 from jacked.testdiet.reconcile import reconcile
 
@@ -53,8 +51,6 @@ NO_LISTING = ("jest", "go")
 #: The runners whose list command gives one ID for each test, skipped tests too (``ids.ids_from_listing``).
 #: A runner of ``ids.LISTING_OMITS_SKIPPED`` (vitest) has run refs only (ruling 37).
 LISTED = ("pytest", "playwright", "nextest")
-#: The name of the ledger file of a run folder: a write of any other file changes the chain.
-LEDGER_NAME = "ledger.json"
 
 
 def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | None]:
@@ -311,47 +307,10 @@ def _check_refs(request: IdsRequest, led: _Ledger) -> tuple[list[Problem], Sides
                                       "uses the command of the first batch"))
     problems += _chain_link(request.batch, led, sides)
     if not problems:
-        problems += _committed_rows(led, sides)
+        top = Path(led.place.top)
+        problems += committed_problems(led.value, top, led.folder, sides.after.tree.tree)
+        problems += history_problems(led.value, led.place, led.folder, runs)
     return problems, sides
-
-
-def _committed_rows(led: _Ledger, sides: Sides) -> list[Problem]:
-    """Ruling 40: the rows of the ledger file are the rows of the ledger in the tree of --after.
-
-    ids checks the committed batch, so an edit of a row after the commit of
-    the batch (a new row, another batch or status) is a problem. Each row
-    compares by ``row_digest`` and by the three fields that the ID rules
-    read and the digest leaves out: status, batch and restore_reason.
-    """
-    spec = f"{sides.after.tree.tree}:{led.folder}/{LEDGER_NAME}"
-    code, out = tree.git(Path(led.place.top), "cat-file", "blob", spec)
-    if code != 0:
-        return [Problem(None, "the tree of --after holds no ledger.json in the run folder: commit the ledger with "
-                              "the edits of the batch, then collect the after side")]
-    try:
-        committed = parse_ledger(out)
-    except LedgerError as exc:
-        return [Problem(None, f"the ledger in the tree of --after cannot be read ({error_text(exc)})")]
-    if _row_claims(committed) != _row_claims(led.value):
-        return [Problem(None, "the rows of the ledger are not the rows of the ledger in the tree of --after: ids "
-                              "checks the committed batch, so commit the rows with the edits of the batch and "
-                              "collect the after side again")]
-    return []
-
-
-def _row_claims(ledger: Mapping) -> list[tuple[str, str]]:
-    """Each row as (``row_digest``, its status, batch and restore_reason), sorted: a ledger that differs differs here."""
-    rows = ledger.get("rows")
-    if not isinstance(rows, list):
-        return [("", json.dumps(rows, sort_keys=True))]
-    claims = []
-    for row in rows:
-        if isinstance(row, Mapping):
-            rest = [row.get("status"), row.get("batch"), row.get("restore_reason")]
-            claims.append((row_digest(row), json.dumps(rest, sort_keys=True)))
-        else:
-            claims.append(("", json.dumps(row, sort_keys=True)))
-    return sorted(claims)
 
 
 def _chain_link(batch: int, led: _Ledger, sides: Sides) -> list[Problem]:

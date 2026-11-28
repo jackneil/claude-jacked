@@ -1136,6 +1136,119 @@ def drop_subtracts(world: World):
     return edit
 
 
+# --------------------------------------------------------------------------- R2-1: earlier batches are history
+
+ADDS_BODY = b"def test_adds():\n    assert add(1, 2) == 3\n"
+HISTORY_LINE = ("the applied rows of batch 1 are not the rows of batch 1 in the ledger of its after tree: the rows of "
+                "an earlier batch are history, so a later commit cannot add, edit or remove one")
+
+
+def drop_adds(world: World):
+    def edit():
+        path = world.top / "tests" / "test_calc.py"
+        path.write_bytes(path.read_bytes().replace(ADDS_BODY, b""))
+    return edit
+
+
+def both(*edits):
+    return lambda: [edit() for edit in edits]
+
+
+def later_batch(world: World, number: int, before: str, tree_edit, ledger_edit=None):
+    """Batch ``number``: ``tree_edit``, its rows applied, then ``ledger_edit`` of the ledger value, commit, ids."""
+    tree_edit()
+    value = read_ledger(world)
+    for row in value["rows"]:
+        if row["batch"] == number:
+            row["status"] = "applied"
+    if ledger_edit is not None:
+        ledger_edit(value)
+    write_ledger(world, value)
+    commit_all(world.repo, f"batch {number}")
+    after = collect_id()
+    return after, check_ids(before, after, ledger_file(world), batch=number)
+
+
+def _add_rename(value):  # the reviewer's probe: a retain rename with an earlier batch number
+    value["rows"].append(make_row("R009", SUBJECT, mark="retain", kind=None, status="applied", batch=1,
+                                  renamed_to=[KEEPER], protected="security"))
+
+
+def _add_cut(value):
+    value["rows"].append(make_row("R009", SUBJECT, mark="delete", kind="covered", status="applied", batch=1,
+                                  keeper=KEEPER))
+
+
+def _edit_cut(value):
+    value["rows"][0]["id"] = SUBJECT  # R001 cut the shape test in batch 1; now it claims test_adds
+
+
+def _flip(value):
+    row = next(row for row in value["rows"] if row["key"] == "R003")
+    row.update(status="applied", batch=1)
+
+
+PROPOSED = make_row("R003", SUBJECT, mark="delete", kind="covered", keeper=KEEPER, status="proposed")
+
+
+@pytest.mark.parametrize("case", ["added-rename", "added-cut", "edited-cut", "flipped-proposed"])
+def test_a_later_commit_cannot_give_batch_1_a_row_that_explains_a_removal(repo, here, case):
+    rows = [shape_row(), make_row("R002", SUBTRACTS, kind="shape", batch=2)]
+    if case == "flipped-proposed":
+        rows.append(PROPOSED)
+    first = _batch_1_done(repo, rows)
+    edit = {"added-rename": _add_rename, "added-cut": _add_cut, "edited-cut": _edit_cut, "flipped-proposed": _flip}
+    _, result = later_batch(repo, 2, first, both(drop_subtracts(repo), drop_adds(repo)), edit[case])
+    assert result.exit_code == 1
+    assert has_line(result, HISTORY_LINE)
+    assert set(read_ledger(repo)["batches"]) == {"1"}
+
+
+def test_the_history_of_each_earlier_batch_is_checked_at_batch_3(repo, here):
+    # It kills the mutant "only batch N-1 is history".
+    rows = [shape_row(), make_row("R002", SUBTRACTS, kind="shape", batch=2)]
+    first = _batch_1_done(repo, rows)
+    second, result = later_batch(repo, 2, first, drop_subtracts(repo))
+    assert result.exit_code == 0, result.stderr
+    commit_all(repo.repo, "the ledger of batch 2")
+    _, result = later_batch(repo, 3, second, drop_adds(repo), _add_rename)
+    assert result.exit_code == 1
+    assert has_line(result, HISTORY_LINE)
+
+
+def test_an_edit_of_the_evidence_of_an_earlier_row_passes(repo, here):
+    first = _batch_1_done(repo)
+    _, result = later_batch(repo, 2, first, drop_subtracts(repo),
+                            lambda value: value["rows"][0].update(detects="a better text for the evidence"))
+    assert result.exit_code == 0, result.stderr
+
+
+def test_an_entry_whose_after_tree_is_not_the_tree_of_its_ref_is_refused(repo, here):
+    # The chain check reads trees modulo the run files, so a forged after tree with another ledger passes it.
+    first = _batch_1_done(repo)
+    real = read_ledger(repo)["batches"]["1"]["after"]
+    forged_ledger = read_ledger(repo)
+    forged_ledger.pop("batches")
+    forged_ledger["batches"] = {}
+    _add_rename(forged_ledger)
+    path = ledger_file(repo).relative_to(repo.top).as_posix()
+    blob = subprocess.run(["git", "-C", str(repo.repo), "hash-object", "-w", "--stdin"], check=True, capture_output=True,
+                          input=(json.dumps(forged_ledger, indent=2) + "\n").encode()).stdout.decode().strip()
+    index = {**os.environ, "GIT_INDEX_FILE": str(repo.top.parent / "forged.index")}
+    for args in (["read-tree", real], ["update-index", "--add", "--cacheinfo", f"100644,{blob},{path}"]):
+        subprocess.run(["git", "-C", str(repo.repo), *args], check=True, env=index, capture_output=True)
+    forged = subprocess.run(["git", "-C", str(repo.repo), "write-tree"], check=True, env=index,
+                            capture_output=True).stdout.decode().strip()
+
+    def forge(value):
+        value["batches"]["1"]["after"] = forged
+        _add_rename(value)
+
+    _, result = later_batch(repo, 2, first, both(drop_subtracts(repo), drop_adds(repo)), forge)
+    assert result.exit_code == 1
+    assert has_line(result, "batch 1: the after tree of its entry is not the tree of its after_ref")
+
+
 @pytest.mark.parametrize("damage", ["no-ref", "extra-key", "int-ref", "bad-key"])
 def test_ids_refuses_a_batch_entry_with_the_line_of_ledger_verify(repo, here, damage):
     # Quality F2: ids and ledger verify read the field batches with one parser.
