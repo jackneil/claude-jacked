@@ -30,6 +30,7 @@ from jacked.testdiet import (
     ledger_proofs,
     ledger_rows,
     privacy,
+    store,
     tree,
     treefiles,
 )
@@ -185,18 +186,25 @@ def verify_ledger(ledger, place: LedgerPlace, *, folder: str | None | object = _
 
 
 def records_here(place: LedgerPlace, ledger: Mapping) -> bool:
-    """True when the history store of this machine holds the baseline run of ``ledger``: the recording machine.
+    """True when the history store of this machine holds a record that ``ledger`` names: the recording machine.
 
-    verify then runs the full privacy check (the login too), as ``ids``
-    does. It reads only the names in the store, to choose the check; the
-    history and evidence checks never read the store. A store that cannot be
-    read gives True (fail closed: the stricter check).
+    The names are ``baseline_run`` and the refs of each batch entry (a run
+    or a collection). verify then runs the full privacy check (the login
+    too), as ``ids`` does, also for a ledger with no baseline run. It reads
+    only the names in the store, to choose the check; the history and
+    evidence checks never read the store. A store that cannot be read gives
+    True (fail closed: the stricter check).
     """
-    run_id = ledger.get("baseline_run")
-    if not history.is_run_id(run_id):
+    names = {ledger.get("baseline_run")}
+    batches = ledger.get("batches")
+    for entry in batches.values() if isinstance(batches, Mapping) else ():
+        if isinstance(entry, Mapping):
+            names |= {entry.get("before_ref"), entry.get("after_ref")}
+    names = {name for name in names if history.is_run_id(name)}
+    if not names:
         return False
     try:
-        return run_id in history.run_ids(Path(place.store))
+        return bool(names & (history.run_ids(Path(place.store)) | store.collection_ids(Path(place.store))))
     except OSError:
         logger.debug("records_here: the store cannot be read", exc_info=True)
         return True

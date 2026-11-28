@@ -253,7 +253,7 @@ jacked tests ids --before REF --after REF --ledger PATH --batch N
     - A ledger with no batch entry ties HEAD to `base_tree` in the same way. So a ledger cannot pass because it has no entry.
   - A value of the ledger, a proof patch or the baseline evidence must not hold the home path or the host name of this machine. The line of a problem names the field, never the value.
     - `ids` and `ledger baseline` write the ledger and the evidence, so they look for the login of the machine too. They check each row and each file in `proofs/` in that way, also a proposed row and a row of a later batch.
-    - `ledger verify` looks for the login too when the history store of this machine holds `baseline_run`, because this machine recorded the ledger. So an edit of an evidence field after the last `ids` gets the full check.
+    - `ledger verify` looks for the login too when this machine recorded the ledger. That is, its history store holds `baseline_run` or a ref of a batch. So an edit of an evidence field after the last `ids` gets the full check.
     - On another machine (a CI runner, or a clone with no history store), `ledger verify` looks for the home path and the host name only. A hosted CI runner logs in as `runner`, so a test folder named `runner` is not a problem there.
 - `jacked tests ledger baseline PATH` writes the baseline evidence of the ledger at `PATH`. That is the file `baseline.json` of its run folder, and its SHA-256 in the ledger field `baseline_sha`.
   - The evidence holds what the baseline checks read. That is the run with its runner, folder, commit, tree and command, and each case of the run. It also holds each other recorded run of the base tree. It has no size limit.

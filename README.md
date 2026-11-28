@@ -774,7 +774,7 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - `ledger verify` refuses only when it needs an object that the clone does not hold. A shallow clone or a squash can cause this. Each such line names the fix: `git fetch --unshallow`, or `fetch-depth: 0` in `actions/checkout`. A shallow clone that holds the chain passes.
 - The ledger, its baseline evidence and its proof patches must hold no home path or host name of the machine that runs `ledger verify`.
   - `ids` and `ledger baseline` write the ledger and the evidence, so they also refuse the login of the machine in a path. They check each row and each file in `proofs/` in that way, also a proposed row.
-  - `ledger verify` refuses the login too on the machine that recorded the ledger: its history store holds `baseline_run`. A CI runner or a clone with no store checks the home path and the host name only.
+  - `ledger verify` refuses the login too on the machine that recorded the ledger: its history store holds `baseline_run` or a ref of a batch. A CI runner or a clone with no store checks the home path and the host name only.
 - `ledger verify` reads the ledger, the baseline evidence and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.
 
 `jacked tests collect --runner NAME -- LISTCMD...` runs the list command of a runner on a clean tree. It stores the test IDs of the listing as an ID collection. The collection holds the tree, the folder and the SHA-256 of the command. `collect` prints the collection ID as its last line. A listing with an error line stores nothing, and the line names the line number, never the text.

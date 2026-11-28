@@ -24,6 +24,7 @@ from tests.unit.test_testdiet_collect import (
     SUBTRACTS,
     apply_batch,
     check_ids,
+    collect_id,
     invoke,
     ledger_file,
     read_ledger,
@@ -40,6 +41,7 @@ from tests.unit.test_testdiet_ledger import (
     make_row,
     make_world,
     prove,
+    record,
     texts,
 )
 
@@ -166,3 +168,33 @@ def test_a_hosted_runner_with_no_store_passes_the_login_of_a_test_path(world, tm
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(privacy, "machine_values", lambda: GITHUB)
         assert ledger.verify_ledger(value, elsewhere) == []
+
+
+# --------------------------------------------------------------------------- verify: any record that the ledger names
+
+
+def _retain_only(world: World, ref: str) -> dict:
+    """A ledger with no baseline run: one retain row with the login, and one batch whose refs are ``ref``."""
+    row = make_row("R001", SUBTRACTS, mark="retain", kind=None, batch=1, detects=LOGIN_MAIL)
+    entry = {"before": world.base_tree, "after": world.base_tree, "before_ref": ref, "after_ref": ref}
+    return make_ledger(None, [row], baseline_run=None, batches={"1": entry})
+
+
+@pytest.mark.parametrize("kind", ["run", "collection"])
+def test_a_ledger_with_no_baseline_run_gets_the_full_check_where_a_ref_was_recorded(world, kind):
+    # The lead's F2 ruling of the second pass: the store of this machine holds a record that the ledger names, so this
+    # is the recording machine, also for a ledger of retain rows only. A collection ref counts as a run ref does (my
+    # reading: the refs of a pytest ledger are collections).
+    ref = record(world, "20261126T110000") if kind == "run" else collect_id()
+    value = _retain_only(world, ref)
+    assert ledger.records_here(world.place, value)
+    assert "the field detects holds a private value of this machine" in texts(
+        ledger.verify_ledger(value, world.place), "R001")
+
+
+def test_a_ledger_whose_records_are_not_in_this_store_gets_the_home_and_host_check(world):
+    value = _retain_only(world, "20261126T110000000000Z-0a0b0c0d")
+    assert not ledger.records_here(world.place, value)
+    assert "the field detects holds a private value of this machine" not in texts(
+        ledger.verify_ledger(value, world.place), "R001")
+
