@@ -532,16 +532,20 @@ _OTHER_TREE = TreeId(commit="c" * 40, tree="d" * 40, clean=True)
 _GREEN_RECORD: dict = {}
 
 
-def _green_record(repo: Path):
-    """The record of a real green gate run on the run shape. The first call runs the gate; each later call gives
-    that record, because each ``repo`` is a copy of one shape, with the same commit and tree. The machine ID of a
-    test is in its own home folder, so the record gets the machine ID of the current test, as a run of it would."""
+def _green_record(request) -> tuple:
+    """The record of a real green gate run on the run shape, and the tree of the shape (``tree_of``).
+
+    The first call in a process builds a ``repo`` and runs the gate; each later call gives that record and that
+    tree with no git process, because each ``repo`` is a copy of one shape, with the same commit and tree. The
+    machine ID of a test is in its own home folder, so the record gets the machine ID of the current test, as a
+    run of it would."""
     if "meta" not in _GREEN_RECORD:
+        repo = request.getfixturevalue("repo")
         run.run_gate(junit_gate(0, GREEN), cwd=repo)
-        _GREEN_RECORD["meta"] = _last(repo)
-    found = _GREEN_RECORD["meta"]
-    assert found.tree == tree_of(repo) and found.machine_id is not None
-    return dataclasses.replace(found, machine_id=machine.machine_id())
+        found, current = _last(repo), tree_of(repo)
+        assert found.tree == current and found.machine_id is not None
+        _GREEN_RECORD.update(meta=found, tree=current)
+    return dataclasses.replace(_GREEN_RECORD["meta"], machine_id=machine.machine_id()), _GREEN_RECORD["tree"]
 
 
 @pytest.mark.parametrize("field, value", [
@@ -565,13 +569,12 @@ def _green_record(repo: Path):
     ("inputs_sha", "invalid"),
     ("interrupted", True),
 ])
-def test_seen_rejects_a_run_that_differs_in_one_field(repo, tmp_path, field, value):
-    real = _green_record(repo)
+def test_seen_rejects_a_run_that_differs_in_one_field(hermetic_git, request, tmp_path, field, value):
+    real, current = _green_record(request)
     control, twin = tmp_path / "control", tmp_path / "twin"
     history.write_run(control, real, None)
     history.write_run(twin, dataclasses.replace(real, **{field: value}), None)
     args = dict(folder=".", inputs_sha=real.inputs_sha, machine_id=machine.machine_id())
-    current = tree_of(repo)
     assert record.seen(control, current, real.command_sha, **args) is not None
     assert record.seen(twin, current, real.command_sha, **args) is None
     if field == "machine_id":
