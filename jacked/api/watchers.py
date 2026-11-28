@@ -8,7 +8,7 @@ import asyncio
 import logging
 import sqlite3
 import subprocess
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,7 +44,7 @@ class _WatchSpec:
     read: Callable[[sqlite3.Connection], Any]
     diff: Callable[[Any, Any], list[tuple[str, dict | None]]]
     seed_events: tuple[tuple[str, dict | None], ...]
-    loop: str  # the loop_switches name that pauses this watcher
+    tick: Callable[[], Awaitable[bool]]  # waits one interval: next_tick with the loop_switches name
 
 
 def _error_kind(error: BaseException) -> str:
@@ -100,7 +100,7 @@ class _WatchLog:
         self.warned_kinds.clear()
 
 
-async def _watch_database(app, db_obj, spec: _WatchSpec, interval: int) -> None:
+async def _watch_database(app, db_obj, spec: _WatchSpec) -> None:
     """Run one database watcher: the seed, retry and log rule of both loops.
 
     PRAGMA data_version (scoped to the watcher's own connection) tells it
@@ -169,7 +169,7 @@ async def _watch_database(app, db_obj, spec: _WatchSpec, interval: int) -> None:
 
     try:
         await _guarded_cycle()
-        while await next_tick(spec.loop, interval):
+        while await spec.tick():
             await _guarded_cycle()
     finally:
         try:
@@ -212,9 +212,10 @@ async def session_accounts_watch_loop(app, interval: int = 3):
 
     spec = _WatchSpec(
         name="Session watcher", source="session_watcher", read=_read, diff=_diff,
-        seed_events=(("sessions_changed", None),), loop="session_accounts_watch",
+        seed_events=(("sessions_changed", None),),
+        tick=lambda: next_tick("session_accounts_watch", interval),
     )
-    await _watch_database(app, db_obj, spec, interval)
+    await _watch_database(app, db_obj, spec)
 
 
 async def logs_watch_loop(app, interval: int = 3):
@@ -362,9 +363,9 @@ async def accounts_watch_loop(app, interval: int = 3):
     spec = _WatchSpec(
         name="Accounts watcher", source="accounts_watcher", read=_read, diff=_diff,
         seed_events=(("accounts_changed", None), ("swap_log_changed", None), ("decision_log_entry", None)),
-        loop="accounts_watch",
+        tick=lambda: next_tick("accounts_watch", interval),
     )
-    await _watch_database(app, db_obj, spec, interval)
+    await _watch_database(app, db_obj, spec)
 
 
 def _any_claude_process_alive() -> bool:
