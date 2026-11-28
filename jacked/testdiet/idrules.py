@@ -83,15 +83,8 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
     context = _Batch(number=batch, before=before, after=after, removed=removed,
                      # A row renames its test away only when it names other IDs: X -> [X] renames nothing.
                      departures=Counter(row["id"] for row in renames if _renames_away(row)))
-    # Only a target of a retain row counts against the targets of every row, as in ledger_rows._renames:
-    # two consolidate rows can merge two tests into one new test (R2-2).
-    retained = {new for row in renames if row["mark"] == "retain" for new in row["renamed_to"]}
-    arrivals = Counter(new for row in renames for new in row["renamed_to"] if new in retained)
-    for new, count in sorted(arrivals.items()):
-        if 0 < after[new] < count:
-            problems.append(Problem(None, f"{count} rows of batch {batch} give the new ID {one_line(new)}, and "
-                                          f"{after[new]} test{'' if after[new] == 1 else 's'} "
-                                          f"{'has' if after[new] == 1 else 'have'} it after the batch"))
+    # A new ID of a retain row that another row also gives is refused by the static rule of ledger verify
+    # (ledger_rows._renames), which ids runs (R2-3). Two consolidate rows can merge two tests into one (R2-2).
     for label, row in current:
         problems += _row_of_the_batch(label, row, context)
     for label, row in counted:

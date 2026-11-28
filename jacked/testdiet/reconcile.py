@@ -6,6 +6,8 @@ The rules:
 
 - The before side of batch 1 holds each test ID of the baseline run
   (ruling 40): a narrower selection hides a removal.
+- The static rules of ``ledger verify`` (``ledger_rows.check_static``)
+  for each counted row and for the ledger (R2-3).
 - The rules of the test IDs (``jacked.testdiet.idrules``): the counted
   rows, the removals, the additions and the renames.
 - A runner whose listing omits skipped tests (``ids.LISTING_OMITS_SKIPPED``)
@@ -44,6 +46,7 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
     base = _Baseline(place, ledger, sides.runs)
     try:
         ledger_rows.check_static(check, Path(place.top))
+        found += _static_problems(check, batch)
         found += _unread_rows(ledger, check.rows) + _baseline_coverage(sides, batch, base)
         dead = _dead_target_problems(sides, check, batch, base)
         found += id_problems(sides, check.rows, batch)
@@ -108,6 +111,20 @@ def _baseline_coverage(sides: Sides, batch: int, base: _Baseline) -> list[Proble
 
 def _ids_count(test_ids: Sequence[str]) -> str:
     return f"{len(test_ids)} test ID" + ("" if len(test_ids) == 1 else "s")
+
+
+def _static_problems(check: Check, batch: int) -> list[Problem]:
+    """R2-3: the problems of ``ledger_rows.check_static`` for the rows that count at batch N, and of the ledger.
+
+    So a counted row that breaks a rule of ``ledger verify`` (a protected
+    cut that is not proposed, an empty evidence field) fails its batch, and
+    does not wait for the last ``ledger verify``. No static rule needs a
+    thing that is made after ``ids``: each reads only the row or the ledger,
+    so a batch fixes it before its after commit. The rows of a later batch
+    and the proposed rows are left to ``ledger verify``.
+    """
+    counted = {label for label, _ in counted_rows(check.rows, batch)}
+    return [problem for problem in check.problems if problem.row is None or problem.row in counted]
 
 
 def _unread_rows(ledger: Mapping, valid: Sequence[tuple[str, Mapping]]) -> list[Problem]:

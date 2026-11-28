@@ -602,6 +602,18 @@ def test_a_removal_after_a_rename_gave_the_id_to_another_test_needs_a_new_row(wo
         "applied row (batch 1): it needs a new delete, consolidate or rename row"]
 
 
+def test_ids_refuses_a_counted_row_that_breaks_a_static_rule(world):
+    # R2-3: a protected cut must be proposed. ids now runs the static rules on the rows that it counts, so a
+    # protected test cannot go out with an applied delete row and wait for ledger verify to notice.
+    protected = applied("R001", SUBJECT, protected="security")
+    empty = applied("R002", SUBTRACTS, kind="shape", keeper=None, detects="")
+    later = make_row("R003", OLD, kind="shape", batch=2, detects="")  # planned, batch 2: left to ledger verify
+    found = check(world, BASE_IDS, BASE_IDS - {SUBJECT, SUBTRACTS}, [protected, empty, later])
+    assert texts(found, "R001") == ["a protected delete row must have the status proposed"]
+    assert texts(found, "R002") == ["the evidence field detects is empty"]
+    assert texts(found, "R003") == []
+
+
 def test_two_consolidate_rows_can_merge_two_tests_into_one_new_test(world):
     # R2-2: ids and ledger verify agree on one ledger (ledger_rows._renames: two consolidate rows can merge).
     rows = [applied(f"R00{i}", test_id, mark="consolidate", kind="shape", renamed_to=[NEW])
@@ -610,12 +622,12 @@ def test_two_consolidate_rows_can_merge_two_tests_into_one_new_test(world):
     assert ledger_rows.static_problems(make_ledger(world, rows), world.top) == []
 
 
-def test_two_retain_renames_onto_one_new_id_need_two_tests_with_it(world):
-    # The arrival count stays for the targets of a retain row, as ledger_rows._renames counts them.
+def test_a_retain_rename_and_a_consolidate_onto_one_new_id_are_refused(world):
+    # A target of a retain row counts against the targets of every row (ledger_rows._renames).
     rows = [applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[NEW]),
             applied("R002", SUBTRACTS, mark="consolidate", kind="shape", renamed_to=[NEW])]
     problems = check(world, BASE_IDS, (BASE_IDS - {SUBJECT, SUBTRACTS}) | {NEW}, rows)
-    assert f"2 rows of batch 1 give the new ID {NEW}, and 1 test has it after the batch" in texts(problems)
+    assert texts(problems, None) == [f"the new ID {NEW} of a rename is the target of two rows"]
 
 
 def test_a_self_rename_does_not_explain_a_removal(world):
@@ -624,13 +636,16 @@ def test_a_self_rename_does_not_explain_a_removal(world):
     assert any(text.startswith(f"the test {SUBJECT} is gone after batch 1") for text in texts(problems, None))
 
 
-def test_two_renames_onto_one_new_id_need_two_tests_with_it_after_the_batch(world):
+def test_two_renames_onto_one_new_id_are_refused_as_ledger_verify_refuses_them(world):
+    # The security review of 2f9b5611: two retain rows onto one new ID with one test after. ids runs the
+    # static rule of ledger verify (R2-3), so ids and verify give one answer, with one or two tests after.
     first = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[NEW])
     second = applied("R002", SUBTRACTS, mark="retain", kind=None, renamed_to=[NEW])
     after = BASE_IDS - {SUBJECT, SUBTRACTS} | {NEW}
-    assert texts(check(world, BASE_IDS, after, [first, second]), None) == [
-        f"2 rows of batch 1 give the new ID {NEW}, and 1 test has it after the batch"]
-    assert check(world, BASE_IDS, [*after, NEW], [first, second]) == []
+    line = f"the new ID {NEW} of a rename is the target of two rows"
+    assert texts(check(world, BASE_IDS, after, [first, second]), None) == [line]
+    assert texts(check(world, BASE_IDS, [*after, NEW], [first, second]), None) == [line]
+    assert line in texts(ledger_rows.static_problems(make_ledger(world, [first, second]), world.top))
 
 
 def test_a_consolidate_row_whose_test_is_still_there_is_a_problem(world):
