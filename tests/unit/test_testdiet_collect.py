@@ -563,19 +563,28 @@ def test_a_split_of_one_test_into_two_passes_with_a_list_of_new_ids(world):
     assert has(check(world, BASE_IDS, BASE_IDS - {SUBTRACTS} | {new[0]}, [row]), "R001", new[1])
 
 
+def _onto_line(old: str, new: str) -> str:
+    return (f"the row renames 1 test of {old} away, so its new ID {new} must gain 1 in batch 1, and it gained 0: a "
+            "rename keeps the count of its tests, and only a consolidate row can merge tests")
+
+
 @pytest.mark.parametrize("protected", [None, "security"])
 def test_a_rename_onto_a_test_that_already_exists_is_a_problem(world, protected):
-    # Spec F2: a retain "rename" onto a test that is there removes the subject past every gate of a cut.
+    # Spec F2: a retain "rename" onto a test that is there removes the subject past every gate of a cut. R5-2: the
+    # count rule refuses it (the new ID gains nothing); a rename onto an ID that gains its test is allowed.
     row = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[KEEPER], protected=protected)
-    assert texts(check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [row]), "R001") == [
-        f"the new ID {KEEPER} of renamed_to was already a test before batch 1: a rename gives a test a new ID"]
+    assert texts(check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [row]), "R001") == [_onto_line(SUBJECT, KEEPER)]
 
 
 @pytest.mark.parametrize("mark", ["fix", "speed", "consolidate"])
 def test_a_rename_of_any_mark_onto_a_test_that_already_exists_is_a_problem(world, mark):
     row = applied("R001", SUBTRACTS, mark=mark, kind="shape" if mark == "consolidate" else None,
                   renamed_to=[SHAPE])
-    assert has(check(world, BASE_IDS, BASE_IDS - {SUBTRACTS}, [row]), "R001", "was already a test before batch 1")
+    problems = check(world, BASE_IDS, BASE_IDS - {SUBTRACTS}, [row])
+    if mark == "consolidate":  # a merge gives one test, and none came in
+        assert texts(problems) == [f"the rows of batch 1 give the ID {SHAPE} 1 test, and 0 came in"]
+    else:
+        assert texts(problems) == [_onto_line(SUBTRACTS, SHAPE)]
 
 
 def test_a_chain_of_renames_in_one_batch_passes(world):
@@ -593,8 +602,7 @@ def test_a_row_that_renames_a_test_to_its_own_id_cannot_open_a_rename_onto_it(wo
     problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [onto, itself])
     assert texts(problems, "R002") == [
         f"the row names its own test {KEEPER} in renamed_to: a rename gives a test a new ID"]
-    assert texts(problems, "R001") == [
-        f"the new ID {KEEPER} of renamed_to was already a test before batch 1: a rename gives a test a new ID"]
+    assert texts(problems, "R001") == [_onto_line(SUBJECT, KEEPER)]
 
 
 def test_a_removal_after_a_restore_needs_a_new_row(world):

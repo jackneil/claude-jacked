@@ -231,13 +231,14 @@ def test_a_covered_delete_with_no_keeper_is_refused(store):
     assert "a covered row needs a keeper" in texts(problems, "R001")
 
 
-def test_two_rows_with_one_key_or_two_cuts_of_one_test_are_refused():
+def test_two_rows_with_one_key_are_refused_and_two_cuts_of_one_test_are_not():
     rows = [make_row("R001", SUBJECT, keeper=KEEPER), make_row("R001", "tests/test_calc.py::test_subtracts",
                                                                keeper=KEEPER)]
     assert "two rows have the key R001" in texts(ledger_rows.static_problems(make_ledger(None, rows), Path("/x")))
+    # R5-2: two cut rows of one ID are no static problem (ruling 52, and the batch accounting gives each one test).
     rows = [make_row("R001", SUBJECT, keeper=KEEPER), make_row("R002", SUBJECT, mark="consolidate", keeper=KEEPER)]
     problems = ledger_rows.static_problems(make_ledger(None, rows), Path("/x"))
-    assert f"two delete or consolidate rows cut the test {SUBJECT}" in texts(problems)
+    assert not [text for text in texts(problems) if "cut the test" in text]
 
 
 def test_a_key_with_a_newline_at_its_end_is_refused():

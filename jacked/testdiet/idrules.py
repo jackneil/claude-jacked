@@ -28,11 +28,10 @@ and 47, and ruling 52).
 - A restore row (retain, with ``restore_reason``) claims the arrivals of
   its ID that are left after the claims of the other rows. There must be
   one at least: the restored test is added in batch N.
-- Each new ID of a row of batch N is on the after side, and it is new: not
-  a test before the batch, unless rows of the batch rename its tests away
-  too. The test of a cut or of a rename of batch N is a test before the
-  batch. A keeper must be on the after side (and pass, when the after side
-  is a run).
+- Each new ID of a row of batch N is on the after side. It can be an ID
+  that was a test before the batch: the counts decide (R5-2). The test of
+  a cut or of a rename of batch N is a test before the batch. A keeper
+  must be on the after side (and pass, when the after side is a run).
 
 No rule here reads git or the history store.
 """
@@ -67,7 +66,7 @@ def id_problems(sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -
     flow = _Flow(before, after, batch)
     flow.read(current)
     problems = flow.id_lines()
-    context = _Batch(number=batch, before=before, after=after, departures=flow.out)
+    context = _Batch(number=batch, before=before, after=after)
     for label, row in current:
         problems += _row_of_the_batch(label, row, context) + flow.row_lines.get(label, [])
     for label, row in counted:
@@ -191,18 +190,15 @@ class _Flow:
         rows = self.cuts[test_id]
         if taken >= len(rows):
             return
-        for label, mark in rows:
-            verb = _CUT_VERBS[mark]
-            if taken < 1 and self.after[test_id] and not self.out[test_id]:
-                self._row(label, f"the row {verb} the test {one_line(test_id)}, and the test is still in the tests "
-                                 f"after batch {self.batch}")
-            elif len(rows) == 1:
-                self._row(label, f"the row {verb} the test {one_line(test_id)}, and it takes no test: the other rows "
-                                 f"of batch {self.batch} claim each test of that ID that the batch took")
-            else:
-                self._row(label, f"the row {verb} the test {one_line(test_id)}, and the {len(rows)} cut rows of that "
-                                 f"ID take {max(taken, 0)} tests in batch {self.batch}: each cut row takes one test "
-                                 "at least")
+        if taken < 1 and self.after[test_id] and not self.out[test_id] and len(rows) == 1:
+            label, mark = rows[0]
+            self._row(label, f"the row {_CUT_VERBS[mark]} the test {one_line(test_id)}, and the test is still in the "
+                             f"tests after batch {self.batch}")
+            return
+        # R5-2: the first rows take one test each; each row after them takes nothing, and only that row is refused.
+        for label, mark in rows[max(taken, 0):]:
+            self._row(label, f"the row {_CUT_VERBS[mark]} the test {one_line(test_id)}, and it takes no test: the "
+                             f"other rows of batch {self.batch} claim each test of that ID that the batch took")
 
     def _restore(self, test_id: str, left: int) -> None:
         """Ruling 47, amended: a restore claims the arrivals of its ID that no other row claims, one at least."""
@@ -236,24 +232,23 @@ class _Flow:
     def _deficit(self, test_id: str, arrived: int) -> list[Problem]:
         """The rows give an ID more tests than came in: a line of the one rename row that gives it, or of the ID.
 
-        When the ID is not after the batch, or was a test before it, a line
-        of the row already says why ("not in the tests after", "already a
-        test before"), so this gives none; so does a merge that the static
-        rule refuses.
+        When the ID is not after the batch, a line of the row already says why
+        ("not in the tests after"), so this gives none; so does a merge that
+        the static rule refuses.
         """
-        if not self.after[test_id] or self.before[test_id] > self.out[test_id]:
+        if not self.after[test_id]:
             return []
         givers = self.givers.get(test_id, [])
         if givers and (len(givers) > 1 or test_id in self.merged):
             return []  # a merge with a row that is not consolidate: the static rule of ruling 46 gives the one line
         if len(givers) == 1:
             label, old, count = givers[0]
-            self._row(label, f"the row renames {count} tests of {one_line(old)} away, so its new ID "
+            self._row(label, f"the row renames {_tests(count)} of {one_line(old)} away, so its new ID "
                              f"{one_line(test_id)} must gain {count} in batch {self.batch}, and it gained {arrived}: "
                              "a rename keeps the count of its tests, and only a consolidate row can merge tests")
             return []
         return [Problem(None, f"the rows of batch {self.batch} give the ID {one_line(test_id)} "
-                              f"{self.claimed[test_id]} tests, and {arrived} came in")]
+                              f"{_tests(self.claimed[test_id])}, and {arrived} came in")]
 
     def _removal_line(self, test_id: str) -> str:
         why = (f"its applied row of batch {self.batch} does not cut it or give it a new ID" if test_id in self.others
@@ -272,18 +267,14 @@ class _Batch:
     number: int
     before: Counter
     after: Counter
-    #: The tests of each ID that the rename rows of the batch take away to other IDs (``_Flow.out``).
-    departures: Counter
 
 
 def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem]:
     """The rules of one counted row of batch N that read the row alone: its own test and its new IDs.
 
     The test of a cut or of a rename must be a test before the batch (spec
-    M1). A new ID of ``renamed_to`` must be new: not a test before the
-    batch, unless rows of the batch rename each test of that ID away too (a
-    chain of renames, spec F2). A row cannot name its own test in
-    ``renamed_to``. The counts (a cut that takes no test, a rename that
+    M1). A new ID of ``renamed_to`` must be on the after side. A row cannot
+    name its own test in ``renamed_to``. The counts (a cut that takes no test, a rename that
     does not keep its count, a restore with no arrival) are ``_Flow``.
     """
     before, after, batch = context.before, context.after, context.number
@@ -302,9 +293,6 @@ def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem
         if new not in after:
             problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to is not in the tests after "
                                            f"batch {batch}"))
-        if before[new] > context.departures[new]:
-            problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to was already a test before "
-                                           f"batch {batch}: a rename gives a test a new ID"))
     return problems
 
 

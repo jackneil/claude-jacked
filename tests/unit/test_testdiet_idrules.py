@@ -147,6 +147,25 @@ CASES = {
         [*_without(BASE, A), X], 1,
         {("R001", f"the row deletes the test {A}, and it takes no test: the other rows of batch 1 claim each test of "
                   "that ID that the batch took")}),
+    # R5-2: each cross-row static rule reads one batch (ruling 52). Two cut rows of one ID are allowed, in one batch or
+    # in two, and the accounting gives each one test at least.
+    "R5-2a-a-delete-of-a-in-batch-1": (
+        lambda: [applied("R001", A, kind="shape", keeper=None), applied("R002", A, kind="shape", keeper=None, batch=2)],
+        [*BASE, A], BASE, 1, set()),
+    "R5-2a-a-delete-of-a-in-batch-2": (
+        lambda: [applied("R001", A, kind="shape", keeper=None), applied("R002", A, kind="shape", keeper=None, batch=2)],
+        BASE, _without(BASE, A), 2, set()),
+    "R5-2b-two-deletes-of-a-in-one-batch": (
+        lambda: [applied("R001", A, kind="shape", keeper=None), applied("R002", A, kind="shape", keeper=None)],
+        [*BASE, A], _without(BASE, A), 1, set()),
+    "R5-2c-two-deletes-of-one-test": (
+        lambda: [applied("R001", A, kind="shape", keeper=None), applied("R002", A, kind="shape", keeper=None)],
+        BASE, _without(BASE, A), 1,
+        {("R002", f"the row deletes the test {A}, and it takes no test: the other rows of batch 1 claim each test of "
+                  "that ID that the batch took")}),
+    "R5-2d-two-batches-rename-onto-one-new-id": (
+        lambda: [_rename("R001", A, [X]), dict(_rename("R002", B, [X]), batch=3)],
+        [*_without(BASE, A), X], [*_without(BASE, A, B), X, X], 3, set()),
     # The implementer's readings (labelled in the report; the lead rules). Each fails closed.
     # Reading 2: a cut and a restore of one ID in one batch.
     "reading2-a-cut-and-a-restore-of-one-id": (

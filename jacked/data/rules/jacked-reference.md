@@ -281,14 +281,15 @@ jacked tests ids --before REF --after REF --ledger PATH --batch N
   - Each test that the batch removed needs a `delete` or `consolidate` row of batch N. A row of batch N that gives it a new ID in `renamed_to` explains it too.
   - Each test that the batch added needs a row of batch N.
     - It is a `renamed_to` ID of a row of batch N, or the test of a restore row. A restore row is a `retain` row of batch N with the reason of the restore in `restore_reason`.
-    - Each `renamed_to` ID of a row of batch N must be in the tests after the batch. It must also be new: a test that was there before the batch is a problem. The one exception is a test that a row of the batch also gives a new ID.
+    - Each `renamed_to` ID of a row of batch N must be in the tests after the batch. It can be an ID that was there before the batch: the counts decide. So a rename onto a test that stays, with no gain of its ID, is a problem.
     - A row cannot name its own test in `renamed_to`.
     - A rename keeps the count. When the old ID of a row that is not `consolidate` loses c tests, each of its new IDs must gain exactly c tests. The loss counts the tests that other rows of the batch give to the old ID. A swap of two IDs uses the count before the batch.
     - Two or more such rows that share one old ID split its loss. Each row claims one test at least, each of its new IDs gains its claim, and the claims add up to the loss. So two tests with one title can get two new IDs, with one row for each.
     - The `delete` and `consolidate` rows of such an old ID take the rest of its loss, after the claims of its other rows. Each of them takes one test at least. So one test of two with one title can go, and the other can get a new ID.
     - A `consolidate` row merges: each of its new IDs gains exactly one test. Two or more `consolidate` rows that name one new ID share that test.
     - A restore row claims the added tests of its ID that no other row of the batch claims. It needs one at least, so the restored test must be added in batch N.
-    - A merge is a cut. Two or more rows that name one new ID merge tests. Only `consolidate` rows can merge tests, so each cut rule applies to them. A row of another mark in a merge is a problem.
+    - A merge is a cut. Two or more rows of one batch that name one new ID merge tests. Only `consolidate` rows can merge tests, so each cut rule applies to them. A row of another mark in a merge is a problem. Rows of two batches that name one new ID are no merge.
+    - Two or more `delete` or `consolidate` rows of one ID are allowed, in one batch or in two. Each one takes one test at least in its own batch.
     - A split (one row, many new IDs) is allowed for each mark.
     - The rows of earlier batches are history. So a later batch can cut a test that an earlier batch renamed. It can also restore a test that an earlier batch deleted.
   - The test of a cut or of a rename of the batch must be a test before the batch. A `delete` or `consolidate` row of the batch whose test is still there, with no test of its ID removed, is a problem. A keeper that is not there after the batch is a problem. When the after ref is a run, a keeper that did not pass is a problem too.

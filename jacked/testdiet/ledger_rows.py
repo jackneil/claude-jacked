@@ -162,10 +162,8 @@ def _keys(check: Check, rows: list) -> None:
     for key, count in sorted(Counter(k for k in keys if isinstance(k, str)).items()):
         if count > 1:
             check.add(None, f"two rows have the key {one_line(key)}")
-    cut = Counter(row["id"] for _, row in check.rows if row["mark"] in CUTS)
-    for test_id, count in sorted(cut.items()):
-        if count > 1:
-            check.add(None, f"two delete or consolidate rows cut the test {one_line(test_id)}")
+    # R5-2: two cut rows of one ID are no static problem, in one batch or in two. A row explains only its own batch
+    # (ruling 52), and the accounting of a batch gives each cut row one test at least (ruling 46).
 
 
 def _row_rules(check: Check, label: str, row: Mapping, top: Path) -> None:
@@ -194,23 +192,32 @@ def _row_rules(check: Check, label: str, row: Mapping, top: Path) -> None:
 
 
 def _renames(check: Check) -> None:
-    """Ruling 46: two or more rows that name one new ID merge tests, and a merge is a cut.
+    """Ruling 46: two or more rows of one batch that name one new ID merge tests, and a merge is a cut.
 
     Only a consolidate row can be a part of a merge, so each cut gate
     applies to it (the evidence fields, and proposed for a protected test).
     Each row of another mark that is a part of a merge is refused. A split
     (one row, many new IDs) is allowed for each mark. A row that names its
-    own test renames nothing, so it is left out.
+    own test renames nothing, so it is left out. The rule reads one batch at
+    a time (R5-2, ruling 52); the rows with no batch are one group, the next
+    batch.
     """
-    targets = Counter(new for _, row in check.rows for new in set(row.get("renamed_to") or []) if new != row["id"])
+    targets = Counter((_batch_of(row), new) for _, row in check.rows for new in set(row.get("renamed_to") or [])
+                      if new != row["id"])
     for label, row in check.rows:
         if row["mark"] == "consolidate":
             continue
         for new in sorted(set(row.get("renamed_to") or [])):
-            if new != row["id"] and targets[new] > 1:
-                check.add(label, f"the row is a part of a merge: {targets[new]} rows name the new ID "
+            if new != row["id"] and targets[(_batch_of(row), new)] > 1:
+                check.add(label, f"the row is a part of a merge: {targets[(_batch_of(row), new)]} rows name the new ID "
                                  f"{one_line(new)} in renamed_to, and a merge is a cut, so only consolidate rows "
                                  "can merge tests")
+
+
+def _batch_of(row: Mapping) -> int | None:
+    """The batch of a row for a cross-row rule: its number, or None for each row that is not yet in a batch."""
+    batch = row.get("batch")
+    return batch if isinstance(batch, int) else None
 
 
 def _areas(check: Check, top: Path) -> None:
