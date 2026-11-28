@@ -444,7 +444,7 @@ def _fake_tailscale_serve_status(request, monkeypatch):
     # answer never depends on the paths of the host. A test sets its own.
     monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: ())
     # No bind error is logged yet, so no log test depends on the test order.
-    monkeypatch.setattr(serve_config, "_warned_errors", set())
+    monkeypatch.setattr(serve_config, "_bind_warnings", {})
     monkeypatch.setattr(
         serve_forward,
         "PROBE",

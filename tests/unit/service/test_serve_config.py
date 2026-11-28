@@ -144,7 +144,7 @@ def test_a_bind_error_that_is_not_about_the_address_counts_as_this_machine(monke
     caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
 
     assert serve_config.can_bind("100.64.0.9") is True
-    assert serve_config.can_bind("100.64.0.10") is True
+    assert serve_config.can_bind("100.64.0.9") is True
     lines = [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_config"]
     assert len(lines) == 1 and f"({code})" in lines[0]
     assert "100.64" not in lines[0]
@@ -345,7 +345,85 @@ def test_each_test_starts_with_no_bind_error_logged():
     """The conftest fixture resets the logged errors, so no test depends on the order."""
     from jacked.service import serve_config
 
-    assert serve_config._warned_errors == set()
+    assert serve_config._bind_warnings == {}
+
+
+# --- R4-g (BIND-LOG-1, L-6): one line per address and error, per interval -------
+
+
+class _ByAddress(_Socket):
+    """A fake socket whose bind raises the error that ``errors`` gives for the address."""
+
+    def __init__(self, errors):
+        super().__init__()
+        self.errors = errors
+
+    def bind(self, address):
+        error = self.errors.get(address[0])
+        if error is not None:
+            raise error
+
+
+def _bind_lines(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_config"]
+
+
+def test_a_foreign_address_does_not_end_the_stretch_of_another_address(monkeypatch, caplog):
+    """BIND-LOG-1: fe80::1 always fails with EINVAL. A tailnet peer between the
+    checks gets EADDRNOTAVAIL. That answer is about another address."""
+    import errno
+    import logging
+
+    from jacked.service import serve_config
+
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    _patch_sockets(monkeypatch, _ByAddress({"fe80::1": OSError(errno.EINVAL, "test"),
+                                            "100.64.0.9": OSError(errno.EADDRNOTAVAIL, "test")}))
+    for _ in range(5):
+        assert serve_config.can_bind("fe80::1") is True
+        assert serve_config.can_bind("100.64.0.9") is False
+
+    lines = _bind_lines(caplog)
+    assert len(lines) == 1 and "(EINVAL)" in lines[0]
+
+
+def test_one_bind_error_line_per_interval_with_the_folded_count(monkeypatch, caplog):
+    import errno
+    import logging
+
+    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS
+    from jacked.service import serve_config
+
+    now = [1000.0]
+    monkeypatch.setattr(serve_config, "_clock", lambda: now[0])
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(errno.EMFILE, "test")))
+    for _ in range(100):
+        serve_config.can_bind("100.64.0.9")
+        now[0] += 0.1
+    assert len(_bind_lines(caplog)) == 1
+
+    now[0] += DENIAL_LOG_INTERVAL_SECONDS
+    serve_config.can_bind("100.64.0.9")
+
+    lines = _bind_lines(caplog)
+    assert len(lines) == 2
+    assert f"(99 more in the last {int(DENIAL_LOG_INTERVAL_SECONDS)} s)" in lines[1]
+    assert "100.64" not in " ".join(lines)
+
+
+def test_another_address_with_the_same_error_has_its_own_line(monkeypatch, caplog):
+    import errno
+    import logging
+
+    from jacked.service import serve_config
+
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(errno.EMFILE, "test")))
+    for ip in ("100.64.0.9", "100.64.0.10", "100.64.0.9", "100.64.0.10"):
+        serve_config.can_bind(ip)
+
+    assert len(_bind_lines(caplog)) == 2
 
 
 # --- R3-g (F-2, N9): both sides compare the address without its IPv6 zone --------
