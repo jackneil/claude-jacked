@@ -41,7 +41,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import pytest_ini, tree, treefiles
+from jacked.testdiet import pytest_ini, tree
 
 #: The pytest config files of one folder, in the order of pytest 9 (``locate_config``).
 CONFIG_NAMES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
@@ -174,31 +174,6 @@ def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileR
             # A config that pytest refuses, or a value of a type that no rule here expects: fail closed
             # to the default, never "a check of the batch stopped" (R3-6).
             return path, FileRule(DEFAULT_PATTERNS, f"the pytest default, because {path} cannot be read")
-    return None
-
-
-def rootdir_shift(top: Path, tree_hash: str, folder: str, files) -> tuple[str, str] | None:
-    """Ruling 48 (b): (a file, the config of a subfolder) when pytest named its files from that subfolder.
-
-    ``files`` are the files of the pytest IDs, as pytest names them. A file
-    that the tree holds from the gate folder, or from the top (ruling 36),
-    is not a shift. A file that the tree holds only below a subfolder of the
-    gate folder whose own pytest config made pytest take that rootdir is a
-    shift: ``collect`` refuses it and never guesses an ID across two rootdirs.
-    """
-    entries = treefiles.tree_entries(top, tree_hash)
-    base = "" if folder in ("", ".") else f"{folder}/"
-    homes = sorted({path.rsplit("/", 1)[0] for path in entries
-                    if path.startswith(base) and "/" in path[len(base):]
-                    and PurePosixPath(path).name in CONFIG_NAMES})
-    for name in sorted(files):
-        if f"{base}{name}" in entries or name in entries:
-            continue
-        for home in homes:
-            if f"{home}/{name}" in entries:
-                config = folder_config(top, tree_hash, home)
-                if config is not None:
-                    return name, config[0]
     return None
 
 
