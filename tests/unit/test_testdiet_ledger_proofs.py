@@ -226,12 +226,16 @@ def test_a_speed_row_needs_the_two_commits_of_the_chain(store):
     assert "the proof commit after is not a commit of the repository" in texts(problems, "R001")
 
 
+#: The refusal of a stale digest names the command that prints the digest of the row as it is now.
+DIGEST_LINE = ("the row_digest of the proof is not the digest of the row as it is now (jacked tests ledger digest "
+               "prints it): run the proof again on the row, and write that digest with the result")
+
+
 def test_a_proof_of_an_older_form_of_the_row_is_refused(store):
     row = covered_row(store)
     row["keeper"] = "tests/test_calc.py::test_subtracts"
     problems = ledger.verify_ledger(make_ledger(store, [row]), store.place)
-    assert ("the proof belongs to an older form of the row (row_digest). Run the proof again."
-            in texts(problems, "R001"))
+    assert (DIGEST_LINE in texts(problems, "R001"))
 
 
 def test_row_digest_reads_only_the_fields_of_the_claim():

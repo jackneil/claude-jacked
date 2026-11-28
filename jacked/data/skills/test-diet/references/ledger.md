@@ -75,7 +75,8 @@ The other marks change these fields (each other field is as above):
 
 - `"method"` is `defect`, `refactor` or `unskip`. The results `"subject"`, `"keeper"`, `"after"` and `"rest"` are `"failed"`, `"passed"` or null.
 - `"patch"` is exactly `proofs/<key>.patch`, and `"patch_sha"` is the SHA-256 of that file. Commit the patch file with the row.
-- `"row_digest"` is the SHA-256 of the claim of the row: its id, mark, kind, keeper, renamed_to, dead_target and protected. An edit of the claim makes the proof stale: run the proof again.
+- `"row_digest"` is the SHA-256 of the claim of the row. `jacked tests ledger digest <ledger>` prints the digest of each row of the file. Write the digest into the proof with the result of that proof, never later. An edit of the claim makes the proof stale: run the proof again.
+- The byte recipe of the digest: take the seven fields `id`, `mark`, `kind`, `keeper`, `renamed_to`, `dead_target` and `protected`. A missing field is null, and a null `renamed_to` is an empty list. Write them as compact JSON: the keys sorted, the separators `,` and `:` with no space, and ASCII only (`\uXXXX` for each other character). The digest is the SHA-256 of those bytes, in lowercase hex.
 - `"blobs"` holds the git blob ID of each file of the proof. Verify compares the subject blob with the before tree of the row's batch, and the keeper and after blobs with the after tree of the batch and with the final tree. A later batch that changes the file of a keeper needs the proof again.
 
 ## The legal order
@@ -113,4 +114,4 @@ The after ref of batch N is the before ref of batch N+1. `collect` refuses a tre
 }
 ```
 
-A reason is `changed`, `two-files` or `not-in-tree`.
+A reason is `changed`, `two-files`, `not-in-tree` or `in-source-test` (a production file with an in-source test, such as a doctest). A test file of the baseline is left out with no entry.

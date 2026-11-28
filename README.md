@@ -750,6 +750,7 @@ jacked tests record --junit report.xml --exit-code 0 --machine ci   # a run that
 jacked tests prune --dry-run --before 2026-01-01   # prints the runs that it would delete
 jacked tests ledger verify docs/test-diet/2026-11-27-trim/ledger.json   # exit 0: the ledger of a /test-diet run is ready
 jacked tests ledger baseline docs/test-diet/2026-11-27-trim/ledger.json   # writes the baseline evidence that verify reads
+jacked tests ledger digest docs/test-diet/2026-11-27-trim/ledger.json   # prints the row_digest of each row
 jacked tests collect --runner pytest -- uv run python -m pytest --collect-only -q   # stores the test IDs of a clean tree
 jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-trim/ledger.json --batch 1   # checks one batch
 jacked tests covdiff --before base.xml --before-commit REV --after final.xml --after-commit REV --ledger docs/test-diet/2026-11-27-trim/ledger.json   # writes the coverage block

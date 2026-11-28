@@ -7,6 +7,8 @@ the file would pass with no check of its own. The file must be the
 tree (the report mode, in the common git directory) is in no commit: its
 file is the ledger, and ``verify_ledger`` refuses each applied row of it.
 
+``ledger digest`` prints the ``row_digest`` of each row of the file.
+
 ``ledger baseline`` writes the baseline evidence of a ledger of a run folder
 (``baseline.write_evidence``), the file that ``ledger verify`` reads for the
 baseline. ``jacked tests ids`` writes it too, at each batch where the store
@@ -30,7 +32,7 @@ from jacked.testdiet.ledger import (
     save_ledger,
     verify_ledger,
 )
-from jacked.testdiet.ledger_model import LedgerError, LedgerPlace, LinkError, Problem, is_run_folder
+from jacked.testdiet.ledger_model import LedgerError, LedgerPlace, LinkError, Problem, is_run_folder, row_digest
 from jacked.testdiet.model import emit, error_text, one_line
 
 #: What the line of a ledger that is not the committed one tells the user to do.
@@ -154,4 +156,29 @@ def baseline_command(path: Path) -> int:
         return 1
     emit(f"the baseline evidence is written to {one_line(folder)}/baseline.json: commit it with the ledger, then "
          "run ledger verify.")
+    return 0
+
+
+def digest_command(path: Path) -> int:
+    """``jacked tests ledger digest PATH``: print the ``row_digest`` of each row of the ledger file at ``path``.
+
+    It reads the file of the work tree, not HEAD, runs no git and writes
+    nothing. A proof holds the digest of the row as it was when the proof
+    ran, so the model writes the digest with the result of a proof, never
+    later: a digest that a command wrote into a stale proof would make it
+    pass. Each line is the key of the row (or ``row N``) and its digest.
+    """
+    try:
+        value = load_ledger(path)
+    except (LedgerError, OSError) as exc:
+        print_problems([Problem(None, f"the ledger cannot be read ({error_text(exc)})")])
+        return 1
+    rows = value.get("rows")
+    if not isinstance(rows, list):
+        print_problems([Problem(None, "the ledger has no list of rows")])
+        return 1
+    for index, row in enumerate(rows):
+        if isinstance(row, Mapping):
+            key = row.get("key") if isinstance(row.get("key"), str) else f"row {index + 1}"
+            print(f"{one_line(key)} {row_digest(row)}")
     return 0

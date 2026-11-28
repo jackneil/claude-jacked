@@ -88,7 +88,9 @@ def check_proofs(check: Check) -> None:
             if proof.get(name) != want:
                 check.add(label, f"the proof needs {name} {want}, and it has {proof.get(name) or 'null'}")
         if proof.get("row_digest") != row_digest(row):
-            check.add(label, "the proof belongs to an older form of the row (row_digest). Run the proof again.")
+            check.add(label, "the row_digest of the proof is not the digest of the row as it is now (jacked tests "
+                             "ledger digest prints it): run the proof again on the row, and write that digest with "
+                             "the result")
         head = None if check.folder is None else (Path(check.place.top), check.folder)
         problem = patch_problem(check.place.ledger_dir, row["key"], proof, head,
                                 machine=privacy.check_values(check.full_privacy))

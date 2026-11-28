@@ -339,6 +339,19 @@ def ledger_verify_command(ctx, path):
     ctx.exit(_ledger_command.verify_command(path))
 
 
+@ledger_group.command(name="digest")
+@click.argument("path", type=click.Path(path_type=Path))
+@click.pass_context
+def ledger_digest_command(ctx, path):
+    """Print the row_digest of each row of the ledger file at PATH: one line with the key and the digest.
+
+    Write the digest into a proof with the result of that proof, never later.
+    """
+    from jacked.testdiet import ledger_command as _ledger_command
+
+    ctx.exit(_ledger_command.digest_command(path))
+
+
 @ledger_group.command(name="baseline")
 @click.argument("path", type=click.Path(path_type=Path))
 @click.pass_context

@@ -185,7 +185,7 @@ jacked tests profile [--run ID] [--machine LABEL] [--top N] [--json]
 jacked tests history [--machine LABEL] [--days N] [--json]
 jacked tests prune --before YYYY-MM-DD [--dry-run]
 jacked tests loss [--base REF] [--json]
-jacked tests ledger verify|baseline PATH
+jacked tests ledger verify|baseline|digest PATH
 jacked tests collect --runner NAME -- LISTCMD...
 jacked tests ids --before REF --after REF --ledger PATH --batch N
 jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH [--before-report-root PATH] [--after-report-root PATH]
@@ -257,6 +257,7 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
     - `ids` and `ledger baseline` write the ledger and the evidence, so they look for the login of the machine too. They check each row and each file in `proofs/` in that way, also a proposed row and a row of a later batch.
     - `ledger verify` looks for the login too when this machine recorded the ledger. That is, its history store holds `baseline_run` or a ref of a batch. So an edit of an evidence field after the last `ids` gets the full check.
     - On another machine (a CI runner, or a clone with no history store), `ledger verify` looks for the home path and the host name only. A hosted CI runner logs in as `runner`, so a test folder named `runner` is not a problem there.
+- `jacked tests ledger digest PATH` prints one line for each row of the ledger file at `PATH`: the key of the row and its `row_digest`. It reads the file of the work tree, not HEAD, and it writes nothing. Write the digest into a proof with the result of that proof, never later. `ledger verify` refuses a proof whose `row_digest` is not the digest of the row as it is now.
 - `jacked tests ledger baseline PATH` writes the baseline evidence of the ledger at `PATH`. That is the file `baseline.json` of its run folder, and its SHA-256 in the ledger field `baseline_sha`.
   - The evidence holds what the baseline checks read. That is the run with its runner, folder, commit, tree and command, and each case of the run. It also holds each other recorded run of the base tree. It has no size limit.
   - When a row needs the baseline, each `ids` compares the history store with the evidence of HEAD. When they differ, for example after a new run of `base_tree`, `ids` writes the evidence again, and its line names `baseline.json`. So after an `ids`, the store and the evidence agree.
