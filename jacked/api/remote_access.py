@@ -143,9 +143,10 @@ def client_in_scope(host: str | None, scope: str) -> bool:
 
     A host that is not a parsable IP literal is never in scope.
     ``request.client.host`` is a socket peer address, or a forwarded token
-    substituted by a trusted loopback proxy (see the ``forwarded_allow_ips``
-    pinning in cli.py/tray.py), so a name here means an exotic proxy or a
-    stub, and guessing is not a thing a credential gate should do.
+    substituted by a trusted loopback proxy (the proxy-header step of
+    ``security.SocketPeerMiddleware``, with ``serving.PROXY_TRUSTED_HOSTS``),
+    so a name here means an exotic proxy or a stub, and guessing is not a
+    thing a credential gate should do.
 
     >>> client_in_scope('100.64.47.72', 'tailscale')
     True

@@ -119,16 +119,18 @@ def test_a_sign_that_stays_while_tailscaled_is_stopped(monkeypatch, platform, pa
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin", "freebsd14"])
-def test_the_state_folder_of_a_tailscaled_that_is_not_root(monkeypatch, tmp_path, platform):
+def test_the_state_folder_of_a_tailscaled_that_is_not_root(monkeypatch, platform):
     """tailscale paths_unix.go, stateFileUnix: $XDG_DATA_HOME/tailscale, else
-    $HOME/.local/share/tailscale. The sign shows the folder without the home path."""
-    _on(monkeypatch, platform, home=str(tmp_path))
+    $HOME/.local/share/tailscale. The sign shows the folder without the home path.
+    POSIX literals: the check uses POSIX paths on every host, also on Windows CI."""
+    _on(monkeypatch, platform, home="/home/owner")
 
-    assert _signs_with({os.path.join(str(tmp_path), ".local", "share", "tailscale")}) == (
-        "state folder ~/.local/share/tailscale",
-    )
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    assert _signs_with({os.path.join(str(tmp_path / "data"), "tailscale")}) == ("state folder $XDG_DATA_HOME/tailscale",)
+    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder ~/.local/share/tailscale",)
+    monkeypatch.setenv("XDG_DATA_HOME", "/home/owner/data")
+    assert _signs_with({"/home/owner/data/tailscale"}) == ("state folder $XDG_DATA_HOME/tailscale",)
+    # A relative value names no fixed folder, so the HOME form still counts (fail closed).
+    monkeypatch.setenv("XDG_DATA_HOME", "relative/data")
+    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder ~/.local/share/tailscale",)
 
 
 @pytest.mark.parametrize(

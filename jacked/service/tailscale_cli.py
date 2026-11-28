@@ -60,12 +60,19 @@ _DAEMON_SOCKETS = {
 # /Library/Tailscale, /perm/tailscaled on gokrazy); cmd/tailscaled/tailscaled.go
 # (/var/packages/Tailscale on Synology). Packages: FreeBSD ports
 # security/tailscale (/usr/local/bin/tailscaled, /usr/local/etc/rc.d/tailscaled),
-# OpenBSD ports net/tailscale (/etc/rc.d/tailscaled), Arch (/usr/bin/tailscaled,
-# /usr/lib/systemd/system/tailscaled.service), Alpine tailscale-openrc
-# (/etc/init.d/tailscale), NixOS (/run/current-system/sw/bin, /etc/systemd/system),
-# snap (/snap/tailscale), Homebrew (bin/tailscaled; `sudo brew services` writes
-# /Library/LaunchDaemons/homebrew.mxcl.tailscale.plist). A sign that an
-# uninstall leaves keeps the lock: the card names it, so the owner can remove it.
+# OpenBSD ports net/tailscale (/etc/rc.d/tailscaled), the Arch file list
+# (/usr/bin/tailscaled, /usr/lib/systemd/system/tailscaled.service), the Alpine
+# tailscale-openrc file list (/etc/init.d/tailscale), nixpkgs
+# nixos/modules/services/networking/tailscale.nix (environment.systemPackages
+# and systemd.packages: /run/current-system/sw/bin, /etc/systemd/system), the
+# Homebrew formula tailscale.rb (bin/tailscaled, also on Linux, so
+# /home/linuxbrew/.linuxbrew/bin; `require_root`) and Homebrew service.rb (the
+# label homebrew.mxcl.<formula>, in /Library/LaunchDaemons for a root service).
+# By convention, not from a package file: /snap/tailscale (snapd mounts each
+# snap at /snap/<name>), and /usr/local/sbin/tailscaled and
+# /usr/local/bin/tailscaled on Linux (a manual install; from review finding
+# F-1). A sign that an uninstall leaves keeps the lock: the card names it, so
+# the owner can remove it.
 _STAYING_SIGNS = {
     "darwin": (
         ("tailscaled binary", "/usr/local/bin/tailscaled"),
@@ -256,13 +263,14 @@ def _user_signs() -> list[tuple[str, str, str]]:
     """
     signs = []
     home = os.environ.get("HOME") or ""
-    if sys.platform == "darwin" and os.path.isabs(home):
-        signs.append(("app bundle", os.path.join(home, "Applications", "Tailscale.app"), "~/Applications/Tailscale.app"))
+    # POSIX paths only: this never runs on Windows, and the tests run it for each platform.
+    if sys.platform == "darwin" and posixpath.isabs(home):
+        signs.append(("app bundle", posixpath.join(home, "Applications", "Tailscale.app"), "~/Applications/Tailscale.app"))
     data = os.environ.get("XDG_DATA_HOME") or ""
-    if os.path.isabs(data):
-        signs.append(("state folder", os.path.join(data, "tailscale"), "$XDG_DATA_HOME/tailscale"))
-    elif os.path.isabs(home):
-        signs.append(("state folder", os.path.join(home, ".local", "share", "tailscale"), "~/.local/share/tailscale"))
+    if posixpath.isabs(data):
+        signs.append(("state folder", posixpath.join(data, "tailscale"), "$XDG_DATA_HOME/tailscale"))
+    elif posixpath.isabs(home):
+        signs.append(("state folder", posixpath.join(home, ".local", "share", "tailscale"), "~/.local/share/tailscale"))
     return signs
 
 

@@ -10,6 +10,7 @@ import logging
 
 import pytest
 
+from jacked.service import serve_fix, serve_forward
 from jacked.service.serve_forward import NOT_FORWARDED, SeenStore
 
 from tests.unit.service.serve_fakes import (  # noqa: F401 - shared fakes
@@ -94,7 +95,7 @@ def test_the_forward_line_of_an_unreadable_store_still_names_a_fix(store, tmp_pa
     assert "tailscale serve status" in line
 
 
-def test_the_forward_line_claims_only_what_jacked_read(store, tmp_path, caplog):
+def test_the_forward_line_claims_only_what_jacked_read(store, tmp_path, caplog, monkeypatch):
     """N5 (ruling R3-c): an unreadable store and tailscaled down. jacked read
     no config and no record, so the line does not say that serve forwards raw
     TCP, and the fix starts Tailscale first (an off command fails while it is down)."""
@@ -103,8 +104,15 @@ def test_the_forward_line_claims_only_what_jacked_read(store, tmp_path, caplog):
     caplog.clear()
     caplog.set_level(logging.INFO, logger=LOGGER)
 
-    _probe(_daemon_down, _Clock(), store).state(PORT)
+    restarted = _probe(_daemon_down, _Clock(), store)
+    restarted.state(PORT)
 
+    monkeypatch.setattr(serve_forward, "PROBE", restarted)
+    monkeypatch.setattr(serve_forward, "service_port", lambda: PORT)
+    fix = serve_fix.raw_tcp_forward_fix()
+    assert fix["unreadable_store"] is True and fix["daemon_down"] is True
+    # jacked read no record: the start line does not say that a forward was seen.
+    assert not [m for m in _messages(caplog) if "was seen before this start" in m]
     lines = [m for m in _messages(caplog) if "raw TCP" in m and "Fix:" in m]
     assert len(lines) == 1
     assert "forwards raw TCP" not in lines[0]

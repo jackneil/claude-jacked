@@ -185,6 +185,8 @@ class ServeForwardProbe:
                 self._unreadable_store = unreadable
                 # A clear logs "is gone"; the first failed check logs its cause type.
                 self._logged.setdefault(port, _LOADED)
+        if unreadable:
+            return  # jacked read no record: serve_store logged that it counts a forward.
         logger.warning(
             "A raw TCP forward of tailscale serve to port %d was seen before this start. jacked "
             "keeps refusing every change that comes in through this machine until a check reads the config.",
