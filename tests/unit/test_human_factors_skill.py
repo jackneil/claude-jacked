@@ -91,9 +91,18 @@ def test_green_run_procedure_fixes_are_present():
     assert "lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED" in SKILL
     assert "print variable NAMES only" in SKILL
     assert "host, port AND database" in SKILL
-    assert "Copy the handler's real status code and body shape" in SKILL
+    assert "Copy the handler's real status code, body shape and the response headers" in SKILL
     assert "the offered next step cannot succeed" in SKILL
     assert "focusLostOnReturn" in SKILL and "valueLostOnReturn" in SKILL
+    # Round-two feedback.
+    assert "keysLostAtReturn" in SKILL
+    assert "d.type() === 'beforeunload' ? await d.accept()" in SKILL
+    assert "ctx.storageState" in SKILL
+    assert "pg_stat_activity where client_port" in SKILL
+    assert "the route registered LAST runs first" in SKILL
+    assert "a region that EXISTS before the message is put in it" in SKILL
+    assert "firstFrameTimeline" in SKILL and "firstFrameIndicatorsCleared" in SKILL
+    assert "4. **Core value.**" in SKILL
 
 
 def test_walkthrough_reference_keeps_method_and_credits():
@@ -110,7 +119,7 @@ def test_walkthrough_reference_keeps_method_and_credits():
 def test_sidecar_verdict_names_match_the_skill():
     js = SIDECAR.read_text(encoding="utf-8")
     for name in ("flashOnReturn", "contentLostOnReturn", "shiftOnReturn", "focusLostOnReturn",
-                 "caretMovedOnReturn", "valueLostOnReturn", "nodesReplacedOnReturn",
+                 "caretMovedOnReturn", "valueLostOnReturn", "keysLostAtReturn", "nodesReplacedOnReturn",
                  "firstFrameReplaced", "firstFrameIncomplete", "bfcacheExercised",
                  "bfcacheStateLost"):
         assert name in js, name

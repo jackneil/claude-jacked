@@ -140,7 +140,10 @@
   }, true);
   document.addEventListener('freeze', () => log('freeze'), true);
   document.addEventListener('resume', () => log('resume'), true);
-  ['pointerdown', 'keydown'].forEach((t) => window.addEventListener(t, () => log('input', { kind: t }), true));
+  window.addEventListener('pointerdown', () => log('input', { kind: 'pointerdown' }), true);
+  // Printable keys are counted (never recorded) so report() can tell whether keys typed
+  // after a return reached the field.
+  window.addEventListener('keydown', (e) => log('input', { kind: 'keydown', printable: e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey }), true);
 
   try {
     new PerformanceObserver((list) => {
@@ -157,7 +160,28 @@
     if (S.firstFrame) return;
     requestAnimationFrame(() => { if (!S.firstFrame) S.firstFrame = frame('first-contentful-paint'); });
   };
+  // First-paint timeline: how long each line was on screen during the first 4 s, so a
+  // replaced first frame can be measured, not guessed. Cheap frames: no opacity scan.
+  S.lineSeen = new Map();
+  const quickLines = () => {
+    const skip = new Set();
+    for (const el of document.querySelectorAll('[aria-hidden="true"]')) splitLines(el.innerText).forEach((l) => skip.add(l));
+    return document.body ? roots().flatMap((r) => splitLines(r.innerText)).filter((l) => !skip.has(l)) : [];
+  };
+  const startTimeline = () => {
+    const t0 = now();
+    const tick = () => {
+      const t = now();
+      for (const l of quickLines()) {
+        const seen = S.lineSeen.get(l);
+        if (seen) seen.last = t; else S.lineSeen.set(l, { first: t, last: t });
+      }
+      if (t - t0 < 4000) setTimeout(tick, 100); else S.timelineEnd = t;
+    };
+    tick();
+  };
   if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startTimeline, { once: true });
     try {
       new PerformanceObserver((list) => {
         if (list.getEntries().some((e) => e.name === 'first-contentful-paint')) captureFirst();
@@ -285,6 +309,13 @@
       const sameField = fb && f15 && f15.key === fb.key;
       const fieldNow = fb ? findField(fb.key) : null;
       const valueNow = fieldNow ? fieldState(fieldNow) : null;
+      const keysAfterReturn = left ? S.events.filter((e) => e.type === 'input' && e.kind === 'keydown' && e.printable && e.t >= ret).length : 0;
+      const ffCleared = ff && st ? ff.indicators.filter((l) => !st.indicators.includes(l)) : null;
+      const timelineEnd = S.timelineEnd || now();
+      const replacedShown = vanished ? vanished.map((l) => {
+        const seen = S.lineSeen.get(l);
+        return { line: l, shownMs: seen ? (seen.last === timelineEnd ? null : seen.last - seen.first + 100) : null };
+      }) : null;
       return {
         injectedAt: S.injectedAt,
         hide: realHide ? 'real' : (simulated != null ? S.away[S.away.length - 1].how : 'none'),
@@ -303,6 +334,11 @@
         firstFrameVanished: vanished ? vanished.slice(0, 30) : null,
         firstFrameMissing: appeared ? appeared.slice(0, 30) : null,
         firstFrameIndicators: ff ? ff.indicators : null,
+        // Status text (role=status/progressbar) on the first frame that is gone once settled.
+        // Frames leave it out of lines, so judge it here: a status standing in for state the
+        // server already knew ("Checking your sign-in...") is a flash.
+        firstFrameIndicatorsCleared: ffCleared,
+        firstFrameTimeline: replacedShown,
         bfcache: { pageshowPersisted: bfcache, restoreMissing: restoreGap },
         verdicts: {
           // FAIL signals: what a person sees change after looking back at the page.
@@ -312,7 +348,10 @@
           // FAIL: the person was typing in a field and, after the return, focus is elsewhere,
           // the caret moved, or the field holds less text than before.
           focusLostOnReturn: left && fb && f15 ? !sameField : null,
-          caretMovedOnReturn: left && fb && sameField && fb.selStart != null ? f15.selStart !== fb.selStart : null,
+          caretMovedOnReturn: left && fb && valueNow && fb.selStart != null && valueNow.selStart != null
+            ? valueNow.selStart !== fb.selStart + Math.min(keysAfterReturn, Math.max(0, valueNow.valueLength - fb.valueLength)) : null,
+          // FAIL: printable keys typed after the return that never reached the field.
+          keysLostAtReturn: left && fb && keysAfterReturn > 0 ? (!valueNow || valueNow.valueLength < fb.valueLength + keysAfterReturn) : null,
           valueLostOnReturn: left && fb ? (!valueNow || valueNow.valueLength < fb.valueLength) : null,
           // WARN: same text, new DOM nodes. Invisible by itself; check the field verdicts.
           nodesReplacedOnReturn: left && c ? c.disconnected > 0 : null,
@@ -324,7 +363,7 @@
           bfcacheStateLost: restoreGap ? restoreGap.length > 0 : null,
         },
         notes: [
-          !left ? 'the page never went hidden and came back: the return checks did NOT run (a second tab in front does not hide the page in automated Chrome; use away())' : null,
+          !left && S.marks.length ? 'mark() was called but the page never went hidden and came back: the return checks did NOT run (a second tab in front does not hide the page in automated Chrome; use away())' : null,
           left && !rf ? 'no return frame captured: call __hf.captureReturn() right after a real tab return, or the flash verdicts stay null' : null,
           left && !fb ? 'no focused field was recorded by mark(): focus the field the person is typing in, then mark()' : null,
           S.injectedAt !== 'loading' ? 'installed after load: no first frame captured' : null,
