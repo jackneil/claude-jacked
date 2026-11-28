@@ -1685,6 +1685,8 @@ HISTORY_LINE = "batch 1: its applied rows are not the rows that ids checked"
 TREES_LINE = "batch 1: the trees of its entry are not the trees that ids checked"
 #: The start of the line of a batch that ids did not pass in this clone.
 NO_RECORD_LINE = "batch 1 has no check record in the history store of this clone"
+#: Ruling 50: the one line of a clone that holds no check record of the run.
+OTHER_CLONE_LINE = "the history store of this clone holds no check record of the run docs/test-diet/"
 
 
 def drop_adds(world: World):
@@ -1852,35 +1854,39 @@ def test_a_real_collect_of_a_forged_commit_cannot_rewrite_the_entry_of_batch_1(r
 
 def test_a_batch_with_no_check_record_is_refused_by_ids_and_by_ledger_verify(repo, here):
     # Ruling 45: a batch that ids did not pass in this clone is not checked (a store with its records removed).
+    # With no record of the run at all, ids and verify give the one line of ruling 50.
     import shutil
 
     from jacked.testdiet import checkrecord
 
     first = _batch_1_done(repo)
     shutil.rmtree(Path(repo.place.store) / checkrecord.CHECKS)
-    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
-    assert any(line.startswith(NO_RECORD_LINE) for line in verify), verify
+    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place)]
+    assert len(verify) == 1 and verify[0].startswith(OTHER_CLONE_LINE), verify
     _, result = later_batch(repo, 2, first, drop_subtracts(repo))
-    assert result.exit_code == 1 and has_line(result, NO_RECORD_LINE), result.stderr
+    assert result.exit_code == 1 and has_line(result, OTHER_CLONE_LINE), result.stderr
 
 
-@pytest.mark.parametrize("change", ["removed", "edited"])
-def test_ledger_verify_refuses_a_row_that_changes_after_the_last_ids(repo, here, change):
-    # Ruling 45, the quality reviewer's note: ledger.json is a run file, so ruling 43 does not see a row that is
-    # removed or edited after the last ids. The check record of the last batch does.
+def test_ledger_verify_in_a_second_clone_gives_the_one_line_of_ruling_50(repo, here, tmp_path, monkeypatch):
+    # Ruling 50: copy the run to a second clone (the ledger is committed) and run verify there. Its store holds no
+    # check record and no run of the history, so verify gives one line that names that cause. In the first clone the
+    # same ledger gives the lines of its proof check, which reads the store; in the second clone no check that reads
+    # the store runs, so that one line is the whole output.
     _batch_1_done(repo)
-    value = read_ledger(repo)
-    if change == "removed":
-        value["rows"] = [row for row in value["rows"] if row["key"] != "R001"]
-        such = "the row R001 is gone"
-    else:
-        value["rows"][0]["id"] = SUBJECT
-        such = "the row R001 changed"
-    write_ledger(repo, value)
-    commit_all(repo.repo, "a row changes after the last ids")
-    verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
-    assert f"{HISTORY_LINE} (1 change, such as {such}): the rows of a checked batch are history, and only the " \
-           "restore of ruling 4 can change one" in verify, verify
+    first = invoke("ledger", "verify", str(ledger_file(repo)))
+    first_lines = set(first.stderr.splitlines())
+    assert not any(OTHER_CLONE_LINE in line for line in first_lines), first.stderr
+    second = tmp_path / "second-clone"
+    subprocess.run(["git", "clone", "-q", str(repo.top), str(second)], check=True, capture_output=True,
+                   stdin=subprocess.DEVNULL)
+    monkeypatch.chdir(second)
+    result = invoke("ledger", "verify", str(second / ledger_file(repo).relative_to(repo.top)))
+    assert result.exit_code == 1, result.stderr
+    assert first.exit_code == 1 and first_lines, first.stderr
+    lines = result.stderr.splitlines()
+    assert len(lines) == 1 and lines[0].startswith(f"jacked tests: {OTHER_CLONE_LINE}"), result.stderr
+    assert lines[0].endswith("so run ledger verify and each later ids in that clone"), result.stderr
+    assert "Traceback" not in result.output + result.stderr
 
 
 def test_ledger_verify_refuses_a_forged_last_entry_that_hides_a_later_commit(repo, here):

@@ -43,6 +43,10 @@ logger = logging.getLogger(__name__)
 CHECKS = "checks"
 #: The version of the form of a check record.
 CHECK_SCHEMA = 1
+#: Ruling 50: the one line of a clone that holds no check record of the run (another clone, a CI runner).
+OTHER_CLONE = ("the history store of this clone holds no check record of the run {folder}: jacked tests ids keeps "
+               "the check record of each batch in the clone where it ran, so run ledger verify and each later ids "
+               "in that clone")
 
 
 @dataclass(frozen=True)
@@ -175,10 +179,14 @@ def history_problems(ledger: Mapping, entries: Mapping[int, Mapping], record_pla
     """Each batch of ``entries`` against its check record (ruling 45). ``record_place`` is (the store, the run folder).
 
     ``upto`` is the newest batch that a restore row can have: N for
-    ``ids --batch N``, the last batch for ``ledger verify``.
+    ``ids --batch N``, the last batch for ``ledger verify``. A store with no
+    record of the run gives the one line ``OTHER_CLONE`` (ruling 50).
     """
     store, folder = record_place
     records = read_records(store, folder, ledger.get("base_tree"))
+    if entries and not records:
+        # Ruling 50: no record of the run at all is one cause, so it is one line, not one line for each batch.
+        return [Problem(None, OTHER_CLONE.format(folder=one_line(folder)))]
     problems: list[Problem] = []
     for number in sorted(entries):
         entry = entries[number]

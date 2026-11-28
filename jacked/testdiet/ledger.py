@@ -195,7 +195,8 @@ def verify_ledger(ledger, place: LedgerPlace) -> list[Problem]:
     try:
         ledger_rows.check_static(check, Path(place.top))
         _chain(check)
-        _history(check)
+        if _history(check):
+            return check.problems  # ruling 50: the checks below read the same store, so they add no new cause
         baseline.check_baseline(check)
         deadtarget.check_dead_targets(check)
         ledger_proofs.check_proofs(check)
@@ -243,16 +244,21 @@ def _chain(check: Check) -> None:
         _head_link(check)
 
 
-def _history(check: Check) -> None:
+def _history(check: Check) -> bool:
     """Ruling 45: each batch, the last one too, against the check record that ids wrote when it passed it.
 
     So a row that is removed or edited after the last ids is refused: the
-    ledger is a run file, so ruling 43 does not see it.
+    ledger is a run file, so ruling 43 does not see it. True when the store
+    of this clone holds no check record of the run (ruling 50): verify then
+    gives that one line, because each later check reads the same store.
     """
-    if check.batches and check.folder is not None:
-        for problem in checkrecord.history_problems(check.ledger, check.batches,
-                                                    (Path(check.place.store), check.folder), max(check.batches)):
-            check.add(problem.row, problem.text)
+    if not check.batches or check.folder is None:
+        return False
+    found = checkrecord.history_problems(check.ledger, check.batches, (Path(check.place.store), check.folder),
+                                         max(check.batches))
+    for problem in found:
+        check.add(problem.row, problem.text)
+    return len(found) == 1 and found[0].text == checkrecord.OTHER_CLONE.format(folder=one_line(check.folder))
 
 
 def _head_link(check: Check) -> None:

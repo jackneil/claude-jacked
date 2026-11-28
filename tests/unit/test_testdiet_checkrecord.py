@@ -19,6 +19,9 @@ BEFORE, AFTER = "b" * 40, "c" * 40
 SHAPE = "tests/test_shape.py::test_shape"
 NO_RECORD = ("batch {n} has no check record in the history store of this clone: jacked tests ids writes one when it "
              "passes a batch, so a batch that it did not pass in this clone is not checked")
+OTHER_CLONE = ("the history store of this clone holds no check record of the run docs/test-diet/run-1: jacked tests "
+               "ids keeps the check record of each batch in the clone where it ran, so run ledger verify and each "
+               "later ids in that clone")
 GONE = ("batch {n}: its applied rows are not the rows that ids checked (1 change, such as the row R001 is gone): the "
         "rows of a checked batch are history, and only the restore of ruling 4 can change one")
 
@@ -78,11 +81,27 @@ def test_only_a_cut_row_can_be_restored(tmp_path):
 @pytest.mark.parametrize("other", ["folder", "base_tree"])
 def test_a_record_of_another_ledger_is_no_record(tmp_path, other):
     # The run folder and base_tree name the ledger: a record of another run folder or base tree is not its record.
+    # With no record of the run at all, the line is the one line of ruling 50.
     if other == "folder":
         store = _store(tmp_path, _ledger(), folder="docs/test-diet/run-2")
     else:
         store = _store(tmp_path, _ledger(), base="d" * 40)
-    assert _problems(store, _ledger(), upto=2) == [NO_RECORD.format(n=2)]
+    assert _problems(store, _ledger(), upto=2) == [OTHER_CLONE]
+
+
+def test_a_clone_with_no_record_of_the_run_gives_one_line_for_all_its_batches(tmp_path):
+    # Ruling 50: another clone (a CI runner, a fresh clone) holds no check record of the run. That is one cause.
+    entries = {n: {"before": BEFORE, "after": AFTER} for n in (1, 2, 3)}
+    found = checkrecord.history_problems(_ledger(), entries, (tmp_path / "store", FOLDER), 3)
+    assert [p.text for p in found] == [OTHER_CLONE]
+
+
+def test_a_store_with_records_of_the_run_still_names_each_batch_with_no_record(tmp_path):
+    # The per-batch line stays when the store holds records of the run, but not the record of one batch.
+    store = _store(tmp_path, _ledger())
+    entries = {2: {"before": BEFORE, "after": AFTER}, 3: {"before": AFTER, "after": "e" * 40}}
+    found = checkrecord.history_problems(_ledger(), entries, (store, FOLDER), 3)
+    assert [p.text for p in found] == [NO_RECORD.format(n=3)]
 
 
 def test_a_checks_folder_that_cannot_be_listed_gives_one_line_and_counts_as_no_record(tmp_path, capsys):
@@ -90,7 +109,7 @@ def test_a_checks_folder_that_cannot_be_listed_gives_one_line_and_counts_as_no_r
     store = tmp_path / "store"
     store.mkdir()
     (store / checkrecord.CHECKS).write_text("not a folder\n", encoding="utf-8")
-    assert _problems(store, _ledger(), upto=2) == [NO_RECORD.format(n=2)]
+    assert _problems(store, _ledger(), upto=2) == [OTHER_CLONE]
     err = capsys.readouterr().err
     assert "the check records of the history store cannot be listed" in err, err
     assert err.count("\n") == 1, err
