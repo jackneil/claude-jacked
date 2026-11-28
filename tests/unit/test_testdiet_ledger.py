@@ -161,11 +161,18 @@ def make_ledger(world: World | None, rows: list[dict], **fields) -> dict:
 def prove(world: World, row: dict, *, method: str = "defect", blobs: dict | None = None,
           patch: bytes = b"--- a/src/calc.py\n+++ b/src/calc.py\n", tree_value: str | None = None,
           **results) -> dict:
-    """Give ``row`` a proof whose patch file, digest and blobs are right for the tree ``tree_value``."""
+    """Give ``row`` a proof whose patch file, digest and blobs are right for the tree ``tree_value``.
+
+    The patch file is committed alone, as the skill commits it before each verify: verify reads it from HEAD (R5-6).
+    """
     key = row["key"]
     path = world.ledger_dir / "proofs" / f"{key}.patch"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(patch)
+    if path.is_relative_to(world.top):
+        rel = path.relative_to(world.top).as_posix()
+        git(world.top, "add", "--", rel)
+        git(world.top, "commit", "-q", "--allow-empty", "-m", f"the proof patch of {key}", "--", rel)
     at = tree_value or world.base_tree
     if blobs is None:
         blobs = {"subject": {"path": row["id"].split("::")[0], "blob": blob(world.repo, at, row["id"].split("::")[0])}}
@@ -1228,6 +1235,46 @@ def test_cli_ledger_verify_exits_0_on_a_ready_ledger_and_1_on_a_file_it_cannot_r
     assert missing.exit_code == 1
     assert len(missing.stderr.splitlines()) == 1 and "cannot be read" in missing.stderr
     assert str(repo.top) not in missing.stderr
+
+
+#: R5-6: what a line of a proof patch that is not the committed one tells the user to do.
+PATCH_COMMIT = "ledger verify reads the committed proof patch, so commit the patch, then run ledger verify"
+
+
+def test_cli_ledger_verify_takes_a_work_tree_patch_with_other_line_ends_as_the_patch_of_head(repo, monkeypatch):
+    # R5-6: the bytes compare with one line end, as the values of the ledger do (a core.autocrlf checkout).
+    monkeypatch.chdir(repo.top)
+    path = _write_ledger(repo, make_ledger(repo, [covered_row(repo)]))
+    commit_all(repo.top, "the ledger and its proof patch")
+    patch = repo.ledger_dir / "proofs" / "R001.patch"
+    patch.write_bytes(patch.read_bytes().replace(b"\n", b"\r\n"))
+    result = CliRunner().invoke(main, ["tests", "ledger", "verify", str(path)], catch_exceptions=False)
+    assert result.exit_code == 0 and result.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."]
+
+
+@pytest.mark.parametrize("case", ["differs", "missing"])
+def test_cli_ledger_verify_reads_each_proof_patch_from_head(repo, monkeypatch, case):
+    # R5-6: verify read proofs/<key>.patch from the work tree, and the HEAD link skips the run files. So a work-tree
+    # patch that the ledger names passed, while HEAD held another patch or none. Now verify reads the patch of HEAD,
+    # and a work-tree copy that is not that blob gives one line.
+    monkeypatch.chdir(repo.top)
+    path = _write_ledger(repo, make_ledger(repo, [covered_row(repo)]))
+    patch = repo.ledger_dir / "proofs" / "R001.patch"
+    data = patch.read_bytes()
+    if case == "differs":
+        patch.write_bytes(data + b"# not the proof that the ledger names\n")
+    else:
+        patch.unlink()
+    commit_all(repo.top, "the ledger, with another proof patch or none")
+    patch.write_bytes(data)
+    rel = f"{RUN_FOLDER}/proofs/R001.patch"
+    line = {"differs": f"the proof patch {rel} in the work tree is not the one of HEAD: {PATCH_COMMIT}",
+            "missing": f"HEAD holds no {rel}: {PATCH_COMMIT}"}[case]
+    result = CliRunner().invoke(main, ["tests", "ledger", "verify", str(path)], catch_exceptions=False)
+    assert result.exit_code == 1 and result.stderr.splitlines() == [f"jacked tests: R001: {line}"], result.stderr
+    commit_all(repo.top, "the proof patch that the ledger names")
+    ready = CliRunner().invoke(main, ["tests", "ledger", "verify", str(path)], catch_exceptions=False)
+    assert ready.exit_code == 0 and ready.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."]
 
 
 def test_a_row_id_with_a_newline_and_an_escape_prints_one_line_with_no_escape_byte(repo, monkeypatch):

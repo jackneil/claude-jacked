@@ -14,7 +14,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from jacked.testdiet import batch_history, tree
+from jacked.testdiet import tree, treefiles
 from jacked.testdiet.ledger import parse_ledger, print_problems, read_ledger_bytes, run_folder, verify_ledger
 from jacked.testdiet.ledger_model import LedgerError, LedgerPlace, LinkError, Problem
 from jacked.testdiet.model import emit, error_text, one_line
@@ -74,7 +74,7 @@ def committed_ledger(place: LedgerPlace, name: str) -> tuple[Mapping | None, str
     if folder is None:
         return parse_ledger(data), ""
     rel = name if folder == "." else f"{folder}/{name}"
-    blob = batch_history.ledger_blob(Path(place.top), "HEAD", rel)
+    blob = treefiles.blob_at(Path(place.top), "HEAD", rel)
     if blob is None:
         return None, f"HEAD holds no {one_line(rel)}: {_COMMIT}"
     committed = parse_ledger(blob)

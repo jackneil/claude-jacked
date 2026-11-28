@@ -43,7 +43,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 
-from jacked.testdiet import pytest_ini, tree, treefiles
+from jacked.testdiet import pytest_ini, treefiles
 from jacked.testdiet.model import one_line
 
 #: The pytest config files of one folder, in the order of pytest 9 (``locate_config``).
@@ -194,8 +194,8 @@ def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileR
         path = name if directory == "." else f"{directory}/{name}"
         if path not in entries:
             continue
-        code, data = tree.git(Path(top), "cat-file", "blob", f"{tree_hash}:{path}")
-        if code != 0:
+        data = treefiles.blob_at(Path(top), tree_hash, path)
+        if data is None:
             raise ConfigReadError(f"git cannot read the pytest config {one_line(path)} of the tree {tree_hash[:12]}")
         try:
             found = _config(name, data)

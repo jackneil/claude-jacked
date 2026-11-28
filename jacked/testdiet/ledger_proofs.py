@@ -23,7 +23,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from jacked.testdiet import privacy, tree, treelookup
+from jacked.testdiet import privacy, tree, treefiles, treelookup
 from jacked.testdiet.ledger_model import (
     BLOB_NAMES,
     CHAIN_PROOF_MARKS,
@@ -51,6 +51,10 @@ _CUT_PROOFS: dict[str, dict[str, dict[str, str]]] = {
     "dead-target": {"unskip": {"subject": "failed"}},
 }
 _CHANGE_PROOF = {"defect": {"subject": "failed", "after": "failed"}}
+
+
+#: R5-6: what a line of a proof patch that is not the committed one tells the user to do.
+_PATCH_COMMIT = "ledger verify reads the committed proof patch, so commit the patch, then run ledger verify"
 
 
 def proof_rule(row: Mapping) -> dict[str, dict[str, str]] | None:
@@ -83,7 +87,8 @@ def check_proofs(check: Check) -> None:
                 check.add(label, f"the proof needs {name} {want}, and it has {proof.get(name) or 'null'}")
         if proof.get("row_digest") != row_digest(row):
             check.add(label, "the proof belongs to an older form of the row (row_digest). Run the proof again.")
-        problem = patch_problem(check.place.ledger_dir, row["key"], proof)
+        head = None if check.folder is None else (Path(check.place.top), check.folder)
+        problem = patch_problem(check.place.ledger_dir, row["key"], proof, head)
         if problem is not None:
             check.add(label, problem)
         _commits(check, label, row)
@@ -93,11 +98,14 @@ def check_proofs(check: Check) -> None:
         _blobs(check, label, row, needed)
 
 
-def patch_problem(ledger_dir: Path, key, proof: Mapping) -> str | None:
+def patch_problem(ledger_dir: Path, key, proof: Mapping, head: tuple[Path, str] | None = None) -> str | None:
     """None when the patch of ``proof`` is the regular file ``proofs/<key>.patch`` of ``ledger_dir`` with its SHA-256.
 
     Each part below ``ledger_dir`` must not be a link. The text of the
-    patch must hold no private value of this machine.
+    patch must hold no private value of this machine. ``head`` is the top
+    and the run folder of a ledger in the work tree (R5-6): the patch that
+    counts is then the blob of HEAD, and a work-tree copy that is not that
+    blob gives one line. A report ledger (outside the work tree) has none.
     """
     if not (isinstance(key, str) and KEY_RE.fullmatch(key)):
         return "the proof patch has no name: the key of the row is not valid"
@@ -116,6 +124,15 @@ def patch_problem(ledger_dir: Path, key, proof: Mapping) -> str | None:
         return f"the proof patch file cannot be read ({error_text(exc)})"
     with os.fdopen(fd, "rb") as handle:
         data = handle.read()
+    if head is not None:
+        rel = want if head[1] == "." else f"{head[1]}/{want}"
+        committed = treefiles.blob_at(head[0], "HEAD", rel)
+        if committed is None:
+            return f"HEAD holds no {one_line(rel)}: {_PATCH_COMMIT}"
+        # The bytes compare with one line end, as the ledger values do: a core.autocrlf checkout is the same patch.
+        if committed.replace(b"\r\n", b"\n") != data.replace(b"\r\n", b"\n"):
+            return f"the proof patch {one_line(rel)} in the work tree is not the one of HEAD: {_PATCH_COMMIT}"
+        data = committed
     if hashlib.sha256(data).hexdigest() != proof.get("patch_sha"):
         return "the proof patch file does not match patch_sha"
     if privacy.private_hits(data.decode("utf-8", "replace"), privacy.machine_values(), allowed=LEDGER_WORDS):

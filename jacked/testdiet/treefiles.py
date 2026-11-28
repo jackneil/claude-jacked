@@ -25,6 +25,12 @@ from jacked.testdiet.model import emit, error_text, git_name, one_line
 logger = logging.getLogger(__name__)
 
 
+def blob_at(top: Path, tree_ish: str, path: str) -> bytes | None:
+    """The bytes of the file ``path`` (from the top) in ``tree_ish`` (a tree, a commit or HEAD), or None."""
+    code, out = tree.git(Path(top), "cat-file", "blob", f"{tree_ish}:{path}")
+    return out if code == 0 else None
+
+
 def tree_entries(top: Path, tree_hash: str) -> Mapping[str, str | None]:
     """Each path of the tree ``tree_hash`` and its blob ID (None for a submodule), from one ``git ls-tree -r``.
 
