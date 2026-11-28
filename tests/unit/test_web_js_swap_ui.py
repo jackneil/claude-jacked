@@ -139,15 +139,13 @@ const SRC = fs.readFileSync(TARGET, 'utf8');
 if (TARGET.endsWith('websocket.js')) {
     eval(SRC + '\n;global.__jackedWS = jackedWS;');
 } else {
-    eval(SRC);
+    eval(TARGET.endsWith('auto-swap.js') ? SRC + '\n;\n' + fs.readFileSync(TARGET.replace(/auto-swap\.js$/, 'auto-swap-pause.js'), 'utf8') : SRC);  // with its split pause block, as on the page
 }
 """
 
 
 def _run_js(tmp_path, snippet, js_file=AUTO_SWAP_JS):
-    # auto-swap.js draws its pause block with auto-swap-pause.js, as on the page.
-    also = f"eval(fs.readFileSync({json.dumps(str(AUTO_SWAP_JS.with_name('auto-swap-pause.js')))}, 'utf8'));\n" if js_file == AUTO_SWAP_JS else ""
-    program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + also + snippet
+    program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + snippet
     script = tmp_path / "harness.js"
     script.write_text(program, encoding="utf-8")
     proc = subprocess.run(
@@ -351,8 +349,7 @@ window.jackedState.swapSettings = {
 };
 const expiredHtml = renderAutoSwapPanel();
 
-// 24h counter next to the Enable Auto-Swap toggle. The markup holds an
-// empty counter (the swap log owns the value); updateSwapCounter() fills it.
+// 24h counter next to the Enable Auto-Swap toggle: empty in the markup; updateSwapCounter() fills it.
 window.jackedState.swapsLast24h = 4;
 window.jackedState.swapSettings = {};
 const counterHtml = renderAutoSwapPanel();

@@ -350,9 +350,8 @@ def test_restart_payload_mirrors_saved_settings(client, monkeypatch):
         resp = client.post("/api/settings/remote-access/restart")
         assert resp.status_code == 200
 
-        # The PUT sends remote_access_changed (no value) before the restart.
-        assert [c[0] for c in ws.calls] == ["remote_access_changed", "restart_started"]
-        assert ws.calls[0][1] == {}
+        assert [c[0] for c in ws.calls] == ["remote_access_changed", "restart_started"], "the change comes before the restart"
+        assert ws.calls[0][1] == {}, "remote_access_changed carries no value"
         topic, payload = ws.calls[1]
         assert payload["enabled"] is True
         assert payload["scope"] == "all"

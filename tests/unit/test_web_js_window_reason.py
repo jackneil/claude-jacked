@@ -17,7 +17,6 @@ import pytest
 WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
 UTILS_JS = WEB_JS / "utils.js"
 USAGE_JS = WEB_JS / "components" / "usage.js"
-USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -44,7 +43,7 @@ FUTURE = "2099-01-01T00:00:00Z"
 def _run(tmp_path, snippet):
     program = (
         _HARNESS.replace("__UTILS__", json.dumps(str(UTILS_JS)))
-        .replace("__USAGE__", json.dumps([str(USAGE_JS), str(USAGE_WINDOWS_JS)]))
+        .replace("__USAGE__", json.dumps([str(USAGE_JS), str(USAGE_JS.with_name("usage-windows.js"))]))
         + "\n" + snippet
     )
     script = tmp_path / "harness.js"
