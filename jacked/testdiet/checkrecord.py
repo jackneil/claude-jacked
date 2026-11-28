@@ -35,7 +35,7 @@ from pathlib import Path
 from jacked.atomic_io import atomic_write_bytes
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet.ledger_model import CUTS, Problem, has_text, is_hex, row_digest
-from jacked.testdiet.model import emit, one_line
+from jacked.testdiet.model import emit, error_text, one_line
 
 logger = logging.getLogger(__name__)
 
@@ -112,11 +112,18 @@ def read_records(store: Path, folder: str, base_tree: str) -> dict[int, list[Che
     """The check records of the ledger of ``folder`` and ``base_tree``, by batch.
 
     A record that cannot be read gives one line, and counts as no record.
+    A folder of records that cannot be listed gives one line, and counts as
+    no record for each batch, so the check fails closed and never stops.
     """
     path = Path(store) / CHECKS
     try:
         names = sorted(name for name in os.listdir(path) if name.endswith(".json"))
     except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        logger.debug("read_records: the folder %s cannot be listed", path, exc_info=True)
+        emit(f"the check records of the history store cannot be listed ({error_text(exc)}), so each batch counts "
+             "as a batch with no record.")
         return {}
     found: dict[int, list[CheckRecord]] = {}
     for name in names:
