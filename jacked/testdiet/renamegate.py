@@ -15,6 +15,11 @@ from a git tree with the scanners of the loss report (``loss_scan``):
 - Go: the function from ``func`` to its last brace, with no name.
 - nextest: the function with its attributes, with no name.
 
+The print also holds the skip state and the case count that the scanner
+reads from the context of the test (a skip mark of its class, a module
+``pytestmark``, the cases of a class parametrize). So the same function in a
+skipped class is not the same test.
+
 The print is None when the tool cannot read the item: the tree does not hold
 its file, the file does not parse or holds a comment or a string that does
 not close, the file declares no test or more than one test with that name,
@@ -77,9 +82,11 @@ def item_print(top: Path, side: IdSet, test_id: str) -> str | None:
     found, reason = loss_scan.scan_file(path, text)
     name = _name_of(side.runner, test_id)
     hits = [item for item in found if item.name == name]
-    if reason is not None or name is None or len(hits) != 1:
+    if reason is not None or name is None or len(hits) != 1 or hits[0].item is None or hits[0].skipped is None:
         return None
-    return hits[0].item
+    found = hits[0]
+    # The context of the item counts too: a skip mark of its class or module, and the cases of a class parametrize.
+    return f"{found.item}:{found.skipped}:{found.cases}"
 
 
 def _path_of(top: Path, side: IdSet, test_id: str) -> str | None:

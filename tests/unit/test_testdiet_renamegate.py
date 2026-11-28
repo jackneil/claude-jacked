@@ -50,8 +50,8 @@ def _fixed_machine(monkeypatch):
 PY_OLD = b"def test_login():\n    assert check('a') is True\n"
 PY = {
     "same": b"def test_sign_in():\n    assert check('a') is True\n",
-    # The change is outside the body: a skip decorator, which the function AST holds.
-    "other": b"import pytest\n\n\n@pytest.mark.skip\ndef test_sign_in():\n    assert check('a') is True\n",
+    # The change is outside the body and is not a skip: a new argument (a fixture), which the function AST holds.
+    "other": b"def test_sign_in(monkeypatch):\n    assert check('a') is True\n",
     "unreadable": b"def test_sign_in(:\n    assert check('a') is True\n",
 }
 
@@ -87,8 +87,8 @@ RS_TOML = b'[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n'
 RS_OLD = b"#[cfg(test)]\nmod tests {\n    #[test]\n    fn logs_in() {\n        assert!(check(\"a\"));\n    }\n}\n"
 RS = {
     "same": RS_OLD.replace(b"logs_in", b"signs_in"),
-    # The change is outside the body: an #[ignore] attribute.
-    "other": RS_OLD.replace(b"logs_in", b"signs_in").replace(b"#[test]\n", b"#[test]\n    #[ignore]\n"),
+    # The change is outside the body and is not a skip: a #[should_panic] attribute.
+    "other": RS_OLD.replace(b"logs_in", b"signs_in").replace(b"#[test]\n", b"#[test]\n    #[should_panic]\n"),
     # Two functions with the new name in two modules: the tool cannot say which one is the new test.
     "unreadable": RS_OLD.replace(b"logs_in", b"signs_in") + (
         b"#[cfg(test)]\nmod more {\n    #[test]\n    fn signs_in() {\n        assert!(check(\"a\"));\n    }\n}\n"),
@@ -248,13 +248,14 @@ def _minus(world, body: bytes):
     return edit
 
 
-@pytest.mark.parametrize("mark", ["retain", "speed", "fix"])
+@pytest.mark.parametrize("mark", ["retain", "speed", "fix", "tier"])
 def test_the_remedy_of_the_gate_is_a_proposed_row_and_a_kept_test(run_world, mark):
     # ids refuses a protected rename with another body. The remedy that its line gives (the status proposed, the test
     # kept) then passes ids, and ledger verify reads the ledger as ready, for each mark that is not a cut.
     world = run_world
     new = "tests/test_calc.py::test_minus"
-    row = make_row("R001", SUBTRACTS, mark=mark, kind=None, batch=1, renamed_to=[new], protected=PROTECTED)
+    tier = {"tier_runner": "nightly job", "tier_cadence": "each night"} if mark == "tier" else {}
+    row = make_row("R001", SUBTRACTS, mark=mark, kind=None, batch=1, renamed_to=[new], protected=PROTECTED, **tier)
     before = start(world, [row])
     after = apply_batch(world, 1, _minus(world, b"    assert sub(5, 2) == 3\n"))
     refused = check_ids(before, after, ledger_file(world))
@@ -262,7 +263,7 @@ def test_the_remedy_of_the_gate_is_a_proposed_row_and_a_kept_test(run_world, mar
     git(world.top, "checkout", world.base_commit, "--", "tests/test_calc.py")
     value = read_ledger(world)
     value["rows"][0].update(status="proposed", batch=None)
-    if mark != "retain":
+    if mark in ("speed", "fix"):
         prove(world, value["rows"][0], subject="failed", after="failed",
               blobs={"subject": {"path": "tests/test_calc.py",
                                  "blob": git(world.top, "rev-parse", f"{world.base_tree}:tests/test_calc.py")},
@@ -277,3 +278,50 @@ def test_the_remedy_of_the_gate_is_a_proposed_row_and_a_kept_test(run_world, mar
     verify = invoke("ledger", "verify", str(ledger_file(world)))
     assert verify.exit_code == 0, verify.stderr
     assert verify.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], verify.stderr
+
+
+# --------------------------------------------------------------------------- the context of the test item
+
+#: (the source after the rename). The function is the same; its context skips it or changes its cases.
+CONTEXT = {
+    "class-skip": (b"import pytest\n\n\n@pytest.mark.skip\nclass TestAuth:\n    def test_sign_in(self):\n"
+                   b"        assert check('a') is True\n", "tests/test_auth.py::TestAuth::test_sign_in"),
+    "module-pytestmark": (b"import pytest\n\npytestmark = pytest.mark.skip\n\n\n"
+                          b"def test_sign_in():\n    assert check('a') is True\n", "tests/test_auth.py::test_sign_in"),
+    "class-cases": (b"import pytest\n\n\n@pytest.mark.parametrize('n', [1])\nclass TestAuth:\n"
+                    b"    def test_sign_in(self):\n        assert check('a') is True\n",
+                    "tests/test_auth.py::TestAuth::test_sign_in[1]"),
+}
+#: The source before the rename: the same function in a class with no mark and two cases.
+CONTEXT_OLD = {
+    "class-skip": (b"class TestAuth:\n    def test_login(self):\n        assert check('a') is True\n",
+                   "tests/test_auth.py::TestAuth::test_login"),
+    "module-pytestmark": (PY_OLD, "tests/test_auth.py::test_login"),
+    "class-cases": (b"import pytest\n\n\n@pytest.mark.parametrize('n', [1, 2])\nclass TestAuth:\n"
+                    b"    def test_login(self):\n        assert check('a') is True\n",
+                    "tests/test_auth.py::TestAuth::test_login[1]"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(CONTEXT))
+def test_a_same_function_whose_context_skips_it_or_changes_its_cases_needs_approval(tmp_path, monkeypatch, case):
+    # The security review of 5a8066cb: the function AST alone misses a class skip mark, a module pytestmark and the
+    # cases of a class parametrize. The gate compares the effective skip state and case count of the scanner too.
+    (before, old), (after, new) = CONTEXT_OLD[case], CONTEXT[case]
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    commits = []
+    for data in (before, after):
+        (top / "tests").mkdir(exist_ok=True)
+        (top / "tests" / "test_auth.py").write_bytes(data)
+        git(top, "add", "-A")
+        git(top, "commit", "-q", "-m", "a side")
+        commits.append((git(top, "rev-parse", "HEAD"), git(top, "rev-parse", "HEAD^{tree}")))
+    top = tree.work_tree_top(top)
+    row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2, renamed_to=[new],
+                   protected=PROTECTED)
+    sides = Sides(before=_side("pytest", old, *commits[0]), after=_side("pytest", new, *commits[1]), runs=())
+    place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+    found = [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
+    assert found == [("R001", f"the row renames the protected test {old} to {new}, and the body of the new test is "
+                              f"not the body of the old test apart from its name: {APPROVAL}")], found
