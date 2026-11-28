@@ -69,8 +69,8 @@ _SETTINGS_LOCAL_ONLY_MESSAGE = (
 # it. HTTP mode is a second step: it does not lift the lock.
 _TCP_FORWARD_MESSAGE = (
     "jacked counts a raw TCP forward of tailscale serve to this dashboard, so it "
-    "cannot tell a tailnet device from this machine. Turn off the raw TCP "
-    "forward to change these settings. Then, to keep remote access, use HTTP mode."
+    "cannot tell a tailnet device from this machine. Settings > Advanced shows the "
+    "steps that remove the lock in this state. Then, to keep remote access, use HTTP mode."
 )
 
 

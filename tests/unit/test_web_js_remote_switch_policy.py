@@ -40,8 +40,8 @@ HINT_OUTSIDE = (
 # never "turn on remote access" or "widen the scope".
 HINT_RAW_TCP_FORWARD = (
     "Account switching is off while jacked counts a raw TCP forward of tailscale "
-    "serve to this dashboard. Turn off the raw TCP forward. Then, to keep "
-    "remote access, use HTTP mode. Settings > Advanced shows the commands."
+    "serve to this dashboard. Settings > Advanced shows the steps that remove the "
+    "lock in this state. Then, to keep remote access, use HTTP mode."
 )
 SETTINGS_LOCAL_ONLY = (
     "Remote access settings can only be changed from the machine running "

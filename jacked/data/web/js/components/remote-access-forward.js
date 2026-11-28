@@ -9,11 +9,16 @@
 const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'jacked counts a raw TCP forward of tailscale serve, so this setting is locked. The note below shows the fix.';
 
 // The first sentences of the forward note. Each lead claims only what jacked
-// read (ruling R3-c): a fresh read, a read before Tailscale stopped or before
-// the CLI went missing, its own saved record that did not read, or a kept
-// answer after a check that could not read the config. No em-dashes.
+// read (rulings R3-c, R4-c and R4-d): a fresh read, a read before Tailscale
+// stopped or before the CLI went missing, its own saved record that did not
+// read, or a kept answer after a check that could not read the config. With
+// an unreadable record and a second cause, the lead names both (R4-e).
 function _remoteAccessTcpForwardLead(fix) {
     const refused = 'every change that comes in through this machine, also from the browser on this machine.';
+    if (!fix.kept && fix.by_name) {
+        // jacked does not look up the name (ruling V2), so it cannot say where the traffic goes.
+        return `The tailscale serve config has a raw TCP forward to a host name on the dashboard port. jacked does not look up that name, so it counts the forward as one to this dashboard. Because of this, jacked refuses ${refused}`;
+    }
     if (!fix.kept) {
         return `Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine. So it refuses ${refused}`;
     }
@@ -21,34 +26,54 @@ function _remoteAccessTcpForwardLead(fix) {
     let lead;
     if (fix.unreadable_store) {
         lead = 'jacked could not read its own saved record of a raw TCP forward of tailscale serve to this dashboard, so it counts a forward.';
+        if (fix.daemon_down) lead += ' Tailscale is not running now, so no check can read the config.';
+        else if (fix.cli_not_found) lead += ' jacked also cannot find the tailscale CLI, so no check can read the config.';
     } else if (fix.daemon_down) {
-        lead = `${lastRead} Tailscale is not running now, so jacked cannot read the config again. Tailscale keeps the forward in its saved config.`;
+        lead = `${lastRead} Tailscale is not running now, so jacked cannot read the config again.`;
     } else if (fix.cli_not_found) {
         lead = `${lastRead} Now jacked cannot find the tailscale CLI, so it cannot read the config again.`;
     } else {
         const reason = fix.kept_reason ? ` (${escapeHtml(fix.kept_reason)})` : '';
         lead = `The last check found a raw TCP forward of tailscale serve to this dashboard. jacked could not read the tailscale serve config again${reason}, so it keeps that answer.`;
     }
-    const signs = Array.isArray(fix.cli_signs) ? fix.cli_signs : [];
-    if (fix.cli_not_found && signs.length) {
-        lead += ` jacked found these signs of Tailscale on this machine: ${signs.map(_remoteAccessCode).join(', ')}.`;
-    }
-    return `${lead} Until a check reads the config, jacked refuses ${refused}`;
+    if (fix.cli_not_found) lead += _remoteAccessCliEvidence(fix);
+    return `${lead} jacked keeps the lock until a check can read the serve config. Until then, it refuses ${refused}`;
 }
 
 function _remoteAccessCode(text) {
     return `<code class="font-mono break-all">${escapeHtml(text)}</code>`;
 }
 
-// The fix of the state "no CLI found, but Tailscale is on this machine"
-// (ruling R3-b). The folders and the fix text come from the server, which
-// takes them from the CLI locator. ``turnOff`` holds the off steps.
-function _remoteAccessCliFixText(fix, turnOff) {
-    const folders = (Array.isArray(fix.cli_folders) ? fix.cli_folders : []).map(_remoteAccessCode).join(', ');
-    let text = folders ? ` The jacked service looks for the tailscale CLI in these folders: ${folders}.` : '';
-    if (fix.cli_fix) text += ` To fix this, ${escapeHtml(fix.cli_fix)}. jacked then reads the config at the next check.`;
-    if (turnOff.length) text += ` To turn off the forward, ${turnOff.join(', and ')}.`;
-    return `${text} If Tailscale is not on this machine, remove each sign. Then jacked clears the lock at the second check.`;
+function _remoteAccessList(items) {
+    return (Array.isArray(items) ? items : []).map(_remoteAccessCode).join(', ');
+}
+
+// The files that jacked found, apart from the paths that it could not check
+// (ruling R4-b). A file is a sign of Tailscale, not proof that it is installed.
+function _remoteAccessCliEvidence(fix) {
+    const found = _remoteAccessList(fix.cli_signs);
+    const unchecked = _remoteAccessList(fix.cli_unchecked);
+    return (found ? ` jacked found these Tailscale files on this machine: ${found}.` : '')
+        + (unchecked ? ` jacked could not check these paths: ${unchecked}.` : '');
+}
+
+// The fix of the state "no CLI found" (ruling R3-b). The folders and the fix
+// text come from the server, which takes them from the check that decided
+// the state. ``main`` comes before the HTTP-mode step, and ``tail`` (the
+// branch for no Tailscale on this machine) comes after it (ruling R4-e).
+function _remoteAccessCliFixText(fix, steps) {
+    const folders = _remoteAccessList(fix.cli_folders);
+    let main = folders ? ` jacked looks for the tailscale CLI in these folders: ${folders}.` : '';
+    if (fix.cli_fix) main += ` To fix this, ${escapeHtml(fix.cli_fix)}. jacked then reads the config at the next check.`;
+    if (steps.length) main += ` To turn off the forward, ${steps.join(', and ')}.`;
+    let tail = '';
+    if (Array.isArray(fix.cli_signs) && fix.cli_signs.length) {
+        tail += ` If Tailscale is not on this machine, remove each Tailscale file that jacked found. Then jacked clears the lock at the second check.`;
+    }
+    if (Array.isArray(fix.cli_unchecked) && fix.cli_unchecked.length) {
+        tail += ' To let jacked check a path, give the user that runs jacked read access to the folder of that path.';
+    }
+    return { main, tail };
 }
 
 // Shown in place of the local-only note while a raw TCP forward of tailscale
@@ -61,11 +86,17 @@ function _remoteAccessTcpForwardHTML(fix) {
     const off = (Array.isArray(fix.off) ? fix.off : []).map(code);
     const steps = [];
     if (off.length) steps.push(`run ${off.join(' and ')}`);
-    if (fix.foreground) steps.push(`stop the ${code('tailscale serve')} command that runs in the foreground`);
+    if (fix.foreground) {
+        // A kept answer was read before: the foreground command may have ended since.
+        steps.push(fix.kept
+            ? `stop each ${code('tailscale serve')} command that still runs in the foreground`
+            : `stop the ${code('tailscale serve')} command that runs in the foreground`);
+    }
     const then = steps.map((step, index) => ` ${index ? 'Also' : 'Then'} ${step}.`).join('');
     let fixText;
+    let tail = '';
     if (fix.kept && fix.cli_not_found) {
-        fixText = _remoteAccessCliFixText(fix, steps);
+        ({ main: fixText, tail } = _remoteAccessCliFixText(fix, steps));
     } else if (fix.kept && fix.daemon_down) {
         // Without an off command, jacked cannot say that the next check clears the lock.
         const after = off.length ? ' jacked clears the lock at the next check.' : ' jacked then reads the config at the next check.';
@@ -75,11 +106,12 @@ function _remoteAccessTcpForwardHTML(fix) {
     } else {
         fixText = steps.length ? ` To fix this, ${steps[0]} on this machine.${steps.length > 1 ? ` Also ${steps[1]}.` : ''}` : '';
     }
-    const byName = fix.by_name
+    // A fresh read of a host-name target says so in its lead.
+    const byName = fix.by_name && fix.kept
         ? ' The forward uses a host name. jacked cannot see how Tailscale resolves that name, so it counts the forward as one to this machine.'
         : '';
     const httpMode = fix.http_mode
         ? ` Then, to keep remote access, use HTTP mode: ${code(fix.http_mode)}.`
         : '';
-    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">${_remoteAccessTcpForwardLead(fix)}${byName}${fixText}${httpMode}</p>`;
+    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">${_remoteAccessTcpForwardLead(fix)}${byName}${fixText}${httpMode}${tail}</p>`;
 }

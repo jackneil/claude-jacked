@@ -307,8 +307,9 @@ class TestRawTcpForward:
 
         assert html.count("The last check that read the Tailscale config found a raw TCP forward of tailscale "
                           "serve to this dashboard.") == 1
-        assert ("Tailscale is not running now, so jacked cannot read the config again. "
-                "Tailscale keeps the forward in its saved config.") in html
+        assert "Tailscale is not running now, so jacked cannot read the config again." in html
+        # R4-c: jacked did not read the saved config of Tailscale, so the card does not name it.
+        assert "saved config" not in html
         assert ("To fix this, start Tailscale on this machine. Then run "
                 "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>. "
                 "jacked clears the lock at the next check.") in html
@@ -327,7 +328,8 @@ class TestRawTcpForward:
         })["html"]
 
         assert ("jacked could not read its own saved record of a raw TCP forward of tailscale serve "
-                "to this dashboard, so it counts a forward. Until a check reads the config, jacked refuses") in html
+                "to this dashboard, so it counts a forward. jacked keeps the lock until a check can read the "
+                "serve config. Until then, it refuses") in html
         assert ("To fix this, make sure that <code class=\"font-mono break-all\">tailscale serve status --json</code> "
                 "works on this machine.") in html
         assert "The last check found" not in html
@@ -349,7 +351,8 @@ class TestRawTcpForward:
         assert "Turn off the raw TCP forward of tailscale serve to change this setting." not in html
 
     def test_a_forward_by_name_says_why_it_counts(self, tmp_path):
-        """Ruling V2: jacked cannot see how Tailscale resolves the name."""
+        """Ruling V2: jacked cannot see how Tailscale resolves the name. R4-d: a
+        fresh read says so in its lead, and not where the traffic goes."""
         html = self._render(tmp_path, {
             "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
             "raw_tcp_forward": True, "raw_tcp_forward_relayed": True,
@@ -357,8 +360,9 @@ class TestRawTcpForward:
                                     "by_name": True, "http_mode": "tailscale serve --bg 8321"},
         })["html"]
 
-        assert ("The forward uses a host name. jacked cannot see how Tailscale resolves that name, "
-                "so it counts the forward as one to this machine.") in html
+        assert ("The tailscale serve config has a raw TCP forward to a host name on the dashboard port. "
+                "jacked does not look up that name, so it counts the forward as one to this dashboard.") in html
+        assert "sends raw TCP from your tailnet" not in html
         assert "tailscale serve --tcp=443 off" in html
         assert EM_DASH not in html
 
