@@ -56,7 +56,8 @@ def _no_failed_probe_check(request):
                 failed.append(record.getMessage())
 
     handler = _Catch(logging.WARNING)
-    log = logging.getLogger("jacked.service.serve_forward")
+    # The parent of serve_forward and serve_lifespan, so each check of the probe is covered (ruling PR2-E).
+    log = logging.getLogger("jacked.service")
     log.addHandler(handler)
     try:
         yield
