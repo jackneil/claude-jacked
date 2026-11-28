@@ -10,6 +10,7 @@ pinned pytest). These are the round 3 probes and the lead's ambiguity case.
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 
@@ -27,6 +28,11 @@ TAIL = "; collect stores nothing and never guesses an ID across two rootdirs."
 #: Ruling 51: the consequence of the same line for a run.
 RUN_TAIL = "; jacked tests ids does not accept this run as a ref and never guesses an ID across two rootdirs."
 CLASS_TEST = TEST + b"\n\nclass TestGroup:\n    def test_two(self):\n        pass\n"
+#: R5-1: two module-level skips. JUnit gives each one classname="" and the dotted module as its name, so the recorder
+#: gives the ID tests/test_imp.py, with no "::". That is no empty file part.
+MODULE_SKIPS = {"tests/test_imp.py": b"import pytest\npytest.importorskip('no_such_module_td7')\n\n" + TEST,
+                "tests/test_skipmod.py": b"import pytest\npytest.skip('off', allow_module_level=True)\n\n" + TEST,
+                "tests/test_ok.py": TEST}
 
 
 def _shift(home: str, folder: str, name: str, why: str, tail: str = TAIL) -> str:
@@ -116,6 +122,7 @@ STORED = {
     # The top is not a marker folder, though it holds a pyproject.toml and the same relative path.
     "the-top-is-not-a-marker": ("proj", {"pyproject.toml": BARE, "tests/test_a.py": TEST,
                                          "proj/pytest.ini": b"[pytest]\n", "proj/tests/test_a.py": TEST}, []),
+    "module-level-skips": (".", MODULE_SKIPS, ["tests"]),
 }
 
 
@@ -265,6 +272,7 @@ RUNS = {
     "config-option-outside": ({"a/pytest.ini": b"[pytest]\n", "b/test_x.py": CLASS_TEST},
                               ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=RUN_TAIL)),
     "one-rootdir": ({"tests/test_a.py": CLASS_TEST}, ["tests"], None),
+    "module-level-skips": (MODULE_SKIPS, ["tests"], None),
 }
 
 LEDGER = ('{{"version": 1, "scope": "full", "base_tree": "{tree}", "gate_command_sha": null, "baseline_run": null, '
@@ -312,6 +320,26 @@ def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch
     assert ids.exit_code == 1, ids.stderr
     for flag in ("--before", "--after"):
         assert f"jacked tests: {flag} {run_id}: {line}" in ids.stderr.splitlines(), ids.stderr
+
+
+def test_ids_accepts_a_run_with_module_level_skips_as_a_ref(scratch, monkeypatch):
+    # R5-1: since a4e0c8b4 an ID with no "::" (a module-level skip) counted as an empty file part, so the run got a
+    # false -c / --rootdir line and ids refused it. Such a repository could never pass a batch.
+    files, args, _ = RUNS["module-level-skips"]
+    _, result = _run_gate(scratch, monkeypatch, files, args)
+    run_id = next(text.split()[3].rstrip(",") for text in result.stderr.splitlines()
+                  if text.startswith("jacked tests: recorded "))
+    top = tree.work_tree_top(scratch / "repo")
+    path = top / "docs" / "test-diet" / "r1" / "ledger.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    meta = store.run_meta(store.read_runs(tree.store_dir(top)), run_id)
+    value.update(baseline_run=run_id, gate_command_sha=meta.command_sha, base_tree=meta.tree.tree)
+    path.write_text(json.dumps(value) + "\n", encoding="utf-8")
+    commit_all(top, "the baseline of the ledger")
+    ids = CliRunner().invoke(main, ["tests", "ids", "--before", run_id, "--after", run_id, "--ledger",
+                                    "docs/test-diet/r1/ledger.json", "--batch", "1"], catch_exceptions=False)
+    assert ids.exit_code == 0, ids.stderr
+    assert not [text for text in ids.stderr.splitlines() if "rootdir" in text], ids.stderr
 
 
 def test_a_pytest_run_that_is_not_full_gets_no_rootdir_line(scratch, monkeypatch):

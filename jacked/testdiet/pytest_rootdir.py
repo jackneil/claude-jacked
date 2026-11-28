@@ -100,24 +100,33 @@ def run_problem(top: Path, tree_hash: str, folder: str, test_ids: Iterable[str])
 def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
     """The file of each pytest run ID, as pytest named it.
 
+    Only an ID whose file part (the text before the first ``::``) is empty
+    gives the empty name, which the check refuses: JUnit writes an empty
+    class name, so a class gives ``.TestGroup``. An ID with no ``::`` (a
+    module-level skip gives ``tests/test_mod.py``) resolves as each other ID
+    does (R5-1).
+
     >>> sorted(_run_files({"tests/test_a.py": None, "b/test_c.py": None},
     ...                   ["test_a::test_x", "test_a.TestG::test_y", "b/test_c.py::test_z", "README.md::README.md"]))
     ['README.md', 'b/test_c.py', 'test_a.py']
     >>> sorted(_run_files({}, ["test_one", ".TestGroup::test_two"]))
     ['']
+    >>> sorted(_run_files({"tests/test_imp.py": None}, ["tests/test_imp.py", "test_imp"]))
+    ['test_imp.py', 'tests/test_imp.py']
     """
     tree: _DottedTree | None = None  # built on the first ID that needs it
     files: set[str] = set()
     separator = ids.FILE_SEPARATORS["pytest"]
     for test_id in test_ids:
-        head = test_id.split(separator, 1)[0] if separator in test_id else ""
-        found = file_of("pytest", test_id) if head else None
+        head = test_id.split(separator, 1)[0]
+        if separator in test_id and (not head or head.startswith(".")):
+            files.add("")  # R4-3: -c, --rootdir or a plugin item gives an empty file part
+            continue
+        found = file_of("pytest", test_id)
         if found is not None:
             files.add(found)
-        elif not head or head.startswith("."):
-            # R4-3: -c or --rootdir outside the file gives an empty path part: an ID with no separator (an empty
-            # class name), or a dotted class name that starts with a dot (".TestGroup").
-            files.add("")
+        elif _outside(head):
+            files.add(head)  # absolute, or with "..": the check refuses it
         else:
             tree = tree or _DottedTree(entries)
             files |= tree.named_below(head)
