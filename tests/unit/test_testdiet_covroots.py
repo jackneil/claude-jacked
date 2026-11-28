@@ -145,23 +145,35 @@ def test_covdiff_refuses_a_side_that_resolves_no_file_and_writes_nothing(tmp_pat
     assert "0 lost lines" not in result.stdout and world.ledger_path.read_bytes() == kept
 
 
-def test_real_coverage_runs_in_two_checkouts_give_the_lost_lines_with_no_flag(tmp_path, monkeypatch):
-    # The live proof of step 8: coverage.py writes the absolute folder of each checkout as its source.
-    world = coverage_world(tmp_path, monkeypatch)
-    base = tmp_path / "base-checkout"
-    git(world.top, "worktree", "add", "-q", "--detach", str(base), world.base_commit)
+def _real_xml(folder: Path, out: Path, data: Path) -> Path:
     env = {name: value for name, value in os.environ.items() if name not in DROP}
-    files = {}
-    for name, folder in (("before", base), ("after", world.top)):
-        out = tmp_path / f"{name}.xml"
-        argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:xdist", "--rootdir", ".",
-                "--cov=.", f"--cov-report=xml:{out}", "-q", "tests"]
-        run_env = {**env, "COVERAGE_FILE": str(tmp_path / f".{name}.coverage"), "PYTHONDONTWRITEBYTECODE": "1"}
-        proc = subprocess.run(argv, cwd=folder, env=run_env,
-                              capture_output=True, check=False)
-        assert proc.returncode == 0, proc.stdout.decode() + proc.stderr.decode()
-        files[name] = out
+    argv = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-p", "no:xdist", "--rootdir", ".", "--cov=.",
+            f"--cov-report=xml:{out}", "-q", "tests"]
+    proc = subprocess.run(argv, cwd=folder, env={**env, "COVERAGE_FILE": str(data), "PYTHONDONTWRITEBYTECODE": "1"},
+                          capture_output=True, check=False)
+    assert proc.returncode == 0, proc.stdout.decode() + proc.stderr.decode()
+    return out
+
+
+@pytest.mark.parametrize("where", ["own-worktree", "scratch-worktree"])
+def test_real_coverage_runs_give_the_lost_lines_with_no_flag(tmp_path, monkeypatch, where):
+    # The live proof of step 9: coverage.py writes the absolute folder where it ran as its source. own-worktree is the
+    # sequence of the skill (the run's own worktree, detached at the base commit, then back); scratch-worktree is a
+    # second checkout of the base commit.
+    world = coverage_world(tmp_path, monkeypatch)
+    cov = tmp_path / "coverage"
+    cov.mkdir()
+    if where == "own-worktree":
+        branch = git(world.top, "rev-parse", "--abbrev-ref", "HEAD")
+        git(world.top, "checkout", "-q", "--detach", world.base_commit)
+        before = _real_xml(world.top, cov / "base.xml", cov / ".base")
+        git(world.top, "checkout", "-q", branch)
+    else:
+        base = tmp_path / "base-checkout"
+        git(world.top, "worktree", "add", "-q", "--detach", str(base), world.base_commit)
+        before = _real_xml(base, cov / "base.xml", cov / ".base")
+    after = _real_xml(world.top, cov / "final.xml", cov / ".final")
     assert git(world.top, "status", "--porcelain") == ""
-    result = _run(world, files["before"], files["after"])
+    result = _run(world, before, after)
     assert result.exit_code == 0, result.stderr
     assert json.loads(world.ledger_path.read_bytes())["coverage"]["lost"] == [{"file": "src/calc.py", "lines": LOST}]

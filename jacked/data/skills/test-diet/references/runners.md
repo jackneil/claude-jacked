@@ -13,6 +13,8 @@ For each runner:
 - the related-test feature;
 - the coverage command that writes Cobertura XML (for `jacked tests covdiff`).
 
+Each coverage command writes its output into the coverage folder of the run, outside the work tree (step 9 of the skill): `<coverage folder>` below. Give that folder to the tool as an absolute path. Use a folder of its own: vitest deletes its output folder before a run (`coverage.clean`).
+
 ## pytest
 
 - Full gate: `jacked tests run --kind full -- <python -m pytest ...> --junitxml={junit}`.
@@ -23,7 +25,7 @@ For each runner:
 - Setup, call and teardown: `--durations=0 --durations-min=0` prints each phase of each test.
 - Collection and import time: `python -X importtime -m pytest --collect-only -q`, and the time of `--collect-only` itself.
 - Related tests: none built in. pytest-testmon (`--testmon`) when the repository has it.
-- Coverage: `python -m pytest --cov=<package> --cov-report=xml:<path>` (pytest-cov), or `coverage run -m pytest` then `coverage xml -o <path>`.
+- Coverage: `COVERAGE_FILE=<coverage folder>/.coverage python -m pytest --cov=<package> --cov-report=xml:<coverage folder>/base.xml` (pytest-cov), or `coverage run -m pytest` then `coverage xml -o <coverage folder>/base.xml`, with the same `COVERAGE_FILE`. Without `COVERAGE_FILE`, the data file `.coverage` goes into the work tree.
 - The test files are the files that the pytest config names (`python_files`, from the gate folder down), and the doctest files that a doctest glob of the config names. A test in any other file is in-source: a batch edits that file and never deletes it.
 
 ## vitest
@@ -36,7 +38,7 @@ For each runner:
 - Setup, call and teardown: the duration line of the run gives transform, setup, collect, tests, environment and prepare.
 - Collection and import time: the collect and transform parts of that line.
 - Related tests: `npx vitest related <source files> --run`, or `npx vitest run --changed`.
-- Coverage: `npx vitest run --coverage.enabled --coverage.reporter=cobertura`. It writes `cobertura-coverage.xml` in the coverage folder.
+- Coverage: `npx vitest run --coverage.enabled --coverage.reporter=cobertura --coverage.reportsDirectory=<coverage folder>/base`. It writes `cobertura-coverage.xml` in that folder, and it deletes that folder first.
 
 ## jest
 
@@ -48,7 +50,7 @@ For each runner:
 - Setup, call and teardown: the time of each file in the default reporter, and `--verbose` for each test.
 - Collection and import time: none of its own. Time one file with an empty filter.
 - Related tests: `npx jest --findRelatedTests <source files>`.
-- Coverage: `npx jest --coverage --coverageReporters=cobertura`. It writes `cobertura-coverage.xml` in the coverage folder.
+- Coverage: `npx jest --coverage --coverageReporters=cobertura --coverageDirectory=<coverage folder>/base`. It writes `cobertura-coverage.xml` in that folder.
 
 ## Playwright
 
@@ -72,11 +74,11 @@ For each runner:
 - Setup, call and teardown: the JUnit file gives the time of each test. A `TestMain` is the setup of its package.
 - Collection and import time: the build time. Time `go test -run '^$' ./...`.
 - Related tests: none. The tests of a changed file are the tests of its package.
-- Coverage: `go test -coverprofile=coverage.txt ./...`, then `gocover-cobertura < coverage.txt > coverage.xml`.
+- Coverage: `go test -coverprofile=<coverage folder>/base.txt ./...`, then `gocover-cobertura < <coverage folder>/base.txt > <coverage folder>/base.xml`.
 
 ## cargo-nextest
 
-- Full gate: nextest writes its JUnit file at the path of its profile (`[profile.<name>.junit] path` in `.config/nextest.toml`). Give that path with `jacked tests run --kind full --junit <path> -- cargo nextest run --profile <name>`.
+- Full gate: nextest writes its JUnit file at the path of its profile (`[profile.<name>.junit] path` in `.config/nextest.toml`). That path is relative to the store folder of the profile: the file is `<store dir>/<name>/<path>`, by default `target/nextest/<name>/<path>` from the workspace root. Give that full path with `jacked tests run --kind full --junit <full path> -- cargo nextest run --profile <name>`.
 - One test binary or test: `cargo nextest run -E 'test(<name>)'`.
 - IDs: `jacked tests collect --runner nextest -- cargo nextest list --message-format json`. Only the JSON listing shows each `#[ignore]` test, so the refs of a nextest batch are collections. A text listing is refused.
 - Random order: nextest runs each test in its own process, so the order of tests in a process does not apply.
@@ -84,5 +86,5 @@ For each runner:
 - Setup, call and teardown: the JUnit file gives the time of each test. A setup script of the profile is the setup.
 - Collection and import time: the build time. Time `cargo nextest list`.
 - Related tests: a filterset such as `-E 'rdeps(<crate>)'` runs the tests of the crates that depend on a crate.
-- Coverage: `cargo llvm-cov nextest --cobertura --output-path coverage.xml`.
+- Coverage: `cargo llvm-cov nextest --cobertura --output-path <coverage folder>/base.xml`.
 - A Rust unit-test module in `src/` is in-source: a batch edits that file and never deletes it.

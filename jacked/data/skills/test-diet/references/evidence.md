@@ -18,7 +18,7 @@ Each cut row also holds the seven evidence fields. A row with an empty field is 
 | `duplicate` | Two tests have the same input and the same expected result. | A script matches the pair. Then the planted defect fails both. | `defect`: subject failed, keeper failed |
 | `shape` | The test cannot fail: no assertion, or an assertion that the types make always true. | A script lists the members. Each member passes on a planted defect. A test stays in the batch only when each of its assertions has the shape. | `defect`: subject passed |
 | `test` | Each other case: a change detector, a mock that supplies the asserted value, a copied list, a pin on source text. | One test at a time: the full evidence fields, and a planted defect that the test does not catch, or a refactor that breaks it and changes no behavior. | `defect`: subject passed; or `refactor`: subject failed, rest passed |
-| `dead-target` | The test exercises code that does not exist. | The runner or the dead-code tool shows it (see the three forms). | form `skip`: `unskip`, subject failed; a path form: none |
+| `dead-target` | The test exercises code that does not exist. | The runner or the dead-code tool shows it (see the three forms), and the test is skipped. | `unskip`: subject failed, in each form |
 | `the-past` | The test asserts that a removed thing stays removed. | The assertion reads the definition of the thing itself, and no user depends on the absence. | none: the evidence fields `detects` and `callers` say it |
 
 A speed row and a fix row need the proof `defect` with subject failed and after failed: the planted defect fails the old form and the new form of the test.
@@ -41,13 +41,17 @@ One test at a time, with each evidence field. The proof is a planted defect that
 
 ## dead-target
 
-The code is already gone in `base_tree`. A dead-target cut deletes the test only. The field `dead_target` has one of three forms:
+The code is already gone in `base_tree`. A dead-target cut deletes the test only.
 
-- `skip`: the test is skipped in the baseline and in each recorded run of the base tree. The row has the proof `unskip`: remove the skip in a scratch worktree, run the test, and it fails. When the unskipped test fails on an assertion of live code, the skip can hide a real defect: that row is a fix row, not a cut.
+In each form, the test is skipped in the baseline and in each recorded run of the base tree. A test that passed or was flaky in a recorded run is not a dead target, because code that does not exist cannot make a test pass. A test that failed is not a candidate (a red baseline gives a report only). So each ready dead-target row has the proof `unskip`: remove the skip in a scratch worktree, run the test, and it fails. When the unskipped test fails on an assertion of live code, the skip can hide a real defect: that row is a fix row, not a cut.
+
+The field `dead_target` has one of three forms:
+
+- `skip`: the skip itself is the evidence.
 - a path, such as `src/legacy.py`: a file that the history of the repository deleted before the baseline commit, and that is not in `base_tree`. The stem of the file is a whole word in the test's own file.
 - `path::name`, such as `src/legacy.py::old_func`: a name that no file of `base_tree` holds as a whole word, outside the files of the dead-target tests. The name is a whole word in the test's own file.
 
-A test that passed or was flaky in any recorded run of the base tree is not a dead target. A common name gives a refusal: that is the safe direction.
+A common name gives a refusal: that is the safe direction.
 
 ## the-past
 

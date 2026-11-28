@@ -600,7 +600,7 @@ The full set, grouped:
 | **Docs & branding** | `docs-sync`, `demo-video`, `launch-post`, `logo-forge`, `claude-md-optimizer` |
 | **Ops & infrastructure** | `deploy-to-railway`, `release` (the repo's own ship pipeline, detected rather than assumed), `lockdown` (supply-chain audit), `memory-librarian` (dedupes and reconciles the Memory Vault), `chain-of-command` (session model-dispatch policy: top model plans and judges, Opus does volume work, cheap tiers do pure search) |
 
-The four design-engineering skills are adapted from [Emil Kowalski](https://emilkowal.ski)'s excellent [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), built on his years of design-engineering work and his course at [animations.dev](https://animations.dev/). They teach Claude the craft details agents usually get wrong: easing choice, spring parameters, interruptibility, `prefers-reduced-motion`, and when the right animation is no animation. jacked's `/dcr` frontend reviewer automatically pulls in `review-animations` when a diff touches motion code.
+The four design-engineering skills are adapted from [Emil Kowalski](https://emilkowal.ski)'s excellent [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), built on his years of design-engineering work and his course at [animations.dev](https://animations.dev/). They teach Claude the craft details agents usually get wrong: easing choice, spring parameters, interruptibility, `prefers-reduced-motion`, and when the right animation is no animation. When a diff touches motion code, jacked's `/dcr` frontend reviewer prompt asks for `review-animations` and its ten standards, and it falls back to its own motion focus areas when the skill is not available to it (`review-animations` is a skill that only the user starts).
 
 ### Skill Packs (installed by default, opt out anytime)
 
@@ -753,7 +753,7 @@ jacked tests ledger baseline docs/test-diet/2026-11-27-trim/ledger.json   # writ
 jacked tests ledger digest docs/test-diet/2026-11-27-trim/ledger.json   # prints the row_digest of each row
 jacked tests collect --runner pytest -- uv run python -m pytest --collect-only -q   # stores the test IDs of a clean tree
 jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-trim/ledger.json --batch 1   # checks one batch
-jacked tests covdiff --before base.xml --before-commit REV --after final.xml --after-commit REV --ledger docs/test-diet/2026-11-27-trim/ledger.json   # writes the coverage block
+jacked tests covdiff --before "$COV/base.xml" --before-commit REV --after "$COV/final.xml" --after-commit REV --ledger docs/test-diet/2026-11-27-trim/ledger.json   # writes the coverage block; COV is a folder outside the work tree
 jacked tests report --ledger docs/test-diet/2026-11-27-trim/ledger.json --after RUN_ID --out docs/test-diet/2026-11-27-trim/report.html   # writes the HTML report
 ```
 

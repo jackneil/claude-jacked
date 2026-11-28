@@ -350,7 +350,7 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
     - An `__init__.py` or a `conftest.py` can go with its folder when three things are true. The folder is not in the after tree. The batch deleted a test file in that folder. Each other deleted file in that folder that holds no test has one of these two names.
   - A gate in a folder below the top names its test files from that folder (pytest, vitest, jest and Playwright). `ids` finds each such file in the tree of its ref: first in the folder of the gate, then from the top. The recorder finds the file of a go or nextest test from the top, so `ids` reads that file as it is. The test IDs stay as the runner prints them.
   - The order of a batch: commit the ledger, run `collect` (the before side), make the edits of the batch and set its rows to `applied`, commit, run `collect` again (the after side), run `ids`, and commit the ledger.
-- `jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH` compares the coverage of the base tree and of the final tree of a /test-diet run, and writes the coverage block into the ledger. Each XML is a Cobertura file (for example `pytest --cov --cov-report=xml`). Run it after the last batch, on the final tree. Then commit the ledger.
+- `jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH` compares the coverage of the base tree and of the final tree of a /test-diet run, and writes the coverage block into the ledger. Each XML is a Cobertura file (for example `pytest --cov --cov-report=xml:PATH`). Write each XML file, and the data file of the coverage tool, outside the work tree: an untracked file changes the tree identity. Run it after the last batch, on the final tree. Then commit the ledger.
   - The tree of `--before-commit` must be `base_tree`, and the tree of `--after-commit` must be the after tree of the last batch. Only the files of the run can differ. Else `covdiff` gives exit 1, prints one line that names a path that differs, and writes nothing.
   - `covdiff` compares only a file whose blob is the same in the two trees. A file that the branch changed is "not compared", because a line number of one body means nothing in another body. A test file of the baseline is left out: its lines are test code. A production file with an in-source test (a doctest, a test in the module, a vitest or nextest unit test) is "not compared", with the reason `in-source-test`.
   - A lost line is a line of a production file that a test ran before the batches and that no test runs after them. The last line on standard output gives the count of lost lines, of their files and of the files that are not compared.
@@ -361,7 +361,17 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
   - `ledger verify` checks the fields of the coverage block. `covdiff` and `report` check its two trees against the chain.
 - `jacked tests report --ledger PATH [--after RUN_ID] --out PATH` writes the HTML report of a /test-diet run to the file `--out` (or `-o`). The last line on standard output is that path. The report holds test IDs, numbers and evidence text. It holds no failure text, no failure type and no machine identity, and it loads nothing from the network.
   - `--ledger` is the file `ledger.json` of a run folder `docs/test-diet/<name>/`, or of a folder `jacked-test-diet/<name>` of the common git directory (the candidate ledger of `/test-diet report`).
-  - The sections, in this order: the facts (the base tree, the baseline run, the final gate, the machine label), the proposed rows with the protected rows first, the rows that need a proof and have none, each delete, consolidate, speed and fix row with its evidence and proof, the failing sets that return, the lines of loss against the commit of the baseline, the coverage block, each changed file that holds no test, the numbers, and the share of the baseline test time that the done areas cover.
+  - The sections, in this order:
+    - the facts: the base tree, the baseline run, the final gate and the machine label;
+    - the proposed rows, with the protected rows first;
+    - the rows that need a proof and have none;
+    - each delete, consolidate, speed and fix row, with its evidence and proof;
+    - the failing sets that return;
+    - the lines of loss against the commit of the baseline;
+    - the coverage block;
+    - each changed file that holds no test;
+    - the numbers;
+    - the share of the baseline test time that the done areas cover.
   - `--after RUN_ID` is the run of the final gate. It must prove its tree as `seen` does, its tree must be clean, and it must have the gate command, the folder, the `jacked tests run --input` fingerprint and the machine of the baseline run. Its tree must be the after tree of the last batch: only the files of the run can differ. Else `report` gives exit 1 and one line. With no `--after`, the report says "no final gate: this report compares no times".
   - The numbers: the processor seconds, the sum of the test seconds, the wall time and the load of each run. The control is each test that is in both runs, in no row, and in a file that the branch did not change. The changed files that hold no test of a row are its shared changes, for example a shared fixture.
   - The noise is the widest spread of the test seconds of the repeat runs of one tree: clean, passed runs with the gate command on the machine of the baseline. With no such repeats, the report says "noise not measured".
