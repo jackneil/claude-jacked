@@ -61,6 +61,7 @@ from tests.unit.test_testdiet_ledger import (
     GATE,
     KEEPER,
     OLD,
+    RUN_FOLDER,
     SUBJECT,
     World,
     commit_all,
@@ -78,6 +79,8 @@ LISTER = ("import pathlib, re, sys\n"
           "print('tests collected')\n"
           "sys.exit(int(sys.argv[1]) if len(sys.argv) > 1 and sys.argv[1].isdigit() else 0)\n")
 BASE_IDS = frozenset(test_id for test_id, _, _ in BASE_TESTS)
+#: The ledger of the sample run, as a path from the top.
+SUBJECT_LEDGER = f"{RUN_FOLDER}/ledger.json"
 SUBTRACTS = "tests/test_calc.py::test_subtracts"
 SHAPE = "tests/test_shape.py::test_shape_one"
 NEW = "tests/test_calc.py::test_math"
@@ -1720,6 +1723,31 @@ def test_ledger_verify_accepts_a_ledger_with_no_batch_whose_head_is_base_tree(re
     write_ledger(repo, make_ledger(repo, []))
     commit_all(repo.repo, "the ledger")
     assert ledger.verify_ledger(read_ledger(repo), repo.place) == []
+
+
+def test_ledger_verify_reads_the_ledger_of_head_and_refuses_a_work_tree_ledger_that_differs(repo, here):
+    # R4-6: verify read the ledger file of the work tree, and the HEAD link skips the run files, so a committed ledger
+    # that differs from the checked file passed. Now verify reads ledger.json from HEAD, and a work-tree ledger that
+    # is not the blob of HEAD gives one line.
+    _batch_1_done(repo)
+    value = read_ledger(repo)
+    value["rows"] = [row for row in value["rows"] if row["key"] != "R002"]
+    write_ledger(repo, value)
+    line = (f"the ledger {SUBJECT_LEDGER} in the work tree is not the ledger.json of HEAD: ledger verify reads the "
+            "committed ledger, so commit the ledger, then run ledger verify")
+    result = invoke("ledger", "verify", str(ledger_file(repo)))
+    assert result.exit_code == 1 and result.stderr.splitlines() == [f"jacked tests: {line}"], result.stderr
+    commit_all(repo.repo, "the ledger with no R002")
+    verify = invoke("ledger", "verify", str(ledger_file(repo)))  # the committed ledger is checked: R001 has no proof
+    assert verify.exit_code == 1 and f"jacked tests: {line}" not in verify.stderr.splitlines(), verify.stderr
+
+
+def test_ledger_verify_refuses_a_ledger_that_head_does_not_hold(repo, here):
+    write_ledger(repo, make_ledger(repo, []))
+    line = (f"HEAD holds no {SUBJECT_LEDGER}: ledger verify reads the committed ledger, so commit the ledger, then "
+            "run ledger verify")
+    result = invoke("ledger", "verify", str(ledger_file(repo)))
+    assert result.exit_code == 1 and result.stderr.splitlines() == [f"jacked tests: {line}"], result.stderr
 
 
 # --------------------------------------------------------------------------- R2-1: earlier batches are history

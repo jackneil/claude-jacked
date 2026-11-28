@@ -327,10 +327,10 @@ def ledger_group():
 @click.argument("path", type=click.Path(path_type=Path))
 @click.pass_context
 def ledger_verify_command(ctx, path):
-    """Exit 0 when the ledger at PATH is ready. Exit 1 and print one line for each problem when it is not."""
-    from jacked.testdiet import ledger as _ledger
+    """Exit 0 when the ledger at PATH, as HEAD holds it, is ready. Else exit 1 and print one line for each problem."""
+    from jacked.testdiet import ledger_command as _ledger_command
 
-    ctx.exit(_ledger.verify_command(path))
+    ctx.exit(_ledger_command.verify_command(path))
 
 
 @recorder_group.command(name="collect", context_settings={"ignore_unknown_options": True,

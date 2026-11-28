@@ -1176,6 +1176,7 @@ def test_cli_ledger_verify_exits_1_and_prints_one_line_for_each_problem(repo, ca
     expected = ledger.verify_ledger(data, repo.place)
     assert len(expected) >= 3
     path = _write_ledger(repo, data)
+    commit_all(repo.top, "the ledger")  # R4-6: verify reads the ledger of HEAD
     result = CliRunner().invoke(main, ["tests", "ledger", "verify", str(path)], catch_exceptions=False)
     assert result.exit_code == 1
     assert result.stdout == ""
@@ -1188,6 +1189,7 @@ def test_cli_ledger_verify_exits_1_and_prints_one_line_for_each_problem(repo, ca
 def test_cli_ledger_verify_exits_0_on_a_ready_ledger_and_1_on_a_file_it_cannot_read(repo, monkeypatch):
     monkeypatch.chdir(repo.top)
     path = _write_ledger(repo, make_ledger(repo, [covered_row(repo)]))
+    commit_all(repo.top, "the ledger")  # R4-6: verify reads the ledger of HEAD
     result = CliRunner().invoke(main, ["tests", "ledger", "verify", str(path)], catch_exceptions=False)
     assert result.exit_code == 0, result.stderr
     assert result.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."]
@@ -1202,6 +1204,7 @@ def test_a_row_id_with_a_newline_and_an_escape_prints_one_line_with_no_escape_by
     monkeypatch.chdir(repo.top)
     test_id = "tests/a.py::t\x1b[31mred\nnext"
     path = _write_ledger(repo, make_ledger(repo, [make_row("R001", test_id, keeper=KEEPER, detects=None)]))
+    commit_all(repo.top, "the ledger")  # R4-6: verify reads the ledger of HEAD
     result = CliRunner().invoke(main, ["tests", "ledger", "verify", str(path)], catch_exceptions=False)
     assert result.exit_code == 1
     assert "\x1b" not in result.stderr
@@ -1262,6 +1265,7 @@ def test_one_verify_reads_the_store_one_time(store, capsys):
 def test_verify_reads_the_ledger_at_the_checked_path(repo, monkeypatch):
     monkeypatch.chdir(repo.top)
     _write_ledger(repo, make_ledger(repo, [covered_row(repo)]))
+    commit_all(repo.top, "the ledger")  # R4-6: verify reads the ledger of HEAD
     elsewhere = repo.top.parent / "elsewhere"
     (elsewhere / "inner").mkdir(parents=True)
     (elsewhere / "2026-11-27-trim").mkdir()

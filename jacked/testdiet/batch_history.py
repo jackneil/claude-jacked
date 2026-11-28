@@ -27,10 +27,16 @@ from jacked.testdiet.model import error_text
 LEDGER_NAME = "ledger.json"
 
 
+def ledger_blob(top: Path, tree_ish: str, path: str) -> bytes | None:
+    """The bytes of the file ``path`` (from the top) in ``tree_ish`` (a tree, a commit or HEAD), or None."""
+    code, out = tree.git(Path(top), "cat-file", "blob", f"{tree_ish}:{path}")
+    return out if code == 0 else None
+
+
 def ledger_at(top: Path, tree_hash: str, folder: str) -> tuple[Mapping | None, str | None]:
     """The ledger in the run folder ``folder`` of the tree ``tree_hash``, or None and the reason."""
-    code, out = tree.git(Path(top), "cat-file", "blob", f"{tree_hash}:{folder}/{LEDGER_NAME}")
-    if code != 0:
+    out = ledger_blob(top, tree_hash, f"{folder}/{LEDGER_NAME}")
+    if out is None:
         return None, "holds no ledger.json in the run folder"
     try:
         return parse_ledger(out), None

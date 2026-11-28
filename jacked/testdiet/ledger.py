@@ -65,11 +65,15 @@ def load_ledger(path: Path) -> dict:
     A key that a JSON object holds two times, and NaN or Infinity, are not
     JSON of a ledger. The OS errors of the read go up as they are.
     """
+    return parse_ledger(read_ledger_bytes(path))
+
+
+def read_ledger_bytes(path: Path) -> bytes:
+    """The bytes of the ledger file ``path``. A link raises ``LedgerError``; the OS errors go up as they are."""
     path = Path(path)
     fd = open_no_link(path.parent, (path.name,))
     with os.fdopen(fd, "rb") as handle:
-        data = handle.read()
-    return parse_ledger(data)
+        return handle.read()
 
 
 def parse_ledger(data: bytes) -> dict:
@@ -371,28 +375,3 @@ def print_problems(problems: Sequence[Problem]) -> None:
     for problem in problems:
         line = f"{one_line(problem.row)}: {problem.text}" if problem.row is not None else problem.text
         emit(privacy.redact(line, machine, allowed=LEDGER_WORDS))
-
-
-def verify_command(path: Path) -> int:
-    """The body of ``jacked tests ledger verify PATH``: exit 0 when the ledger is ready, else exit 1.
-
-    The work tree, the history store and the repository are those of the
-    current folder. A ledger that cannot be read prints one line.
-    """
-    try:
-        top = tree.work_tree_top(Path(os.getcwd()))
-        given = Path(os.path.abspath(path))
-        place = LedgerPlace(store=tree.store_dir(top), ledger_dir=given.parent, top=top)
-        # The file read is the file in the checked folder, never a path that the OS resolves another way.
-        ledger = load_ledger(place.ledger_dir / given.name)
-    except (LedgerError, tree.TreeError, OSError) as exc:
-        # git's error line can hold the home path: the line goes through the redaction of print_problems.
-        print_problems([Problem(None, f"the ledger cannot be read: {error_text(exc)}")])
-        return 1
-    problems = verify_ledger(ledger, place)
-    if problems:
-        print_problems(problems)
-        return 1
-    count = len(ledger.get("rows") or [])
-    emit(f"the ledger is ready: {count} row{'' if count == 1 else 's'}.")
-    return 0
