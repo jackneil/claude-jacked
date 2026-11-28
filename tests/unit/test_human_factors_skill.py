@@ -267,7 +267,8 @@ ENGINES = Path(__file__).resolve().parents[2] / "jacked" / "data"
 
 def test_security_review_fixes_are_present():
     # Environment reads never print values; the one regex redaction leaked a second DSN on a line.
-    assert "tr '\\0' '\\n' < /proc/<pid>/environ | cut -d= -f1" in SKILL
+    assert "perl -0ne 'print +(split /=/)[0]" in SKILL
+    assert "| cut -d= -f1" not in SKILL  # tr + cut split a multi-line value into printed lines
     assert "Never `cat` a `.env` file" in SKILL
     assert "s#//([^:]+):[^@]+@#" not in SKILL
     # A tunnel or a remote peer is a remote database.
@@ -317,3 +318,62 @@ console.log(JSON.stringify({ bad: bad.map((s) => s.length) }));
     proc = subprocess.run([NODE, "-e", check], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     assert json.loads(proc.stdout.strip()) == {"bad": []}
+
+
+BASH = shutil.which("bash")
+PERL = shutil.which("perl")
+
+
+def _command(pattern):
+    import re
+
+    m = re.search(pattern, SKILL)
+    assert m, pattern
+    return m.group(1)
+
+
+@pytest.mark.skipif(BASH is None or PERL is None, reason="bash and perl needed")
+def test_names_only_env_commands_never_print_values(tmp_path):
+    # Run the exact commands the skill tells agents to run, on synthetic secrets.
+    secrets = ("s3cretVALUE", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC", "p@ss", "hunter2", "PEMtail")
+    pem = "-----BEGIN KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nAbCdEfGhIjKlMnOpQrStUvWxYz0PEMtail=\n-----END KEY-----"
+
+    environ = tmp_path / "environ"
+    environ.write_bytes(b"\0".join(x.encode() for x in (
+        "AUTH_SECRET=s3cretVALUE", f"PEM_KEY={pem}", "DATABASE_URL=postgres://u:p@ss@db.internal:5432/app")) + b"\0")
+    linux = _command(r"`(perl -0ne [^`]+)`").replace("/proc/<pid>/environ", str(environ))
+    out = subprocess.run([BASH, "-c", linux], capture_output=True, text=True, check=True).stdout
+    assert sorted(out.split()) == ["AUTH_SECRET", "DATABASE_URL", "PEM_KEY"]
+
+    line = "node server.js AUTH_SECRET=s3cretVALUE NOTE=user=admin password=hunter2 DATABASE_URL=postgres://u:p@ss@h/db"
+    mac = _command(r"`(ps eww -o command= -p <pid> \| [^`]+)`").replace(
+        "ps eww -o command= -p <pid>", "printf '%s\\n' \"$LINE\"")
+    out = subprocess.run([BASH, "-c", mac], capture_output=True, text=True, check=True, env={"LINE": line, "PATH": "/usr/bin:/bin"}).stdout
+    assert sorted(out.split()) == ["AUTH_SECRET", "DATABASE_URL", "NOTE"]
+
+    (tmp_path / ".env.local").write_text(
+        f'AUTH_SECRET=s3cretVALUE\nexport HEALTH_DATA_KEY="hunter2"\nPEM_KEY="{pem}"\n'
+        "DATABASE_URL=postgres://u:p@ss@db.internal:5432/app\n", encoding="utf-8")
+    dot = _command(r"`(grep -hoE [^`]+)`")
+    out = subprocess.run([BASH, "-c", dot], capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+    assert sorted(out.split()) == ["AUTH_SECRET", "DATABASE_URL", "HEALTH_DATA_KEY", "PEM_KEY"]
+
+    host = _command(r"`(sed -nE 's#\^DATABASE_URL[^`]+)`")
+    out = subprocess.run([BASH, "-c", host], capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+    assert out.strip() == "db.internal:5432"
+    (tmp_path / ".env.local").write_text('DATABASE_URL="postgres://localhost:55432/x"\n', encoding="utf-8")
+    out = subprocess.run([BASH, "-c", host], capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+    assert out.strip() == "localhost:55432"
+
+    # The qa and ux gates carry the same two process commands, verbatim.
+    for engine in ("skills/qa/SKILL.md", "skills/ux/SKILL.md"):
+        text = (ENGINES / engine).read_text(encoding="utf-8")
+        assert linux.replace(str(environ), "/proc/<pid>/environ") in text and _command(r"`(ps eww -o command= -p <pid> \| [^`]+)`") in text
+    for s in secrets:
+        assert s not in out
+
+
+def test_production_guard_survives_later_routes():
+    # The route registered last runs first: the latency route must fall back to the guard.
+    assert "await r.fallback();" in SKILL
+    assert "Register this guard BEFORE every other route" in SKILL

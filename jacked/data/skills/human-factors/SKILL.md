@@ -104,10 +104,11 @@ confirm ALL of:**
   fails.
   **Environment reads print NAMES only.** A full `ps eww` line or a `.env` file holds signing
   keys and database passwords, and a redaction regex misses some forms. Use exactly these:
-  `tr '\0' '\n' < /proc/<pid>/environ | cut -d= -f1` (Linux);
-  `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' | sort -u` (macOS);
-  `sed -E 's/=.*//' .env*` (dotfiles). To see where a database URL points, print host and port
-  only: `sed -nE 's#^DATABASE_URL=[a-z+]+://([^@]*@)?([^/:?]+)(:[0-9]+)?.*#\2\3#p' .env.local`.
+  `perl -0ne 'print +(split /=/)[0], "\n"' /proc/<pid>/environ` (Linux);
+  `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Z_][A-Z0-9_]*)=.*/\1/p' | sort -u` (macOS);
+  `grep -hoE '^[[:space:]]*(export[[:space:]]+)?[A-Z_][A-Z0-9_]*=' .env* | sed -E 's/^[[:space:]]*(export[[:space:]]+)?//; s/=$//' | sort -u` (dotfiles). Each keeps a record whole until the name is cut out and accepts only
+  upper-case names, so a multi-line value (a PEM key) never prints. To see where a database URL
+  points, print host and port only: `sed -nE 's#^DATABASE_URL=.?[a-z+]+://([^/?#]*@)?([^/:?#]+)(:[0-9]+)?.*#\2\3#p' .env.local`.
   Never `cat` a `.env` file and never print a whole `ps eww` line.
 - (c) **outbound side-effects**: email, SMS, payment, webhook, AI and EHR integrations are
   sandboxed or disabled. Method: list every environment name the app reads
@@ -138,7 +139,9 @@ rows, login counters, notification emails), so never sign in, sign out, sign up,
 tick or submit there, and skip probe A steps 1 (the typing), 3 (the keys) and 7. Block every
 write in the route before the first navigation:
 `await p.route('**/*', (r) => ['GET', 'HEAD'].includes(r.request().method()) ? r.continue() : r.abort())`.
-Never save a storage state for a production account. Say that B, C and D need an isolated
+Register this guard BEFORE every other route: the route registered last runs first, so every
+later route (latency, mocks) must end with `r.fallback()`, never `r.continue()`, or its request
+skips the guard. Never save a storage state for a production account. Say that B, C and D need an isolated
 instance.
 
 Keep the PID of every server you start and stop it by PID. Never `pkill -f` a generic pattern.
@@ -188,7 +191,8 @@ async (page) => {
     await p.route('**/*', async (r) => {
       const q = r.request();
       if (q.url().includes('/api/') || q.url().includes('_rsc=') || q.headers()['next-action']) await p.waitForTimeout(400);
-      await r.continue();
+      // fallback(), not continue(): an earlier route (the production write guard) still runs.
+      await r.fallback();
     });
     await p.goto('http://localhost:3000/the-page', { waitUntil: 'load' });
     await p.waitForTimeout(5000);

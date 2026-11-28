@@ -86,6 +86,22 @@ global.PerformanceObserver = class {
 };
 const emitPerf = (type, entries) => { for (const cb of observers.perf[type] || []) cb({ getEntries: () => entries }); };
 
+// Every sidecar frame() starts by reading the excluded lines with exactly this selector, so
+// counting it counts frames. Scenarios act after a given frame instead of after a sleep, which
+// keeps them right on a loaded machine where timers fire late.
+const FRAME_SELECTOR = '[role="status"], [role="progressbar"], [aria-hidden="true"]';
+let frames = 0;
+const frameHooks = [];
+const docQSA = FakeDocument.prototype.querySelectorAll;
+FakeDocument.prototype.querySelectorAll = function (sel) {
+  if (sel === FRAME_SELECTOR) {
+    frames += 1;
+    for (const hook of frameHooks.filter((x) => x.at === frames)) setTimeout(hook.fn, 0);
+  }
+  return docQSA.call(this, sel);
+};
+/** Run fn just after the k-th frame from now (k = 1 is the return frame after away()). */
+const afterFrames = (k, fn) => frameHooks.push({ at: frames + k, fn });
 const body = h('body');
 document.documentElement = h('html', {}, '', [body]);
 document.body = body;
@@ -116,10 +132,8 @@ const scenarios = {
     ta.selectionStart = 0; ta.selectionEnd = 5;
     body.append(h('main', {}, '', [ta])); document.activeElement = ta;
     install(); window.__hf.mark();
-    const p = window.__hf.away(100);
-    await wait(250);
-    key('x'); key('y'); ta.value = 'xy world'; ta.selectionStart = ta.selectionEnd = 2;
-    await p;
+    afterFrames(1, () => { key('x'); key('y'); ta.value = 'xy world'; ta.selectionStart = ta.selectionEnd = 2; });
+    await window.__hf.away(100);
     const v = window.__hf.report().verdicts;
     out({ keysLost: v.keysLostAtReturn, caret: v.caretMovedOnReturn, lost: v.valueLostOnReturn });
   },
@@ -129,12 +143,12 @@ const scenarios = {
     const main = h('main', {}, '', [ta]);
     body.append(main); document.activeElement = ta;
     install(); window.__hf.mark();
-    const p = window.__hf.away(100);
-    await wait(150);
-    const again = field('textarea', 'Your history', 'abc');
-    ta.replaceWith(again); document.activeElement = body;
-    key('Z'); key('Z');
-    await p;
+    afterFrames(1, () => {
+      const again = field('textarea', 'Your history', 'abc');
+      ta.replaceWith(again); document.activeElement = body;
+      key('Z'); key('Z');
+    });
+    await window.__hf.away(100);
     const v = window.__hf.report().verdicts;
     out({ keysLost: v.keysLostAtReturn, focus: v.focusLostOnReturn, remount: v.nodesReplacedOnReturn });
   },
@@ -143,9 +157,8 @@ const scenarios = {
     const ta = field('textarea', 'Your history', 'abc');
     body.append(h('main', {}, '', [ta])); document.activeElement = ta;
     install(); window.__hf.mark();
-    const p = window.__hf.away(100);
-    await wait(150); ta.value = 'xyz';
-    await p;
+    afterFrames(1, () => { ta.value = 'xyz'; });
+    await window.__hf.away(100);
     const v = window.__hf.report().verdicts;
     out({ changed: v.valueChangedOnReturn, lost: v.valueLostOnReturn });
   },
@@ -155,10 +168,10 @@ const scenarios = {
     const main = h('main', {}, '', [h('h1', {}, 'Your account'), row]);
     body.append(main);
     install(); window.__hf.mark();
-    const p = window.__hf.away(100);
-    await wait(260); row.ownText = '';
-    await wait(500); row.ownText = 'Saved rows: 3';
-    await p;
+    // Gone just after the return frame, back just after the +300 ms frame.
+    afterFrames(1, () => { row.ownText = ''; });
+    afterFrames(2, () => { row.ownText = 'Saved rows: 3'; });
+    await window.__hf.away(100);
     const r = window.__hf.report();
     out({ flash: r.verdicts.flashOnReturn, dipped: r.returnFrames.dippedAt300, lost: r.verdicts.contentLostOnReturn });
   },
@@ -169,9 +182,8 @@ const scenarios = {
     install();
     const settled = window.__hf.settle();
     window.__hf.mark();
-    const p = window.__hf.away(100);
-    await wait(150); main.children[550].ownText = '';
-    await p;
+    afterFrames(1, () => { main.children[550].ownText = ''; });
+    await window.__hf.away(100);
     const r = window.__hf.report();
     out({ settled, lostForGood: r.returnFrames.lostForGood });
   },
@@ -190,7 +202,10 @@ const scenarios = {
     body.append(h('main', {}, '', [status, ta])); document.activeElement = ta;
     install();
     document.dispatchEvent(new Event('DOMContentLoaded'));
+    const firstFrameTaken = new Promise((res) => afterFrames(1, res));
     emitPerf('paint', [{ name: 'first-contentful-paint' }]);
+    await firstFrameTaken;
+    // Shown for at least 320 ms after the first frame, whatever the timers do.
     await wait(320); status.ownText = 'Welcome back';
     await wait(300);
     window.__hf.settle();

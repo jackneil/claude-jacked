@@ -286,7 +286,7 @@ local DB with seed/fixture data (`docker compose up`, `manage.py runserver`, `np
 dev`, a `seed`/`migrate` command, `.env.local`); (3) a disposable staging. **Then, BEFORE the
 first write, you are READ-ONLY until you affirmatively confirm ALL of:** (a) **host** is
 `localhost`/`127.0.0.1`/the EXACT preview URL — never the prod domain; (b) **DB** — the running
-PROCESS is on a local/throwaway DB, read from the live process (variable names only, never values: `tr '\0' '\n' < /proc/<pid>/environ | cut -d= -f1` (Linux) or `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' | sort -u` (macOS); never print a whole `ps eww` line or `cat` a `.env` file, they hold keys and database passwords) or an app
+PROCESS is on a local/throwaway DB, read from the live process (variable names only, never values: `perl -0ne 'print +(split /=/)[0], "\n"' /proc/<pid>/environ` (Linux) or `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Z_][A-Z0-9_]*)=.*/\1/p' | sort -u` (macOS); never print a whole `ps eww` line or `cat` a `.env` file, they hold keys and database passwords) or an app
 endpoint, NOT a dotfile (a preview/remote URL alone does NOT
 prove the DB — if you can't read its env, stay read-only); (c) **outbound side-effects** —
 email/payment/webhook/third-party integrations are sandboxed or disabled (a local DB won't stop a
