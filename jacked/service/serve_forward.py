@@ -13,8 +13,8 @@ reads and parses the config.
 
 The answer is cached, and the CLI runs in a background thread, never in
 the caller: ``request_is_local`` runs on the event loop, and the CLI can take
-seconds. The app lifespan (:func:`start`, :func:`stop_watch`) runs one check
-before the server serves, then a watch thread checks once per
+seconds. The app lifespan (``jacked.service.serve_lifespan``) runs one
+check before the server serves, then a watch thread checks once per
 :data:`WINDOW_SECONDS`. A read also starts a check when the answer is old.
 
 The three answers for the service port:
@@ -35,7 +35,6 @@ tailscale CLI at all (Tailscale is not installed), which is logged once.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import ipaddress
 import logging
@@ -391,63 +390,6 @@ def service_port() -> int:
 
 
 PROBE = ServeForwardProbe(store=SeenStore())
-
-
-async def start() -> None:
-    """The app lifespan start: one check before the server serves, then the watch.
-
-    The first check runs on a daemon thread, bounded by :data:`STUCK_SECONDS`.
-    A check that runs longer goes on in the background, and no executor
-    thread holds the shutdown of the loop. The server always starts.
-    """
-    try:
-        await asyncio.wait_for(_first_check_on_a_daemon_thread(), timeout=STUCK_SECONDS)
-    except TimeoutError:
-        PROBE.note_stuck()
-        logger.warning(
-            "The first tailscale serve check did not end in %d s. The server starts, "
-            "and the check goes on in the background.",
-            int(STUCK_SECONDS),
-        )
-    except Exception as exc:  # noqa: BLE001 - the server always starts
-        logger.warning("The first tailscale serve check failed (%s). The server starts.", type(exc).__name__)
-    try:
-        PROBE.watch()
-    except Exception as exc:  # noqa: BLE001 - the server always starts
-        logger.warning("The tailscale serve watch did not start (%s).", type(exc).__name__)
-
-
-def _first_check_on_a_daemon_thread() -> asyncio.Future:
-    """Run ``PROBE.first_check`` on a daemon thread. The future ends when it ends."""
-    loop = asyncio.get_running_loop()
-    done = loop.create_future()
-
-    def finish(error: Exception | None) -> None:
-        if done.done():  # start() stopped waiting (its bound passed)
-            return
-        if error is None:
-            done.set_result(None)
-        else:
-            done.set_exception(error)
-
-    def check() -> None:
-        error = None
-        try:
-            PROBE.first_check()
-        except Exception as exc:  # noqa: BLE001 - start() logs it
-            error = exc
-        try:
-            loop.call_soon_threadsafe(finish, error)
-        except RuntimeError:
-            pass  # the loop closed after start() returned
-
-    _spawn_daemon(check)
-    return done
-
-
-def stop_watch() -> None:
-    """The app lifespan end: stop the watch thread."""
-    PROBE.stop_watch()
 
 
 def raw_tcp_forward_found() -> bool:

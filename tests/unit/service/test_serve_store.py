@@ -19,7 +19,7 @@ import threading
 
 import pytest
 
-from jacked.service import serve_forward
+from jacked.service import serve_forward, serve_lifespan
 from jacked.service.serve_config import LocalAddresses
 from jacked.service.serve_forward import FORWARDED, NOT_FORWARDED, SeenStore, ServeForwardProbe
 
@@ -167,12 +167,12 @@ def test_start_with_a_store_that_does_not_read_still_serves(store, tmp_path, mon
     probe = _probe(_timeout, _Clock(), store, watch_spawn=loops.append)
     monkeypatch.setattr(serve_forward, "PROBE", probe)
 
-    asyncio.run(serve_forward.start())
+    asyncio.run(serve_lifespan.start())
 
     assert len(loops) == 1
     assert probe._checking is False
     assert probe.state(PORT) == FORWARDED
-    serve_forward.stop_watch()
+    serve_lifespan.stop_watch()
 
 
 @pytest.mark.parametrize("broken", ["_load", "_port"])

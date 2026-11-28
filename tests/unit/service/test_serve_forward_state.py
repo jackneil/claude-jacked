@@ -15,7 +15,7 @@ import time
 
 import pytest
 
-from jacked.service import serve_forward
+from jacked.service import serve_forward, serve_lifespan
 from jacked.service.serve_config import LocalAddresses
 from jacked.service.serve_forward import (
     FORWARDED,
@@ -302,12 +302,12 @@ def test_start_runs_one_check_before_serving_then_the_watch(monkeypatch):
                               watch_spawn=loops.append, port=lambda: PORT, local=LocalAddresses)
     monkeypatch.setattr(serve_forward, "PROBE", probe)
 
-    asyncio.run(serve_forward.start())
+    asyncio.run(serve_lifespan.start())
 
     assert calls == [1]
     assert len(loops) == 1
     assert probe.kept() == (False, None)
-    serve_forward.stop_watch()
+    serve_lifespan.stop_watch()
     loops[0]()  # the stop event is set: the loop ends at once
 
 
@@ -329,7 +329,7 @@ def test_start_does_not_wait_past_its_bound_for_a_stuck_first_check(monkeypatch,
 
     async def timed_start():
         began = time.monotonic()
-        await serve_forward.start()
+        await serve_lifespan.start()
         return time.monotonic() - began
 
     began = time.monotonic()
@@ -346,7 +346,7 @@ def test_start_does_not_wait_past_its_bound_for_a_stuck_first_check(monkeypatch,
         assert len(stuck) == 1, [r.getMessage() for r in stuck]
     finally:
         release.set()
-    serve_forward.stop_watch()
+    serve_lifespan.stop_watch()
 
 
 def test_the_app_lifespan_starts_and_stops_the_watch(monkeypatch):
@@ -356,8 +356,8 @@ def test_the_app_lifespan_starts_and_stops_the_watch(monkeypatch):
     from jacked.api.main import app
 
     calls = []
-    monkeypatch.setattr(serve_forward, "start", lambda: _record(calls, "start"))
-    monkeypatch.setattr(serve_forward, "stop_watch", lambda: calls.append("stop"))
+    monkeypatch.setattr(serve_lifespan, "start", lambda: _record(calls, "start"))
+    monkeypatch.setattr(serve_lifespan, "stop_watch", lambda: calls.append("stop"))
 
     with TestClient(app):
         assert calls == ["start"]

@@ -40,7 +40,7 @@ from jacked.api.security import (
 from jacked.api.websocket import WebSocketRegistry
 from jacked.api.write_gate import MutationRefused, mutation_refused_handler, require_mutation_access
 from jacked.credentials.startup_recovery import recover_pending_switches
-from jacked.service import serve_forward
+from jacked.service import serve_lifespan
 from jacked.service.issue_queue_refresh import issue_queue_refresh_loop
 
 logger = logging.getLogger(__name__)
@@ -436,7 +436,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Analytics module unavailable: %s", e)
 
-    await serve_forward.start()  # one tailscale serve check before serving, then the watch
+    await serve_lifespan.start()  # one tailscale serve check before serving, then the watch
     yield
 
     # Shutdown: a running upgrade first, while the log handlers are still
@@ -480,7 +480,7 @@ async def lifespan(app: FastAPI):
             # watchdog stop, log detach and DB close below still run.
             logger.warning("Background task failed before shutdown: %s", type(e).__name__)
 
-    serve_forward.stop_watch()
+    serve_lifespan.stop_watch()
 
     # Let an identity watcher check that is mid-write finish, so a restart
     # does not leave the config lock or a temp file behind.
