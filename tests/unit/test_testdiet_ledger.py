@@ -1026,9 +1026,19 @@ def test_a_path_whose_name_only_starts_with_the_run_folder_name_is_outside_it(re
 
 
 def test_a_tree_of_the_chain_that_git_cannot_find_is_refused(repo):
+    # The line names both trees of the link (pinned: the reviewers found it unpinned).
     data = make_ledger(repo, [_tier(1)], batches={"1": _entry("ab" * 20, "cd" * 20)})
     problems = ledger.verify_ledger(data, repo.place)
-    assert any("is not in the repository" in t for t in texts(problems, None))
+    assert "a tree of the chain is not in the repository (the before tree of batch 1 or base_tree)" in texts(
+        problems, None)
+
+
+def test_a_missing_tree_of_a_later_link_names_the_after_tree_of_the_batch_before_it(repo):
+    data = make_ledger(repo, [_tier(1), _tier(2, "R002")],
+                       batches={"1": _entry(repo.base_tree, repo.base_tree), "2": _entry("ab" * 20, "cd" * 20)})
+    problems = ledger.verify_ledger(data, repo.place)
+    assert "a tree of the chain is not in the repository (the before tree of batch 2 or the after tree of batch 1)" in (
+        texts(problems, None))
 
 
 def test_an_applied_row_whose_batch_has_no_entry_is_refused(repo):
