@@ -38,11 +38,10 @@ def ledger_at(top: Path, tree_hash: str, folder: str) -> tuple[Mapping | None, s
         return None, f"holds a ledger that cannot be read ({error_text(exc)})"
 
 
-def row_claims(ledger: Mapping, batch: int | None = None) -> list[tuple[str, str]]:
+def row_claims(ledger: Mapping) -> list[tuple[str, str]]:
     """Each row as (``row_digest``, its status, batch and restore_reason), sorted.
 
-    With ``batch``, only the applied rows of that batch. A ledger that
-    differs on a field that the ID rules read differs here.
+    A ledger that differs on a field that the ID rules read differs here.
 
     >>> row_claims({"rows": "x"})
     [('', '"x"')]
@@ -54,8 +53,6 @@ def row_claims(ledger: Mapping, batch: int | None = None) -> list[tuple[str, str
     for row in rows:
         if not isinstance(row, Mapping):
             claims.append(("", json.dumps(row, sort_keys=True)))
-            continue
-        if batch is not None and not (row.get("status") == "applied" and row.get("batch") == batch):
             continue
         rest = [row.get("status"), row.get("batch"), row.get("restore_reason")]
         claims.append((row_digest(row), json.dumps(rest, sort_keys=True)))

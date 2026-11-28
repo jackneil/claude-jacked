@@ -73,7 +73,7 @@ from tests.fixtures.testdiet.capture_tools import (  # noqa: E402 -- the toolcha
     NPM_INSTALL,
     NPM_PACKAGES,
     PYTHON_PACKAGES,
-    _run,
+    run_command,
     write_package_json,
 )
 
@@ -267,7 +267,7 @@ def capture_one(spec: dict, tmp: Path, env: dict[str, str], private: dict[str, s
     record: dict = {"project": f"projects/{spec['project']}", "commands": []}
     if spec["npm"]:
         write_package_json(work, spec["npm"])
-        _run(NPM_INSTALL, work, env)
+        run_command(NPM_INSTALL, work, env)
         record["setup"] = [" ".join(NPM_INSTALL), "package.json: " + ", ".join(
             f"{name}@{NPM_PACKAGES[name][0]}" for name in spec["npm"])]
     if spec.get("nextest_config"):
@@ -276,7 +276,7 @@ def capture_one(spec: dict, tmp: Path, env: dict[str, str], private: dict[str, s
         record["setup"] = [".config/nextest.toml: " + NEXTEST_CONFIG.strip().replace("\n", " ")]
     outputs: dict[str, bytes] = {}
     for kind, argv, extra in spec["commands"]:
-        proc = _run(argv, work, {**env, **extra}, check=False)
+        proc = run_command(argv, work, {**env, **extra}, check=False)
         console = proc.stdout + proc.stderr
         shown = [Path(argv[0]).name if os.path.isabs(argv[0]) else argv[0], *argv[1:]]
         record["commands"].append({"kind": kind, "argv": shown, "env": extra, "exit_code": proc.returncode})
@@ -302,7 +302,7 @@ def capture_one(spec: dict, tmp: Path, env: dict[str, str], private: dict[str, s
 
 def tool_versions(env: dict[str, str], python: Path, tmp: Path) -> dict:
     def first_line(argv: list[str]) -> str:
-        proc = _run(argv, tmp, env)
+        proc = run_command(argv, tmp, env)
         return (proc.stdout or proc.stderr).decode().strip().splitlines()[0]
 
     return {

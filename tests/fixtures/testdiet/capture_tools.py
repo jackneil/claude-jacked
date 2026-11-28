@@ -42,7 +42,7 @@ class CaptureError(RuntimeError):
     """A step of the capture failed. The message says which step."""
 
 
-def _run(argv: list[str], cwd: Path, env: dict[str, str], *, check: bool = True) -> subprocess.CompletedProcess:
+def run_command(argv: list[str], cwd: Path, env: dict[str, str], *, check: bool = True) -> subprocess.CompletedProcess:
     """Run one command. Return the result. Raise CaptureError when check is on and it fails."""
     proc = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, stdin=subprocess.DEVNULL)
     if check and proc.returncode != 0:
@@ -121,12 +121,12 @@ def install_nextest(tmp: Path, bin_dir: Path) -> dict:
 
 def install_python(tmp: Path, env: dict[str, str]) -> tuple[Path, dict]:
     venv = tmp / "venv"
-    _run(["uv", "venv", "--quiet", str(venv)], tmp, env)
+    run_command(["uv", "venv", "--quiet", str(venv)], tmp, env)
     python = venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     pins = [f"{name}=={version}" for name, (version, _) in PYTHON_PACKAGES.items()]
-    _run(["uv", "pip", "install", "--quiet", "--exclude-newer", f"{CUTOFF}T00:00:00Z",
+    run_command(["uv", "pip", "install", "--quiet", "--exclude-newer", f"{CUTOFF}T00:00:00Z",
           "--python", str(python), *pins], tmp, env)
-    py_version = _run([str(python), "-c", "import sys; print(sys.version.split()[0])"], tmp, env)
+    py_version = run_command([str(python), "-c", "import sys; print(sys.version.split()[0])"], tmp, env)
     return python, {"python": py_version.stdout.decode().strip()}
 
 

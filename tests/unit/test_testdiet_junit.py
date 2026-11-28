@@ -419,6 +419,17 @@ def test_a_suite_count_with_non_ascii_digits_counts_zero(tmp_path):
     assert read_junit([report], root=tmp_path).suite_failures == 0
 
 
+def test_capture_imports_no_private_name_of_capture_tools():
+    # R4-6: capture.py imported _run from capture_tools; a name that another module uses is public.
+    import ast
+
+    path = Path(__file__).resolve().parents[1] / "fixtures" / "testdiet" / "capture.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = [alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+             and (node.module or "").endswith("capture_tools") for alias in node.names]
+    assert names and not [name for name in names if name.startswith("_")], names
+
+
 def _capture_module(monkeypatch):
     import importlib.util
 

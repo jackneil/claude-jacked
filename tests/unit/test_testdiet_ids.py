@@ -326,6 +326,24 @@ def test_the_playwright_separator_has_one_copy():
     assert "\u203a" not in Path(listing_module.__file__).read_text(encoding="utf-8")
 
 
+def test_the_pytest_separator_has_one_copy_in_ids():
+    # R4-6: ids builds each pytest ID with FILE_SEPARATORS["pytest"]; a literal "::" there was a second copy.
+    from jacked.testdiet import ids as ids_module
+
+    source = Path(ids_module.__file__).read_text(encoding="utf-8")
+    assert 'f"{classname}::{name}"' not in source
+
+
+def test_row_claims_has_no_batch_parameter():
+    # R4-6: the batch parameter of batch_history.row_claims had no caller; it is gone, with its docstring branch.
+    import inspect
+
+    from jacked.testdiet import batch_history
+
+    assert list(inspect.signature(batch_history.row_claims).parameters) == ["ledger"]
+    assert "With ``batch``" not in batch_history.row_claims.__doc__
+
+
 # --------------------------------------------------------------------------- R2-19: a folder name with a dot
 
 

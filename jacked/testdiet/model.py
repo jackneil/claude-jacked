@@ -193,7 +193,6 @@ class CaseResult:
     state_counts: tuple[tuple[str, int], ...] = ()
 
 
-
 @dataclass(frozen=True)
 class RunData:
     """All tests of one run, and the total time that the report gives.

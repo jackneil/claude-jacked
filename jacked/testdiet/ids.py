@@ -79,8 +79,6 @@ def in_source(runner: str, test_id: str) -> bool:
     return False
 
 
-
-
 def _normalize(runner: str, classname: str, name: str, file: str | None, root: Path,
                report_root: str | None, lookup: TreeLookup) -> tuple[str, str | None]:
     if runner == "pytest":
@@ -93,7 +91,7 @@ def _normalize(runner: str, classname: str, name: str, file: str | None, root: P
         if found is None and file is None:
             found = lookup.pytest_module(classname) if classname else lookup.pytest_module(name)
         if found is None:
-            return (f"{classname}::{name}" if classname else name), None
+            return (FILE_SEPARATORS["pytest"].join([classname, name]) if classname else name), None
         path, rest = found
         if not classname:
             return FILE_SEPARATORS["pytest"].join([path, *rest]), path
@@ -111,7 +109,7 @@ def _normalize(runner: str, classname: str, name: str, file: str | None, root: P
     if runner == "nextest":
         return f"{classname} {name}", lookup.rust_file(classname, name)
     rel = relative_path(file, root=root, report_root=report_root) if file else None
-    return (f"{classname}::{name}" if classname else name), rel
+    return (FILE_SEPARATORS["pytest"].join([classname, name]) if classname else name), rel
 
 
 def normalize(runner: str, classname: str, name: str, file: str | None, *, root: Path,
