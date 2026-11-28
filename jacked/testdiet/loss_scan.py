@@ -154,7 +154,8 @@ class _Scope:
     """The scope of a Python test: its name prefix, its inherited skip mark and cases, and its context.
 
     ``context`` is the AST dump of each class decorator, class base and
-    ``pytestmark`` statement around the test, with no class name. It goes into
+    statement that names ``pytestmark`` around the test (``_marks``), with no
+    class name. It goes into
     ``Declaration.item``, so a move of a test into another marked scope is
     not the same test (the rename gate).
     """
@@ -166,17 +167,29 @@ class _Scope:
 
 
 def _marks(body: list[ast.stmt]) -> str:
-    """The AST dump of each statement of ``body`` (and of its ``if`` branches) that assigns ``pytestmark``."""
+    """The AST dump of each statement of ``body`` that names ``pytestmark`` in any form, the whole statement.
+
+    The rule is a mention, not a list of the forms of an assignment: a name,
+    an attribute, an import alias or a string ``pytestmark`` anywhere in the
+    statement (a tuple target, a ``with`` or ``if`` block with its condition,
+    ``globals()["pytestmark"]``). A class or a function is left out: the scope
+    of a class reads its own body, and a function body is not a scope mark.
+    """
     found = []
     for node in body:
-        if isinstance(node, ast.If):
-            found.append(_marks(node.body) + _marks(node.orelse))
-            continue
-        targets = (node.targets if isinstance(node, ast.Assign)
-                   else [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else [])
-        if any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and _names_pytestmark(node):
             found.append(ast.dump(node))
     return "".join(found)
+
+
+def _names_pytestmark(node: ast.AST) -> bool:
+    for sub in ast.walk(node):
+        if ((isinstance(sub, ast.Name) and sub.id == "pytestmark")
+                or (isinstance(sub, ast.Attribute) and sub.attr == "pytestmark")
+                or (isinstance(sub, ast.alias) and "pytestmark" in (sub.name.rsplit(".", 1)[-1], sub.asname))
+                or (isinstance(sub, ast.Constant) and sub.value == "pytestmark")):
+            return True
+    return False
 
 
 def _python_body(body: list[ast.stmt], scope: _Scope, found: list[Declaration]) -> None:

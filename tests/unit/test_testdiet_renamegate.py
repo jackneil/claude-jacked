@@ -354,3 +354,37 @@ def _context_lines(tmp_path, monkeypatch, then: tuple[bytes, str], now: tuple[by
     sides = Sides(before=_side("pytest", old, *commits[0]), after=_side("pytest", new, *commits[1]), runs=())
     place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
     return [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
+
+
+
+_TEST_BODY = b"def test_{name}():\n    assert check('a') is True\n"
+#: name: (the module head before the rename, the module head after it). The function is the same on both sides.
+MARK_FORMS = {
+    # The third security review of 7ed4acd9: each form that the assignment rule did not read.
+    "if-condition": (b"import pytest\n\nif A:\n    pytestmark = pytest.mark.skip\n\n\n",
+                     b"import pytest\n\nif not A:\n    pytestmark = pytest.mark.skip\n\n\n"),
+    "tuple-target": (b"import pytest\n\n\n", b"import pytest\n\n(pytestmark, _) = (pytest.mark.skip, 0)\n\n\n"),
+    "import-alias": (b"\n", b"from marks import pytestmark\n\n\n"),
+    "with-block": (b"import pytest\n\n\n", b"import pytest\n\nwith ctx():\n    pytestmark = pytest.mark.skip\n\n\n"),
+    "globals-key": (b"import pytest\n\n\n", b"import pytest\n\nglobals()['pytestmark'] = pytest.mark.skip\n\n\n"),
+}
+
+
+@pytest.mark.parametrize("form", sorted(MARK_FORMS))
+def test_each_statement_that_names_pytestmark_is_a_part_of_the_context(tmp_path, monkeypatch, form):
+    head_before, head_after = MARK_FORMS[form]
+    found = _context_lines(tmp_path, monkeypatch,
+                           (head_before + _TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
+                           (head_after + _TEST_BODY.replace(b"{name}", b"sign_in"), "tests/test_auth.py::test_sign_in"))
+    assert [text for _, text in found] == [
+        "the row renames the protected test tests/test_auth.py::test_login to tests/test_auth.py::test_sign_in, and the "
+        f"body of the new test is not the body of the old test apart from its name: {APPROVAL}"], found
+
+
+def test_a_module_statement_that_does_not_name_pytestmark_is_not_a_part_of_the_context(tmp_path, monkeypatch):
+    # A new import or constant beside the test is no context, so the rename still passes with no approval.
+    found = _context_lines(tmp_path, monkeypatch,
+                           (_TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
+                           (b"import os\n\nLIMIT = 3\n\n\n" + _TEST_BODY.replace(b"{name}", b"sign_in"),
+                            "tests/test_auth.py::test_sign_in"))
+    assert found == []
