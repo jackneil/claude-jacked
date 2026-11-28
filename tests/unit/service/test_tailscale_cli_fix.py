@@ -363,3 +363,28 @@ def test_the_readme_names_each_label_of_the_app_as_the_card_does():
     for label in tailscale_cli.MAC_CLI_LABELS.values():
         assert f'"{label}"' in paragraph, label
     assert '"Settings…" in the Tailscale menu' in paragraph
+
+
+def test_the_darwin_fix_steps_hold_the_exact_lines_apart_from_the_text(monkeypatch):
+    """Review V8: the card shows each exact line of the script and chmod
+    apart from the text, so a copied line has no sentence period. The log
+    text puts each line in backticks."""
+    from jacked.service import tailscale_mac_fix
+
+    _on(monkeypatch, "darwin", _service_path("darwin"))
+    steps = tailscale_cli.cli_fix_steps()
+
+    lines = [line for step in steps for line in step.get("lines", [])]
+    assert lines == ["#!/bin/sh", 'exec "/Applications/Tailscale.app/Contents/MacOS/Tailscale" "$@"',
+                     "chmod +x /usr/local/bin/tailscale"]
+    for step in steps:
+        assert len(re.findall(r"[.?!:](?=\s|$)", step["text"])) <= 6, step
+        assert not any(line in step["text"] for line in lines), step
+    assert "`#!/bin/sh` and `exec \"/Applications/Tailscale.app/Contents/MacOS/Tailscale\" \"$@\"`." in tailscale_cli.cli_fix()
+    assert tailscale_cli.cli_fix() == tailscale_mac_fix.mac_fix_text()
+
+
+@pytest.mark.parametrize(("platform", "refused"), [("linux", ()), ("win32", ()), ("darwin", ("changeable",))])
+def test_only_the_darwin_fix_with_no_refusal_has_steps(monkeypatch, platform, refused):
+    _on(monkeypatch, platform, _service_path(platform))
+    assert tailscale_cli.cli_fix_steps(refused=refused) is None

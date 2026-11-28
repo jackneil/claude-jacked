@@ -87,6 +87,7 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
         "cli_folders": [],
         "cli_refused": [],
         "cli_fix": None,
+        "cli_fix_steps": None,
         "clear_seconds": int(serve_forward.WINDOW_SECONDS),
     }
 

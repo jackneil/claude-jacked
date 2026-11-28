@@ -271,7 +271,7 @@ const causes = {
     'a refused CLI': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: ['changeable'], cli_fix: __REFUSED__ }),
     'a refused CLI, not read': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: ['missing'], cli_fix: __MISSING__ }),
     'a refused script': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_refused: ['script'], cli_fix: __SCRIPT__ }),
-    'no CLI, macOS': Object.assign({ kept_reason: 'no CLI' }, __CLI__, { cli_fix: __MAC__ }),
+    'no CLI, macOS': Object.assign({ kept_reason: 'no CLI' }, __CLI__, __MAC__),
 };
 const rows = [];
 for (const kept of [false, true]) for (const unreadable of [false, true]) for (const cause of Object.keys(causes))
@@ -287,13 +287,19 @@ out({ rows });
 
 
 def _mac_fix(monkeypatch):
-    """The real macOS fix of the server (tailscale_cli.cli_fix on darwin)."""
+    """The real macOS fix fields of the server (tailscale_cli on darwin): the text and its steps."""
     from types import SimpleNamespace
 
     from jacked.service import tailscale_cli
 
     monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform="darwin"))
-    return tailscale_cli.cli_fix()
+    return {"cli_fix": tailscale_cli.cli_fix(), "cli_fix_steps": tailscale_cli.cli_fix_steps()}
+
+
+def _sentences(paragraph_html):
+    """The sentence count of one paragraph: its text, with no code block."""
+    text = _text(re.sub(r"<pre\b.*?</pre>", "", paragraph_html, flags=re.S))
+    return len(re.findall(r"[.?!](?=\s|$)", text.strip()))
 
 
 def test_every_state_claims_only_what_jacked_read(tmp_path, monkeypatch):
@@ -320,10 +326,18 @@ def test_every_state_claims_only_what_jacked_read(tmp_path, monkeypatch):
             assert "make sure that" not in html, label
         if row["cause"] == "no CLI, a path not checked":
             assert "clears the lock" not in html, label  # R5-c: an unchecked path is still a sign
+        # Review V8 and the STE rule for UI copy: 6 sentences or fewer in each paragraph.
+        paragraphs = re.findall(r"<p>(.*?)</p>", html, flags=re.S)
+        assert paragraphs and len(re.findall(r"<p[\s>]", html)) == len(paragraphs), label
+        assert max(_sentences(text) for text in paragraphs) <= 6, (label, [_sentences(text) for text in paragraphs])
         if row["cause"] == "no CLI, macOS":
             # Reading 6: the app goes in /Applications first, then "Add Now" and the exec line.
-            first, add_now = html.index("put the Tailscale app in /Applications."), html.index("Add Now")
+            first, add_now = html.index("Put the Tailscale app in /Applications."), html.index("Add Now")
             assert first < add_now < html.index("exec &quot;/Applications/Tailscale.app"), label
+            # Review V8: each exact line on its own line of a code block, with no sentence period.
+            assert ("<code>#!/bin/sh\nexec &quot;/Applications/Tailscale.app/Contents/MacOS/Tailscale&quot; "
+                    "&quot;$@&quot;</code></pre>") in html, label
+            assert "<code>chmod +x /usr/local/bin/tailscale</code></pre>" in html, label
         if row["cause"].startswith("a refused"):
             assert "does not run the tailscale CLI that it found" in html, label
             assert "shell script" not in html and "a link to it" not in html and "in place of" not in html, label

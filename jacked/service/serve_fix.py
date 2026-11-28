@@ -119,6 +119,8 @@ def raw_tcp_forward_fix() -> dict | None:
         "cli_folders": tailscale_cli.cli_folders() if cli_not_found else [],
         "cli_refused": refused,
         "cli_fix": tailscale_cli.cli_fix(refused=refused) if cli_not_found else None,
+        # The same fix as steps with exact lines, where it has lines to copy (review V8).
+        "cli_fix_steps": tailscale_cli.cli_fix_steps(refused=refused) if cli_not_found else None,
         # Two checks this far apart with no CLI and no sign clear the lock (ruling F3).
         "clear_seconds": int(serve_forward.WINDOW_SECONDS),
     }

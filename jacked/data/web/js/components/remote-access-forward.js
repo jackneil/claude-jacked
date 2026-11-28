@@ -68,7 +68,6 @@ function _remoteAccessTcpForwardLead(fix) {
         const reason = fix.kept_reason ? ` (${escapeHtml(fix.kept_reason)})` : '';
         lead = `The last check found ${found.replace(/\.$/, '')}. jacked could not read the tailscale serve config again${reason}, so it keeps that answer.`;
     }
-    if (fix.cli_not_found) lead += _remoteAccessCliEvidence(fix);
     return `${lead} jacked keeps the lock until a check can read the serve config${_remoteAccessCanClear(fix) ? `, or until ${_remoteAccessClearChecks(fix)}` : ''}. Until then, it refuses ${refused}`;
 }
 
@@ -106,40 +105,68 @@ function _remoteAccessCliEvidence(fix) {
         + (unchecked ? ` jacked could not check these paths: ${unchecked}. jacked cannot tell whether they are there.` : '');
 }
 
-// The fix of the state "no CLI found" (ruling R3-b). The folders and the fix
-// text come from the server. ``main`` comes before the HTTP-mode step, and
+// The fix of the state "no CLI found" (ruling R3-b), in its paragraphs: where
+// the service looks, the fix, and the forward off step. The folders and the fix
+// come from the server. The off step comes before the HTTP-mode step, and
 // ``tail`` (the branch for no Tailscale on this machine) comes after it
 // (ruling R4-e). No step changes a permission: a Tailscale folder can hold
 // the node keys (ruling R5-c).
-function _remoteAccessCliFixText(fix, steps) {
+function _remoteAccessCliFixParts(fix, steps) {
     const folders = _remoteAccessList(fix.cli_folders);
     // Constant folders of the jacked service (round 4, addition 1). A jacked from
     // a terminal searches its own PATH in place of the service PATH (ruling R5-h).
-    let main = folders ? ` The jacked service looks for the tailscale CLI in these folders: ${folders}.` : '';
+    let where = folders ? `The jacked service looks for the tailscale CLI in these folders: ${folders}.` : '';
     if (folders && !_remoteAccessRefusedWhy(fix).length) {
-        main += ' A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the service PATH, and then in the installer folders.';
+        where += ' A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the service PATH, and then in the installer folders.';
         // The fix puts the CLI in /usr/local/bin. "Put the CLI in a folder of that
         // PATH" would invite a link to the macOS app binary, which does not work.
         if ((fix.cli_folders || []).includes('/usr/local/bin')) {
-            main += ` For that jacked, add ${_remoteAccessCode('/usr/local/bin')} to the PATH of that terminal, or start jacked as the service.`;
+            where += ` For that jacked, add ${_remoteAccessCode('/usr/local/bin')} to the PATH of that terminal, or start jacked as the service.`;
         }
     }
-    if (fix.cli_fix) main += ` To fix this, ${escapeHtml(fix.cli_fix)}. jacked then reads the config at the next check.`;
-    if (steps.length) main += ` To turn off the forward, ${steps.join(', and ')}.`;
+    let fixHtml = '';
+    if (_remoteAccessHas(fix.cli_fix_steps)) {
+        fixHtml = _remoteAccessParagraph('To fix this, follow these steps. jacked then reads the config at the next check.')
+            + fix.cli_fix_steps.map(_remoteAccessStepHTML).join('');
+    } else if (fix.cli_fix) {
+        fixHtml = _remoteAccessParagraph(`To fix this, ${escapeHtml(fix.cli_fix)}. jacked then reads the config at the next check.`);
+    }
+    const off = steps.length ? `To turn off the forward, ${steps.join(', and ')}.` : '';
     // Only when removing what jacked found removes every sign (ruling R5-c).
     const tail = _remoteAccessCanClear(fix) && _remoteAccessHas(fix.cli_signs)
         ? ` If Tailscale is not on this machine, remove each Tailscale file and setting that jacked found. Then jacked clears the lock when ${_remoteAccessClearChecks(fix)}.`
         : '';
-    return { main, tail };
+    return { where, fixHtml, off, tail };
+}
+
+// One paragraph of the note, or nothing for an empty text. The note keeps each
+// paragraph to 6 sentences or fewer (review V8).
+function _remoteAccessParagraph(html) {
+    const text = (html || '').trim();
+    return text ? `<p>${text}</p>` : '';
+}
+
+// One step of a fix from the server. Its exact lines go one to a line in a
+// code block, apart from the text: a line copied with a sentence period does
+// not run (review V8).
+function _remoteAccessStepHTML(step) {
+    const lines = Array.isArray(step && step.lines) ? step.lines : [];
+    const block = lines.length
+        ? `<pre class="font-mono whitespace-pre-wrap break-all text-yellow-200"><code>${lines.map(escapeHtml).join('\n')}</code></pre>`
+        : '';
+    return _remoteAccessParagraph(escapeHtml((step && step.text) || '')) + block;
 }
 
 // Shown in place of the local-only note while a raw TCP forward of tailscale
 // serve goes to this port and this browser came in through this machine. The
 // commands come from the server. One instruction for each sentence, and HTTP
-// mode is a second step: it does not lift the lock. No em-dashes: user-facing.
+// mode is a second step: it does not lift the lock. Short paragraphs: the
+// state, what jacked found, the fix, then the forward off step and HTTP mode
+// (review V8). No em-dashes: user-facing.
 function _remoteAccessTcpForwardHTML(fix) {
     fix = fix || {};
     const code = _remoteAccessCode;
+    const p = _remoteAccessParagraph;
     const off = (Array.isArray(fix.off) ? fix.off : []).map(code);
     const steps = [];
     if (fix.userspace) {
@@ -153,11 +180,17 @@ function _remoteAccessTcpForwardHTML(fix) {
             : `stop the ${code('tailscale serve')} command that runs in the foreground`);
     }
     const then = steps.map((step, index) => ` ${index ? 'Also' : 'Then'} ${step}.`).join('');
-    let fixText;
-    let tail = '';
+    const httpMode = fix.http_mode
+        ? ` Then, to keep remote access, use HTTP mode: ${code(fix.http_mode)}.`
+        : '';
+    const lead = p(_remoteAccessTcpForwardLead(fix));
     if (fix.kept && fix.cli_not_found) {
-        ({ main: fixText, tail } = _remoteAccessCliFixText(fix, steps));
-    } else if (fix.kept && fix.daemon_down) {
+        const parts = _remoteAccessCliFixParts(fix, steps);
+        const body = lead + p(_remoteAccessCliEvidence(fix)) + p(parts.where) + parts.fixHtml + p(`${parts.off}${httpMode}${parts.tail}`);
+        return `<div class="text-xs text-yellow-300 mt-2 text-pretty space-y-1">${body}</div>`;
+    }
+    let fixText;
+    if (fix.kept && fix.daemon_down) {
         // Without an off command, jacked cannot say that the next check clears the lock.
         const after = off.length ? ' jacked clears the lock at the next check.' : ' jacked then reads the config at the next check.';
         fixText = ` To fix this, start Tailscale on this machine.${then}${after}`;
@@ -166,8 +199,5 @@ function _remoteAccessTcpForwardHTML(fix) {
     } else {
         fixText = steps.length ? ` To fix this, ${steps[0]} on this machine.${steps.slice(1).map((step) => ` Also ${step}.`).join('')}` : '';
     }
-    const httpMode = fix.http_mode
-        ? ` Then, to keep remote access, use HTTP mode: ${code(fix.http_mode)}.`
-        : '';
-    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">${_remoteAccessTcpForwardLead(fix)}${fixText}${httpMode}${tail}</p>`;
+    return `<div class="text-xs text-yellow-300 mt-2 text-pretty space-y-1">${lead}${p(`${fixText}${httpMode}`)}</div>`;
 }

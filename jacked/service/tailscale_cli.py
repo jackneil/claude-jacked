@@ -133,32 +133,23 @@ def refused_categories(signs) -> list[str]:
 
 
 def _mac_fix() -> str:
-    """The macOS fix, one instruction for each sentence, in the labels of the app (R5-a).
+    """The macOS fix as one text, in the labels of the app (``tailscale_mac_fix``, R5-a)."""
+    from jacked.service.tailscale_mac_fix import mac_fix_text
 
-    This fix shows only when no trusted app is in /Applications or
-    ~/Applications: ``tailscale_program`` runs a trusted one directly, and a
-    refused one gets a reinstall fix (R5-b). So its first step puts the app
-    in /Applications, and the CLI integration and the script (whose exec line
-    names /Applications) come after that step (reading 6 of round 5).
+    return mac_fix_text()
+
+
+def cli_fix_steps(*, refused=()) -> list[dict] | None:
+    """The fix of :func:`cli_fix` as steps with exact lines, for the card, else None (review V8).
+
+    Only the macOS fix with no refused CLI has lines to copy (the script and
+    ``chmod``). The card shows the text of :func:`cli_fix` for every other fix.
     """
-    labels = MAC_CLI_LABELS
-    return (
-        "put the Tailscale app in /Applications. "
-        "Install it again if it is there already. "
-        "jacked then runs the app binary at the next check. "
-        "Use the CLI integration of the Standalone variant of the Tailscale app if jacked still finds no tailscale CLI. "
-        f'Select "{labels["macMenuSettingsWindowedTitle"]}" in the Tailscale menu. '
-        f'Find the row "{labels["mac_tailscaleCLITitle"]}". '
-        f'Use the control in that row to open the sheet "{labels["addToPathHeader"]}". '
-        f'Select "{labels["cliAddNow"]}". '
-        "Type an administrator password if macOS asks for one. "
-        "The app then adds /usr/local/bin/tailscale. "
-        f'Put a shell script named tailscale in /usr/local/bin if Settings has no "{labels["mac_tailscaleCLITitle"]}" row. '
-        "Write these two lines in the script: #!/bin/sh and "
-        'exec "/Applications/Tailscale.app/Contents/MacOS/Tailscale" "$@". '
-        "Make the file executable with chmod +x /usr/local/bin/tailscale. "
-        "Do not use a link to the app binary, because it does not work"
-    )
+    if sys.platform != "darwin" or refused:
+        return None
+    from jacked.service.tailscale_mac_fix import mac_fix_steps
+
+    return mac_fix_steps()
 
 
 def cli_fix(*, refused=()) -> str:
