@@ -123,8 +123,8 @@ const jackedWS = {
             // the page has a push event while the socket is open.
             if (typeof stopPolling === 'function') stopPolling();
             if (typeof stopLogsFallbackPolling === 'function') stopLogsFallbackPolling();
-            // Fetch fresh account data on reconnect so the countdown
-            // has _last_poll_at from the backend immediately. The swap log
+            // Fetch fresh account data on reconnect (loadAccounts keeps the
+            // poll schedule of the last usage_poll_updated). The swap log
             // and the decision log read again too: their events can have
             // gone by while the socket was closed.
             if (typeof refreshAndRender === 'function') {

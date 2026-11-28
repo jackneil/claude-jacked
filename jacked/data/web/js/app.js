@@ -184,10 +184,34 @@ async function renderRoute(route, opts) {
 // ---------------------------------------------------------------------------
 // Data loading
 // ---------------------------------------------------------------------------
+// The active poll schedule. Only the usage_poll_updated push carries it:
+// the accounts API has none of these fields.
+const POLL_SCHEDULE_FIELDS = ['_poll_interval', '_poll_tier', '_last_poll_at'];
+
+/**
+ * Copy the poll schedule of the account that the last poll read from the
+ * rows before a refetch into the new rows. An older schedule of another
+ * account is not copied: it would count down from an old poll time.
+ */
+function _keepPollSchedule(before, after) {
+    let polled = null;
+    for (const a of before || []) {
+        if (a && a._last_poll_at && (!polled || a._last_poll_at > polled._last_poll_at)) polled = a;
+    }
+    const row = polled && (after || []).find((a) => a && a.id === polled.id);
+    if (!row) return;
+    for (const f of POLL_SCHEDULE_FIELDS) {
+        if (!(f in row) && f in polled) row[f] = polled[f];
+    }
+}
+
 async function loadAccounts() {
     try {
         const data = await api.get('/api/auth/accounts?include_inactive=true');
-        window.jackedState.accounts = data.accounts || data || [];
+        const rows = data.accounts || data || [];
+        // Read the old rows after the await: a poll can land during it.
+        _keepPollSchedule(window.jackedState.accounts, rows);
+        window.jackedState.accounts = rows;
     } catch (e) {
         console.error('Failed to load accounts:', e);
         showToast('Failed to load accounts', 'error');

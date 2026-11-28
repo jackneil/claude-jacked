@@ -200,8 +200,11 @@ let swapSettings = { auto_swap_enabled: true };
 let swapsLast24hCount = 0;
 let decisionRows = [];
 const fetches = [];
+// A test can hold the accounts read open: set holdAccounts to a promise.
+let holdAccounts = null;
 global.fetch = async (path) => {
     fetches.push(path);
+    if (holdAccounts && path.startsWith('/api/auth/accounts?')) await holdAccounts;
     let body = {};
     if (path.startsWith('/api/auth/accounts?')) body = accountRows;
     else if (path.startsWith('/api/auth/session-states')) body = { sessions: sessionRows, desired_global: null };
