@@ -1,6 +1,7 @@
 // Tailwind CSS config for the dashboard. scripts/build_css.sh reads this file
-// and writes css/tailwind.css. Run that script after you change this file or
-// a class in a page or a script.
+// and writes css/tailwind.css. Run that script after you change this file, or
+// after an edit adds or removes a class-like word in a page or a script
+// (scripts/tailwind_inputs.py defines the words).
 //
 // The theme is the config that index.html gave the Play runtime before this
 // build replaced it.

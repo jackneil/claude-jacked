@@ -6,8 +6,9 @@ the standalone CLI that its hash pins. These tests prove three things:
 
 - No page loads the runtime, and the built file is the last style in <head>,
   so Tailwind still wins ties against the house stylesheets.
-- The committed CSS matches its inputs (the config, the build script, the
-  pages and the scripts).
+- The committed CSS matches its inputs (the config, the build scripts, and
+  the class-like words of the pages and the scripts; the digest tests are in
+  test_tailwind_input_digest.py).
 - The build script refuses a CLI whose SHA-256 it does not list.
 
 The class checks (each class has a rule, no utility is built from parts, the

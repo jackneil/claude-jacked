@@ -3,7 +3,9 @@
 #
 # The dashboard ships this prebuilt file. It does not compile CSS in the
 # browser. Run this script after you change jacked/data/web/tailwind.config.js
-# or a class in a page or a script under jacked/data/web. Then commit the new
+# or this script, or after an edit adds or removes a class-like word in a page
+# or a script under jacked/data/web (scripts/tailwind_inputs.py defines the
+# words; a new lowercase word counts, also in a comment). Then commit the new
 # CSS file. tests/unit/test_web_tailwind_build.py fails when the committed
 # file is older than its inputs.
 #
