@@ -15,7 +15,7 @@ from pathlib import Path
 
 from jacked.testdiet import baseline, history, ids, record, store, tree
 from jacked.testdiet.ledger_model import file_of, resolve_files
-from jacked.testdiet.model import RunMeta, TreeId, error_text, git_name
+from jacked.testdiet.model import RunMeta, TreeId, error_text, git_name, one_line
 from jacked.testdiet.treefiles import file_folder
 
 
@@ -69,8 +69,8 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
 
     ``runs`` is the one read of the store (``store.read_runs``); None reads it.
 
-    A run must pass ``record.ran_clean``, its tree must be clean, and it must
-    have test data. A collection of a runner whose listing omits skipped tests
+    A run must have the kind full (``--kind full``), pass
+    ``record.ran_clean``, have a clean tree, and have test data. A collection of a runner whose listing omits skipped tests
     (``ids.LISTING_OMITS_SKIPPED``) is refused: such a runner has run refs
     only, from batch 1 on (ruling 37). A ref that names no collection and no
     run, or both, a damaged collection, and a run that fails these checks
@@ -88,7 +88,7 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
     if found is not None:
         if found.runner in ids.LISTING_OMITS_SKIPPED:
             raise RefError(f"it is a collection of {found.runner}, whose listing omits skipped tests: use the run IDs "
-                           "of the two gates as the refs (jacked tests run), from batch 1 on")
+                           "of the two gates as the refs (jacked tests run --kind full), from batch 1 on")
         if not found.tree.clean:
             raise RefError("its collection has a tree with changes that are not committed")
         files = {file_of(found.runner, test_id) for test_id in found.ids} - {None}
@@ -98,6 +98,12 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
                      source_files=frozenset(source - {None}))
     if meta is None:
         raise RefError("it is not a collection or a run in the history of this clone")
+    if meta.kind != "full":
+        # Spec M1: a targeted run selects fewer tests, so it hides a removal. Ruling 40 and the pin of
+        # id_command_sha are a second guard, not this one.
+        kind = "with no kind" if meta.kind is None else f"of the kind {one_line(meta.kind)}"
+        raise RefError(f"it is a run {kind}, not full: each side of a batch is a run of the full gate "
+                       "(jacked tests run --kind full)")
     reason = record.ran_clean(meta)
     if reason is None and not meta.tree.clean:
         reason = "its tree has changes that are not committed"

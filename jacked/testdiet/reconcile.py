@@ -136,7 +136,7 @@ def _baseline_coverage(sides: Sides, batch: int, base: _Baseline) -> list[Proble
                                       f"{'that is' if len(skipped) == 1 else 'that are'} skipped in the baseline run, "
                                       f"such as {one_line(skipped[0])}: a listing can omit a skipped test (a module "
                                       "that pytest skips at import, for example), so use the run IDs of the two gates "
-                                      "as the refs"))
+                                      "as the refs (jacked tests run --kind full)"))
     return problems
 
 

@@ -914,7 +914,7 @@ def test_collect_refuses_vitest_and_names_the_run_ids_of_the_gates(repo, here, t
     assert result.stderr.splitlines() == [
         "jacked tests: collect cannot list the tests of vitest: its listing omits skipped tests, so a collection "
         "cannot show the removal of a skipped test. Use the run IDs of the two gates as the refs of ids "
-        "(jacked tests run of the full gate), from batch 1 on."]
+        "(jacked tests run --kind full), from batch 1 on."]
     assert not marker.exists() and store.collection_ids(repo.store) == set()
 
 
@@ -970,7 +970,7 @@ def test_ids_refuses_a_collection_of_vitest_from_batch_1(repo, here):
     result = check_ids(*refs, ledger_file(repo))
     assert result.exit_code == 1
     line = ("it is a collection of vitest, whose listing omits skipped tests: use the run IDs of the two gates as "
-            "the refs (jacked tests run), from batch 1 on")
+            "the refs (jacked tests run --kind full), from batch 1 on")
     assert result.stderr.splitlines() == [f"jacked tests: --before {refs[0]}: {line}",
                                           f"jacked tests: --after {refs[1]}: {line}"]
     assert ledger_file(repo).read_bytes() == data
@@ -1226,6 +1226,55 @@ def _batch_with_run_refs(world: World) -> tuple[TreeId, TreeId]:
     return first, TreeId(commit=commit, tree=tree_hash, clean=True)
 
 
+_NOT_FULL = {"targeted": "it is a run of the kind targeted, not full", None: "it is a run with no kind, not full"}
+
+
+@pytest.mark.parametrize("kind", ["targeted", None])
+@pytest.mark.parametrize("flag", ["--before", "--after"])
+def test_ids_refuses_a_run_ref_that_is_not_full_at_batch_1(repo, here, flag, kind):
+    # Spec M1, its second half: the recorded kind of a run ref must be full. Ruling 40 is a second guard.
+    first, second = _batch_with_run_refs(repo)
+    before = _run_ref(repo, "20261127T100000", first, **({"kind": kind} if flag == "--before" else {}))
+    after = _run_ref(repo, "20261127T110000", second, gone={SHAPE}, **({"kind": kind} if flag == "--after" else {}))
+    data = ledger_file(repo).read_bytes()
+    result = check_ids(before, after, ledger_file(repo))
+    assert result.exit_code == 1
+    ref = before if flag == "--before" else after
+    assert result.stderr.splitlines() == [
+        f"jacked tests: {flag} {ref}: {_NOT_FULL[kind]}: each side of a batch is a run of the full gate (jacked "
+        "tests run --kind full)"]
+    assert ledger_file(repo).read_bytes() == data
+
+
+def test_ids_refuses_a_targeted_run_ref_at_a_later_batch(repo, here):
+    rows = [shape_row(), make_row("R002", OLD, kind="dead-target", dead_target="skip", batch=2)]
+    write_ledger(repo, make_ledger(repo, rows))
+    commit, tree_hash = commit_all(repo.repo, "the ledger")
+    first = _run_ref(repo, "20261127T100000", TreeId(commit=commit, tree=tree_hash, clean=True))
+
+    def run_after(number: int, when: str, gone: set[str], edit, **kw) -> str:
+        edit()
+        value = read_ledger(repo)
+        for row in value["rows"]:
+            if row["batch"] == number:
+                row["status"] = "applied"
+        write_ledger(repo, value)
+        commit, tree_hash = commit_all(repo.repo, f"batch {number}")
+        return _run_ref(repo, when, TreeId(commit=commit, tree=tree_hash, clean=True), gone=gone, **kw)
+
+    second = run_after(1, "20261127T110000", {SHAPE}, drop_shape(repo))
+    assert check_ids(first, second, ledger_file(repo)).exit_code == 0
+    commit_all(repo.repo, "the ledger of batch 1")
+    third = run_after(2, "20261127T120000", {SHAPE, OLD}, lambda: git(repo.repo, "rm", "-q", "tests/test_old.py"),
+                      kind="targeted")
+    result = check_ids(second, third, ledger_file(repo), batch=2)
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [
+        f"jacked tests: --after {third}: it is a run of the kind targeted, not full: each side of a batch is a run "
+        "of the full gate (jacked tests run --kind full)"]
+    assert set(read_ledger(repo)["batches"]) == {"1"}
+
+
 def test_two_run_refs_of_the_full_gate_pass_and_give_the_keeper_states(repo, here):
     first, second = _batch_with_run_refs(repo)
     before = _run_ref(repo, "20261127T100000", first)
@@ -1307,7 +1356,7 @@ def test_a_batch_1_collection_of_one_file_lacks_the_baseline_ids(world):
     assert texts(check(world, BASE_IDS - skipped, BASE_IDS - skipped, [])) == [
         f"the before side of batch 1 lacks 2 test IDs that are skipped in the baseline run, such as {sorted(skipped)[0]}: a "
         "listing can omit a skipped test (a module that pytest skips at import, for example), so use the run IDs of "
-        "the two gates as the refs"]
+        "the two gates as the refs (jacked tests run --kind full)"]
 
 
 def test_a_module_that_pytest_skips_at_import_needs_run_refs(world):
@@ -1321,7 +1370,7 @@ def test_a_module_that_pytest_skips_at_import_needs_run_refs(world):
     assert texts(problems) == [
         f"the before side of batch 1 lacks 1 test ID that is skipped in the baseline run, such as {module}: a "
         "listing can omit a skipped test (a module that pytest skips at import, for example), so use the run IDs of "
-        "the two gates as the refs"]
+        "the two gates as the refs (jacked tests run --kind full)"]
     with_runs = Sides(side(world, [*BASE_IDS, module], states={}), side(world, [*BASE_IDS, module], states={}))
     assert reconcile(with_runs, make_ledger(world, [], baseline_run=run_id), 1, world.place) == []
 

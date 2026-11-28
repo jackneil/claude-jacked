@@ -16,7 +16,7 @@ STATES = ("passed", "failed", "error", "skipped", "flaky")
 #: The states of a test that make the run fail.
 FAILING_STATES = ("failed", "error")
 RUNNERS = ("pytest", "vitest", "jest", "playwright", "go", "nextest", "unknown")
-#: The values of ``--kind``: a label for the views only.
+#: The values of ``--kind``: a label for the views. ``jacked tests ids`` accepts only a run of the kind full.
 KINDS = ("full", "targeted")
 #: The verdicts of a run, in the order of the views.
 VERDICTS = ("passed", "failed", "conflict", "no-data", "unknown")

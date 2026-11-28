@@ -83,12 +83,12 @@ def collect(argv: Sequence[str], *, cwd: Path, runner: str) -> tuple[int, str | 
     """
     if runner in NO_LISTING:
         emit(f"collect cannot list the tests of {runner}: its list command names no ID for each test. Use a run "
-             "of the full gate's selection as the ref (jacked tests run, with no parallel workers).")
+             "of the full gate's selection as the ref (jacked tests run --kind full, with no parallel workers).")
         return 1, None
     if runner in ids.LISTING_OMITS_SKIPPED:
         emit(f"collect cannot list the tests of {runner}: its listing omits skipped tests, so a collection cannot "
              "show the removal of a skipped test. Use the run IDs of the two gates as the refs of ids (jacked tests "
-             "run of the full gate), from batch 1 on.")
+             "run --kind full), from batch 1 on.")
         return 1, None
     if runner not in LISTED:
         emit(f"collect has no list rule for the runner {one_line(runner)}; give pytest, playwright or nextest.")
