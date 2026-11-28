@@ -31,10 +31,11 @@ from tests.unit.service.test_serve_forward import (
 @pytest.mark.real_tailscale_seam
 def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
     """tailscale_cli.run_tailscale: the checked real path runs (PR2-A rule 2), argv[0] is the
-    path as found, a time limit, no console window."""
+    path as found, a time limit, and its own process group (``proctree.run_tree``, review
+    V10), which also gives no console window on Windows."""
     monkeypatch.setattr(tailscale_cli, "locate_cli", lambda: Located("/opt/example/bin/tailscale", "/opt/example/real/tailscale"))
     result = subprocess.CompletedProcess([], 0, "{}", "")
-    with mock.patch("jacked.service.tailscale_cli.subprocess.run", return_value=result) as run:
+    with mock.patch("jacked.service.tailscale_cli.run_tree", return_value=result) as run:
         assert serve_forward.read_serve_config() == (ServeAnswer(), None)
 
     # Never compare or print the whole call: its env holds every variable of the process.
@@ -44,12 +45,11 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
     assert run.call_args.args == (["/opt/example/bin/tailscale", "serve", "status", "--json"],)
     assert kwargs == {
         "executable": "/opt/example/real/tailscale",
-        "capture_output": True,
-        "text": True,
+        "capture": True,
         "timeout": serve_forward.CLI_TIMEOUT_SECONDS,
-        "creationflags": tailscale_cli.NO_WINDOW,
     }
-    assert env.get("TAILSCALE_BE_CLI") == "1"
+    be_cli = env.get("TAILSCALE_BE_CLI")  # bound first: a failed assert then prints no env (L11)
+    assert be_cli == "1"
 
 
 def test_the_service_port_is_the_bound_port_else_jacked_port(monkeypatch):
@@ -231,7 +231,7 @@ def test_with_no_cli_found_nothing_runs(monkeypatch, platform):
     _no_install(monkeypatch)
     monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform=platform))
 
-    with mock.patch("jacked.service.tailscale_cli.subprocess.run") as run:
+    with mock.patch("jacked.service.tailscale_cli.run_tree") as run:
         with pytest.raises(FileNotFoundError):
             tailscale_cli.run_tailscale(["serve", "status", "--json"], 3)
 

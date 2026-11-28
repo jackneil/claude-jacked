@@ -36,8 +36,8 @@ from jacked.service.tailscale_paths import (  # noqa: F401 - names that the test
     _STAYING_SIGNS,
     _WINDOWS_CLI,
 )
+from jacked.proctree import run_tree
 from jacked.service.tailscale_locate import Located, first_trusted
-from jacked.winproc import NO_WINDOW
 
 
 class Sign(NamedTuple):
@@ -252,18 +252,22 @@ def run_tailscale(args: list[str], timeout: float) -> subprocess.CompletedProces
     ``subprocess.SubprocessError`` (time-out). It never runs a bare name: on
     Windows, CreateProcess would then search the folder of the interpreter
     and the current folder, which ``find_on_path`` skips on purpose.
+
+    The CLI runs in its own process group (``jacked.proctree.run_tree``), with
+    no console window on Windows. A time-out stops the whole group. The
+    Standalone launcher of the macOS app has no ``exec``, so ``/bin/sh``
+    starts the app binary as a child, and a stop of only the direct child
+    left that binary alive with parent 1 (review V10).
     """
     found = locate_cli()
     if found.program is None:
         raise FileNotFoundError(errno.ENOENT, "no tailscale CLI found", TAILSCALE_CLI)
-    return subprocess.run(
+    return run_tree(
         # The checked real path runs (PR2-A rule 2). argv[0] stays the path as found.
         [found.name, *args],
         executable=found.program,
-        capture_output=True,
-        text=True,
+        capture=True,
         timeout=timeout,
-        creationflags=NO_WINDOW,  # hidden console on Windows, no-op on POSIX
         # The macOS app binary is also the CLI. With no terminal variables (a
         # service), it can start as the app; TAILSCALE_BE_CLI makes it a CLI
         # (Tailscale CLI docs, macOS tab). The multicall tailscaled of Nix

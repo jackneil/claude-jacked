@@ -320,16 +320,19 @@ def test_the_cli_runs_as_a_cli_with_no_terminal(monkeypatch):
     (Tailscale CLI docs, macOS tab). Other CLIs ignore the variable."""
     monkeypatch.setattr(tailscale_cli, "locate_cli", lambda: Located("/usr/local/bin/tailscale", "/usr/local/bin/tailscale"))
     monkeypatch.setenv("PATH", "/usr/bin")
-    with mock.patch("jacked.service.tailscale_cli.subprocess.run") as run:
+    with mock.patch("jacked.service.tailscale_cli.run_tree") as run:
         tailscale_cli.run_tailscale(["serve", "status", "--json"], 3)
 
     assert run.call_count == 1
-    env = run.call_args.kwargs["env"]  # compare single keys only: never print the whole env
-    assert env.get("TAILSCALE_BE_CLI") == "1"
+    env = run.call_args.kwargs["env"]
+    # Compare single keys only, each bound to a name first: an assert of
+    # env.get(...) prints the whole env when it fails (L11).
+    be_cli, ts_be_cli, path = env.get("TAILSCALE_BE_CLI"), env.get("TS_BE_CLI"), env.get("PATH")
+    assert be_cli == "1"
     # The multicall tailscaled of Nix runs the CLI only for argv[0] "tailscale" or TS_BE_CLI.
     # Its wrapper passes "$0", which is the checked real path (.../tailscaled), so jacked sets TS_BE_CLI.
-    assert env.get("TS_BE_CLI") == "1"
-    assert env.get("PATH") == "/usr/bin"
+    assert ts_be_cli == "1"
+    assert path == "/usr/bin"
 
 
 # --- PR2-F (R6-8): the README paragraph of the lock --------------------------------

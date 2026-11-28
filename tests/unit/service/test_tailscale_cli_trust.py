@@ -425,7 +425,7 @@ def test_t_a_c12_the_checked_real_path_runs_when_the_link_changes(rig):
         ran.append(os.path.realpath(kwargs.get("executable") or argv[0]))
         return subprocess.CompletedProcess(argv, 0, "{}", "")
 
-    with mock.patch("jacked.service.tailscale_cli.subprocess.run", side_effect=run):
+    with mock.patch("jacked.service.tailscale_cli.run_tree", side_effect=run):
         tailscale_cli.run_tailscale(["version"], 1)
 
     assert ran == [os.path.realpath(first)]

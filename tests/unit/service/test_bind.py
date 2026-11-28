@@ -34,7 +34,7 @@ from jacked.web.database import Database
 
 @pytest.fixture(autouse=True)
 def _located_cli(monkeypatch):
-    """The CLI detection tests mock subprocess.run. jacked never runs a bare
+    """The CLI detection tests mock tailscale_cli.run_tree. jacked never runs a bare
     name (S-F10), so the locator must find a CLI on every host, also a CI
     runner with no tailscale."""
     from jacked.service import tailscale_cli
@@ -349,7 +349,7 @@ def test_probe_host_cli_is_primary_host():
 def test_detect_udp_in_range_short_circuits_cli():
     sock = _mock_udp_socket(local_ip="100.64.12.7")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run") as run:
+        with mock.patch("jacked.service.tailscale_cli.run_tree") as run:
             assert detect_tailscale_ip() == "100.64.12.7"
     run.assert_not_called()
     sock.close.assert_called_once()
@@ -360,7 +360,7 @@ def test_detect_udp_out_of_range_falls_to_cli():
     sock = _mock_udp_socket(local_ip="192.168.1.50")
     cli = mock.Mock(returncode=0, stdout="100.64.9.9\n")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
+        with mock.patch("jacked.service.tailscale_cli.run_tree", return_value=cli):
             assert detect_tailscale_ip() == "100.64.9.9"
 
 
@@ -368,7 +368,7 @@ def test_detect_udp_oserror_falls_to_cli():
     sock = _mock_udp_socket(raise_oserror=True)
     cli = mock.Mock(returncode=0, stdout="100.64.5.5\n")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
+        with mock.patch("jacked.service.tailscale_cli.run_tree", return_value=cli):
             assert detect_tailscale_ip() == "100.64.5.5"
     # Socket still closed even when connect() raised.
     sock.close.assert_called_once()
@@ -378,7 +378,7 @@ def test_detect_cli_success():
     sock = _mock_udp_socket(local_ip="192.168.1.50")
     cli = mock.Mock(returncode=0, stdout="100.64.7.7\n")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
+        with mock.patch("jacked.service.tailscale_cli.run_tree", return_value=cli):
             assert detect_tailscale_ip() == "100.64.7.7"
 
 
@@ -386,7 +386,7 @@ def test_detect_cli_file_not_found():
     sock = _mock_udp_socket(local_ip="192.168.1.50")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
         with mock.patch(
-            "jacked.service.bind.subprocess.run", side_effect=FileNotFoundError
+            "jacked.service.tailscale_cli.run_tree", side_effect=FileNotFoundError
         ):
             assert detect_tailscale_ip() is None
 
@@ -395,7 +395,7 @@ def test_detect_cli_timeout():
     sock = _mock_udp_socket(local_ip="192.168.1.50")
     err = subprocess.TimeoutExpired(cmd="tailscale", timeout=3)
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", side_effect=err):
+        with mock.patch("jacked.service.tailscale_cli.run_tree", side_effect=err):
             assert detect_tailscale_ip() is None
 
 
@@ -403,7 +403,7 @@ def test_detect_cli_nonzero_exit():
     sock = _mock_udp_socket(local_ip="192.168.1.50")
     cli = mock.Mock(returncode=1, stdout="")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
+        with mock.patch("jacked.service.tailscale_cli.run_tree", return_value=cli):
             assert detect_tailscale_ip() is None
 
 
@@ -411,7 +411,7 @@ def test_detect_cli_garbage_stdout():
     sock = _mock_udp_socket(local_ip="192.168.1.50")
     cli = mock.Mock(returncode=0, stdout="not-an-ip-address\n")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
+        with mock.patch("jacked.service.tailscale_cli.run_tree", return_value=cli):
             assert detect_tailscale_ip() is None
 
 
@@ -420,7 +420,7 @@ def test_detect_cli_out_of_range_stdout():
     sock = _mock_udp_socket(local_ip="192.168.1.50")
     cli = mock.Mock(returncode=0, stdout="10.0.0.5\n")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
+        with mock.patch("jacked.service.tailscale_cli.run_tree", return_value=cli):
             assert detect_tailscale_ip() is None
 
 
@@ -429,7 +429,7 @@ def test_detect_rejects_cgnat_boundary():
     sock = _mock_udp_socket(local_ip="100.63.255.255")
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
         with mock.patch(
-            "jacked.service.bind.subprocess.run", side_effect=FileNotFoundError
+            "jacked.service.tailscale_cli.run_tree", side_effect=FileNotFoundError
         ):
             assert detect_tailscale_ip() is None
 
@@ -438,7 +438,7 @@ def test_detect_both_fail_returns_none():
     sock = _mock_udp_socket(raise_oserror=True)
     with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
         with mock.patch(
-            "jacked.service.bind.subprocess.run", side_effect=FileNotFoundError
+            "jacked.service.tailscale_cli.run_tree", side_effect=FileNotFoundError
         ):
             assert detect_tailscale_ip() is None
 
