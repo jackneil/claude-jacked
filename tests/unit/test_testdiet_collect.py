@@ -1417,6 +1417,40 @@ def drop_subtracts(world: World):
     return edit
 
 
+# --------------------------------------------------------------------------- ruling 43: HEAD is the last batch
+
+def _head_line(world: World, batch: int, count: str, path: str) -> str:
+    head = tree.rev(world.top, "HEAD^{tree}")
+    final = read_ledger(world)["batches"][str(batch)]["after"]
+    return (f"the tree of HEAD ({head[:12]}) differs from the after tree of batch {batch} ({final[:12]}) outside the "
+            f"run files: {count}, such as {path}: a commit after the last batch changed the work, so check that change "
+            "in a batch of its own (jacked tests ids)")
+
+
+def test_ledger_verify_accepts_a_head_that_differs_from_the_last_batch_only_in_the_run_files(repo, here):
+    # Ruling 43: the ledger commit after the last ids changes only ledger.json, a run file.
+    _batch_1_done(repo)
+    assert [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None] == []
+
+
+@pytest.mark.parametrize("change", ["drop-test", "edit-production"])
+def test_ledger_verify_refuses_a_commit_after_the_last_batch(repo, here, change):
+    # Ruling 43: a commit after the last ids that changes a test (or any file outside the run files) is refused,
+    # with one line that names both trees. Before ruling 43, ledger verify checked only that the final tree exists.
+    _batch_1_done(repo)
+    if change == "drop-test":
+        drop_subtracts(repo)()
+        path = "tests/test_calc.py"
+    else:
+        path = "src/calc.py"
+        (repo.top / path).write_bytes((repo.top / path).read_bytes() + b"\n# a change after the last batch\n")
+    commit_all(repo.repo, "a change after the last ids")
+    lines = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
+    assert lines == [_head_line(repo, 1, "1 path", path)]
+    result = invoke("ledger", "verify", str(ledger_file(repo)))
+    assert result.exit_code == 1 and has_line(result, "differs from the after tree of batch 1"), result.stderr
+
+
 # --------------------------------------------------------------------------- R2-1: earlier batches are history
 
 ADDS_BODY = b"def test_adds():\n    assert add(1, 2) == 3\n"
@@ -1568,7 +1602,10 @@ def test_ids_refuses_a_batch_entry_with_the_line_of_ledger_verify(repo, here, da
     result = check_ids(after, later, ledger_file(repo), batch=2)
     assert result.exit_code == 1
     verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
-    assert verify and all(has_line(result, line) for line in verify if "gap" not in line), (verify, result.stderr)
+    # The lines of the field batches must agree. The line of ruling 43 (HEAD holds batch 2, which has no entry
+    # yet) is a check of verify only, as the gap line is.
+    shared = [line for line in verify if "gap" not in line and not line.startswith("the tree of HEAD")]
+    assert shared and all(has_line(result, line) for line in shared), (verify, result.stderr)
     assert ledger_file(repo).read_bytes() == data
 
 
