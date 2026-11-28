@@ -105,7 +105,9 @@ def file_rule(top: Path, tree_hash: str, folder: str) -> FileRule:
                 if found is not None:
                     values, mode = found
                     return FileRule(_patterns(values.get("python_files"), mode), path)
-            except _Unreadable:
+            except (_Unreadable, TypeError, AttributeError, ValueError):
+                # A config that pytest refuses, or a value of a type that no rule here expects: fail closed
+                # to the default, never "a check of the batch stopped" (R3-6).
                 return FileRule(DEFAULT_PATTERNS, f"the pytest default, because {path} cannot be read")
     return FileRule(DEFAULT_PATTERNS, "the pytest default")
 
@@ -148,7 +150,17 @@ def _config(name: str, data: bytes) -> tuple[dict, str] | None:
 
 
 def _toml_config(name: str, text: str) -> tuple[dict, str] | None:
-    """The pytest config of a TOML file: the ``[pytest]`` table, or ``[tool.pytest]`` of ``pyproject.toml``."""
+    """The pytest config of a TOML file: the ``[pytest]`` table, or ``[tool.pytest]`` of ``pyproject.toml``.
+
+    It mirrors ``load_config_dict_from_file`` of the pinned pytest 9.0.3
+    (``_pytest/config/findpaths.py``): line 110 reads ``[pytest]`` of
+    ``pytest.toml``; line 122 reads ``tool.pytest`` and line 127 its
+    ``ini_options``; line 129 refuses both only when both are not empty
+    (``if toml_config and ini_config``); line 144 takes ``ini_options``
+    when it is not None, and line 152 reads it as a table. A value that
+    those lines cannot read as a table makes pytest stop, so it cannot be
+    read here.
+    """
     try:
         value = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
@@ -168,10 +180,12 @@ def _toml_config(name: str, text: str) -> tuple[dict, str] | None:
         raise _Unreadable("pytest refuses [tool.pytest] and [tool.pytest.ini_options] in one file")
     if native:
         return native, "toml"
-    if isinstance(ini, dict):
-        # pytest gives each value that is not a list as a text in INI mode.
-        return {key: item if isinstance(item, list) else str(item) for key, item in ini.items()}, "ini"
-    return None
+    if ini is None:
+        return None
+    if not isinstance(ini, dict):
+        raise _Unreadable("tool.pytest.ini_options is not a table")  # pytest stops on it (line 152)
+    # pytest gives each value that is not a list as a text in INI mode.
+    return {key: item if isinstance(item, list) else str(item) for key, item in ini.items()}, "ini"
 
 
 def _patterns(value, mode: str) -> tuple[str, ...]:

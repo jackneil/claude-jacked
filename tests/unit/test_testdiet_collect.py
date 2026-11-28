@@ -1035,6 +1035,12 @@ _REFUSED_CONFIGS = {
     "pyproject.toml-both": (b"[tool.pytest]\npython_files = [\"check_*.py\"]\n\n"
                             b"[tool.pytest.ini_options]\npython_files = \"tests.py\"\n"),
     "pytest.ini-open-quote": b"[pytest]\npython_files = \"check_*.py\n",
+    # R3-6, the reviewer's probes: a value that pytest 9.0.3 cannot read as a table makes it stop.
+    "pytest.toml-not-a-table": b"pytest = 5\n",
+    "pyproject.toml-tool-text": b"tool = 'x'\n",
+    "pyproject.toml-tool-pytest-text": b"[tool]\npytest = 'x'\n",
+    "pyproject.toml-ini-options-list": b"[tool.pytest]\nini_options = [1]\n",
+    "pyproject.toml-native-number": b"[tool.pytest]\npython_files = 5\n",
 }
 
 
