@@ -25,7 +25,7 @@ import re
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import ids, tree
+from jacked.testdiet import tree, treelookup
 from jacked.testdiet.ledger_model import Check, baseline_files, is_hex
 from jacked.testdiet.model import git_name, one_line
 
@@ -46,7 +46,7 @@ def parse_form(value, top: Path) -> tuple[str, str | None, str | None] | None:
     if value == "skip":
         return ("skip", None, None)
     path, sep, name = value.partition("::")
-    if not path or ids.relative_path(path, root=top) != path:
+    if not path or treelookup.relative_path(path, root=top) != path:
         return None
     if not sep:
         return ("path", path, None)

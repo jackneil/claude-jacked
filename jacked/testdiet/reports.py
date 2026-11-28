@@ -16,7 +16,7 @@ from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet import globs, junit
-from jacked.testdiet.ids import TreeLookup
+from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import RunData, emit
 
 #: The text in a gate argument that ``run_gate`` replaces with the path of a private report file.
@@ -93,7 +93,7 @@ def read_reports(lookup: TreeLookup, inputs: ReportInputs) -> RunData | None:
     ``inputs`` holds the reports (``ReportInputs``, 4-argument rule).
     ``lookup.root`` is the top of the work tree. ``lookup`` holds the view
     of the recorded tree when the gate is in a folder below the top, so a
-    pytest ID is the ID of its listing (``ids.TreeLookup``). The read is all
+    pytest ID is the ID of its listing (``treelookup.TreeLookup``). The read is all
     or nothing: when one file cannot be read, the run has no data. A report
     that is left out could hold a failure. ``fixed_before`` is None when the
     fixed reports were not hashed before the run: then no fixed report is

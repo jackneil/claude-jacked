@@ -16,7 +16,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
-from jacked.testdiet.ids import TreeLookup, detect_runner, normalize
+from jacked.testdiet.ids import detect_runner, normalize
+from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import FAILING_STATES, CaseResult, JUnitError, RunData
 
 _BLOCK = 1 << 16

@@ -235,16 +235,16 @@ def test_private_hits_finds_the_host_and_its_first_part():
 
 class _Counter:
     def __init__(self, monkeypatch):
-        from jacked.testdiet import ids
+        from jacked.testdiet import treelookup
 
         self.calls = 0
         for name in ("_is_file_in_root", "_read_tree_file"):
-            real = getattr(ids, name)
-            monkeypatch.setattr(ids, name, self._wrap(real))
-        real_listdir, real_walk = ids.os.listdir, ids.os.walk
-        monkeypatch.setattr(ids.os, "listdir", self._wrap(real_listdir))
-        monkeypatch.setattr(ids.os, "walk", self._wrap(real_walk))
-        monkeypatch.setattr(ids.tomllib, "loads", self._wrap(ids.tomllib.loads))
+            real = getattr(treelookup, name)
+            monkeypatch.setattr(treelookup, name, self._wrap(real))
+        real_listdir, real_walk = treelookup.os.listdir, treelookup.os.walk
+        monkeypatch.setattr(treelookup.os, "listdir", self._wrap(real_listdir))
+        monkeypatch.setattr(treelookup.os, "walk", self._wrap(real_walk))
+        monkeypatch.setattr(treelookup.tomllib, "loads", self._wrap(treelookup.tomllib.loads))
 
     def _wrap(self, func):
         def counted(*args, **kwargs):
@@ -271,7 +271,7 @@ def _lookup_tree(root: Path) -> Path:
     lambda lookup: lookup.rust_file("crate", "test_b"),
 ], ids=["pytest", "go", "nextest"])
 def test_a_second_lookup_of_the_same_key_does_not_touch_the_file_system(tmp_path, monkeypatch, call):
-    from jacked.testdiet.ids import TreeLookup
+    from jacked.testdiet.treelookup import TreeLookup
 
     lookup = TreeLookup(_lookup_tree(tmp_path))
     counter = _Counter(monkeypatch)
@@ -283,16 +283,16 @@ def test_a_second_lookup_of_the_same_key_does_not_touch_the_file_system(tmp_path
 
 
 def test_the_go_lookup_lists_a_package_folder_one_time(tmp_path, monkeypatch):
-    from jacked.testdiet.ids import TreeLookup
+    from jacked.testdiet.treelookup import TreeLookup
 
     root = _lookup_tree(tmp_path)
     (root / "pkg" / "b_test.go").write_bytes(b"package pkg\n\nfunc TestB(t *testing.T) {}\n")
     lookup = TreeLookup(root)
-    from jacked.testdiet import ids
+    from jacked.testdiet import treelookup
 
     listed = []
-    real = ids.os.listdir
-    monkeypatch.setattr(ids.os, "listdir", lambda path: listed.append(path) or real(path))
+    real = treelookup.os.listdir
+    monkeypatch.setattr(treelookup.os, "listdir", lambda path: listed.append(path) or real(path))
     assert lookup.go_file("example.com/m/pkg", "TestA") == "pkg/a_test.go"
     assert lookup.go_file("example.com/m/pkg", "TestB") == "pkg/b_test.go"
     assert len(listed) == 1
@@ -318,7 +318,7 @@ class _View:
 
 
 def test_a_pytest_gate_in_a_folder_gets_the_listing_id_from_a_view_of_its_recorded_tree(tmp_path):
-    from jacked.testdiet.ids import TreeLookup
+    from jacked.testdiet.treelookup import TreeLookup
 
     # pytest with its rootdir in sub names the class tests.test_x; its listing prints tests/test_x.py::...
     # The view proves the file in the recorded tree (sub/tests/test_x.py); the file stays as pytest names it.

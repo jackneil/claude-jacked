@@ -13,7 +13,7 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
-from jacked.testdiet import deadtarget, ids, privacy
+from jacked.testdiet import deadtarget, privacy, treelookup
 from jacked.testdiet.ledger_model import (
     AREA_STATES,
     CUT_KINDS,
@@ -219,7 +219,7 @@ def _areas(check: Check, top: Path) -> None:
         if area.get("state") not in AREA_STATES:
             check.add(None, f"the area state {one_line(area.get('state'))} is not open or done")
         for path in area["files"]:
-            if not isinstance(path, str) or ids.relative_path(path, root=top) != path:
+            if not isinstance(path, str) or treelookup.relative_path(path, root=top) != path:
                 check.add(None, f"the area file {one_line(path)} is not a relative path in the work tree")
             else:
                 seen[path] += 1

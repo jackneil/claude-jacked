@@ -24,7 +24,7 @@ from pathlib import Path
 from jacked.public_errors import os_error_reason
 from jacked.testdiet import globs, history, machine, reports, tree
 from jacked.testdiet.cleanup import remove_tree_quietly
-from jacked.testdiet.ids import TreeLookup
+from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import SCHEMA, RunMeta, TreeId, emit
 from jacked.testdiet.process import EXIT_INTERRUPTED, Signals, Stopped, start_and_wait
 from jacked.testdiet.record import (INPUTS_UNAVAILABLE, LOCAL, NO_DATA_REPAIR, check_options, guard, now_utc,
@@ -243,7 +243,7 @@ class _Run:
 
         So a pytest gate whose rootdir is that folder records the IDs of its
         listing: the view proves each file in the recorded tree, the path of
-        the gate folder first (``ids.TreeLookup``).
+        the gate folder first (``treelookup.TreeLookup``).
         """
         if self.before is None or self.folder in (None, "."):
             return TreeLookup(self.top)

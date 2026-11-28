@@ -12,7 +12,8 @@ import json
 import re
 from pathlib import Path
 
-from jacked.testdiet.ids import FILE_SEPARATORS, relative_path
+from jacked.testdiet.ids import FILE_SEPARATORS
+from jacked.testdiet.treelookup import relative_path
 from jacked.testdiet.model import SCRIPT_FILE_RE, ListingError
 
 #: The list command of nextest that collect reads (ruling 42).

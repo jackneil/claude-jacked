@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from jacked.regular_file import NotRegularFileError, is_reparse_point
-from jacked.testdiet import ids, model, privacy, tree, treefiles
+from jacked.testdiet import ids, model, privacy, tree, treefiles, treelookup
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.record import LOCAL
 
@@ -245,7 +245,7 @@ def file_of(runner: str, test_id: str) -> str | None:
     if separator is None or not isinstance(test_id, str):
         return None
     head = test_id.split(separator, 1)[0]
-    if ids.relative_path(head, root=Path(".")) != head:
+    if treelookup.relative_path(head, root=Path(".")) != head:
         return None
     if runner == "pytest":
         return head if head.endswith(".py") else None

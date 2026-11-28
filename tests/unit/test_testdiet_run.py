@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from jacked.testdiet import globs, history, junit, machine, process, record, reports, run, tree
-from jacked.testdiet.ids import TreeLookup
+from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import TreeId
 from tests._testdiet import fixture_project, fixture_reports, make_repo, skip_or_fail_in_ci
 from tests._testdiet import git as _git

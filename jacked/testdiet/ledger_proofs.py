@@ -23,7 +23,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from jacked.testdiet import ids, privacy, tree
+from jacked.testdiet import privacy, tree, treelookup
 from jacked.testdiet.ledger_model import (
     BLOB_NAMES,
     CHAIN_PROOF_MARKS,
@@ -177,7 +177,7 @@ def _one_blob(check: Check, label: str, row: Mapping, name: str) -> None:
     entry = row["proof"]["blobs"][name]
     top = check.place.top
     if not (isinstance(entry, Mapping) and isinstance(entry.get("path"), str) and is_hex(entry.get("blob"))
-            and ids.relative_path(entry["path"], root=top) == entry["path"]):
+            and treelookup.relative_path(entry["path"], root=top) == entry["path"]):
         check.add(label, f"the {name} blob is not a relative path and a blob ID")
         return
     path = entry["path"]

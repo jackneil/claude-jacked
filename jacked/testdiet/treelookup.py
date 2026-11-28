@@ -1,0 +1,248 @@
+"""The lookups in the tree for runners whose JUnit report holds no file path (pytest, Go and nextest).
+
+``ids.normalize`` calls them. A lookup that the tree does not prove gives
+``None``, and the file of a case is always a relative POSIX path inside the
+root (``relative_path``). This module was a part of ``ids`` (a pure move in
+round 3 of the Task 2 fixes, when ``ids`` passed 400 lines).
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import tomllib
+from pathlib import Path
+
+from jacked.regular_file import open_regular_fd
+from jacked.testdiet.treefiles import TreeView
+
+_SKIP_DIRS = {".git", "node_modules", "target", "vendor", "__pycache__"}
+_WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:/")
+
+
+def _read_tree_file(path: Path) -> bytes | None:
+    """Return the bytes of a regular file of the tree, or None."""
+    try:
+        fd = open_regular_fd(path)
+    except OSError:
+        return None
+    try:
+        parts = []
+        while chunk := os.read(fd, 1 << 16):
+            parts.append(chunk)
+        return b"".join(parts)
+    finally:
+        os.close(fd)
+
+
+def _is_file_in_root(root: Path, rel: str) -> bool:
+    path = root / rel
+    if not path.is_file():
+        return False
+    real_root = os.path.realpath(root)
+    return os.path.realpath(path).startswith(real_root.rstrip(os.sep) + os.sep)
+
+
+def relative_path(text: str, *, root: Path, report_root: str | None = None) -> str | None:
+    """Return ``text`` as a relative POSIX path inside the root, or None.
+
+    An absolute path that starts with ``report_root`` (or with the root
+    itself) becomes relative to it. The match is on text with ``/``
+    separators. A path that is absolute in a different way, or that holds
+    ``..``, ``.``, an empty part or a part with ``:`` (a Windows drive),
+    gives None.
+
+    >>> relative_path("/work/src/a.js", root=Path("/x"), report_root="/work")
+    'src/a.js'
+    >>> relative_path("../a.js", root=Path("/x")) is None
+    True
+    """
+    value = text.replace("\\", "/")
+    if value.startswith("/") or _WINDOWS_ABSOLUTE.match(value):
+        prefixes = [report_root] if report_root else []
+        prefixes += [root.as_posix(), Path(os.path.realpath(root)).as_posix()]
+        for prefix in prefixes:
+            prefix = prefix.replace("\\", "/").rstrip("/")
+            if prefix and value.startswith(prefix + "/"):
+                value = value[len(prefix) + 1:]
+                break
+        else:
+            return None
+    if value.startswith("./"):
+        value = value[2:]
+    parts = value.split("/")
+    # A part with ":" can be a Windows drive ("C:a.js" is relative to the
+    # current folder of drive C, not to the root) or an alternate data stream.
+    if not value or any(part in ("", ".", "..") or ":" in part for part in parts):
+        return None
+    return value
+
+
+class TreeLookup:
+    """Lookups in the tree for runners whose report holds no file path.
+
+    One object reads each file, lists each folder and answers each lookup
+    one time: the answers are kept for the life of the object, because the
+    tree does not change during one read. Make a new one for each read.
+
+    ``view`` is the recorded tree of a run whose gate is in a folder below
+    the top (``treefiles.TreeView``). The pytest lookup then proves each
+    file in that tree, the path of the gate folder first (ruling 36). With
+    no view, it proves the file in the work tree at the top. The file that
+    it gives is always the path as pytest names it.
+    """
+
+    def __init__(self, root: Path, view: TreeView | None = None):
+        self.root = root
+        self.view = view
+        self._manifests: dict[str, list[str]] = {}
+        self._texts: dict[str, bytes | None] = {}
+        self._memo: dict[tuple, object] = {}
+
+    def _cached(self, key: tuple, compute):
+        if key not in self._memo:
+            self._memo[key] = compute()
+        return self._memo[key]
+
+    def _in_root(self, rel: str) -> bool:
+        return self._cached(("file", rel), lambda: _is_file_in_root(self.root, rel))
+
+    def _listing(self, folder: str) -> list[str] | None:
+        def read() -> list[str] | None:
+            try:
+                return sorted(os.listdir(self.root / folder))
+            except OSError:
+                return None
+        return self._cached(("listdir", folder), read)
+
+    def _text(self, rel: str) -> bytes | None:
+        if rel not in self._texts:
+            self._texts[rel] = _read_tree_file(self.root / rel) if self._in_root(rel) else None
+        return self._texts[rel]
+
+    def manifests(self, name: str) -> list[str]:
+        """Return the relative paths of each file called ``name`` in the tree."""
+        if name not in self._manifests:
+            found = []
+            for folder, dirs, files in os.walk(self.root):
+                dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith("."))
+                if name in files:
+                    rel = Path(os.path.relpath(Path(folder) / name, self.root)).as_posix()
+                    found.append(rel)
+            self._manifests[name] = found
+        return self._manifests[name]
+
+    def pytest_module(self, dotted: str) -> tuple[str, list[str]] | None:
+        """Find the longest dotted prefix that is a ``.py`` file. Return it, as pytest names it, and the rest."""
+        return self._cached(("pytest", dotted), lambda: self._pytest_module(dotted))
+
+    def _pytest_module(self, dotted: str) -> tuple[str, list[str]] | None:
+        parts = dotted.split(".")
+        if not dotted or any(part in ("", "..") for part in parts):
+            return None
+        for end in range(len(parts), 0, -1):
+            rel = "/".join(parts[:end]) + ".py"
+            if relative_path(rel, root=self.root) and self._holds(rel):
+                return rel, parts[end:]
+        return None
+
+    def _holds(self, rel: str) -> bool:
+        """True when the tree holds the file ``rel`` that pytest names: the view when there is one, else the root."""
+        if self.view is not None:
+            return self.view.find(rel) is not None
+        return self._in_root(rel)
+
+    def go_file(self, package: str, test: str) -> str | None:
+        """Find the ``_test.go`` file of ``package`` that declares ``func test(``."""
+        return self._cached(("go", package, test), lambda: self._go_file(package, test))
+
+    def _go_file(self, package: str, test: str) -> str | None:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", test):
+            return None
+        declares = re.compile(rb"^func\s+" + re.escape(test.encode()) + rb"\s*\(", re.MULTILINE)
+        for mod_file in self.manifests("go.mod"):
+            match = re.search(rb"^module\s+\"?([^\s\"]+)", self._text(mod_file) or b"", re.MULTILINE)
+            if not match:
+                continue
+            module = match.group(1).decode("utf-8", errors="replace")
+            if package == module:
+                sub = ""
+            elif package.startswith(module + "/"):
+                sub = package[len(module) + 1:]
+            else:
+                continue
+            parent = Path(mod_file).parent.as_posix()
+            folder = "/".join(p for p in ("" if parent == "." else parent, sub) if p)
+            if folder and relative_path(folder, root=self.root) is None:
+                return None
+            names = self._listing(folder)
+            if names is None:
+                return None
+            for name in names:
+                rel = f"{folder}/{name}" if folder else name
+                if name.endswith("_test.go") and declares.search(self._text(rel) or b""):
+                    return rel
+        return None
+
+    def _crate_dirs(self) -> dict[str, str]:
+        return self._cached(("crates",), self._read_crate_dirs)
+
+    def _read_crate_dirs(self) -> dict[str, str]:
+        crates: dict[str, str] = {}
+        for rel in self.manifests("Cargo.toml"):
+            try:
+                data = tomllib.loads((self._text(rel) or b"").decode("utf-8"))
+            except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+                continue
+            name = data.get("package", {}).get("name") if isinstance(data.get("package"), dict) else None
+            if isinstance(name, str):
+                folder = Path(rel).parent.as_posix()
+                crates.setdefault(name, "" if folder == "." else folder)
+                crates.setdefault(name.replace("-", "_"), "" if folder == "." else folder)
+        return crates
+
+    def rust_file(self, binary_id: str, test: str) -> str | None:
+        """Find the file that declares the nextest test ``test`` of ``binary_id``."""
+        return self._cached(("rust", binary_id, test), lambda: self._rust_file(binary_id, test))
+
+    def _rust_file(self, binary_id: str, test: str) -> str | None:
+        crate, _, kind = binary_id.partition("::")
+        crates = self._crate_dirs()
+        if crate not in crates:
+            return None
+        base = crates[crate]
+
+        def join(*parts: str) -> str:
+            return "/".join(p for p in (base, *parts) if p)
+
+        if not kind:
+            entries = [join("src", "lib.rs")]
+        elif kind.startswith("bin/"):
+            name = kind[4:]
+            entries = [join("src", "bin", f"{name}.rs"), join("src", "bin", name, "main.rs")]
+            if name in (crate, crate.replace("_", "-")):
+                entries.insert(0, join("src", "main.rs"))
+        else:
+            folder = {"example": "examples", "bench": "benches"}.get(kind.partition("/")[0], "tests")
+            name = kind.partition("/")[2] if "/" in kind else kind
+            entries = [join(folder, f"{name}.rs"), join(folder, name, "main.rs")]
+        entry = next((e for e in entries if relative_path(e, root=self.root) and self._in_root(e)), None)
+        if entry is None:
+            return None
+        parts = test.split("::")
+        modules, leaf = parts[:-1], parts[-1]
+        entry_path = Path(entry)
+        module_base = entry_path.parent if entry_path.name in ("lib.rs", "main.rs", "mod.rs") else (
+            entry_path.parent / entry_path.stem)
+        found = entry
+        for end in range(len(modules), 0, -1):
+            stem = (module_base / "/".join(modules[:end])).as_posix()
+            hit = next((c for c in (f"{stem}.rs", f"{stem}/mod.rs")
+                        if relative_path(c, root=self.root) and self._in_root(c)), None)
+            if hit:
+                found = hit
+                break
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", leaf):
+            return None
+        declares = re.compile(rb"\bfn\s+" + re.escape(leaf.encode()) + rb"\b")
+        return found if declares.search(self._text(found) or b"") else None
