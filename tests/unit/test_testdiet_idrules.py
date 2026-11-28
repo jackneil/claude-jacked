@@ -1,0 +1,138 @@
+"""The exact two-way accounting of the ID rules of a batch: the truth table of round 4 (rulings 38, 46, 47 and 52).
+
+Each case is one batch: the before and after sides (multisets, ruling 38),
+the rows, and the full set of lines that ``reconcile`` must give. An empty
+set is a batch that passes. The rules:
+
+- Each removal and each arrival of a test is explained, exactly.
+- A row that is not consolidate keeps the count: when its old ID loses c
+  tests (before minus after, plus the arrivals that other rows claim into
+  that ID), each of its new IDs gains exactly c. A rename cycle uses the
+  count before the batch.
+- A consolidate row merges: each of its new IDs gains exactly one test,
+  and two or more consolidate rows that name one new ID share that test.
+- A restore claims the arrivals of its ID that are left after the claims
+  of the other rows. There must be at least one: the restored test is
+  added in batch N.
+- A row explains only the removals and the arrivals of its own batch.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.unit.test_testdiet_collect import BASE_IDS, NEW, SUBTRACTS, applied, check, static_merge_line
+from tests.unit.test_testdiet_ledger import SUBJECT, World, make_row, make_world
+
+A, B, X = SUBJECT, SUBTRACTS, NEW
+Y = "tests/test_calc.py::test_math_two"
+Z = "tests/test_calc.py::test_new"
+C = "tests/test_calc.py::test_c"
+BASE = sorted(BASE_IDS)
+REASON = "the coverage diff showed that it guards a real bug"
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch) -> World:
+    return make_world(tmp_path, monkeypatch)
+
+
+def _without(ids, *gone):
+    """``ids`` with one test of each ID of ``gone`` taken out (a multiset difference)."""
+    found = list(ids)
+    for test_id in gone:
+        found.remove(test_id)
+    return found
+
+
+def _consolidate(key, test_id, new, **over):
+    return applied(key, test_id, mark="consolidate", kind="shape", renamed_to=[new], **over)
+
+
+def _rename(key, test_id, news, mark="retain"):
+    return applied(key, test_id, mark=mark, kind=None, renamed_to=list(news))
+
+
+def _restore(key, test_id):
+    return make_row(key, test_id, "retain", None, status="applied", batch=2, restore_reason=REASON)
+
+
+def _protected_line(mark):
+    return f"a protected {mark} row must have the status proposed"
+
+
+def _count_line(count, old, new, gained):
+    return (f"the row renames {count} tests of {old} away, so its new ID {new} must gain {count} in batch 1, and it "
+            f"gained {gained}: a rename keeps the count of its tests, and only a consolidate row can merge tests")
+
+
+RESTORE_LINE = (f"the row restores the test {A}, and batch 2 added no test of that ID that another row does not claim: "
+                "the restored test must be added in batch 2")
+
+#: name: (the rows, the before side, the after side, the batch, the set of (row key or None, line))
+CASES = {
+    "T1-two-consolidates-share-one-new-test": (
+        lambda: [_consolidate("R001", A, X), _consolidate("R002", B, X)],
+        BASE, [*_without(BASE, A, B), X], 1, set()),
+    "T2-two-speed-rows-merge": (
+        lambda: [_rename("R001", A, [X], "speed"), _rename("R002", B, [X], "speed")],
+        BASE, [*_without(BASE, A, B), X, X], 1, {("R001", static_merge_line(X)), ("R002", static_merge_line(X))}),
+    "T3-a-rename-of-two-duplicates-keeps-the-count": (
+        lambda: [_rename("R001", A, [X])], [*BASE, A], [*_without(BASE, A), X, X], 1, set()),
+    "T4-a-rename-of-two-duplicates-to-one-test": (
+        lambda: [_rename("R001", A, [X])], [*BASE, A], [*_without(BASE, A), X], 1,
+        {("R001", _count_line(2, A, X, 1))}),
+    "T5-a-consolidate-of-two-duplicates": (
+        lambda: [_consolidate("R001", A, X)], [*BASE, A], [*_without(BASE, A), X], 1, set()),
+    "T6-a-split-of-one-test": (
+        lambda: [_rename("R001", A, [X, Y], "speed")], BASE, [*_without(BASE, A), X, Y], 1, set()),
+    "T7-a-split-of-two-duplicates": (
+        lambda: [_rename("R001", A, [X, Y], "speed")], [*BASE, A], [*_without(BASE, A), X, X, Y, Y], 1, set()),
+    "T8-a-restore-whose-arrival-another-row-claims": (
+        lambda: [_restore("R001", A), dict(_rename("R002", B, [A]), batch=2)],
+        _without(BASE, A), [*_without(BASE, A, B), A], 2, {("R001", RESTORE_LINE)}),
+    "T9-a-restore-of-a-test-that-was-not-added": (
+        lambda: [_restore("R001", A)], BASE, BASE, 2, {("R001", RESTORE_LINE)}),
+    "T10-a-rename-whose-new-id-gains-nothing": (
+        lambda: [_rename("R001", A, [X])], BASE, _without(BASE, A), 1,
+        {("R001", f"the new ID {X} of renamed_to is not in the tests after batch 1")}),
+    "T11-an-arrival-with-no-row": (
+        lambda: [], BASE, [*BASE, Z], 1,
+        {(None, f"the test {Z} is new after batch 1, and no applied row of batch 1 names it in renamed_to or "
+                "restores it")}),
+    "T12-a-removal-with-no-row": (
+        lambda: [], BASE, _without(BASE, A), 1,
+        {(None, f"the test {A} is gone after batch 1, and no applied delete, consolidate or rename row of batch 1 "
+                "names it")}),
+    "T13-one-delete-row-of-two-duplicates": (
+        lambda: [applied("R001", A, kind="shape", keeper=None)], [*BASE, A], _without(BASE, A), 1, set()),
+    "T14-a-protected-merge-of-two-consolidates": (
+        lambda: [_consolidate("R001", A, X, protected="security"), _consolidate("R002", B, X)],
+        BASE, [*_without(BASE, A, B), X], 1, {("R001", _protected_line("consolidate"))}),
+    "T14-a-protected-consolidate-of-two-duplicates": (
+        lambda: [_consolidate("R001", A, X, protected="security")], [*BASE, A], [*_without(BASE, A), X], 1,
+        {("R001", _protected_line("consolidate"))}),
+    "T14-a-protected-delete-of-two-duplicates": (
+        lambda: [applied("R001", A, kind="shape", keeper=None, protected="security")], [*BASE, A],
+        _without(BASE, A), 1, {("R001", _protected_line("delete"))}),
+    "T14-a-proposed-protected-delete-keeps-its-tests": (
+        lambda: [make_row("R001", A, kind="shape", protected="security", status="proposed", batch=1)],
+        [*BASE, A], [*BASE, A], 1, set()),
+    # Ruling 52: the delete row of batch 1 cut one test of two with the ID A. It does not explain the removal of the
+    # second one in batch 2: batch 2 needs its own row.
+    "R52-a-cut-row-explains-only-its-own-batch": (
+        lambda: [applied("R001", A, kind="shape", keeper=None)], BASE, _without(BASE, A), 2,
+        {(None, f"the test {A} is gone after batch 2, and no applied delete, consolidate or rename row of batch 2 "
+                "names it")}),
+    "swap-a-rename-cycle-uses-the-count-before": (
+        lambda: [_rename("R001", A, [B]), _rename("R002", B, [A])], BASE, BASE, 1, set()),
+    "chain-a-rename-onto-an-id-that-a-rename-gives-away": (
+        lambda: [_rename("R001", A, [C]), _rename("R002", B, [A])], BASE, [*_without(BASE, B), C], 1, set()),
+}
+
+
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_the_id_rules_explain_each_removal_and_each_arrival_exactly(world, name):
+    rows, before, after, batch, expected = CASES[name]
+    problems = check(world, before, after, rows(), batch=batch)
+    assert {(problem.row, problem.text) for problem in problems} == expected

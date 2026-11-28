@@ -351,7 +351,7 @@ def test_a_batch_that_deletes_an_ignored_nextest_test_with_no_row_is_a_problem(w
                                                              runner="nextest"))
     problems = reconcile(sides, make_ledger(world, []), 2, world.place)
     assert f"the test {ignored} is gone after batch 2, and no applied delete, consolidate or rename row of batch 2 " \
-           "or before names it" in texts(problems)
+           "names it" in texts(problems)  # ruling 52: a row explains only its own batch
 
 JSON_LISTER = ("import pathlib, sys\n"
                "sys.stdout.write(pathlib.Path(sys.argv[1]).read_text())\n")
@@ -504,7 +504,7 @@ def test_a_vitest_batch_that_removes_one_of_two_tests_with_one_title_needs_a_row
     sides, baseline_run = _duplicate_sides(world, tmp_path)
     problems = reconcile(sides, make_ledger(world, [], baseline_run=baseline_run), 1, world.place)
     assert texts(problems) == [f"1 of the 2 tests with the ID {DUPLICATE} is gone after batch 1, and no applied "
-                               "delete, consolidate or rename row of batch 1 or before names it"]
+                               "delete, consolidate or rename row of batch 1 names it"]
     row = applied("R001", DUPLICATE, kind="duplicate", keeper="src/duplicate.test.js > passes")
     assert reconcile(sides, make_ledger(world, [row], baseline_run=baseline_run), 1, world.place) == []
 
@@ -527,7 +527,7 @@ def test_a_second_test_with_an_id_that_was_there_is_new_and_needs_a_row(world):
 def test_a_removal_with_no_row_is_a_problem(world):
     problems = check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [])
     assert texts(problems) == [f"the test {SUBJECT} is gone after batch 1, and no applied delete, consolidate or "
-                               "rename row of batch 1 or before names it"]
+                               "rename row of batch 1 names it"]
 
 
 def test_an_applied_delete_row_whose_test_is_still_collected_is_a_problem(world):
@@ -598,23 +598,23 @@ def test_a_row_that_renames_a_test_to_its_own_id_cannot_open_a_rename_onto_it(wo
 
 
 def test_a_removal_after_a_restore_needs_a_new_row(world):
-    # The newest counted row of a test decides: the delete row of batch 1 does not explain a removal after
-    # the restore of batch 2.
+    # Ruling 52: a row explains only its own batch, so neither the delete row of batch 1 nor the restore of batch 2
+    # explains a removal in batch 3.
     r1 = applied("R001", SHAPE, kind="shape", batch=1, keeper=None)
     r2 = make_row("R002", SHAPE, "retain", None, status="applied", batch=2, restore_reason="it guards a real bug")
     assert texts(check(world, BASE_IDS, BASE_IDS - {SHAPE}, [r1, r2], batch=3)) == [
-        f"the test {SHAPE} is gone after batch 3, and its newest applied row (batch 2) does not cut it or give "
-        "it a new ID"]
+        f"the test {SHAPE} is gone after batch 3, and no applied delete, consolidate or rename row of batch 3 "
+        "names it"]
 
 
 def test_a_removal_after_a_rename_gave_the_id_to_another_test_needs_a_new_row(world):
-    # The ID went away in batch 1 (R001) and came back in batch 2 as the new ID of SUBTRACTS (R002):
-    # the rename row of batch 1 does not explain its removal in batch 3.
+    # The ID went away in batch 1 (R001) and came back in batch 2 as the new ID of SUBTRACTS (R002). Ruling 52: the
+    # rows of batches 1 and 2 do not explain its removal in batch 3.
     first = applied("R001", SHAPE, mark="retain", kind=None, renamed_to=[NEW], batch=1)
     second = applied("R002", SUBTRACTS, mark="retain", kind=None, renamed_to=[SHAPE], batch=2)
     assert texts(check(world, BASE_IDS, BASE_IDS - {SHAPE}, [first, second], batch=3)) == [
-        f"the test {SHAPE} is gone after batch 3, and a row of batch 2 gave it as a new ID after its newest "
-        "applied row (batch 1): it needs a new delete, consolidate or rename row"]
+        f"the test {SHAPE} is gone after batch 3, and no applied delete, consolidate or rename row of batch 3 "
+        "names it"]
 
 
 def test_ids_refuses_a_counted_row_that_breaks_a_static_rule(world):
@@ -662,16 +662,14 @@ def test_two_speed_rows_cannot_merge_two_protected_tests(world):
 
 @pytest.mark.parametrize("mark", ["retain", "consolidate"])
 def test_one_row_whose_new_id_has_two_tests_after_the_batch(world, mark):
-    # Ruling 46 (one row whose new ID more than one test has after the batch merges tests) and R3-11 (the rows give
-    # one test to a new ID, so the second test of that ID has no row; before, only membership was checked).
+    # R3-11, and ruling 46 as amended in round 4: a rename of one test gives its new ID one test (it keeps the
+    # count), and a consolidate row gives one, so the second test of that ID has no row. The count is the rule:
+    # the old line "2 tests have its new ID" is gone (a rename of two duplicates to two tests is no merge).
     kind = "shape" if mark == "consolidate" else None
     row = applied("R001", SUBJECT, mark=mark, kind=kind, renamed_to=[NEW])
     problems = check(world, BASE_IDS, [*(BASE_IDS - {SUBJECT}), NEW, NEW], [row])
-    assert (f"2 tests with the ID {NEW} are new after batch 1, and the rows of batch 1 give that ID 1: 1 more test "
-            "has no row") in texts(problems, None)
-    dynamic = (f"the row is a part of a merge: 2 tests have its new ID {NEW} after batch 1, and a merge is a cut, so "
-               "only a consolidate row can merge tests")
-    assert (dynamic in texts(problems, "R001")) == (mark != "consolidate")
+    assert texts(problems) == [f"2 tests with the ID {NEW} are new after batch 1, and the rows of batch 1 give that "
+                               "ID 1: 1 more test has no row"]
 
 
 def test_a_self_rename_does_not_explain_a_removal(world):
