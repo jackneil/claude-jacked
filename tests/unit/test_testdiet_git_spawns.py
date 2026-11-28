@@ -142,3 +142,17 @@ def test_the_answers_of_a_command_scope_do_not_outlive_it(tmp_path, monkeypatch)
     tree.work_tree_top(top)
     tree.common_dir(top)
     assert len(seen) == 4, _names(seen)  # outside a command, each call asks git
+
+
+def test_the_count_leaves_out_the_add_retry_of_a_git_before_2_34(tmp_path, monkeypatch):
+    # The argv of the add that read_tree_id runs, as git gets it; a git before 2.34 refuses --sparse, and tree.py runs
+    # the same call with no --sparse. Only that retry is left out of the count.
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    seen = _git_processes(monkeypatch)
+    tree.read_tree_id(top)
+    sparse = next(argv for argv in seen if argv[-1] == "--sparse" and "add" in argv)
+    retry = sparse[:-1]
+    write = next(argv for argv in seen if "write-tree" in argv)
+    assert _retries([sparse, retry, write]) == 1
+    assert _retries([sparse, write]) == 0 and _retries([retry, write]) == 0
