@@ -24,7 +24,7 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import baseline, history, ids, ledger, ledger_rows, privacy, store, tree
+from jacked.testdiet import baseline, history, ids, ledger, ledger_rows, listing, privacy, store, tree
 from jacked.testdiet.junit import read_junit
 from jacked.testdiet.idset import IdSet, RefError, Sides, id_set, side_files
 from jacked.testdiet.ledger_model import baseline_files, file_of, resolve_files
@@ -142,7 +142,7 @@ def has(problems, row, fragment: str) -> bool:
 ])
 def test_a_listing_error_holds_its_line_number_and_no_text(runner, text, line):
     with pytest.raises(ListingError) as caught:
-        ids.ids_from_listing(runner, text, root=Path(REPORT_ROOT))
+        listing.ids_from_listing(runner, text, root=Path(REPORT_ROOT))
     assert caught.value.line == line
     assert f"line {line}" in str(caught.value)
     assert "ImportError" not in str(caught.value) and "no config" not in str(caught.value)
@@ -166,7 +166,7 @@ def test_file_of_gives_the_file_that_the_recorder_gives_for_each_case_of_a_real_
 def test_file_of_gives_the_file_of_each_id_of_a_real_listing(runner):
     files = {case.file for case in read_junit(fixture_reports(runner), root=fixture_project(runner),
                                               report_root=REPORT_ROOT).tests}
-    listed = ids.ids_from_listing(runner, fixture_listing(runner), root=Path(REPORT_ROOT))
+    listed = listing.ids_from_listing(runner, fixture_listing(runner), root=Path(REPORT_ROOT))
     assert listed and {file_of(runner, test_id) for test_id in listed} <= files
 
 
@@ -295,13 +295,13 @@ def test_a_stop_signal_after_the_list_command_stores_nothing(repo, here, monkeyp
         leaked.append(number)
 
     previous = signal.signal(signal.SIGTERM, caught)
-    real = ids.ids_from_listing
+    real = listing.ids_from_listing
 
     def signal_then_read(*args, **kwargs):
         os.kill(os.getpid(), signal.SIGTERM)  # collect's handler holds it: the list command is done
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(ids, "ids_from_listing", signal_then_read)
+    monkeypatch.setattr(listing, "ids_from_listing", signal_then_read)
     try:
         result = invoke("collect", "--runner", "pytest", "--", *lister())
         restored = signal.getsignal(signal.SIGTERM)
@@ -929,7 +929,7 @@ def test_the_real_vitest_listing_omits_the_skipped_test_that_its_report_holds():
     report = read_junit(fixture_reports("vitest"), root=fixture_project("vitest"), report_root=REPORT_ROOT)
     skipped = [case.id for case in report.tests if case.state == "skipped"]
     assert skipped == ["src/sample.test.js > skipped"]
-    listed = ids.ids_from_listing("vitest", fixture_listing("vitest"), root=Path(REPORT_ROOT))
+    listed = listing.ids_from_listing("vitest", fixture_listing("vitest"), root=Path(REPORT_ROOT))
     assert listed and skipped[0] not in listed
     assert "vitest" in ids.LISTING_OMITS_SKIPPED
 
@@ -1509,7 +1509,7 @@ def _shapes_cases():
 def test_the_captured_module_skip_is_a_skipped_test_that_the_listing_omits():
     module = [case for case in _shapes_cases() if case.id == "tests/test_mod.py"]
     assert [(case.state, case.file) for case in module] == [("skipped", "tests/test_mod.py")]
-    listed = ids.ids_from_listing("pytest", fixture_listing("pytest_shapes"), root=fixture_project("pytest_shapes"))
+    listed = listing.ids_from_listing("pytest", fixture_listing("pytest_shapes"), root=fixture_project("pytest_shapes"))
     assert "tests/test_mod.py" not in listed and "tests/test_ok.py::test_ok" in listed
 
 

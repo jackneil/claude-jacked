@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from jacked.testdiet.ids import detect_runner, ids_from_listing, normalize
+from jacked.testdiet.ids import detect_runner, normalize
+from jacked.testdiet.listing import ids_from_listing
 from jacked.testdiet.junit import read_junit
 from jacked.testdiet.model import ListingError
 from jacked.testdiet.privacy import Machine
@@ -248,10 +249,10 @@ def test_the_go_lookup_lists_a_package_folder_one_time(tmp_path, monkeypatch):
 
 
 def test_a_playwright_location_needs_ascii_digits():
-    from jacked.testdiet import ids
+    from jacked.testdiet import listing
 
-    assert ids._PLAYWRIGHT_LOCATION.match("a.spec.ts:12:3 › t")
-    assert ids._PLAYWRIGHT_LOCATION.match("a.spec.ts:١٢:3 › t") is None
+    assert listing._PLAYWRIGHT_LOCATION.match("a.spec.ts:12:3 › t")
+    assert listing._PLAYWRIGHT_LOCATION.match("a.spec.ts:١٢:3 › t") is None
 
 
 class _View:

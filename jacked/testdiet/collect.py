@@ -25,7 +25,7 @@ from pathlib import Path
 
 import click
 
-from jacked.testdiet import history, ids, process, record, store, tree
+from jacked.testdiet import history, ids, listing, process, record, store, tree
 from jacked.testdiet.ledger import (
     link_problem,
     load_ledger,
@@ -48,7 +48,7 @@ from jacked.testdiet.reconcile import reconcile
 
 #: The runners whose list command names no ID for each test. Their refs are runs of the full gate.
 NO_LISTING = ("jest", "go")
-#: The runners whose list command gives one ID for each test, skipped tests too (``ids.ids_from_listing``).
+#: The runners whose list command gives one ID for each test, skipped tests too (``listing.ids_from_listing``).
 #: A runner of ``ids.LISTING_OMITS_SKIPPED`` (vitest) has run refs only (ruling 37).
 LISTED = ("pytest", "playwright", "nextest")
 
@@ -127,7 +127,7 @@ def _collect(argv: list[str], cwd: Path, runner: str, signals: process.Signals) 
         return stop, None
     try:
         # No set: an ID that the listing gives two times names two tests (ruling 38).
-        found = sorted(ids.ids_from_listing(runner, text, root=top))
+        found = sorted(listing.ids_from_listing(runner, text, root=top))
     except ListingError as exc:
         exited = "" if code == 0 else f" (the list command exited with {code})"
         emit(f"the {runner} listing holds an error at line {exc.line}{exited}, so collect stores nothing. Run the "

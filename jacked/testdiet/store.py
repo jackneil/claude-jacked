@@ -65,7 +65,7 @@ class Collection:
     ``folder`` is the folder that the command ran in, relative to the top of
     the work tree ("." at the top). ``command_sha`` is ``tree.command_sha``
     of the command and that folder. ``ids`` are sorted, in the form of
-    ``ids.ids_from_listing``. An ID that the listing gives two times is in
+    ``listing.ids_from_listing``. An ID that the listing gives two times is in
     ``ids`` two times: it names two tests (ruling 38).
     """
 
