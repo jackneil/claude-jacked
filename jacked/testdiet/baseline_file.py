@@ -142,14 +142,20 @@ def head_evidence(check: Check) -> tuple[dict | None, str]:
 
 
 def _work_tree_line(ledger_dir: Path, committed: Mapping, rel: str) -> str | None:
-    """The line when the evidence file of the work tree is missing or is not the evidence of HEAD."""
+    """The line when the evidence file of the work tree is missing, does not parse, or is not the evidence of HEAD."""
     try:
         fd = open_no_link(ledger_dir, (EVIDENCE_NAME,))
     except OSError:
         return f"the baseline evidence {one_line(rel)} is not in the work tree as HEAD holds it: {_COMMIT}"
     with os.fdopen(fd, "rb") as handle:
         here = handle.read()
-    if parse_object(here, "the baseline evidence in the work tree") != committed:
+    try:
+        copy = parse_object(here, "the baseline evidence in the work tree")
+    except LedgerError:
+        # HEAD holds good evidence (it parsed), so the fix is the copy of HEAD, not a new write.
+        return (f"the baseline evidence {one_line(rel)} in the work tree does not parse, so restore it from HEAD "
+                f"(git checkout HEAD -- {one_line(rel)}), then run ledger verify")
+    if copy != committed:
         return f"the baseline evidence {one_line(rel)} in the work tree is not the one of HEAD: {_COMMIT}"
     return None
 

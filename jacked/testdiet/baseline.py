@@ -7,8 +7,9 @@ and ``record.seen_answer`` for that identity gives a run: the newest run of
 the identity decides. The rule is the rule of ``seen``, never a copy.
 
 ``load_baseline`` reads the baseline from the store. ``jacked tests ids``
-reads it there, and at batch 1 it writes what the checks read as the
-baseline evidence of the run folder (``baseline_file``). ``ledger verify``
+reads it there. At each batch where the store and the evidence of HEAD
+differ, it writes what the checks read as the baseline evidence of the run
+folder (``baseline_file``). ``ledger verify``
 of a ledger in the work tree reads that evidence from HEAD (ruling 53), so
 it needs no history store.
 """
@@ -115,32 +116,50 @@ def needs_evidence(value: Mapping) -> bool:
                                           for row in rows)
 
 
-def write_evidence(store_path: Path, runs: Sequence[RunMeta] | None, place: tuple[Path, str],
-                   value: dict, *, when_changed: bool = False) -> tuple[bool, str | None]:
+@dataclass(frozen=True)
+class EvidencePlace:
+    """Where ``write_evidence`` reads the baseline and writes its evidence.
+
+    ``store`` is the history store, ``top`` the top of the work tree and
+    ``folder`` the run folder. ``runs`` is the one read of the store, or
+    None to read it. ``found`` is the baseline that the caller has read
+    (``ids`` reads it in ``reconcile``), or None to read it here.
+    """
+
+    store: Path
+    top: Path
+    folder: str
+    runs: Sequence[RunMeta] | None = None
+    found: Baseline | None = None
+
+
+def write_evidence(where: EvidencePlace, value: dict, *, when_changed: bool = False) -> tuple[bool, str | None]:
     """Write the baseline evidence of the ledger ``value`` to its run folder, and its SHA-256 to ``value``.
 
-    ``jacked tests ids`` and ``jacked tests ledger baseline`` call it.
-    ``place`` is the top of the work tree and the run folder. ``runs`` is
-    the one read of the store, or None to read it. The evidence is what the
-    checks read of the baseline run of the store (``load_baseline``), so
-    ``ledger verify`` needs no store. ``when_changed`` (``ids``) compares it
-    with the evidence of HEAD first: when the two are the same and the ledger
-    holds their SHA-256, it writes nothing. So after an ``ids``, the store
-    and the evidence agree. It gives (True when it wrote the evidence, None),
-    or (False, the one line of the cause); then it writes nothing.
+    ``jacked tests ids`` and ``jacked tests ledger baseline`` call it. The
+    evidence is what the checks read of the baseline run of the store
+    (``load_baseline``), so ``ledger verify`` needs no store.
+    ``when_changed`` (``ids``) compares it with the evidence of HEAD first:
+    when the two are the same and the ledger holds their SHA-256, it writes
+    nothing. So after an ``ids``, the store and the evidence agree. It gives
+    (True when it wrote the evidence, None), or (False, the one line of the
+    cause); then it writes nothing.
     """
-    found, reason = load_baseline(store_path, value, store.read_runs(store_path) if runs is None else runs)
+    found, reason = where.found, ""
+    if found is None:
+        runs = store.read_runs(where.store) if where.runs is None else where.runs
+        found, reason = load_baseline(where.store, value, runs)
     if found is None:
         return False, f"{reason}, so the baseline evidence cannot be written"
     data = baseline_file.evidence_bytes(baseline_file.to_evidence(found, value))
     sha = hashlib.sha256(data).hexdigest()
-    if when_changed and value.get("baseline_sha") == sha and baseline_file.head_bytes(*place) == data:
+    if when_changed and value.get("baseline_sha") == sha and baseline_file.head_bytes(where.top, where.folder) == data:
         return False, None
     line = baseline_file.private_line(data, full=True)
     if line is not None:
         return False, line
     try:
-        baseline_file.write_evidence(Path(place[0]), place[1], data)
+        baseline_file.write_evidence(Path(where.top), where.folder, data)
     except (LedgerError, OSError) as exc:
         return False, f"the baseline evidence cannot be written ({error_text(exc)})"
     value["baseline_sha"] = sha

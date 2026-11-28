@@ -170,6 +170,10 @@ AFTER = {
     "work-tree-missing": lambda w, v: ((w.ledger_dir / "baseline.json").unlink(),
                                        f"the baseline evidence {REL} is not in the work tree as HEAD holds it: "
                                        f"{COMMIT}")[1],
+    # F5 of the review: a work-tree copy that does not parse gets its own fix, not the write line.
+    "work-tree-broken": lambda w, v: ((w.ledger_dir / "baseline.json").write_bytes(b"{not json"),
+                                      f"the baseline evidence {REL} in the work tree does not parse, so restore it "
+                                      f"from HEAD (git checkout HEAD -- {REL}), then run ledger verify")[1],
 }
 
 
@@ -218,7 +222,7 @@ def test_the_writer_refuses_evidence_that_holds_a_private_value_and_writes_nothi
                     tests=[make_case(test_id, "/home/zed9/repo/" + file, 1.0, state)
                            for test_id, file, state in BASE_TESTS])
     value = make_ledger(world, [covered_row(world)], baseline_run=run_id, evidence=False)
-    _, line = baseline.write_evidence(world.store, None, (world.top, RUN_FOLDER), value)
+    _, line = baseline.write_evidence(baseline.EvidencePlace(world.store, world.top, RUN_FOLDER), value)
     assert line == "the baseline evidence holds a private value of this machine"
     assert not (world.ledger_dir / "baseline.json").exists() and "baseline_sha" not in value
 
@@ -228,7 +232,7 @@ def test_the_writer_refuses_a_link_in_place_of_the_evidence(world, tmp_path):
     target.write_bytes(b"")
     (world.ledger_dir / "baseline.json").symlink_to(target)
     value = make_ledger(world, [covered_row(world)], evidence=False)
-    _, line = baseline.write_evidence(world.store, None, (world.top, RUN_FOLDER), value)
+    _, line = baseline.write_evidence(baseline.EvidencePlace(world.store, world.top, RUN_FOLDER), value)
     assert line is not None and line.startswith("the baseline evidence cannot be written ("), line
     assert target.read_bytes() == b"" and "baseline_sha" not in value
 
@@ -474,3 +478,18 @@ def test_ids_runs_the_full_check_on_the_proof_patch_of_each_counted_row(world, m
     assert result.exit_code == 1
     assert result.stderr.splitlines() == ["jacked tests: R001: the proof patch file holds a private value of this "
                                           "machine"], result.stderr
+
+
+def test_ids_reads_the_baseline_one_time(world, monkeypatch):
+    # F5 of the review: reconcile read the baseline for its checks, then the writer of the evidence read it again.
+    calls = []
+    real = baseline.load_baseline
+    monkeypatch.setattr(baseline, "load_baseline", lambda *args: calls.append(args[1].get("baseline_run")) or
+                        real(*args))
+    row = prove(world, make_row("R001", "tests/test_shape.py::test_shape_one", kind="shape", batch=1),
+                subject="passed")
+    before = start(world, [row])
+    after = apply_batch(world, 1, lambda: git(world.repo, "rm", "-q", "tests/test_shape.py"))
+    result = check_ids(before, after, ledger_file(world))
+    assert result.exit_code == 0, result.stderr
+    assert calls == [world.baseline]

@@ -52,7 +52,7 @@ from jacked.testdiet.model import ListingError, emit, error_text, git_name, one_
 from jacked.testdiet.batch_history import LEDGER_NAME, committed_problems, history_problems
 from jacked.testdiet.idset import RefError, Sides, id_set
 from jacked.testdiet.ledger_command import open_run_ledger
-from jacked.testdiet.reconcile import reconcile
+from jacked.testdiet.reconcile import check_batch
 
 #: The runners whose list command names no ID for each test. Their refs are runs of the full gate.
 NO_LISTING = ("jest", "go")
@@ -265,7 +265,7 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
     try:
         problems, sides = _check_refs(request, led)
         if sides is not None and not problems:
-            problems = reconcile(sides, value, batch, place)
+            problems, found = check_batch(sides, value, batch, place)
     except tree.TreeError as exc:
         problems, sides = [Problem(None, f"git cannot check the batch ({error_text(exc)})")], None
     if problems:
@@ -274,7 +274,8 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
     wrote = False
     if baseline.needs_evidence(value):
         # Each ids compares the store with the evidence of HEAD, and writes it again when they differ (ruling 53).
-        wrote, line = baseline.write_evidence(Path(place.store), sides.runs, (top, folder), value, when_changed=True)
+        where = baseline.EvidencePlace(Path(place.store), top, folder, runs=sides.runs, found=found)
+        wrote, line = baseline.write_evidence(where, value, when_changed=True)
         if line is not None:
             print_problems([Problem(None, line)])
             return 1

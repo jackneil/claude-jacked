@@ -48,6 +48,16 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
 
     It never raises: a check that cannot run is a problem too.
     """
+    return check_batch(sides, ledger, batch, place)[0]
+
+
+def check_batch(sides: Sides, ledger: Mapping, batch: int,
+                place: LedgerPlace) -> tuple[list[Problem], baseline.Baseline | None]:
+    """``reconcile``, and the baseline that a check read (None when no check read it).
+
+    ``ids`` gives that baseline to the writer of the evidence, so it reads
+    the baseline one time.
+    """
     check = Check(ledger=ledger, place=place, full_privacy=True)  # ids writes the ledger: the full privacy check
     found: list[Problem] = []
     base = _Baseline(place, ledger, sides.runs)
@@ -60,12 +70,12 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
         dead = _dead_target_problems(sides, check, batch, base)
         found += id_problems(sides, check.rows, batch)
         found += dead + deleted_problems(sides, check, batch, base.get)
-        found += renamegate.rename_problems(place, ledger, sides, check.rows, batch)
+        found += renamegate.rename_problems(renamegate.GateRun(place, ledger, sides, batch), check.rows)
     except Exception as exc:  # noqa: BLE001 -- a check that cannot run fails the batch, never a traceback
         logger.debug("reconcile: a check stopped", exc_info=True)
         found.append(Problem(None, f"a check of the batch stopped ({error_text(exc)}), so batch {batch} "
                                    "is not checked"))
-    return base.problems + found
+    return base.problems + found, base.value
 
 
 class _Baseline:

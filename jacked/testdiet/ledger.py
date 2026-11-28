@@ -157,19 +157,6 @@ def _same(a: Path, b: Path) -> bool:
         return False
 
 
-def outside_run_folder(place: LedgerPlace, expected: str, actual: str) -> list[str]:
-    """The paths that differ between the trees ``expected`` and ``actual`` and are not files of the run.
-
-    The files of the run are ``ledger.json``, ``report.html``,
-    ``baseline.json`` and ``proofs/<row key>.patch`` of the run folder
-    ``docs/test-diet/<name>``.
-    Each other path counts as outside, a path in the run folder too. A
-    ledger outside the work tree, or in a folder that is not a run folder,
-    has no run file. A tree that git cannot find raises ``TreeError``.
-    """
-    return outside_paths(Path(place.top), run_folder(place), expected, actual)
-
-
 #: The default of ``verify_ledger``: it reads the run folder itself.
 _READ_FOLDER = object()
 

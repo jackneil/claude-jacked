@@ -126,7 +126,11 @@ def baseline_command(path: Path) -> int:
     """Write the baseline evidence of the ledger at ``path`` and its ``baseline_sha``: exit 0, else exit 1.
 
     The baseline run must be in the history store of this clone and prove the
-    base tree. On a failure one line prints, and nothing is written.
+    base tree. The ledger and each proof patch must hold no private value of
+    this machine. Each problem prints one line. When a check fails, nothing
+    is written. When the ledger cannot be written after the evidence, the new
+    evidence stays in the run folder with no ``baseline_sha`` that names it,
+    so ``ledger verify`` refuses it until the command passes.
     """
     opened = open_run_ledger(path, "ledger baseline writes the baseline evidence of a run folder")
     if opened is None:
@@ -139,7 +143,7 @@ def baseline_command(path: Path) -> int:
     if private:
         print_problems(private)
         return 1
-    _, line = baseline.write_evidence(Path(place.store), None, (Path(place.top), folder), value)
+    _, line = baseline.write_evidence(baseline.EvidencePlace(Path(place.store), Path(place.top), folder), value)
     if line is None:
         try:
             save_ledger(Path(place.top), (*folder.split("/"), "ledger.json"), value)

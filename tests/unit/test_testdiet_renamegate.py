@@ -249,8 +249,26 @@ def test_a_test_that_a_run_does_not_show_never_has_the_cases_of_the_old_test(tmp
         sides = Sides(before=replace(before, cases={} if then is None else before.cases),
                       after=replace(after, cases={} if now is None else after.cases), runs=())
         place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
-        found = renamegate.rename_problems(place, make_ledger(None, [row]), sides, [("R001", row)], 2)
+        found = renamegate.rename_problems(renamegate.GateRun(place, make_ledger(None, [row]), sides, 2),
+                                           [("R001", row)])
         assert [(p.row, p.text) for p in found] == [("R001", gate_line(old, new, why))], found
+
+
+def test_the_gate_builds_one_tree_lookup_for_each_tree(tmp_path, monkeypatch):
+    # F5 of the review: _path_of built a new GitTreeLookup (one full git ls-tree) for each ID. A split row of a Go
+    # test reads the before tree one time and the after tree for each new ID: one lookup for each tree is enough.
+    _, _, old, new, _ = RUNNERS["go"]
+    top, (c1, t1, c2, t2) = _repo(tmp_path, monkeypatch, "go", _after("go", "same"))
+    built = []
+    real = renamegate.GitTreeLookup
+    monkeypatch.setattr(renamegate, "GitTreeLookup", lambda where, tree_hash: built.append(tree_hash) or
+                        real(where, tree_hash))
+    row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2,
+                   renamed_to=[new, f"{new}Too", f"{new}Also"], protected=PROTECTED)
+    sides = Sides(before=_side("go", old, c1, t1), after=_side("go", new, c2, t2), runs=())
+    place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+    renamegate.rename_problems(renamegate.GateRun(place, make_ledger(None, [row]), sides, 2), [("R001", row)])
+    assert sorted(built) == sorted([t1, t2])
 
 
 #: A mark on the renamed test itself (its own decorator) is a part of its print, so it is a body change.

@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -191,7 +192,7 @@ def commit_evidence(world: World, data: dict) -> str | None:
     """Write and commit the baseline evidence of ``data`` (or remove a stale one); None, or the line of the writer."""
     path = world.ledger_dir / "baseline.json"
     rel = path.relative_to(world.top).as_posix()
-    _, line = baseline.write_evidence(world.store, None, (world.top, rel.rsplit("/", 1)[0]), data) \
+    _, line = baseline.write_evidence(baseline.EvidencePlace(world.store, world.top, rel.rsplit("/", 1)[0]), data) \
         if baseline.needs_evidence(data) else (False, "no row needs the baseline")
     if line is None:
         git(world.top, "add", "--", rel)
@@ -580,6 +581,21 @@ def test_a_skipped_test_in_a_row_of_a_different_kind_is_refused(store):
 @pytest.mark.parametrize("form", ["skip", "src/legacy.py", "src/legacy.py::old_func"])
 def test_a_complete_dead_target_row_on_a_green_baseline_is_ready(store, repo, form):
     assert ledger.verify_ledger(make_ledger(store, [dead_row(store, form)]), store.place) == []
+
+
+@pytest.mark.parametrize("form,checks", [("skip", 0), ("src/legacy.py::old_func", 0), ("src/legacy.py", 1)])
+def test_the_dead_target_check_asks_for_a_tree_only_after_a_read_fails(store, monkeypatch, form, checks):
+    # F5 of the review: the check ran git rev-parse for base_tree and for the tree of each row before any read. Now a
+    # tree is checked only after a read of it gives no answer: a path form reads "no such path" from the base tree,
+    # so it asks one time whether that tree is there; the other forms ask nothing on the happy path.
+    value = make_ledger(store, [dead_row(store, form)])
+    asked = []
+    real = treefiles.has_tree
+    monkeypatch.setattr(treefiles, "has_tree", lambda top, tree_hash: (
+        asked.append(tree_hash) if sys._getframe(1).f_globals["__name__"].endswith("deadtarget") else None)
+        or real(top, tree_hash))
+    assert ledger.verify_ledger(value, store.place) == []
+    assert len(asked) == checks, asked
 
 
 def test_a_skip_row_whose_test_is_skipped_in_each_recorded_run_is_ready(store):
@@ -1054,8 +1070,9 @@ def test_a_ledger_in_tests_cannot_hide_a_test_edit_in_the_chain(repo):
     problems = ledger.verify_ledger(make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)}), place)
     assert ("the before tree of batch 1 differs from base_tree outside the run files: 2 paths, such as "
             "tests/unit/ledger.json") in texts(problems, None)
-    assert ledger.outside_run_folder(place, repo.base_tree, before) == ["tests/unit/ledger.json",
-                                                                       "tests/unit/test_x.py"]
+    # A folder that is not a run folder has no run file (verify reads the paths through outside_paths).
+    assert ledger.outside_paths(repo.top, None, repo.base_tree, before) == ["tests/unit/ledger.json",
+                                                                           "tests/unit/test_x.py"]
 
 
 def _ledger_commit(world: World, name: str = "ledger.json", text: bytes = b"{}\n") -> tuple[str, str]:
@@ -1149,19 +1166,19 @@ def test_a_chain_link_that_differs_only_by_the_three_run_files_passes(repo):
     _write(repo.repo, {f"{RUN_FOLDER}/ledger.json": b"{}\n", f"{RUN_FOLDER}/report.html": b"<p>r</p>\n",
                        f"{RUN_FOLDER}/proofs/R001.patch": b"--- a\n+++ b\n"})
     _, before = commit_all(repo.repo, "the three run files")
-    assert ledger.outside_run_folder(repo.place, repo.base_tree, before) == []
+    assert ledger.outside_paths(repo.top, RUN_FOLDER, repo.base_tree, before) == []
     data = with_history(repo, make_ledger(repo, [_tier(1)], batches={"1": _entry(before, before)}))
     assert ledger.verify_ledger(data, repo.place) == []
     _write(repo.repo, {f"{RUN_FOLDER}/proofs/notes.patch": b"x\n", f"{RUN_FOLDER}/proofs/R1.patch": b"x\n"})
     _, after = commit_all(repo.repo, "two names that are not run files")
-    assert ledger.outside_run_folder(repo.place, before, after) == [f"{RUN_FOLDER}/proofs/R1.patch",
-                                                                   f"{RUN_FOLDER}/proofs/notes.patch"]
+    assert ledger.outside_paths(repo.top, RUN_FOLDER, before, after) == [f"{RUN_FOLDER}/proofs/R1.patch",
+                                                                        f"{RUN_FOLDER}/proofs/notes.patch"]
 
 
 def test_a_path_whose_name_only_starts_with_the_run_folder_name_is_outside_it(repo):
     _write(repo.repo, {f"{RUN_FOLDER}x/ledger.json": b"{}\n", f"{RUN_FOLDER}/ledger.json": b"{}\n"})
     _, changed = commit_all(repo.repo, "two folders")
-    assert ledger.outside_run_folder(repo.place, repo.base_tree, changed) == [f"{RUN_FOLDER}x/ledger.json"]
+    assert ledger.outside_paths(repo.top, RUN_FOLDER, repo.base_tree, changed) == [f"{RUN_FOLDER}x/ledger.json"]
 
 
 def test_a_tree_of_the_chain_that_git_cannot_find_is_refused(repo):

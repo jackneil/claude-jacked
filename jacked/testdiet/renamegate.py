@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from jacked.testdiet import ids, loss_scan, renamefacts, store, treefiles
@@ -50,35 +51,57 @@ _APPROVAL = ("a rename of a protected test that changes more than its name needs
              "the row the status proposed and keep the test as it is")
 
 
-def rename_problems(place: LedgerPlace, ledger: Mapping, sides: Sides, rows: Sequence[tuple[str, Mapping]],
-                    batch: int) -> list[Problem]:
-    """One problem for each new ID of a protected rename row of batch ``batch`` that is not the old test.
+@dataclass
+class GateRun:
+    """One run of the gate on batch ``batch``: the ledger at ``place`` and the sides of the batch.
+
+    It keeps what the run reads one time: one ``GitTreeLookup`` for each
+    tree (a full ``git ls-tree``), and the run facts (``renamefacts``),
+    which read the store only when a side is a collection.
+    """
+
+    place: LedgerPlace
+    ledger: Mapping
+    sides: Sides
+    batch: int
+    lookups: dict[str, GitTreeLookup] = field(default_factory=dict)
+    facts: renamefacts.Facts | None = None
+
+    def lookup(self, tree_hash: str) -> GitTreeLookup:
+        if tree_hash not in self.lookups:
+            self.lookups[tree_hash] = GitTreeLookup(Path(self.place.top), tree_hash)
+        return self.lookups[tree_hash]
+
+    def run_facts(self) -> renamefacts.Facts:
+        if self.facts is None:
+            runs = self.sides.runs if self.sides.runs is not None else store.read_runs(Path(self.place.store))
+            self.facts = renamefacts.Facts(Path(self.place.store), runs, self.ledger.get("gate_command_sha"))
+        return self.facts
+
+
+def rename_problems(gate: GateRun, rows: Sequence[tuple[str, Mapping]]) -> list[Problem]:
+    """One problem for each new ID of a protected rename row of the batch of ``gate`` that is not the old test.
 
     ``rows`` are the valid rows (``Check.rows``). A row counts when it is
-    applied in batch ``batch``, is not a cut row, has ``protected``, and
-    names a new ID in ``renamed_to``. The body comes first, then the cases
-    that the runs show (``renamefacts``). The store is read only when a
-    side is a collection and a body is the same.
+    applied in the batch, is not a cut row, has ``protected``, and names a
+    new ID in ``renamed_to``. The body comes first, then the cases that the
+    runs show (``renamefacts``).
     """
     problems: list[Problem] = []
-    facts: renamefacts.Facts | None = None
-    top = Path(place.top)
+    sides = gate.sides
     for label, row in rows:
         news = protected_renames(row)
-        if row["status"] != "applied" or row.get("batch") != batch or not news:
+        if row["status"] != "applied" or row.get("batch") != gate.batch or not news:
             continue
-        old = item_print(top, sides.before, row["id"])
+        old = item_print(gate, sides.before, row["id"])
         for new in news:
-            now = item_print(top, sides.after, new)
+            now = item_print(gate, sides.after, new)
             if old is None or now is None:
                 why = "the tool cannot read both bodies, so it cannot show that the body is the same"
             elif old != now:
                 why = "the body of the new test is not the body of the old test apart from its name"
             else:
-                if facts is None:
-                    runs = sides.runs if sides.runs is not None else store.read_runs(Path(place.store))
-                    facts = renamefacts.Facts(Path(place.store), runs, ledger.get("gate_command_sha"))
-                why = _case_difference(facts, sides, row["id"], new)
+                why = _case_difference(gate.run_facts(), sides, row["id"], new)
             if why is not None:
                 problems.append(Problem(label, f"the row renames the protected test {one_line(row['id'])} to "
                                                f"{one_line(new)}, and {why}: {_APPROVAL}"))
@@ -103,10 +126,11 @@ def _case_difference(facts: renamefacts.Facts, sides: Sides, old: str, new: str)
             f"{renamefacts.describe(now)} for the new test")
 
 
-def item_print(top: Path, side: IdSet, test_id: str) -> str | None:
+def item_print(gate: GateRun, side: IdSet, test_id: str) -> str | None:
     """The print of the test item ``test_id`` of ``side`` with its name removed, from the tree of ``side``, or None."""
-    path = _path_of(Path(top), side, test_id)
-    data = None if path is None else treefiles.blob_at(Path(top), side.tree.tree, path)
+    top = Path(gate.place.top)
+    path = _path_of(gate, side, test_id)
+    data = None if path is None else treefiles.blob_at(top, side.tree.tree, path)
     if data is None:
         return None
     try:
@@ -121,15 +145,16 @@ def item_print(top: Path, side: IdSet, test_id: str) -> str | None:
     return hits[0].item
 
 
-def _path_of(top: Path, side: IdSet, test_id: str) -> str | None:
+def _path_of(gate: GateRun, side: IdSet, test_id: str) -> str | None:
     """The file of ``test_id`` as a path from the top in the tree of ``side``, or None."""
     runner, tree_hash = side.runner, side.tree.tree
     if runner in _FILE_IDS:
         name = file_of(runner, test_id)
         if name is None:
             return None
-        return resolve_files(top, tree_hash, treefiles.file_folder(runner, side.folder), [name]).get(name)
-    lookup = GitTreeLookup(top, tree_hash)
+        found = resolve_files(Path(gate.place.top), tree_hash, treefiles.file_folder(runner, side.folder), [name])
+        return found.get(name)
+    lookup = gate.lookup(tree_hash)
     if runner == "go":
         found = {lookup.go_file(package, func) for package, func in _go_parts(test_id)} - {None}
         return found.pop() if len(found) == 1 else None
