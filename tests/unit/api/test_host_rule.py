@@ -52,19 +52,29 @@ TABLE = [
     ("studio.tailnet-example.ts.net", False, NOT_LOCAL),
     ("100.64.12.7:8321", False, NOT_LOCAL),
     ("192.168.1.50:8321", False, NOT_LOCAL),
-    ("evil.local:8321", True, NOT_LOCAL),
-    ("wpad:8321", True, NOT_LOCAL),
+    # Listening beyond loopback, only this host's own names pass (OWN_NAMES):
+    # a rebound name is refused even while remote access serves the network.
     ("studio:8321", True, NOT_LOCAL),
+    ("STUDIO.local:8321", True, NOT_LOCAL),
+    ("studio.local.:8321", True, NOT_LOCAL),
+    ("mbp:8321", True, NOT_LOCAL),
+    ("evil.local:8321", True, REFUSED),
+    ("wpad:8321", True, REFUSED),
+    ("studio.evil.local:8321", True, REFUSED),
     ("localhost:8321", True, LOCAL),
     ("evil.example.com:8321", True, REFUSED),
 ]
+# The names of this host: the OS host name and the MagicDNS label of tailscale status.
+OWN_NAMES = frozenset({"studio", "mbp"})
 
 
 @pytest.fixture
 def listens(monkeypatch):
+    from jacked.api import security
     from jacked.service import bind
 
     monkeypatch.setattr(bind, "_active_plan", None)
+    monkeypatch.setattr(security, "own_host_names", lambda: OWN_NAMES)
 
     def set_network(network: bool) -> None:
         if network:
@@ -114,7 +124,40 @@ def test_the_local_rule_reads_the_host_header(host, local):
     assert request_is_local(conn, raw_tcp_forward=lambda: False) is local
 
 
-@pytest.mark.parametrize("host", ["studio", "studio:8321", "mymac.local", "box.local.", "studio."])
-def test_network_names_are_allowed_only_while_the_dashboard_listens_beyond_loopback(host):
+@pytest.mark.parametrize("host", ["studio", "studio:8321", "mbp.local", "Studio.local.", "studio."])
+def test_own_network_names_are_allowed_only_while_the_dashboard_listens_beyond_loopback(host, monkeypatch):
+    from jacked.api import security
+
+    monkeypatch.setattr(security, "own_host_names", lambda: OWN_NAMES)
     assert host_header_allowed(host, network_names=True) is True
     assert host_header_allowed(host, network_names=False) is False
+
+
+@pytest.mark.parametrize("host", ["evil.local", "wpad", "evil", "a.studio.local", "studio.evil.local"])
+def test_a_network_name_that_is_not_this_host_is_refused(host, monkeypatch):
+    from jacked.api import security
+
+    monkeypatch.setattr(security, "own_host_names", lambda: OWN_NAMES)
+    assert host_header_allowed(host, network_names=True) is False
+
+
+def test_the_own_names_are_the_host_name_and_the_tailnet_label(monkeypatch):
+    import socket
+
+    from jacked.api import security
+    from jacked.service import tun_mode
+
+    monkeypatch.setattr(socket, "gethostname", lambda: "Jacks-MBP.local")
+    monkeypatch.setattr(tun_mode, "_self_names", frozenset({"studio"}))
+    assert security.own_host_names() == {"jacks-mbp", "studio"}
+
+
+def test_the_status_read_keeps_the_magicdns_label_of_this_node(monkeypatch):
+    import json
+    import subprocess
+
+    from jacked.service import tun_mode
+
+    status = {"TUN": True, "Self": {"DNSName": "Studio.tailnet-example.ts.net.", "HostName": "Jacks-MBP"}}
+    tun_mode.read_userspace(lambda args, timeout: subprocess.CompletedProcess(args, 0, json.dumps(status), ""), 3)
+    assert tun_mode.self_names() == {"studio", "jacks-mbp"}

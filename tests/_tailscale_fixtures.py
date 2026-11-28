@@ -93,6 +93,10 @@ def _fake_tailscale_serve_status(request, monkeypatch):
     # No bind error and no refused CLI is logged yet, so no log test depends on the test order.
     monkeypatch.setattr(serve_config, "_bind_warnings", {})
     monkeypatch.setattr(tailscale_cli, "_logged_refusals", frozenset())
+    # No status read has given this node's names yet (the Host guard reads them).
+    from jacked.service import tun_mode
+
+    monkeypatch.setattr(tun_mode, "_self_names", frozenset())
     monkeypatch.setattr(
         serve_forward,
         "PROBE",

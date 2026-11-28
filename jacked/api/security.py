@@ -25,9 +25,10 @@ on an allowed machine must not become a confused deputy:
   attacker's domain. We reject any Host that is not an IP literal,
   ``localhost`` or ``*.localhost``, ``*.ts.net`` (Tailscale MagicDNS
   FQDNs), or an explicit entry in ``JACKED_ALLOWED_HOSTS``. A single-label
-  name (MagicDNS short names, mDNS) and ``*.local`` (mDNS) pass only while
-  the dashboard listens beyond loopback, because any device on the same
-  link can answer for such a name. Local authority needs a loopback Host
+  name (MagicDNS short names, mDNS) and ``<name>.local`` (mDNS) pass only
+  when the name is this host's own name and the dashboard listens beyond
+  loopback, because any device on the same link can answer for another
+  such name. Local authority needs a loopback Host
   too (``remote_access.why_not_local``), so a rebound page is never the
   person at the machine.
 
@@ -45,6 +46,7 @@ import ipaddress
 import json
 import logging
 import os
+import socket
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -175,12 +177,12 @@ def host_header_allowed(host_header: str, *, network_names: bool | None = None) 
     Allowed forms: IP literals (loopback, LAN, tailnet), ``localhost``,
     ``*.localhost``, ``*.ts.net`` (``tailscale serve`` keeps the Host of a
     tailnet name), and explicit ``JACKED_ALLOWED_HOSTS`` entries.
-    Single-label names (MagicDNS short names, mDNS shorthand) and
-    ``*.local`` names are allowed only when ``network_names`` is True
-    (default: :func:`listens_beyond_loopback`): remote access serves those
-    names. Any device on the same link can answer an mDNS, LLMNR or NBNS
-    lookup of such a name, so on a loopback-only dashboard no client
-    arrives by one, and a rebinding page would (review V2).
+    A single-label name (a MagicDNS short name, mDNS shorthand) or a
+    ``<name>.local`` name is allowed only when it is one of this host's own
+    names (:func:`own_host_names`) and ``network_names`` is True (default:
+    :func:`listens_beyond_loopback`): remote access serves those names. Any
+    device on the same link can answer an mDNS, LLMNR or NBNS lookup of
+    another such name, and a rebinding page would arrive by one (review V2).
     """
     if not host_header:
         return False
@@ -195,9 +197,31 @@ def host_header_allowed(host_header: str, *, network_names: bool | None = None) 
         return True
     if hostname in extra_allowed_hosts():
         return True
-    if hostname.endswith(".local") or "." not in hostname:
-        return listens_beyond_loopback() if network_names is None else network_names
+    label = hostname[: -len(".local")] if hostname.endswith(".local") else hostname
+    if "." not in label:
+        network = listens_beyond_loopback() if network_names is None else network_names
+        return bool(network) and label in own_host_names()
     return False
+
+
+def own_host_names() -> frozenset[str]:
+    """The names of this host that remote access serves, as first labels, lowercased.
+
+    The OS host name, and the MagicDNS name and host name that the last
+    ``tailscale status`` read gave (``jacked.service.tun_mode.self_names``).
+    A rebinding name is not one of them: the host answers its own mDNS name,
+    and the attacker controls only a name that it serves its page from first
+    (review V2 of PR-2). Another name needs ``JACKED_ALLOWED_HOSTS``.
+    """
+    from jacked.service.tun_mode import self_names
+
+    names = set(self_names())
+    try:
+        names.add(socket.gethostname().strip(".").split(".", 1)[0].lower())
+    except OSError:
+        pass
+    names.discard("")
+    return frozenset(names)
 
 
 def origin_allowed(

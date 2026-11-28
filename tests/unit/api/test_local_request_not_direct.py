@@ -45,8 +45,11 @@ def test_a_write_through_a_proxy_on_the_host_is_refused_as_not_direct(db, settin
 
 
 def test_a_write_by_a_name_that_is_not_loopback_is_refused_as_not_direct(db, settings_writes, monkeypatch):  # noqa: F811
+    from jacked.api import security
+
     _remote_access(db, False)
     monkeypatch.setenv("JACKED_HOST", "0.0.0.0")
+    monkeypatch.setattr(security, "own_host_names", lambda: frozenset({"studio"}))
     response = _write(base_url="http://studio.local:8321")
 
     assert response.json()["error"]["code"] == "NOT_DIRECT"

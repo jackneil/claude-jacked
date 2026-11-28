@@ -28,6 +28,30 @@ from collections.abc import Callable
 STATUS_ARGS = ["status", "--json", "--peers=false"]
 # The cause of a status answer with no TUN mode. Values-free.
 NO_TUN_FIELD = "no TUN mode in the status"
+# The first labels of this node's names in the last status that held them:
+# its MagicDNS name (Self.DNSName) and its host name (Self.HostName). The Host
+# guard accepts them (``jacked.api.security.own_host_names``, review V2). Kept
+# in memory only, never logged.
+_self_names: frozenset[str] = frozenset()
+
+
+def self_names() -> frozenset[str]:
+    """The first labels of this node's MagicDNS name and host name, from the last status read."""
+    return _self_names
+
+
+def _keep_self_names(status: dict) -> None:
+    global _self_names
+    node = status.get("Self")
+    if not isinstance(node, dict):
+        return
+    labels = {
+        value.strip(".").split(".", 1)[0].lower()
+        for value in (node.get("DNSName"), node.get("HostName"))
+        if isinstance(value, str) and value.strip(".")
+    }
+    if labels:
+        _self_names = frozenset(labels)
 
 
 def read_userspace(run: Callable, timeout: float) -> tuple[bool | None, str | None]:
@@ -36,7 +60,9 @@ def read_userspace(run: Callable, timeout: float) -> tuple[bool | None, str | No
     ``run(args, timeout)`` runs the tailscale CLI. The cause is values-free
     (an exception type name, the exit code, "not a JSON object" or
     :data:`NO_TUN_FIELD`): the CLI text can hold host names, so jacked never
-    keeps it. An answer that does not say the mode is no answer (fail closed).
+    keeps it, apart from the first labels of this node's own names
+    (:func:`self_names`). An answer that does not say the mode is no answer
+    (fail closed).
 
     >>> import subprocess, json
     >>> def cli(text, code=0):
@@ -60,6 +86,7 @@ def read_userspace(run: Callable, timeout: float) -> tuple[bool | None, str | No
         return None, type(exc).__name__
     if not isinstance(status, dict):
         return None, "not a JSON object"
+    _keep_self_names(status)
     tun = status.get("TUN")
     if not isinstance(tun, bool):
         return None, NO_TUN_FIELD

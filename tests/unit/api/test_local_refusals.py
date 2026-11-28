@@ -78,15 +78,18 @@ def test_a_settings_change_under_a_forward_names_the_forward(db, caplog, tailsca
 
 def test_a_settings_change_by_a_name_that_is_not_loopback_names_the_host_rule(db, caplog, monkeypatch):  # noqa: F811
     _remote_access(db, False)
-    monkeypatch.setenv("JACKED_HOST", "0.0.0.0")  # the dashboard serves network names
+    from jacked.api import security
+
+    monkeypatch.setenv("JACKED_HOST", "0.0.0.0")  # the dashboard serves its network names
+    monkeypatch.setattr(security, "own_host_names", lambda: frozenset({"studio"}))
     caplog.set_level(logging.INFO, logger="jacked.api.mutation_gate")
-    client = TestClient(app, base_url="http://evil.local:8321", client=PEER)
+    client = TestClient(app, base_url="http://studio.local:8321", client=PEER)
 
     assert _send(client, *GRANT).status_code == 403
     lines = _denied(caplog)
     assert len(lines) == 1
     assert "host_not_loopback (host not loopback)" in lines[0]
-    assert "evil.local" not in lines[0]  # values-free: the line never names the Host
+    assert "studio.local" not in lines[0]  # values-free: the line never names the Host
 
 
 def test_a_local_settings_change_writes_no_audit_line(db, caplog):  # noqa: F811
