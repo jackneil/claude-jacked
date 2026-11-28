@@ -3,8 +3,8 @@
 usage.js used to call every non-Codex provider "Anthropic" (an unreported
 window) or "The provider" (a usage block), so a Grok row named the wrong
 company. jacked has no Grok usage reader, so a Grok card showed two empty
-bars that read as 0% used. Evals provider.js, usage.js and panel.js under
-node. Skipped when node is not on PATH.
+bars that read as 0% used. Evals provider.js, usage.js (with usage-windows.js) and
+panel.js under node. Skipped when node is not on PATH.
 """
 import json
 import shutil
@@ -16,6 +16,7 @@ import pytest
 WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
 PROVIDER_JS = WEB_JS / "util" / "provider.js"
 USAGE_JS = WEB_JS / "components" / "usage.js"
+USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 GROUPING_JS = WEB_JS / "util" / "account-grouping.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
 ACCOUNTS_JS = WEB_JS / "components" / "accounts.js"
@@ -37,6 +38,8 @@ for (const f of __FILES__) eval(fs.readFileSync(f, 'utf8'));
 
 
 def _run(tmp_path, files, snippet):
+    # usage.js draws each bar with the window helpers of usage-windows.js, as on each page.
+    files = [g for f in files for g in ((f, USAGE_WINDOWS_JS) if f == USAGE_JS else (f,))]
     program = _HARNESS.replace("__FILES__", json.dumps([str(f) for f in files])) + "\n" + snippet
     script = tmp_path / "harness.js"
     script.write_text(program, encoding="utf-8")

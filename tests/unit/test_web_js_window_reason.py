@@ -1,6 +1,6 @@
 """The reset column says WHY a usage window has no future reset.
 
-Evals utils.js + usage.js under node and asserts on windowReason() and the
+Evals utils.js + usage.js (with usage-windows.js) under node and asserts on windowReason() and the
 rendered renderUsageBar() HTML: every keeper reason string, the muted
 "last read" form for Codex and stale readings, the compact variant's short
 caption with the full reason in its hover title, and no elapsed marker for a
@@ -17,6 +17,7 @@ import pytest
 WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
 UTILS_JS = WEB_JS / "utils.js"
 USAGE_JS = WEB_JS / "components" / "usage.js"
+USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -28,7 +29,7 @@ eval(fs.readFileSync(__UTILS__, 'utf8'));
 escapeHtml = (s) => String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-eval(fs.readFileSync(__USAGE__, 'utf8'));
+for (const f of __USAGE__) eval(fs.readFileSync(f, 'utf8'));
 const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
 """
 
@@ -43,7 +44,7 @@ FUTURE = "2099-01-01T00:00:00Z"
 def _run(tmp_path, snippet):
     program = (
         _HARNESS.replace("__UTILS__", json.dumps(str(UTILS_JS)))
-        .replace("__USAGE__", json.dumps(str(USAGE_JS)))
+        .replace("__USAGE__", json.dumps([str(USAGE_JS), str(USAGE_WINDOWS_JS)]))
         + "\n" + snippet
     )
     script = tmp_path / "harness.js"

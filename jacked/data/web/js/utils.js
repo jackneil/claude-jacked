@@ -251,7 +251,7 @@ function formatTimeElements(root, nowMs) {
         const el = els[i];
         const data = el.dataset || {};
         if (data.fmt === 'elapsed') {
-            // The same math as the render (usage.js computeElapsedFraction and
+            // The same math as the render (usage-windows.js computeElapsedFraction and
             // elapsedMarkerLeft). After the reset passes there is no marker:
             // the formatter hides it until the boundary render removes it.
             if (typeof computeElapsedFraction !== 'function' || typeof elapsedMarkerLeft !== 'function' || !el.style) continue;

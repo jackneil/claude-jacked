@@ -16,6 +16,7 @@ import pytest
 
 WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
 USAGE_JS = WEB_JS / "components" / "usage.js"
+USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 ACCOUNTS_JS = WEB_JS / "components" / "accounts.js"
 
 pytestmark = pytest.mark.skipif(
@@ -34,7 +35,7 @@ global.escapeHtml = (s) => String(s == null ? '' : s)
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 global.formatResetTime = (iso) => iso ? 'resets soon' : '';
 const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
-eval(fs.readFileSync(__USAGE__, 'utf8'));
+for (const f of __USAGE__) eval(fs.readFileSync(f, 'utf8'));
 eval(fs.readFileSync(__ACCOUNTS__, 'utf8'));
 """
 
@@ -42,7 +43,7 @@ eval(fs.readFileSync(__ACCOUNTS__, 'utf8'));
 def _run(tmp_path, snippet):
     program = (
         _HARNESS
-        .replace("__USAGE__", json.dumps(str(USAGE_JS)))
+        .replace("__USAGE__", json.dumps([str(USAGE_JS), str(USAGE_WINDOWS_JS)]))
         .replace("__ACCOUNTS__", json.dumps(str(ACCOUNTS_JS)))
         + "\n" + snippet
     )

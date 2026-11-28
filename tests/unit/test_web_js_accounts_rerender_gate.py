@@ -29,6 +29,7 @@ SOURCES = [
     WEB_JS / "utils.js",
     WEB_JS / "util" / "provider.js",
     WEB_JS / "components" / "usage.js",
+    WEB_JS / "components" / "usage-windows.js",
     WEB_JS / "components" / "token-pills.js",
     WEB_JS / "components" / "auto-swap.js",
     WEB_JS / "components" / "accounts.js",

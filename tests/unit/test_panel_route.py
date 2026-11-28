@@ -33,6 +33,8 @@ def test_panel_route_loads_required_scripts():
     body = client.get("/panel").text
     # Must pull the reused bar component + the shared grouping util + the renderer
     assert "/js/components/usage.js" in body
+    # usage.js draws each bar with the window helpers of usage-windows.js.
+    assert body.index("/js/components/usage.js") < body.index("/js/components/usage-windows.js") < body.index("/js/components/panel.js")
     assert "/js/util/account-grouping.js" in body
     assert "/js/components/panel.js" in body
     assert "/js/utils.js" in body
