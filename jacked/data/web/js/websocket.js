@@ -111,68 +111,74 @@ const jackedWS = {
 
         // Each handler closes over its own socket and does nothing after
         // that socket is replaced.
-        ws.onopen = () => {
-            if (ws !== this.ws) return;
-            this._clearSocketTimers();
-            this._disconnectHandled = false;
-            this._lastMessageAt = Date.now();
-            this._armSilenceWatchdog(ws);
-            console.log('[WS] Connected');
-            this.reconnectDelay = 1000;  // Reset backoff on successful connect
-            // Stop the fallback polls now that WS is live: each value on
-            // the page has a push event while the socket is open.
-            if (typeof stopPolling === 'function') stopPolling();
-            if (typeof stopLogsFallbackPolling === 'function') stopLogsFallbackPolling();
-            // Fetch fresh account data on reconnect (loadAccounts keeps the
-            // poll schedule of the last usage_poll_updated). The swap log
-            // and the decision log read again too: their events can have
-            // gone by while the socket was closed.
-            if (typeof refreshAndRender === 'function') {
-                refreshAndRender().then(() => {
-                    if (typeof reloadAccountsLogs === 'function') return reloadAccountsLogs();
-                    return null;
-                }).catch((e) => console.error('[WS] Refresh after open failed:', e));
-            }
-        };
-
-        ws.onmessage = (event) => {
-            if (ws !== this.ws) return;
-            this._lastMessageAt = Date.now();  // pings count: they prove the path is live
-            let msg;
-            try {
-                msg = JSON.parse(event.data);
-            } catch {
-                return;
-            }
-            // Skip server keepalive pings silently
-            if (msg.type === 'ping') return;
-
-            const callbacks = this.handlers[msg.type] || [];
-            const wildcards = this.handlers['*'] || [];
-            const handlers = [...callbacks, ...wildcards];
-            this._messageQueue = this._messageQueue.then(async () => {
-                for (const cb of handlers) {
-                    // A message that waited in the queue while its socket
-                    // was replaced is dropped.
-                    if (ws !== this.ws) return;
-                    try { await cb(msg); } catch (e) { console.error('[WS] Handler error:', e); }
-                }
-            });
-        };
-
-        ws.onclose = () => {
-            if (ws !== this.ws) return;
-            console.log('[WS] Disconnected — reconnecting in', this.reconnectDelay + 'ms');
-            this._clearSocketTimers();
-            this._onDisconnected();
-            this._scheduleReconnect();
-        };
-
+        ws.onopen = () => this._onSocketOpen(ws);
+        ws.onmessage = (event) => this._onSocketMessage(ws, event);
+        ws.onclose = () => this._onSocketClose(ws);
         ws.onerror = () => {
             if (ws !== this.ws) return;
             // onclose will fire after onerror, so just close cleanly
             try { ws.close(); } catch {}
         };
+    },
+
+    /** The open handler of one socket (connect). */
+    _onSocketOpen(ws) {
+        if (ws !== this.ws) return;
+        this._clearSocketTimers();
+        this._disconnectHandled = false;
+        this._lastMessageAt = Date.now();
+        this._armSilenceWatchdog(ws);
+        console.log('[WS] Connected');
+        this.reconnectDelay = 1000;  // Reset backoff on successful connect
+        // Stop the fallback polls now that WS is live: each value on
+        // the page has a push event while the socket is open.
+        if (typeof stopPolling === 'function') stopPolling();
+        if (typeof stopLogsFallbackPolling === 'function') stopLogsFallbackPolling();
+        // Fetch fresh account data on reconnect (loadAccounts keeps the
+        // poll schedule of the last usage_poll_updated). The swap log
+        // and the decision log read again too: their events can have
+        // gone by while the socket was closed.
+        if (typeof refreshAndRender === 'function') {
+            refreshAndRender().then(() => {
+                if (typeof reloadAccountsLogs === 'function') return reloadAccountsLogs();
+                return null;
+            }).catch((e) => console.error('[WS] Refresh after open failed:', e));
+        }
+    },
+
+    /** The message handler of one socket: each message runs its handlers in the queue. */
+    _onSocketMessage(ws, event) {
+        if (ws !== this.ws) return;
+        this._lastMessageAt = Date.now();  // pings count: they prove the path is live
+        let msg;
+        try {
+            msg = JSON.parse(event.data);
+        } catch {
+            return;
+        }
+        // Skip server keepalive pings silently
+        if (msg.type === 'ping') return;
+
+        const callbacks = this.handlers[msg.type] || [];
+        const wildcards = this.handlers['*'] || [];
+        const handlers = [...callbacks, ...wildcards];
+        this._messageQueue = this._messageQueue.then(async () => {
+            for (const cb of handlers) {
+                // A message that waited in the queue while its socket
+                // was replaced is dropped.
+                if (ws !== this.ws) return;
+                try { await cb(msg); } catch (e) { console.error('[WS] Handler error:', e); }
+            }
+        });
+    },
+
+    /** The close handler of one socket: clean up, then reconnect with backoff. */
+    _onSocketClose(ws) {
+        if (ws !== this.ws) return;
+        console.log('[WS] Disconnected — reconnecting in', this.reconnectDelay + 'ms');
+        this._clearSocketTimers();
+        this._onDisconnected();
+        this._scheduleReconnect();
     },
 
     /**
@@ -326,31 +332,6 @@ const jackedWS = {
         this.handlers[type] = this.handlers[type].filter(cb => cb !== callback);
     },
 };
-
-// ---------------------------------------------------------------------------
-// Persistent credential change toast (non-auto-dismissing)
-// ---------------------------------------------------------------------------
-function showPersistentCredentialToast(timestamp) {
-    const container = document.getElementById('toast-container');
-    if (!container) return;
-
-    // Remove any existing credential toast (no stacking)
-    const existing = container.querySelector('[data-credential-toast]');
-    if (existing) existing.remove();
-
-    const time = timestamp
-        ? new Date(timestamp * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
-        : 'just now';
-
-    const toast = document.createElement('div');
-    toast.className = 'toast border rounded-lg px-4 py-3 text-sm shadow-lg max-w-full md:max-w-sm bg-blue-900 border-blue-700 text-blue-200 flex items-center justify-between gap-3';
-    toast.setAttribute('data-credential-toast', 'true');
-    toast.innerHTML = `
-        <span>Credentials changed at ${escapeHtml(time)}</span>
-        <button class="text-blue-400 hover:text-white text-xs font-medium px-2 py-1 rounded hover:bg-blue-800 transition-colors" onclick="this.closest('.toast').remove()">Dismiss</button>
-    `;
-    container.appendChild(toast);
-}
 
 // ---------------------------------------------------------------------------
 // Default event handlers — registered before connect() is called

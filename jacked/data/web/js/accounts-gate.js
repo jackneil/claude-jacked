@@ -181,7 +181,26 @@ function drawAccountsView() {
         return 'skip';
     }
 
-    const mounted = _accountsGate.markup !== null;
+    const saved = _saveAccountsViewState(_accountsGate.markup !== null);
+    content.innerHTML = markup;
+    _accountsGate.markup = key;
+    if (typeof bindAccountEvents === 'function') bindAccountEvents();
+    if (typeof bindAutoSwapEvents === 'function') bindAutoSwapEvents();
+
+    _restoreAccountsLogs(saved);
+    _restoreAccountsViewState(saved);
+
+    _afterAccountsDraw(content);
+    return 'write';
+}
+
+/**
+ * Save what a rebuild of #content must keep: the expanded accounts, the
+ * repo groups, the lookup text, the OAuth banner, the open account menu,
+ * and (when the view is mounted) the drawn swap and decision logs.
+ * @param {boolean} mounted
+ */
+function _saveAccountsViewState(mounted) {
     // Save expanded account details
     const expandedDetails = new Set();
     document.querySelectorAll('.account-details:not(.hidden)').forEach(el => {
@@ -212,12 +231,12 @@ function drawAccountsView() {
         const box = document.getElementById('decision-log-container');
         if (box && box.dataset) savedShowAll = box.dataset.showAll;
     }
+    return { expandedDetails, savedRepoGroups, savedLookupValue, savedOauthBanner,
+             savedOpenMenuId, savedLogs, savedShowAll };
+}
 
-    content.innerHTML = markup;
-    _accountsGate.markup = key;
-    if (typeof bindAccountEvents === 'function') bindAccountEvents();
-    if (typeof bindAutoSwapEvents === 'function') bindAutoSwapEvents();
-
+/** Put the saved logs back after a rebuild, or read a log that the page has not drawn yet. */
+function _restoreAccountsLogs({ savedLogs, savedShowAll }) {
     // Restore the logs, or read a log that the page has not drawn yet.
     const swapBox = document.getElementById('swap-history-container');
     if (swapBox) {
@@ -238,7 +257,11 @@ function drawAccountsView() {
             renderDecisionLog('decision-log-container');
         }
     }
+}
 
+/** Put the saved view state back on the rebuilt #content (see _saveAccountsViewState). */
+function _restoreAccountsViewState({ expandedDetails, savedRepoGroups, savedLookupValue,
+                                     savedOauthBanner, savedOpenMenuId }) {
     // Restore expanded details
     expandedDetails.forEach(id => {
         const details = document.querySelector(`.account-details[data-details-id="${id}"]`);
@@ -259,7 +282,7 @@ function drawAccountsView() {
         if (oauthSlot) savedOauthBanner.forEach(node => oauthSlot.appendChild(node));
     }
     // Restore the open account menu on the freshly rendered card. bindAccountEvents()
-    // above dropped the reference to the detached node, so this re-opens against the
+    // (drawAccountsView) dropped the reference to the detached node, so this re-opens against the
     // new DOM. A no-op when that account is gone from the list (deleted or filtered).
     if (savedOpenMenuId !== null && typeof openAccountMenuForId === 'function') {
         openAccountMenuForId(savedOpenMenuId);
@@ -272,9 +295,6 @@ function drawAccountsView() {
         if (sessionsEl) sessionsEl.classList.remove('hidden');
         if (chevron) chevron.classList.add('expanded');
     });
-
-    _afterAccountsDraw(content);
-    return 'write';
 }
 
 /**

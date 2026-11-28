@@ -149,3 +149,28 @@ jackedWS.on('swap_log_changed', async () => {
     if (!document.getElementById('swap-history-container')) return;
     if (typeof reloadSwapLog === 'function') await reloadSwapLog();
 });
+
+// ---------------------------------------------------------------------------
+// Persistent credential change toast (non-auto-dismissing)
+// ---------------------------------------------------------------------------
+function showPersistentCredentialToast(timestamp) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    // Remove any existing credential toast (no stacking)
+    const existing = container.querySelector('[data-credential-toast]');
+    if (existing) existing.remove();
+
+    const time = timestamp
+        ? new Date(timestamp * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+        : 'just now';
+
+    const toast = document.createElement('div');
+    toast.className = 'toast border rounded-lg px-4 py-3 text-sm shadow-lg max-w-full md:max-w-sm bg-blue-900 border-blue-700 text-blue-200 flex items-center justify-between gap-3';
+    toast.setAttribute('data-credential-toast', 'true');
+    toast.innerHTML = `
+        <span>Credentials changed at ${escapeHtml(time)}</span>
+        <button class="text-blue-400 hover:text-white text-xs font-medium px-2 py-1 rounded hover:bg-blue-800 transition-colors" onclick="this.closest('.toast').remove()">Dismiss</button>
+    `;
+    container.appendChild(toast);
+}

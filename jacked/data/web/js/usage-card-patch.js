@@ -139,23 +139,11 @@ function usagePatchedCopy(beforeAccounts, ids, withDetails) {
 }
 
 /**
- * Surgically update usage bars + cache age in an existing card DOM
- * without replacing the entire card (preserves event listeners).
- * Returns true only when it replaced every part that it owns (the bars, the
- * binding bar, the plan label when the event carries a plan, the cache age).
- * A card that lacks a part, or a missing helper, returns false: the caller
- * then leaves the gate as it is, so the next render writes.
- *
- * Depends on data attributes set in accounts.js card template:
- *   [data-usage-container] — wraps 5h + 7d bar elements (children 0, 1)
- *   [data-binding-bar]     — the inline binding-model bar wrapper
- *   [data-plan-label]      — the plan label in the info row
- *   [data-cache-age]       — the cache age span in the info row
+ * Merge a usage event into window.jackedState.accounts. Returns the binding
+ * model of the event and the merged account (the event alone when the state
+ * has no such account).
  */
-function _usageUpdateCardDOM(card, acctData) {
-    if (!acctData || !card) return false;
-    let complete = true;
-
+function _mergeUsageIntoState(acctData) {
     // Resolve the binding model from whichever payload shape arrived: the
     // active-poll payload carries a flat _binding_model; the bulk-refresh
     // payload is the full response with a nested usage.binding_model.
@@ -182,12 +170,14 @@ function _usageUpdateCardDOM(card, acctData) {
     // keeper_state, provider, plan or windows) keeps what the state knows, so
     // the bars keep their window states and the reset column keeps its reason.
     const merged = (window.jackedState && window.jackedState.accounts || []).find(a => a.id === acctData.id) || acctData;
+    return { resolvedBinding, merged };
+}
 
+/** Replace the 5h, 7d and binding-model bars of a card. False when a part or a helper is missing. */
+function _patchUsageBars(card, merged, resolvedBinding, noUsage) {
+    let complete = true;
     // Re-render usage bars using the shared bar helpers (usage.js)
     const usageContainer = card.querySelector('[data-usage-container]');
-    // A provider with no usage reader (Grok) has no bars to replace: its
-    // first children are other rows.
-    const noUsage = typeof providerHasUsage === 'function' && !providerHasUsage(merged);
     const barHelpers = typeof renderUsageBar === 'function' &&
         typeof windowElapsed === 'function' &&
         typeof usageBarOpts === 'function' &&
@@ -225,7 +215,12 @@ function _usageUpdateCardDOM(card, acctData) {
             complete = false;
         }
     }
+    return complete;
+}
 
+/** Replace the plan label of a card. False when the event carries a plan and the card cannot show it. */
+function _patchPlanLabel(card, acctData, merged) {
+    let complete = true;
     // Plan label: only an event that carries a plan changes it. An event
     // without one (the active-poll payload from an older server) keeps the
     // label the card has.
@@ -240,7 +235,12 @@ function _usageUpdateCardDOM(card, acctData) {
             complete = false;
         }
     }
+    return complete;
+}
 
+/** Replace the cache age of a card. False when a card with usage has no cache age part. */
+function _patchCacheAge(card, merged, noUsage) {
+    let complete = true;
     // Update cache age text via data attribute. A provider with no usage
     // reader has no cache age on its card.
     if (!noUsage) {
@@ -255,6 +255,32 @@ function _usageUpdateCardDOM(card, acctData) {
             complete = false;
         }
     }
+    return complete;
+}
+
+/**
+ * Surgically update usage bars + cache age in an existing card DOM
+ * without replacing the entire card (preserves event listeners).
+ * Returns true only when it replaced every part that it owns (the bars, the
+ * binding bar, the plan label when the event carries a plan, the cache age).
+ * A card that lacks a part, or a missing helper, returns false: the caller
+ * then leaves the gate as it is, so the next render writes.
+ *
+ * Depends on data attributes set in accounts.js card template:
+ *   [data-usage-container] — wraps 5h + 7d bar elements (children 0, 1)
+ *   [data-binding-bar]     — the inline binding-model bar wrapper
+ *   [data-plan-label]      — the plan label in the info row
+ *   [data-cache-age]       — the cache age span in the info row
+ */
+function _usageUpdateCardDOM(card, acctData) {
+    if (!acctData || !card) return false;
+    const { resolvedBinding, merged } = _mergeUsageIntoState(acctData);
+    // A provider with no usage reader (Grok) has no bars to replace: its
+    // first children are other rows.
+    const noUsage = typeof providerHasUsage === 'function' && !providerHasUsage(merged);
+    let complete = _patchUsageBars(card, merged, resolvedBinding, noUsage);
+    complete = _patchPlanLabel(card, acctData, merged) && complete;
+    complete = _patchCacheAge(card, merged, noUsage) && complete;
 
     // The patched bars and cache age hold time values with no text yet, and
     // their reset times are new time boundaries.
