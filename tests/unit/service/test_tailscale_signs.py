@@ -329,3 +329,42 @@ def test_a_sign_that_the_owner_removes_lets_the_lock_clear(monkeypatch, store, t
     assert _reads(probe, clock, 2) == [FORWARDED, NOT_FORWARDED]
     assert not _stored(tmp_path).exists()
     assert probe.state(PORT) == NOT_FORWARDED
+
+
+# --- Round 4, addition 1: which sign paths are constants of the code ------------
+
+
+def test_on_windows_an_installer_path_from_program_files_is_not_a_constant(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setenv("ProgramFiles", r"D:\Apps")
+    present = {r"D:\Apps\Tailscale\tailscale.exe", r"C:\Program Files\Tailscale\tailscale.exe"}
+
+    signs = _raw_signs_with(present, folders=frozenset({r"D:\Apps\Tailscale"}))
+
+    assert [(sign.kind, sign.fixed) for sign in signs] == [
+        ("installer path", False),
+        ("installer path", True),
+        ("install folder", False),
+    ]
+    assert [sign.card() for sign in signs][:2] == [
+        "installer path (the jacked log shows its path)",
+        r"installer path C:\Program Files\Tailscale\tailscale.exe",
+    ]
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_every_other_sign_path_is_a_constant(monkeypatch, platform):
+    """The sockets, the staying signs and the home signs show constant text:
+    the home signs show "~/..." or "$XDG_DATA_HOME/...", never the home value."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setenv("HOME", "/home/owner")
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+
+    signs = _REAL_SIGNS(exists=lambda path: True, isdir=lambda path: True, service=lambda: True)
+
+    assert signs and all(sign.fixed for sign in signs)
+    assert not [sign for sign in signs if "/home/owner" in sign.card()]

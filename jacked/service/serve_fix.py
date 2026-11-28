@@ -50,9 +50,13 @@ def raw_tcp_forward_fix() -> dict | None:
     the reason is "no CLI found, and a sign of Tailscale". Then
     ``cli_signs`` names the signs that jacked found, ``cli_unchecked`` the
     paths that it could not check (ruling R4-b), ``cli_folders`` the folders
-    where this process looks for the CLI, and ``cli_fix`` how to make it
-    findable. They come from the check (``ServeForwardProbe.cli_evidence``),
+    where the jacked service looks for the CLI, and ``cli_fix`` how to make it
+    findable. The signs come from the check (``ServeForwardProbe.cli_evidence``),
     so the card names what decided the state and a GET does no scan (R4-h).
+    Each field holds constants of the code only (``Sign.card`` and
+    ``tailscale_cli.card_cli_folders``): under a raw TCP forward the card can
+    go to a relayed tailnet device. The log names the live folders (round 4,
+    addition 1).
     """
     port = serve_forward.service_port()
     if serve_forward.PROBE.state(port) != serve_forward.FORWARDED:
@@ -60,7 +64,8 @@ def raw_tcp_forward_fix() -> dict | None:
     fix = serve_forward.PROBE.fix_for(port)
     keeping, cause = serve_forward.PROBE.kept()
     cli_not_found = keeping and cause == CLI_NOT_FOUND
-    found, unchecked, folders = serve_forward.PROBE.cli_evidence() if cli_not_found else ((), (), ())
+    found, unchecked, _ = serve_forward.PROBE.cli_evidence() if cli_not_found else ((), (), ())
+    card_folders = tailscale_cli.card_cli_folders() if cli_not_found else []
     return {
         "unreadable_store": serve_forward.PROBE.unreadable_store(),
         "off": list(fix["off"]),
@@ -71,8 +76,9 @@ def raw_tcp_forward_fix() -> dict | None:
         "kept_reason": describe_cause(cause) if keeping else None,
         "daemon_down": keeping and cause == NO_DAEMON,
         "cli_not_found": cli_not_found,
-        "cli_signs": [str(sign) for sign in found],
-        "cli_unchecked": [str(sign) for sign in unchecked],
-        "cli_folders": list(folders),
-        "cli_fix": tailscale_cli.cli_fix(list(folders)) if cli_not_found else None,
+        # Constants of the code only: the card can go to a relayed tailnet device.
+        "cli_signs": [sign.card() for sign in found],
+        "cli_unchecked": [sign.card() for sign in unchecked],
+        "cli_folders": card_folders,
+        "cli_fix": tailscale_cli.cli_fix(card_folders) if cli_not_found else None,
     }

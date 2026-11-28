@@ -143,6 +143,61 @@ def test_the_fix_reads_the_folders_it_is_given(monkeypatch):
 # --- The locator searches each folder that the card names ---------------------------
 
 
+# --- The card names constants of the code only (round 4, addition 1) ------------
+#
+# Under a raw TCP forward jacked cannot tell a local viewer from a relayed
+# tailnet device, so the card never gets the live PATH of this process or a
+# value from the environment: only the service PATH, the installer folders and
+# sign paths that are constants of the code. The log keeps the live folders.
+
+
+@pytest.mark.parametrize(
+    ("platform", "installer_folders"),
+    [
+        ("darwin", ["/Applications/Tailscale.app/Contents/MacOS", "~/Applications/Tailscale.app/Contents/MacOS"]),
+        ("linux", ["/snap/bin", "/run/current-system/sw/bin", "/nix/var/nix/profiles/default/bin", "/home/linuxbrew/.linuxbrew/bin"]),
+        ("freebsd14", ["/snap/bin", "/run/current-system/sw/bin", "/nix/var/nix/profiles/default/bin", "/home/linuxbrew/.linuxbrew/bin"]),
+        ("win32", [r"C:\Program Files\Tailscale"]),
+    ],
+)
+def test_the_card_folders_are_the_service_path_then_the_installer_folders(monkeypatch, platform, installer_folders):
+    _on(monkeypatch, platform, ["/opt/private/bin", "/home/owner/.grok/bin"])
+    monkeypatch.setenv("ProgramFiles", r"D:\Apps")
+    monkeypatch.setenv("USERPROFILE", r"C:\Users\owner")
+
+    assert tailscale_cli.card_cli_folders() == _service_path(platform) + installer_folders
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "freebsd14"])
+def test_under_the_service_path_the_card_folders_are_the_searched_folders(monkeypatch, platform):
+    """The card names the folders of the jacked service: with the service PATH,
+    they are the folders that the locator searches."""
+    _on(monkeypatch, platform, _service_path(platform))
+
+    assert tailscale_cli.card_cli_folders() == tailscale_cli.cli_folders()
+
+
+@pytest.mark.parametrize("platform", ["linux", "darwin", "freebsd14"])
+def test_each_folder_that_the_card_fix_names_is_a_card_folder(monkeypatch, platform):
+    _on(monkeypatch, platform, ["/opt/private/bin", "/home/owner/bin"])
+
+    folders = tailscale_cli.card_cli_folders()
+    named = [folder.rstrip(".") for folder in _FOLDER.findall(tailscale_cli.cli_fix(folders))]
+
+    assert named and set(named) <= set(folders), (named, folders)
+    assert "/opt/private/bin" not in tailscale_cli.cli_fix(folders)
+
+
+def test_a_sign_path_from_the_environment_shows_its_kind_only():
+    found = tailscale_cli.Sign("installer path", r"D:\Apps\Tailscale\tailscale.exe", fixed=False)
+    unchecked = tailscale_cli.Sign("install folder", r"D:\Apps\Tailscale", "PermissionError", fixed=False)
+    constant = tailscale_cli.Sign("LocalAPI socket", "/run/tailscale/tailscaled.sock")
+
+    assert found.card() == "installer path (the jacked log shows its path)"
+    assert unchecked.card() == "install folder (the jacked log shows its path) (PermissionError)"
+    assert constant.card() == str(constant) == "LocalAPI socket /run/tailscale/tailscaled.sock"
+
+
 def _walk(monkeypatch):
     name = "tailscale.exe" if sys.platform == "win32" else "tailscale"
     home = os.environ.get("HOME", "")

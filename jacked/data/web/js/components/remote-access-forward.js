@@ -63,7 +63,11 @@ function _remoteAccessCliEvidence(fix) {
 // branch for no Tailscale on this machine) comes after it (ruling R4-e).
 function _remoteAccessCliFixText(fix, steps) {
     const folders = _remoteAccessList(fix.cli_folders);
-    let main = folders ? ` jacked looks for the tailscale CLI in these folders: ${folders}.` : '';
+    // Constant folders of the jacked service: the card can go to a relayed tailnet
+    // device, so the live folders of this process are only in the log (round 4, addition 1).
+    let main = folders
+        ? ` The jacked service looks for the tailscale CLI in these folders: ${folders}. When you start jacked from a terminal, it can look in other folders. The jacked log names them.`
+        : '';
     if (fix.cli_fix) main += ` To fix this, ${escapeHtml(fix.cli_fix)}. jacked then reads the config at the next check.`;
     if (steps.length) main += ` To turn off the forward, ${steps.join(', and ')}.`;
     let tail = '';

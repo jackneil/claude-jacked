@@ -65,8 +65,10 @@ def test_no_cli_found_names_the_folders_and_how_to_make_the_cli_findable(tmp_pat
             "to this dashboard. Now jacked cannot find the tailscale CLI, so it cannot read the config again.") in html
     assert ("jacked found these Tailscale files on this machine: "
             f"{_code('tailscaled binary /usr/sbin/tailscaled')}, {_code('state folder /var/lib/tailscale')}.") in html
-    assert ("jacked looks for the tailscale CLI in these folders: "
-            f"{_code('/usr/local/bin')}, {_code('/usr/bin')}, {_code('/bin')}, {_code('/snap/bin')}.") in html
+    # Round 4, addition 1: the card names the constant folders of the jacked service.
+    assert ("The jacked service looks for the tailscale CLI in these folders: "
+            f"{_code('/usr/local/bin')}, {_code('/usr/bin')}, {_code('/bin')}, {_code('/snap/bin')}. "
+            "When you start jacked from a terminal, it can look in other folders. The jacked log names them.") in html
     assert ("To fix this, put the tailscale CLI, or a link to it, in /usr/local/bin. "
             "jacked then reads the config at the next check.") in html
     assert f"To turn off the forward, run {_code(OFF)}." in html
@@ -77,7 +79,7 @@ def test_no_cli_found_names_the_folders_and_how_to_make_the_cli_findable(tmp_pat
     # Never the time-out fix: `tailscale serve status --json` works in the owner's shell.
     assert "make sure that" not in html
     assert "did not answer in time" not in html
-    assert "The jacked service looks" not in html  # R4-f: the folders of this process
+    assert "jacked looks for the tailscale CLI" not in html  # the folders are the service's, not this process's
     assert EM_DASH not in html
 
 
