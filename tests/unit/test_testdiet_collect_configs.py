@@ -1,11 +1,10 @@
-"""Tests moved from test_testdiet_collect.py, as they were.
+"""The deletion rule of a batch on real trees: the config files that name the test files, and the doctest files.
 
-The sections: reconcile: the trees.
+The test-file rule itself, on config files in memory, is in test_testdiet_pytest_files.py.
 """
 
 from __future__ import annotations
 
-import subprocess
 from collections import Counter
 
 import pytest
@@ -16,15 +15,10 @@ from jacked.testdiet.ledger_model import Check
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.reconcile import reconcile
 from tests._testdiet import make_case, store_run
-from tests._testdiet_captures import captured
-from tests.unit.test_testdiet_ledger import GATE, World, commit_all, make_ledger
+from tests.unit.test_testdiet_ledger import GATE, commit_all, make_ledger
 
 from tests.unit import test_testdiet_collect as _base
 from tests.unit.test_testdiet_collect import (
-    CAPTURE_SCENARIOS,
-    _REAL_CONFIGS,
-    _REAL_NAMES,
-    _REFUSED_CONFIGS,
     _TESTS_CONFIG,
     _collection,
     _deletion,
@@ -81,76 +75,15 @@ def test_read_ini_reads_each_shape_as_the_pinned_iniconfig_reads_it(text):
     assert found == expected
 
 
-def _real_collect(repo: World, name: str) -> subprocess.CompletedProcess:
-    """Write and commit the files of the scenario ``name``, and give the captured real pytest listing of them.
-
-    Return the commit, and the listing as a finished process (stdout, exit code).
-    """
-    (step,), ((path, code),) = CAPTURE_SCENARIOS[name], captured("pytest_configs", name)
-    for file_name, data in step.files.items():
-        (repo.top / file_name).parent.mkdir(parents=True, exist_ok=True)
-        (repo.top / file_name).write_bytes(data)
-    return subprocess.CompletedProcess(args=[], returncode=code, stdout=path.read_text(encoding="utf-8"), stderr="")
-
-
-@pytest.mark.parametrize("config", sorted(_REFUSED_CONFIGS))
-def test_a_config_that_pytest_refuses_gives_the_default_and_says_that_it_cannot_be_read(repo, config):
-    # So the fail-closed default never stands for a config that a real gate runs with.
-    name = config.split("-", 1)[0]
-    proc = _real_collect(repo, f"refused-{config}")
-    _, tree_hash = commit_all(repo.repo, f"a project with {config}")
-    assert proc.returncode not in (0, 5), proc.stdout + proc.stderr
-    from jacked.testdiet import pytest_files
-
-    rule = pytest_files.file_rule(repo.top, tree_hash, "proj")
-    assert rule.shown() == f"test_*.py *_test.py of the pytest default, because proj/{name} cannot be read"
-
-
-@pytest.mark.parametrize("config", sorted(_REAL_CONFIGS))
-def test_the_patterns_match_the_files_that_a_real_pytest_collects(repo, config):
-    # The lead's check of ruling 41: a real pytest run in the project decides which files it collects.
-    proc = _real_collect(repo, f"real-{config}")
-    _, tree_hash = commit_all(repo.repo, f"a project with {config}")
-    collected = {line.split("::", 1)[0] for line in proc.stdout.splitlines() if "::" in line}
-    assert collected, proc.stdout + proc.stderr
-    from jacked.testdiet import pytest_files
-
-    rule = pytest_files.file_rule(repo.top, tree_hash, "proj")
-    assert {name for name in _REAL_NAMES if rule.is_test_file(f"proj/{name}")} == collected
-
-
-@pytest.mark.parametrize("pattern", ["repo/*.py", "{top}/*.py", "repo/src/*.py"])
-def test_a_pattern_that_names_production_code_through_the_checkout_folder_names_no_test_file(repo, pattern):
-    # The security review of 65925fc2: a pattern with "/" now matches the absolute path, as pytest does, so
-    # "repo/*.py" (the folder of the checkout) names each .py file at the top. The production-name probe ran with
-    # the top "/", so it kept that pattern, and calc.py became a test file that a batch can delete. The probe now
-    # runs under the real top of the work tree, so such a pattern names no test file (it fails closed).
-    from jacked.testdiet import pytest_files
-
-    value = pattern.format(top=repo.top.as_posix())
-    (repo.top / "pytest.ini").write_text(f"[pytest]\npython_files = {value} test_*.py\n", encoding="utf-8")
-    _, tree_hash = commit_all(repo.repo, "a pattern that names the checkout folder")
-    rule = pytest_files.file_rule(repo.top, tree_hash, ".")
-    assert rule.patterns == ("test_*.py",), rule.patterns
-    assert not rule.is_test_file("src/calc.py") and rule.is_test_file("tests/test_calc.py")
-
-
 def doctest_in_source(path: str, shown: str = "test*.txt of the pytest default") -> str:
     return (f"batch 1 deletes {path}, a file of pytest tests that no doctest glob names ({shown}): its tests are "
             "in-source unit tests, so it holds production code, and a batch edits it and never deletes it")
 
 
 @pytest.mark.parametrize("config,gone,shown", [
-    # R3-4: README.md::README.md (a --doctest-glob of the gate command, which a record cannot show) is in-source.
+    # The flow on a real tree; test_testdiet_pytest_files.py holds the table of each glob, on data.
     (None, "README.md", "test*.txt of the pytest default"),
     ("[pytest]\naddopts = --doctest-glob='*.md'\n", "README.md", None),
-    (None, "docs/test_guide.txt", None),
-    # R4-6: a glob of addopts takes the place of the default test*.txt, as in pytest (_pytest/doctest.py:151).
-    ("[pytest]\naddopts = --doctest-glob=*.rst\n", "README.md", "*.rst of pytest.ini"),
-    # R5-7, the ruling 41 guard: a glob that names a production probe name (so each file) names no test file.
-    ("[pytest]\naddopts = --doctest-glob=*\n", "README.md", "no pattern of pytest.ini"),
-    ("[pytest]\naddopts = --doctest-glob=?* --doctest-glob=*.md\n", "README.md", None),
-    ("[pytest]\naddopts = --doctest-glob=?*\n", "docs/notes.txt", "no pattern of pytest.ini"),
 ])
 def test_a_doctest_text_file_is_a_test_file_only_when_a_doctest_glob_names_it(repo, config, gone, shown):
     files = {gone: b">>> 1 + 1\n2\n", "tests/test_keep2.py": b"def test_k():\n    pass\n"}
@@ -189,24 +122,9 @@ def test_a_collection_side_names_the_doctest_text_file_of_its_id(repo, config, s
                                                                                                          shown)])
 
 
-def test_the_doctest_glob_of_addopts_names_the_file_that_a_real_pytest_collects(repo):
-    # R3-4: a real pytest with --doctest-glob='*.md' in addopts gives README.md::README.md, and the rule names it.
-    proc = _real_collect(repo, "doctest-glob-md")
-    _, tree_hash = commit_all(repo.repo, "a project with a doctest in README.md")
-    assert "README.md::README.md" in proc.stdout.splitlines(), proc.stdout + proc.stderr
-    from jacked.testdiet import pytest_files
-
-    rule = pytest_files.file_rule(repo.top, tree_hash, "proj")
-    assert rule.names("proj/README.md") and not pytest_files.FileRule(pytest_files.DEFAULT_PATTERNS,
-                                                                          "d").names("proj/README.md")
-
-
 @pytest.mark.parametrize("gone,shown", [
-    # Ruling 48 (a): a file is a test file only when every config from the gate folder down to its folder names it.
+    # The flow on a real tree; test_testdiet_pytest_files.py holds each file of the table, on data.
     ("proj/tests/test_b.py", "check_*.py test_check_*.py of proj/tests/pytest.ini"),
-    ("proj/tests/check_a.py", "test_*.py *_test.py of the pytest default"),
-    ("proj/tests/test_check_c.py", None),
-    ("proj/other/test_d.py", None),
 ])
 def test_each_config_on_the_path_from_the_gate_folder_must_name_the_file(repo, gone, shown):
     files = {"proj/tests/pytest.ini": b"[pytest]\npython_files = check_*.py test_check_*.py\n", gone:
@@ -241,16 +159,3 @@ def test_collect_refuses_a_pytest_listing_whose_rootdir_is_a_subfolder_with_its_
     # The control: with no path argument, pytest keeps its rootdir at the gate folder, and collect stores the IDs.
     result = invoke("collect", "--runner", "pytest", "--", *_replayed_listing(repo, "world-config-below-control"))
     assert result.exit_code == 0, result.stderr
-
-
-def test_the_config_of_the_gate_folder_wins_over_the_config_above_it(repo):
-    from jacked.testdiet import pytest_files
-
-    files = {"pytest.ini": b"[pytest]\npython_files = top_*.py\n", "app/pytest.ini": b"[pytest]\npython_files = app_*.py\n"}
-    for path, data in files.items():
-        (repo.top / path).parent.mkdir(parents=True, exist_ok=True)
-        (repo.top / path).write_bytes(data)
-    _, tree_hash = commit_all(repo.repo, "two configs")
-    assert pytest_files.file_rule(repo.top, tree_hash, "app").shown() == "app_*.py of app/pytest.ini"
-    assert pytest_files.file_rule(repo.top, tree_hash, ".").shown() == "top_*.py of pytest.ini"
-    assert pytest_files.file_rule(repo.top, tree_hash, "app/sub").shown() == "app_*.py of app/pytest.ini"

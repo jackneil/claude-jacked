@@ -184,23 +184,9 @@ def test_a_batch_cannot_delete_a_production_file_that_holds_a_captured_pytest_te
 
 
 @pytest.mark.parametrize("config,body,gone,shown", [
-    # pytest-django: the project names tests.py (pytest-django FAQ: python_files = tests.py test_*.py *_tests.py).
+    # The flow on a real tree; test_testdiet_pytest_files.py holds the table of each config shape, on data.
     ("pytest.ini", b"[pytest]\npython_files = tests.py test_*.py *_tests.py\n", "app/tests.py", None),
-    ("pytest.ini", b"[pytest]\npython_files = check_*.py\n", "tests/check_a.py", None),
     ("pytest.ini", b"[pytest]\npython_files = check_*.py\n", "tests/test_a.py", "check_*.py of pytest.ini"),
-    ("pytest.ini", b"[pytest]\npython_files = *.py\n", "tests/test_a.py", "no pattern of pytest.ini"),
-    ("pytest.ini", b"[pytest]\npython_files = *.py test_*.py\n", "tests/test_a.py", None),
-    ("pytest.ini", b"# no section: pytest still reads this file, with the default\n", "src/calc_check.py",
-     "test_*.py *_test.py of pytest.ini"),
-    ("pyproject.toml", b"[tool.pytest.ini_options]\npython_files = [\"check_*.py\"]\n", "tests/check_a.py", None),
-    ("pyproject.toml", b"[tool.pytest]\npython_files = [\"check_*.py\"]\n", "tests/check_a.py", None),
-    ("pyproject.toml", b"[project]\nname = \"x\"\n", "tests/check_a.py", "test_*.py *_test.py of the pytest default"),
-    ("pyproject.toml", b"[tool.pytest\n", "tests/check_a.py",
-     "test_*.py *_test.py of the pytest default, because pyproject.toml cannot be read"),
-    ("pytest.toml", b"[pytest]\npython_files = [\"check_*.py\"]\n", "tests/check_a.py", None),
-    ("tox.ini", b"[pytest]\npython_files = check_*.py\n", "tests/check_a.py", None),
-    ("setup.cfg", b"[tool:pytest]\npython_files = tests/check_*.py\n", "tests/check_a.py", None),
-    ("setup.cfg", b"[metadata]\nname = x\n", "tests/check_a.py", "test_*.py *_test.py of the pytest default"),
 ])
 def test_the_pytest_test_files_come_from_the_python_files_of_the_project_config(repo, config, body, gone, shown):
     # Ruling 41: a .py file of pytest tests that no python_files pattern names is production code.

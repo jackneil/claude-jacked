@@ -40,6 +40,7 @@ import os
 import shlex
 import sys
 import tomllib
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 
@@ -150,11 +151,21 @@ def _matches(patterns: tuple[str, ...], path: str, top: str = "/") -> bool:
 
 def file_rule(top: Path, tree_hash: str, folder: str) -> FileRule:
     """The test-file patterns of a gate in ``folder`` (from the top), from the config in the tree ``tree_hash``."""
+    return _first_rule(lambda directory: folder_config(top, tree_hash, directory), folder, str(Path(top)))
+
+
+def files_rule(files: Mapping[str, bytes], folder: str, top: str) -> FileRule:
+    """``file_rule`` on the files ``files`` (each path from the top, and its content), with no git."""
+    return _first_rule(lambda directory: folder_rule(files, directory, top), folder, top)
+
+
+def _first_rule(config_of: Callable[[str], tuple[str, FileRule] | None], folder: str, top: str) -> FileRule:
+    """The rule of the first config from ``folder`` up to the top, as pytest finds its config, or the default."""
     for directory in _folders(folder):
-        found = folder_config(top, tree_hash, directory)
+        found = config_of(directory)
         if found is not None:
             return found[1]
-    return FileRule(DEFAULT_PATTERNS, "the pytest default", top=str(Path(top)))
+    return FileRule(DEFAULT_PATTERNS, "the pytest default", top=top)
 
 
 def path_rules(top: Path, tree_hash: str, folder: str, path: str) -> list[FileRule]:
@@ -164,13 +175,23 @@ def path_rules(top: Path, tree_hash: str, folder: str, path: str) -> list[FileRu
     holds no command text, so a file is a test file only when each of these
     rules names it: it fails closed. ``path`` is from the top.
     """
-    rules = [file_rule(top, tree_hash, folder)]
+    return _path_rules(lambda directory: folder_config(top, tree_hash, directory), folder, path, str(Path(top)))
+
+
+def files_path_rules(files: Mapping[str, bytes], folder: str, path: str, top: str) -> list[FileRule]:
+    """``path_rules`` on the files ``files`` (each path from the top, and its content), with no git."""
+    return _path_rules(lambda directory: folder_rule(files, directory, top), folder, path, top)
+
+
+def _path_rules(config_of: Callable[[str], tuple[str, FileRule] | None], folder: str, path: str,
+                top: str) -> list[FileRule]:
+    rules = [_first_rule(config_of, folder, top)]
     base = "" if folder in ("", ".") else f"{folder}/"
     if not path.startswith(base):
         return rules
     parts = PurePosixPath(path[len(base):]).parts[:-1]
     for end in range(1, len(parts) + 1):
-        found = folder_config(top, tree_hash, base + "/".join(parts[:end]))
+        found = config_of(base + "/".join(parts[:end]))
         if found is not None:
             rules.append(found[1])
     return rules
@@ -188,16 +209,52 @@ def folder_config(top: Path, tree_hash: str, directory: str) -> tuple[str, FileR
 
 @functools.lru_cache(maxsize=256)
 def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileRule] | None:
-    # R4-6: the one listing of the tree says which config files exist, so no git call runs for an absent file, and a
-    # file that the listing holds but git cannot read stops the check (it never falls back to the default).
-    entries = treefiles.tree_entries(Path(top), tree_hash)
+    return folder_rule(_TreeFiles(top, tree_hash), directory, top)
+
+
+class _TreeFiles(Mapping):
+    """The files of the tree ``tree_hash`` as a mapping from a path to its content. A file is read only when asked.
+
+    R4-6: the one listing of the tree says which config files exist, so no
+    git call runs for an absent file, and a file that the listing holds but
+    git cannot read stops the check (it never falls back to the default).
+    """
+
+    def __init__(self, top: str, tree_hash: str) -> None:
+        self.top, self.tree_hash = top, tree_hash
+        self.entries = treefiles.tree_entries(Path(top), tree_hash)
+
+    def __contains__(self, path: object) -> bool:
+        return path in self.entries
+
+    def __getitem__(self, path: str) -> bytes:
+        if path not in self.entries:
+            raise KeyError(path)
+        data = treefiles.blob_at(Path(self.top), self.tree_hash, path)
+        if data is None:
+            raise ConfigReadError(f"git cannot read the pytest config {one_line(path)} of the tree "
+                                  f"{self.tree_hash[:12]}")
+        return data
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.entries)
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+
+def folder_rule(files: Mapping[str, bytes], directory: str, top: str) -> tuple[str, FileRule] | None:
+    """The pytest config file of ``directory`` among ``files`` and its rule, or None. No git.
+
+    ``files`` maps each path from the top to its content; a mapping can
+    read a file only when it is asked for one (``_TreeFiles``). The file is
+    the first of ``CONFIG_NAMES`` in the folder that holds pytest config.
+    """
     for name in CONFIG_NAMES:
         path = name if directory == "." else f"{directory}/{name}"
-        if path not in entries:
+        if path not in files:
             continue
-        data = treefiles.blob_at(Path(top), tree_hash, path)
-        if data is None:
-            raise ConfigReadError(f"git cannot read the pytest config {one_line(path)} of the tree {tree_hash[:12]}")
+        data = files[path]
         try:
             found = _config(name, data)
             if found is not None:

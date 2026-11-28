@@ -87,14 +87,26 @@ def _pytest_in_source(check: Check, sides: Sides, deleted: Sequence[str], batch:
         # Ruling 48 (a): each config on the path from the gate folder down to the file, in both trees.
         rules = [(rule, where) for tree_hash, where in trees
                  for rule in pytest_files.path_rules(top, tree_hash, folder, path)]
-        refused = next(((rule, where) for rule, where in rules if not rule.names(path)), None)
-        if refused is not None:
-            shown = one_line(refused[0].shown(path) + refused[1])
-            what = "python_files pattern" if path.endswith(".py") else "doctest glob"
-            problems.append(Problem(None, f"batch {batch} deletes {one_line(path)}, a file of pytest tests that no "
-                                          f"{what} names ({shown}): its tests are in-source unit tests, "
-                                          "so it holds production code, and a batch edits it and never deletes it"))
+        problems += in_source_problems(path, rules, batch)
     return problems
+
+
+def in_source_problems(path: str, rules: Sequence[tuple[pytest_files.FileRule, str]], batch: int) -> list[Problem]:
+    """Ruling 41: the line of the deleted pytest file ``path`` when a rule of ``rules`` does not name it. No git.
+
+    ``rules`` holds each rule on the path of the file (``pytest_files.path_rules``)
+    with the words of its tree: "" for the before tree, ", in base_tree"
+    for the base tree. The first rule that does not name the file gives the
+    line; when each rule names it, it is a test file, and there is no line.
+    """
+    refused = next(((rule, where) for rule, where in rules if not rule.names(path)), None)
+    if refused is None:
+        return []
+    shown = one_line(refused[0].shown(path) + refused[1])
+    what = "python_files pattern" if path.endswith(".py") else "doctest glob"
+    return [Problem(None, f"batch {batch} deletes {one_line(path)}, a file of pytest tests that no {what} names "
+                          f"({shown}): its tests are in-source unit tests, so it holds production code, and a batch "
+                          "edits it and never deletes it")]
 
 
 def _vitest_in_source(top: Path, tree_hash: str, paths: Sequence[str]) -> set[str]:
