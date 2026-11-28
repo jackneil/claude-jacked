@@ -241,6 +241,13 @@ RUNS = {
                   "tests (such as test_a.py), and pytest can take tests as its rootdir (tests/pyproject.toml); "
                   "jacked tests ids does not accept this run as a ref and never guesses an ID across two rootdirs. "
                   "Run the gate from tests, or give it a selection that names a file outside tests."),
+    # The dotted module is a file below two other folders: pytest's rootdir is one of them, which the report cannot
+    # show, so the run is refused too, and the line counts the other folder.
+    "shifted-two-folders": ({"tests/pytest.ini": b"[pytest]\n", "tests/test_a.py": CLASS_TEST, "other/test_a.py": TEST},
+                            ["tests"],
+                            "the pytest IDs name their files from tests (or 1 other folder), not from the gate "
+                            "folder . (such as test_a.py): pytest took its rootdir from tests/pytest.ini, so run the "
+                            f"gate from tests{RUN_TAIL}"),
     "one-rootdir": ({"tests/test_a.py": CLASS_TEST}, ["tests"], None),
 }
 
@@ -259,22 +266,25 @@ def _run_gate(scratch, monkeypatch, files: dict, args: list[str], kind: tuple = 
             "--junitxml={junit}"]
     result = CliRunner().invoke(main, ["tests", "run", *kind, "--runner", "pytest", "--", *argv],
                                 catch_exceptions=False)
-    return top, result
+    return argv, result
 
 
 @pytest.mark.parametrize("name", sorted(RUNS))
 def test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded(scratch, monkeypatch, name):
     # Ruling 51: the run keeps the gate result and its record (seen and the history read it), and prints the line.
     files, args, line = RUNS[name]
-    _, result = _run_gate(scratch, monkeypatch, files, args)
+    argv, result = _run_gate(scratch, monkeypatch, files, args)
     assert result.exit_code == 0, result.stderr
     lines = result.stderr.splitlines()
     assert any(text.startswith("jacked tests: recorded ") for text in lines), result.stderr
     found = [text for text in lines if "rootdir" in text]
     assert found == ([] if line is None else [f"jacked tests: {line}"]), result.stderr
+    # seen is unchanged: the tree passed this gate command, whatever the rootdir of pytest was.
+    seen = CliRunner().invoke(main, ["tests", "seen", "--", *argv], catch_exceptions=False)
+    assert seen.exit_code == 0, seen.stderr
 
 
-@pytest.mark.parametrize("name", ["shifted", "ambiguous"])
+@pytest.mark.parametrize("name", ["shifted", "ambiguous", "shifted-two-folders"])
 def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch, monkeypatch, name):
     files, args, line = RUNS[name]
     _, result = _run_gate(scratch, monkeypatch, files, args)
