@@ -426,7 +426,7 @@ def _fake_tailscale_serve_status(request, monkeypatch):
     ``real_tailscale_seam`` keeps the real ``_run_cli`` and must mock
     ``subprocess.run`` itself.
     """
-    from jacked.service import serve_forward
+    from jacked.service import serve_forward, tailscale_cli
     from jacked.service.serve_config import LocalAddresses
 
     real_calls: list[list[str]] = []
@@ -440,6 +440,9 @@ def _fake_tailscale_serve_status(request, monkeypatch):
 
     if request.node.get_closest_marker("real_tailscale_seam") is None:
         monkeypatch.setattr(serve_forward, "_run_cli", _real_cli)
+    # No sign of tailscaled (serve_config asks when no CLI is found): the
+    # answer never depends on the paths of the host. A test sets its own.
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: ())
     monkeypatch.setattr(
         serve_forward,
         "PROBE",

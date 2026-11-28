@@ -9,7 +9,7 @@ the words and fields of the card and of the 403 bodies. Every name of
 from __future__ import annotations
 
 from jacked.service import serve_forward
-from jacked.service.serve_config import NO_DAEMON
+from jacked.service.serve_config import CLI_NOT_FOUND, NO_CLI, NO_DAEMON
 from jacked.service.serve_forward import KEPT_AFTER_RESTART, STORE_UNREADABLE
 
 # The words for a kept answer on the remote-access card. No em-dashes.
@@ -20,6 +20,8 @@ _CAUSE_TEXT = {
     KEPT_AFTER_RESTART: "jacked started again and could not read the config yet",
     NO_DAEMON: "Tailscale is not running",
     STORE_UNREADABLE: "the saved state could not be read",
+    NO_CLI: "jacked found no tailscale CLI",
+    CLI_NOT_FOUND: "jacked found no tailscale CLI, but Tailscale is on this machine",
 }
 
 

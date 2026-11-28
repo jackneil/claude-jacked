@@ -540,7 +540,7 @@ def test_an_installer_folder_that_others_can_change_is_refused(monkeypatch, tmp_
     installed.write_text("")
     _no_install(monkeypatch, installed=[installed], refusal="writable by others")
 
-    assert tailscale_cli.tailscale_program() == "tailscale"
+    assert tailscale_cli.tailscale_program() is None
 
 
 def test_the_home_folders_come_last(monkeypatch):
@@ -549,10 +549,10 @@ def test_the_home_folders_come_last(monkeypatch):
     assert tailscale_cli.tailscale_program() == "/home/u/.local/bin/tailscale"
 
 
-def test_no_cli_anywhere_gives_the_bare_name(monkeypatch):
+def test_no_cli_anywhere_gives_none(monkeypatch):
     _no_install(monkeypatch)
 
-    assert tailscale_cli.tailscale_program() == "tailscale"
+    assert tailscale_cli.tailscale_program() is None
 
 
 @pytest.mark.parametrize(
@@ -561,7 +561,7 @@ def test_no_cli_anywhere_gives_the_bare_name(monkeypatch):
         ("darwin", None, ["/Applications/Tailscale.app/Contents/MacOS/Tailscale"]),
         ("win32", r"D:\Apps", [r"D:\Apps\Tailscale\tailscale.exe", r"C:\Program Files\Tailscale\tailscale.exe"]),
         ("win32", None, [r"C:\Program Files\Tailscale\tailscale.exe"]),
-        ("linux", None, []),
+        ("linux", None, list(tailscale_cli._LINUX_CLI_PATHS)),
     ],
 )
 def test_the_installer_folders_of_each_platform(monkeypatch, platform, program_files, expected):
@@ -628,3 +628,72 @@ def test_with_no_plan_a_client_at_the_jacked_host_address_is_this_machine(monkey
 
     assert serve_forward.is_this_machine(OWN_TAILNET) is True
     assert serve_forward.is_this_machine("100.64.99.1") is False
+
+
+# --- S-F10: jacked never runs a bare name --------------------------------------
+
+
+@pytest.mark.real_tailscale_seam
+@pytest.mark.parametrize("platform", ["win32", "darwin", "linux"])
+def test_with_no_cli_found_nothing_runs(monkeypatch, platform):
+    """A bare name lets CreateProcess search the interpreter's folder and
+    the current folder on Windows, which find_on_path skips on purpose."""
+    _no_install(monkeypatch)
+    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform=platform))
+
+    with mock.patch("jacked.service.tailscale_cli.subprocess.run") as run:
+        with pytest.raises(FileNotFoundError):
+            tailscale_cli.run_tailscale(["serve", "status", "--json"], 3)
+
+    run.assert_not_called()
+
+
+# --- The signs of tailscaled (ruling F3) ------------------------------------------
+
+_REAL_SIGNS = tailscale_cli.tailscaled_signs  # conftest fakes it for every other test
+
+
+@pytest.mark.parametrize(
+    ("platform", "present", "expected"),
+    [
+        ("darwin", {"/var/run/tailscaled.socket"}, ("LocalAPI socket",)),
+        ("darwin", {"/Applications/Tailscale.app"}, ("app bundle",)),
+        (
+            "darwin",
+            {"/Applications/Tailscale.app", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"},
+            ("installer path", "app bundle"),
+        ),
+        ("linux", {"/var/run/tailscale/tailscaled.sock"}, ("LocalAPI socket",)),
+        ("linux", {"/var/packages/Tailscale/var/tailscaled.sock"}, ("LocalAPI socket",)),
+        ("linux", {"/snap/bin/tailscale"}, ("installer path",)),
+        ("linux", {"/tmp/tailscale/tailscaled.sock"}, ()),  # /tmp: every user can write there
+        ("linux", set(), ()),
+        ("freebsd14", {"/var/run/tailscale/tailscaled.sock"}, ("LocalAPI socket",)),
+        ("darwin", set(), ()),
+    ],
+)
+def test_the_signs_of_tailscaled_on_each_platform(monkeypatch, platform, present, expected):
+    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform=platform))
+
+    assert _REAL_SIGNS(exists=present.__contains__, isdir=lambda path: False, service=lambda: False) == expected
+
+
+@pytest.mark.parametrize(
+    ("folders", "service", "expected"),
+    [
+        ({r"C:\Program Files\Tailscale"}, True, ("install folder", "Windows service")),
+        (set(), True, ("Windows service",)),
+        (set(), False, ()),
+    ],
+)
+def test_the_signs_of_tailscaled_on_windows(monkeypatch, folders, service, expected):
+    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.delenv("ProgramFiles", raising=False)
+
+    assert _REAL_SIGNS(exists=lambda path: False, isdir=folders.__contains__, service=lambda: service) == expected
+
+
+def test_the_windows_service_test_is_false_where_there_is_no_registry():
+    if tailscale_cli.sys.platform == "win32":
+        pytest.skip("the real registry decides on Windows")
+    assert tailscale_cli._windows_service_installed() is False

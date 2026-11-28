@@ -247,6 +247,16 @@ def test_no_cli_is_a_good_answer_with_no_forward():
     assert (answer, cause) == (ServeAnswer(note=NO_CLI), None)
 
 
+def test_no_cli_with_a_sign_of_tailscale_is_no_answer(monkeypatch):
+    """Ruling F3: a CLI that this process does not find is not evidence."""
+    from jacked.service import tailscale_cli
+    from jacked.service.serve_config import CLI_NOT_FOUND
+
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: ("installer path",))
+
+    assert read_serve_config(_run(raises=FileNotFoundError(2, "No such file", "tailscale"))) == (None, CLI_NOT_FOUND)
+
+
 @pytest.mark.parametrize(
     "stderr",
     [

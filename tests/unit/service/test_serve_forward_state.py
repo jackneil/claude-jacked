@@ -122,15 +122,16 @@ def test_a_forward_to_another_port_is_not_kept(caplog):
 
 
 def test_no_cli_clears_a_kept_forward_and_the_store(store, tmp_path, caplog):
-    """Ruling V1: no tailscale CLI at all (Tailscale is not installed) is the
-    one answer that clears the store without a read. It is logged once."""
+    """Rulings V1 and F3: no tailscale CLI and no sign of tailscaled on two
+    checks one window apart (Tailscale is not installed) is the one answer
+    that clears the store without a read. It is logged once."""
     caplog.set_level(logging.INFO, logger=LOGGER)
     clock = _Clock()
-    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _timeout, _no_cli, _no_cli), clock, store)
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _timeout, _no_cli, _no_cli, _no_cli), clock, store)
 
-    assert _reads(probe, clock, 4) == [FORWARDED, FORWARDED, NOT_FORWARDED, NOT_FORWARDED]
+    assert _reads(probe, clock, 5) == [FORWARDED, FORWARDED, FORWARDED, NOT_FORWARDED, NOT_FORWARDED]
     assert not _stored(tmp_path).exists()
-    no_cli = [r for r in caplog.records if r.name == LOGGER and "No tailscale CLI" in r.getMessage()]
+    no_cli = [r for r in caplog.records if r.name == LOGGER and "found no tailscale CLI and no sign" in r.getMessage()]
     assert len(no_cli) == 1 and no_cli[0].levelno == logging.INFO
 
 
@@ -190,7 +191,10 @@ def test_no_cli_logs_once_that_no_forward_can_exist(caplog):
     _reads(_probe(_no_cli, clock), clock, 3)
 
     lines = [r.getMessage() for r in caplog.records if r.name == LOGGER]
-    assert lines == ["No tailscale CLI, so no raw TCP forward of tailscale serve can exist."]
+    assert lines == [
+        "jacked found no tailscale CLI and no sign of tailscaled on this machine, "
+        "so nothing here can relay a raw TCP forward."
+    ]
 
 
 def test_the_kept_flag_and_its_reason_reach_the_fix(monkeypatch):
@@ -367,3 +371,87 @@ def test_the_app_lifespan_starts_and_stops_the_watch(monkeypatch):
 
 async def _record(calls, name):
     calls.append(name)
+
+
+# --- Fix round 2, ruling F3: no CLI clears a seen forward only on positive -------
+# --- evidence that no tailscaled runs (S-F3, L-F2) ------------------------------
+
+
+def _signs(monkeypatch, *found):
+    """The tailscaled evidence (installer path, LocalAPI socket, app bundle, service)."""
+    from jacked.service import tailscale_cli
+
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: found)
+
+
+def test_one_cli_miss_after_a_seen_forward_keeps_it_and_the_store(store, tmp_path):
+    """S-F3: a locator miss (brew relinks the CLI, an app update) is not
+    evidence that nothing relays."""
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _no_cli, _answer(TOP_LEVEL_TCP)), clock, store)
+
+    assert probe.state(PORT) == FORWARDED
+    clock.now += serve_forward.WINDOW_SECONDS
+    assert probe.state(PORT) == FORWARDED
+    assert _stored(tmp_path).exists(), "one miss must not clear the store"
+    clock.now += serve_forward.WINDOW_SECONDS
+    assert probe.state(PORT) == FORWARDED
+
+
+def test_two_cli_misses_a_window_apart_with_no_sign_clear_the_forward(store, tmp_path):
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _no_cli, _no_cli), clock, store)
+
+    assert _reads(probe, clock, 3) == [FORWARDED, FORWARDED, NOT_FORWARDED]
+    assert not _stored(tmp_path).exists()
+
+
+def test_a_second_cli_miss_inside_one_window_does_not_clear(store):
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _no_cli), clock, store)
+    probe.state(PORT)
+    clock.now += serve_forward.WINDOW_SECONDS
+    probe.state(PORT)  # the first miss
+    clock.now += 1
+    probe.refresh()  # a second miss, 1 s later
+
+    assert probe.state(PORT) == FORWARDED
+    clock.now += serve_forward.WINDOW_SECONDS
+    assert probe.state(PORT) == NOT_FORWARDED
+
+
+def test_a_check_with_another_answer_between_two_misses_starts_again(store):
+    clock = _Clock()
+    probe = _probe(_sequence(_answer(TOP_LEVEL_TCP), _no_cli, _timeout, _no_cli, _no_cli), clock, store)
+
+    assert _reads(probe, clock, 5) == [FORWARDED, FORWARDED, FORWARDED, FORWARDED, NOT_FORWARDED]
+
+
+def test_no_cli_with_a_sign_of_tailscaled_keeps_a_stored_forward(store, tmp_path, monkeypatch, caplog):
+    """L-F2: the CLI exists but this process does not find it (a service
+    PATH without /snap/bin, a refused installer path). That is no answer."""
+    _signs(monkeypatch, "LocalAPI socket")
+    caplog.set_level(logging.INFO, logger=LOGGER)
+    _probe(_answer(TOP_LEVEL_TCP), _Clock(), store).state(PORT)
+    clock = _Clock()
+    restarted = _probe(_no_cli, clock, store)
+
+    assert _reads(restarted, clock, 4) == [FORWARDED] * 4
+    assert _stored(tmp_path).exists()
+    warned = [r for r in caplog.records if r.levelno == logging.WARNING and "found no tailscale CLI" in r.getMessage()]
+    assert len(warned) == 1
+    assert "LocalAPI socket" in warned[0].getMessage()
+
+
+def test_no_cli_with_a_sign_and_no_forward_seen_is_unknown(monkeypatch):
+    _signs(monkeypatch, "app bundle")
+    clock = _Clock()
+
+    assert _reads(_probe(_no_cli, clock), clock, 2) == [UNKNOWN, UNKNOWN]
+
+
+def test_no_cli_with_no_sign_and_no_forward_seen_is_local_at_once(monkeypatch):
+    _signs(monkeypatch)
+    clock = _Clock()
+
+    assert _reads(_probe(_no_cli, clock), clock, 2) == [NOT_FORWARDED, NOT_FORWARDED]

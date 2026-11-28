@@ -20,8 +20,9 @@ check before the server serves, then a watch thread checks once per
 The three answers for the service port:
 
 - ``forwarded``: a raw TCP forward reaches it. A WARNING line names the fix.
-- ``not_forwarded``: no such forward. No CLI is this answer too (nothing
-  can relay), and so is no tailscaled when no forward was seen.
+- ``not_forwarded``: no such forward. No CLI with no sign of tailscaled is
+  this answer too (nothing can relay), and so is no tailscaled when no
+  forward was seen.
 - ``unknown``: no answer yet, or a time-out, an error exit, or JSON that does
   not read. The old rule applies, and an INFO line names the cause type.
 
@@ -30,7 +31,8 @@ keeps it (fail closed), and one WARNING says so. "tailscaled is not running"
 keeps it too: tailscaled keeps its serve config, so the forward comes back
 when it starts. The forward is also stored on disk (:class:`SeenStore`), so a
 restart keeps it. Only a check that reads the config clears it, or no
-tailscale CLI at all (Tailscale is not installed), which is logged once.
+tailscale CLI and no sign of tailscaled on two checks one window apart
+(Tailscale is not installed), which is logged once.
 """
 
 from __future__ import annotations
@@ -40,12 +42,20 @@ import ipaddress
 import logging
 import os
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
 
 from jacked.service import serve_config
-from jacked.service.serve_config import CLI_TIMEOUT_SECONDS, NO_CLI, NO_DAEMON, LocalAddresses, ServeAnswer
+from jacked.service.serve_config import (
+    CLI_NOT_FOUND,
+    CLI_TIMEOUT_SECONDS,
+    NO_CLI,
+    NO_DAEMON,
+    LocalAddresses,
+    ServeAnswer,
+)
 from jacked.service.serve_store import SeenStore  # noqa: F401 - re-exported
 
 logger = logging.getLogger(__name__)
@@ -63,6 +73,18 @@ PENDING = "no check yet"
 KEPT_AFTER_RESTART = "kept after a restart"
 # The cause of a store that did not read (``serve_store``): fail closed.
 STORE_UNREADABLE = "saved state unreadable"
+
+# The INFO line of a good answer with no config read (L-F2, L-F5).
+_NOTE_TEXT = {
+    NO_CLI: "jacked found no tailscale CLI and no sign of tailscaled on this machine, "
+    "so nothing here can relay a raw TCP forward.",
+    NO_DAEMON: "tailscaled is not running, and jacked saw no raw TCP forward before, "
+    "so it keeps its usual local rule.",
+}
+
+# The fix in the WARNING line of CLI_NOT_FOUND, for each platform.
+_CLI_FIX = {"win32": "reinstall Tailscale, so that its CLI is in Program Files"}
+
 
 def _run_cli(args: list[str], timeout: float) -> subprocess.CompletedProcess:
     from jacked.service.tailscale_cli import run_tailscale
@@ -135,6 +157,8 @@ class ServeForwardProbe:
         self._stuck_logged = False
         self._keeping = False
         self._unreadable_store = False
+        self._no_cli_since: float | None = None
+        self._cli_warned = False
         self._loaded = False
         self._saved: dict | None = None
         self._note: str | None = None
@@ -195,8 +219,7 @@ class ServeForwardProbe:
         with self._lock:
             previous = self._answer
             seen = previous is not None and port in previous.ports
-            if seen and answer is not None and answer.note == NO_DAEMON:
-                answer, cause = None, NO_DAEMON
+            answer, cause = self._hold(seen, answer, cause)
             keep = answer is None and seen
             start_keeping = keep and not self._keeping
             self._keeping = keep
@@ -217,12 +240,51 @@ class ServeForwardProbe:
                 cause,
             )
         if new_note:
-            note = answer.note[:1].upper() + answer.note[1:]
-            logger.info("%s, so no raw TCP forward of tailscale serve can exist.", note)
+            logger.info(_NOTE_TEXT[answer.note])
+        self._warn_cli_not_found(cause)
         # _saved changes only when the disk holds the new state, so a failed save is tried again.
         if save and (self._store is None or self._store.save(port, wanted)):
             with self._lock:
                 self._saved = wanted
+
+    def _hold(self, seen: bool, answer: ServeAnswer | None, cause: str | None):
+        """A good answer that does not clear a seen forward (rulings V1 and F3).
+
+        "tailscaled is not running" keeps it: tailscaled keeps its config.
+        No CLI clears it only when the miss holds on two checks one window
+        apart (with no sign of tailscaled on each, see ``serve_config``). One
+        locator miss is not evidence. Call it with the lock held.
+        """
+        note = answer.note if answer is not None else None
+        if not seen or note not in (NO_CLI, NO_DAEMON):
+            self._no_cli_since = None
+            return answer, cause
+        if note == NO_DAEMON:
+            self._no_cli_since = None
+            return None, NO_DAEMON
+        now = self._clock()
+        since = self._no_cli_since = now if self._no_cli_since is None else self._no_cli_since
+        if now - since < self._window:
+            return None, NO_CLI
+        self._no_cli_since = None
+        return answer, cause
+
+    def _warn_cli_not_found(self, cause: str | None) -> None:
+        """One WARNING for each stretch of checks with no CLI found and a sign of Tailscale."""
+        if cause != CLI_NOT_FOUND:
+            self._cli_warned = False
+            return
+        if self._cli_warned:
+            return
+        self._cli_warned = True
+        from jacked.service import tailscale_cli
+
+        logger.warning(
+            "jacked found no tailscale CLI, but Tailscale is on this machine (%s). jacked cannot "
+            "read the tailscale serve config, so it cannot see a raw TCP forward. To fix this, %s.",
+            ", ".join(tailscale_cli.tailscaled_signs()) or "a sign that is gone now",
+            _CLI_FIX.get(sys.platform, "put the tailscale CLI, or a link to it, in /usr/local/bin"),
+        )
 
     def _claim(self, *, only_when_old: bool) -> bool:
         """Mark a check as running, unless one runs (or the answer is new).

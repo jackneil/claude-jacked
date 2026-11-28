@@ -24,11 +24,12 @@ A host-name target counts as a forward to this machine, without a lookup:
 tailscaled resolves the name itself, and split DNS or a name that changes its
 answer can give tailscaled another address than jacked would see.
 
-No CLI installed is a good answer: nothing can relay. "tailscaled is not
-running" is a good answer only when no forward was seen: tailscaled keeps its
-serve config, so a seen forward comes back when it starts
-(``serve_forward``). A time-out, an error exit and JSON that does not read
-are no answer.
+No CLI and no sign of tailscaled (``tailscale_cli.tailscaled_signs``) is a
+good answer: nothing can relay. No CLI with a sign is no answer: the CLI
+exists, but this process does not find it. "tailscaled is not running" is a
+good answer only when no forward was seen: tailscaled keeps its serve config,
+so a seen forward comes back when it starts (``serve_forward``). A time-out,
+an error exit and JSON that does not read are no answer.
 """
 
 from __future__ import annotations
@@ -52,6 +53,8 @@ SERVE_STATUS_ARGS = ["serve", "status", "--json"]
 # Why a good answer has no forward. Values-free.
 NO_CLI = "no tailscale CLI"
 NO_DAEMON = "tailscaled is not running"
+# The cause of no answer: no CLI found, but a sign that Tailscale is here.
+CLI_NOT_FOUND = "no tailscale CLI on the service PATH"
 
 # The CLI text when tailscaled does not answer, lower case. A text that
 # says tailscaled runs (a refused connection to a running daemon) is no answer.
@@ -327,6 +330,10 @@ def read_serve_config(run: Callable, local: LocalAddresses = LocalAddresses()) -
     try:
         result = run(SERVE_STATUS_ARGS, CLI_TIMEOUT_SECONDS)
     except FileNotFoundError:
+        from jacked.service import tailscale_cli
+
+        if tailscale_cli.tailscaled_signs():
+            return None, CLI_NOT_FOUND
         return ServeAnswer(note=NO_CLI), None
     except (OSError, subprocess.SubprocessError) as exc:
         return None, type(exc).__name__

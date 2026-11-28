@@ -32,6 +32,16 @@ from jacked.web.database import Database
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _located_cli(monkeypatch):
+    """The CLI detection tests mock subprocess.run. jacked never runs a bare
+    name (S-F10), so the locator must find a CLI on every host, also a CI
+    runner with no tailscale."""
+    from jacked.service import tailscale_cli
+
+    monkeypatch.setattr(tailscale_cli, "tailscale_program", lambda: "/opt/example/tailscale")
+
+
 @pytest.fixture
 def mem_db():
     """A throwaway in-memory settings DB."""
