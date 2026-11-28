@@ -271,7 +271,8 @@ def test_the_windows_service_test_is_false_where_there_is_no_registry():
 def _real_signs_on_linux(monkeypatch, present: set):
     """The real sign check on linux, with only the paths in ``present`` (read at each check)."""
     _on(monkeypatch, "linux")
-    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: _signs_with(present))
+    # Sign tuples, as the real check gives them (R5-k: str signs made the check raise).
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: _raw_signs_with(present))
 
 
 def _seen_then_no_cli():

@@ -176,7 +176,7 @@ def test_start_with_a_store_that_does_not_read_still_serves(store, tmp_path, mon
 
 
 @pytest.mark.parametrize("broken", ["_load", "_port"])
-def test_a_check_that_raises_is_still_a_check(monkeypatch, caplog, broken):
+def test_a_check_that_raises_is_still_a_check(monkeypatch, caplog, broken, allow_failed_check):
     """L-F1: an error outside the CLI call never leaves the check "running"."""
     caplog.set_level(logging.WARNING, logger="jacked.service.serve_forward")
     clock = _Clock()
