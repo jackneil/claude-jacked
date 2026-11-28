@@ -51,6 +51,23 @@ REFUSED = {
                      _shift("mid", "mid/sub", "sub/tests/test_a.py", _from("mid/pytest.ini"))),
     "bare-pyproject-above": ("mid/sub", {"mid/pyproject.toml": BARE, "mid/sub/tests/test_a.py": TEST}, [],
                              _shift("mid", "mid/sub", "sub/tests/test_a.py", _from("mid/pyproject.toml"))),
+    # The file is in two folders: the line names the one with a marker file, and counts the other.
+    "shift-with-a-second-copy": (".", {"tests/pyproject.toml": BARE, "tests/test_a.py": TEST, "docs/test_a.py": TEST},
+                                 ["tests"],
+                                 "the pytest IDs name their files from tests (or 1 other folder), not from the gate "
+                                 "folder . (such as test_a.py): pytest took its rootdir from tests/pyproject.toml, so "
+                                 f"run the gate from tests{TAIL}"),
+    # A marker folder strictly above the gate folder: pytest takes mid as its rootdir, and the ID sub/tests/test_a.py
+    # also resolves from the top (ruling 36), which would be the wrong file.
+    "ambiguous-above": ("mid/sub", {"mid/pytest.ini": b"[pytest]\n", "mid/sub/tests/test_a.py": TEST,
+                                    "sub/tests/test_a.py": TEST}, [],
+                        "the pytest IDs are ambiguous: each file resolves from the gate folder mid/sub (or the top) "
+                        "and from mid (such as sub/tests/test_a.py), and pytest can take mid as its rootdir "
+                        "(mid/pytest.ini); collect stores nothing and never guesses an ID across two rootdirs. Run "
+                        "the gate from mid, or give it a selection that names a file outside mid."),
+    # A doctest text file is a pytest test file too: its ID names it from the rootdir as well.
+    "doctest-text-file-below": (".", {"tests/pytest.ini": b"[pytest]\n", "tests/test_doc.txt": b">>> 1 + 1\n2\n"},
+                                ["tests"], _shift("tests", ".", "test_doc.txt", _from("tests/pytest.ini"))),
     "rootdir-option": (".", {"tests/test_a.py": TEST}, ["--rootdir", "tests", "tests"],
                        _shift("tests", ".", "test_a.py", "pytest took that folder as its rootdir (the options "
                                                          "--rootdir and -c can do this)")),
@@ -79,6 +96,14 @@ STORED = {
     # A monorepo: the top and a package hold tests/test_x.py. The listing also names packages/a/tests/test_x.py
     # from the top, so packages/a cannot be the rootdir of this listing.
     "monorepo-at-the-top": (".", MONOREPO, ["--import-mode=importlib"]),
+    # Ruling 36: the config is at the top only, so pytest names each file from the top, with the gate folder prefix.
+    # A tox.ini with no pytest section is not a marker: pytest cannot take tests as its rootdir from it.
+    "a-tox-ini-is-not-a-marker": (".", {"test_a.py": TEST, "tests/test_a.py": TEST, "tests/tox.ini": b"[tox]\n"},
+                                  ["test_a.py"]),
+    "config-at-the-top-gate-in-a-folder": ("proj", {"pytest.ini": b"[pytest]\n", "proj/tests/test_a.py": TEST}, []),
+    # The top is not a marker folder, though it holds a pyproject.toml and the same relative path.
+    "the-top-is-not-a-marker": ("proj", {"pyproject.toml": BARE, "tests/test_a.py": TEST,
+                                         "proj/pytest.ini": b"[pytest]\n", "proj/tests/test_a.py": TEST}, []),
 }
 
 
@@ -141,3 +166,62 @@ def test_collect_refuses_a_test_file_that_git_does_not_track(scratch, monkeypatc
         "other folder, so collect stores nothing: ids checks only a test file that git tracks (a test file in a "
         "gitignored folder, for example, is not in the tree)."], result.stderr
     assert store.collection_ids(tree.store_dir(tree.work_tree_top(top))) == set()
+
+
+def _tree_of(scratch, files: dict) -> tuple:
+    top = make_repo(scratch / "repo")
+    for path, data in files.items():
+        (top / path).parent.mkdir(parents=True, exist_ok=True)
+        (top / path).write_bytes(data)
+    return top, commit_all(top, "the shape")[1]
+
+
+def _count_cat_file(monkeypatch) -> list:
+    calls = []
+    real = tree.git
+
+    def counting(cwd, *args, **kwargs):
+        if args[:1] == ("cat-file",):
+            calls.append(args)
+        return real(cwd, *args, **kwargs)
+
+    monkeypatch.setattr(tree, "git", counting)
+    return calls
+
+
+def test_a_stored_listing_reads_no_config_of_a_folder_that_resolves_none_of_its_files(scratch, monkeypatch):
+    # Every pytest collect runs this check. A folder with a config name that does not resolve each file of the
+    # listing is not read with git: before, each candidate folder cost up to 7 git cat-file calls.
+    from jacked.testdiet import pytest_rootdir
+
+    files = {"tests/test_a.py": TEST}
+    for index in range(5):
+        files.update({f"packages/p{index}/pyproject.toml": BARE, f"packages/p{index}/tox.ini": b"[tox]\n",
+                      f"packages/p{index}/setup.cfg": b"[tool:pytest]\n"})
+    top, tree_hash = _tree_of(scratch, files)
+    calls = _count_cat_file(monkeypatch)
+    assert pytest_rootdir.listing_problem(top, tree_hash, ".", {"tests/test_a.py"}) is None
+    assert calls == []
+
+
+def test_the_refusal_line_reads_a_config_only_in_a_folder_with_a_config_name(scratch, monkeypatch):
+    # The file of the ID is in six folders: five with no config name and one with only a setup.py. The line names the
+    # setup.py folder and reads no config with git.
+    from jacked.testdiet import pytest_rootdir
+
+    files = {f"copy{index}/test_a.py": TEST for index in range(5)}
+    files.update({"tests/setup.py": b"", "tests/test_a.py": TEST})
+    top, tree_hash = _tree_of(scratch, files)
+    calls = _count_cat_file(monkeypatch)
+    line = pytest_rootdir.listing_problem(top, tree_hash, ".", {"test_a.py"})
+    assert line == ("the pytest IDs name their files from tests (or 5 other folders), not from the gate folder . "
+                    "(such as test_a.py): pytest took its rootdir from tests/setup.py, so run the gate from tests"
+                    f"{TAIL}")
+    assert calls == []
+
+
+def test_a_listing_with_no_file_part_gives_no_line(scratch):
+    from jacked.testdiet import pytest_rootdir
+
+    top, tree_hash = _tree_of(scratch, {"tests/pyproject.toml": BARE, "tests/test_a.py": TEST})
+    assert pytest_rootdir.listing_problem(top, tree_hash, ".", set()) is None

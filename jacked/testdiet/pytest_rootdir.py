@@ -30,7 +30,7 @@ against the tree, and never guesses an ID across two rootdirs:
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 
 from jacked.testdiet import ids, pytest_files, treefiles, treelookup
@@ -69,9 +69,13 @@ def listing_problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]
     for name in names:
         if f"{base}{name}" not in entries and name not in entries:
             return _unresolved_line((top, tree_hash, entries), folder, name)
-    markers = _marker_folders((top, tree_hash, entries), folder)
-    for home, marker in markers:
-        if all(f"{home}/{name}" in entries for name in names):
+    view = (top, tree_hash, entries)
+    for home in _candidate_folders(entries, folder):
+        # The tree test first: a folder that does not resolve each file costs no git call.
+        if not all(f"{home}/{name}" in entries for name in names):
+            continue
+        marker = _marker(view, home)
+        if marker is not None:
             return (f"the pytest IDs are ambiguous: each file resolves from the gate folder {one_line(folder)} "
                     f"(or the top) and from {one_line(home)} (such as {one_line(names[0])}), and pytest can take "
                     f"{one_line(home)} as its rootdir ({one_line(marker)}); collect stores nothing and never "
@@ -100,32 +104,39 @@ def _unresolved_line(tree_view: tuple[Path, str, Mapping], folder: str, name: st
 
 
 def _marker(tree_view: tuple[Path, str, Mapping], home: str) -> str | None:
-    """The file that lets pytest take ``home`` as its rootdir: its pytest config, else a marker file, else None."""
+    """The file that lets pytest take ``home`` as its rootdir: its pytest config, else a marker file, else None.
+
+    The pytest config is read (with git) only when the folder holds a file
+    with a config name.
+    """
     top, tree_hash, entries = tree_view
-    config = pytest_files.folder_config(top, tree_hash, home)
-    if config is not None:
-        return config[0]
+    if any(f"{home}/{name}" in entries for name in pytest_files.CONFIG_NAMES):
+        config = pytest_files.folder_config(top, tree_hash, home)
+        if config is not None:
+            return config[0]
     return next((f"{home}/{name}" for name in MARKER_FILES if f"{home}/{name}" in entries), None)
 
 
-def _marker_folders(tree_view: tuple[Path, str, Mapping], folder: str) -> Sequence[tuple[str, str]]:
-    """Each marker folder of a gate in ``folder`` and its marker file, in path order.
+def _candidate_folders(entries: Mapping, folder: str) -> list[str]:
+    """Each folder that can be a marker folder of a gate in ``folder``, in path order, with no git call.
 
-    A marker folder is strictly between the top and the gate folder, or
-    below the gate folder. The top and the gate folder are not marker
-    folders: ruling 36 already reads a file from the gate folder first,
-    then from the top.
+    It is strictly between the top and the gate folder, or below the gate
+    folder, and holds a file with a config name or a marker name. The top
+    and the gate folder are not marker folders: ruling 36 already reads a
+    file from the gate folder first, then from the top. A file at the top
+    has no folder part, so the top is never a candidate, and a folder below
+    the gate folder starts with the gate folder and a slash, so the gate
+    folder itself is never one either.
+
+    >>> _candidate_folders({"a/pytest.ini": None, "a/b/c/setup.py": None, "x/setup.py": None, "a/b/t.py": None}, "a/b")
+    ['a', 'a/b/c']
     """
-    _, _, entries = tree_view
-    gate = PurePosixPath(folder or ".")
-    above = {str(parent) for parent in gate.parents if str(parent) != "."}
+    above = {str(parent) for parent in PurePosixPath(folder or ".").parents}
     base = "" if folder in ("", ".") else f"{folder}/"
     names = set(pytest_files.CONFIG_NAMES) | set(MARKER_FILES)
-    homes = {path.rsplit("/", 1)[0] for path in entries if "/" in path and PurePosixPath(path).name in names}
-    found = []
-    for home in sorted(homes):
-        if home in above or (home.startswith(base) and home != folder):
-            marker = _marker(tree_view, home)
-            if marker is not None:
-                found.append((home, marker))
-    return found
+    homes = set()
+    for path in entries:
+        home, slash, name = path.rpartition("/")
+        if slash and name in names:
+            homes.add(home)
+    return [home for home in sorted(homes) if home in above or home.startswith(base)]
