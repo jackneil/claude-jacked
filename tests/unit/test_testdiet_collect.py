@@ -24,7 +24,7 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import baseline, history, ids, ledger, privacy, store, tree
+from jacked.testdiet import baseline, history, ids, ledger, ledger_rows, privacy, store, tree
 from jacked.testdiet.junit import read_junit
 from jacked.testdiet.idset import IdSet, RefError, Sides, id_set, side_files
 from jacked.testdiet.ledger_model import baseline_files, file_of, resolve_files
@@ -550,6 +550,22 @@ def test_a_removal_after_a_rename_gave_the_id_to_another_test_needs_a_new_row(wo
     assert texts(check(world, BASE_IDS, BASE_IDS - {SHAPE}, [first, second], batch=3)) == [
         f"the test {SHAPE} is gone after batch 3, and a row of batch 2 gave it as a new ID after its newest "
         "applied row (batch 1): it needs a new delete, consolidate or rename row"]
+
+
+def test_two_consolidate_rows_can_merge_two_tests_into_one_new_test(world):
+    # R2-2: ids and ledger verify agree on one ledger (ledger_rows._renames: two consolidate rows can merge).
+    rows = [applied(f"R00{i}", test_id, mark="consolidate", kind="shape", renamed_to=[NEW])
+            for i, test_id in ((1, SUBJECT), (2, SUBTRACTS))]
+    assert check(world, BASE_IDS, (BASE_IDS - {SUBJECT, SUBTRACTS}) | {NEW}, rows) == []
+    assert ledger_rows.static_problems(make_ledger(world, rows), world.top) == []
+
+
+def test_two_retain_renames_onto_one_new_id_need_two_tests_with_it(world):
+    # The arrival count stays for the targets of a retain row, as ledger_rows._renames counts them.
+    rows = [applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[NEW]),
+            applied("R002", SUBTRACTS, mark="consolidate", kind="shape", renamed_to=[NEW])]
+    problems = check(world, BASE_IDS, (BASE_IDS - {SUBJECT, SUBTRACTS}) | {NEW}, rows)
+    assert f"2 rows of batch 1 give the new ID {NEW}, and 1 test has it after the batch" in texts(problems)
 
 
 def test_a_self_rename_does_not_explain_a_removal(world):
