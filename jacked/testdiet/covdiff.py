@@ -20,8 +20,10 @@ thin shell that reads git and the ledger.
 from __future__ import annotations
 
 import hashlib
+import ntpath
 import os
 import posixpath
+import re
 import xml.parsers.expat
 from collections.abc import Container
 from dataclasses import dataclass
@@ -210,6 +212,25 @@ def _inside(path: str) -> str | None:
     return None if path == ".." or path.startswith("../") or posixpath.isabs(path) else path
 
 
+def _shown(name: str, below: str | None) -> str:
+    r"""The name of a file of a Cobertura file as the ledger keeps it: a normal path inside the top, or the last part.
+
+    The ledger is a tracked file, so a path of another machine (a home
+    folder, a Windows drive, a share, a name that climbs out of the top)
+    never goes into it: only its last part does.
+
+    >>> _shown("src/./a.py", None), _shown("C:\\Users\\u\\b.py", None), _shown("../../home/u/c.py", None)
+    ('src/a.py', 'b.py', 'c.py')
+    """
+    if below is not None:
+        return below
+    if "\\" not in name and not posixpath.isabs(name) and not ntpath.isabs(name):
+        inside = _inside(name)
+        if inside is not None:
+            return inside
+    return re.split(r"[\\/]", name.rstrip("/\\"))[-1] or "unnamed"
+
+
 def resolve_cobertura(cob: Cobertura, holds: Container[str], root: str | tuple[str, ...]) -> Resolved:
     """Resolve each file name of ``cob`` through each of its sources to a path of the tree whose files are ``holds``.
 
@@ -218,9 +239,8 @@ def resolve_cobertura(cob: Cobertura, holds: Container[str], root: str | tuple[s
     gives a folder from the top; a relative source is a folder from the
     top; with no source, a name is a path from the top. A name that gives
     one path of the tree takes the covered lines of that path. A name that
-    gives two paths, or none, is in ``not_read`` with its reason. An
-    absolute name outside ``root`` is in ``not_read`` by its last part only,
-    because the ledger is a tracked file.
+    gives two paths, or none, is in ``not_read`` with its reason, by the
+    name that ``_shown`` gives.
 
     >>> cob = Cobertura(("/ci/app/src", "/ci/app/lib"), {"a.py": frozenset({3}), "b.py": frozenset({1})}, "")
     >>> found = resolve_cobertura(cob, {"src/a.py", "src/b.py", "lib/b.py"}, "/ci/app")
@@ -233,14 +253,12 @@ def resolve_cobertura(cob: Cobertura, holds: Container[str], root: str | tuple[s
     lines: dict[str, frozenset[int]] = {}
     not_read: dict[str, str] = {}
     for name, covered in sorted(cob.covered.items()):
-        shown = name
+        below = _below(name, roots) if posixpath.isabs(name) else None
         if posixpath.isabs(name):
-            below = _below(name, roots)
             candidates = [] if below is None else [_inside(below)]
-            # A path of another machine (a home folder) never goes into the ledger: only its last part does.
-            shown = below if below is not None else posixpath.basename(name.rstrip("/")) or "/"
         else:
             candidates = [_inside(posixpath.join(folder, name)) for folder in folders]
+        shown = _shown(name, below)
         found = {path for path in candidates if path is not None and path in holds}
         if len(found) == 1:
             path = found.pop()

@@ -120,6 +120,19 @@ def test_an_absolute_file_name_outside_the_root_keeps_only_its_last_part(tmp_pat
     assert side.not_read == {"site.py": "not-in-tree"}
 
 
+@pytest.mark.parametrize("name, shown", [
+    ("C:\\Users\\zed9\\app\\win.py", "win.py"),
+    ("\\\\host\\share\\unc.py", "unc.py"),
+    ("..\\..\\zed9\\back.py", "back.py"),
+    ("../../home/zed9/up.py", "up.py"),
+    ("lib/./gone.py", "lib/gone.py"),
+], ids=["windows", "unc", "windows-relative", "climbs-out", "relative"])
+def test_a_file_name_that_is_not_a_path_inside_the_top_keeps_only_its_last_part(tmp_path, monkeypatch, name, shown):
+    no_processes(monkeypatch)
+    body = "<packages><package><classes>" + _class(name, {1: 1}) + "</classes></package></packages>"
+    assert _side(_xml(tmp_path, body)).not_read == {shown: "not-in-tree"}
+
+
 def test_the_reader_keeps_the_sha_of_the_bytes_that_it_read(monkeypatch):
     no_processes(monkeypatch)
     assert covdiff.parse_cobertura(BEFORE_XML).sha256 == hashlib.sha256(BEFORE_XML.read_bytes()).hexdigest()
