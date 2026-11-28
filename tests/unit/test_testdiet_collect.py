@@ -1006,6 +1006,39 @@ _REFUSED_CONFIGS = {
 }
 
 
+#: INI shapes for the differential test of pytest_ini against the real iniconfig: comments, continuations,
+#: sections, separators, line ends and each error that iniconfig raises.
+_INI_SHAPES = [
+    "[pytest]\npython_files = a.py  # b.py\n", "[pytest]\npython_files = a.py ; b.py\n",
+    "[pytest]\npython_files =\n    a.py\n    # b.py\n    c.py\n", "[DEFAULT]\nx = 1\n[pytest]\n", "[pytest]\nx = 1\nx = 2\n",
+    "[pytest]\n[pytest]\n", "x = 1\n[pytest]\n", "  cont\n[pytest]\n", "[pytest]\n  cont\n", "[]\n",
+    "[pytest] # c\nx: y=z\n", "[pytest # c]\n", "[pytest]\nnovalue\n", "[ pytest ]\nx=1\n", "\ufeff[pytest]\n",
+    "[pytest]\r\npython_files = a.py\r\n", "[pytest]\nx =\n\n    a\n", "; comment\n# c\n[s]\n", "[pytest]\nx = a\n\tb\n",
+    "[pytest]\nkey with spaces = v\n", "[pytest]\n=v\n", "[a]\nx = 1\n[b]\nx = 2\n",
+    "[pytest]\nx = 1\n  # indented comment\n  y\n", "", "\n\n", "[pytest]\nx:y:z\n", "[pytest]\na=b=c\n", "[p;q]\n",
+    "[pytest]x\n", "[pytest]\n x = 1\n", "[pytest]\nx = 1 \\\n  2\n", "[pytest]\nx\t=\t1\n",
+    "[pytest]\n[other]\ny = 2\n  z\n",
+]
+
+
+@pytest.mark.parametrize("text", _INI_SHAPES)
+def test_read_ini_reads_each_shape_as_the_pinned_iniconfig_reads_it(text):
+    # Round 3, item 3: pytest reads INI files with iniconfig, and jacked does not depend on it, so pytest_ini
+    # follows its rules. The dev venv has iniconfig (pytest needs it), so the two readers are compared here.
+    iniconfig = pytest.importorskip("iniconfig")
+    from jacked.testdiet import pytest_ini
+
+    try:
+        expected = {name: dict(values) for name, values in iniconfig.IniConfig("x.ini", data=text).sections.items()}
+    except iniconfig.ParseError:
+        expected = "error"
+    try:
+        found = pytest_ini.read_ini(text)
+    except pytest_ini.IniError:
+        found = "error"
+    assert found == expected
+
+
 def _real_collect(project: Path) -> subprocess.CompletedProcess:
     env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
     return subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider",
