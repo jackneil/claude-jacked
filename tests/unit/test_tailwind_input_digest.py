@@ -86,6 +86,13 @@ def test_a_block_that_moves_to_another_file_keeps_the_digest(tmp_path):
     assert after == before
 
 
+def test_a_new_path_or_url_keeps_the_digest(tmp_path):
+    before = _digest(_tree(tmp_path / "a"))
+    added = "const name = '/api/settings/swap-log'; // https://example.test/docs\n"
+    after = _digest(_tree(tmp_path / "b", a_js=A_JS + added))
+    assert after == before
+
+
 def test_crlf_line_endings_keep_the_digest(tmp_path):
     before = _digest(_tree(tmp_path / "a"))
     root = _tree(tmp_path / "b", a_js=A_JS.replace("\n", "\r\n"))

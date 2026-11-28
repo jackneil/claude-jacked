@@ -18,8 +18,9 @@ A class-like word is a word that can be a Tailwind class. The rule keeps
 more words than the CLI uses, never fewer: a new lowercase word changes the
 digest, also in a comment. The rule removes only the words that cannot be a
 class of this config: a name with a capital letter or an underscore
-(camelCase, snake_case), and the joined parts of a property chain
-(el.dataset.ts). A chunk with an arbitrary value, variant or property
+(camelCase, snake_case), the joined parts of a property chain
+(el.dataset.ts), and a path or a URL (a word that starts with "/" or holds
+"//"). A chunk with an arbitrary value, variant or property
 (w-[3px], [&>*]:flex, [mask-type:alpha]) also stays whole.
 
 Line endings are normalized, so a Windows checkout with CRLF files gives the
@@ -66,6 +67,9 @@ def class_like_words(text):
         if "[" in chunk and _BRACKET_CLASS.search(chunk):
             words.add(chunk)
         for run in _BARE_WORD.findall(chunk):
+            # No class starts with "/" or holds "//": a path or a URL.
+            if run.startswith("/") or "//" in run:
+                continue
             for word in _CHAIN_DOT.split(run):
                 if not _LOWER.search(word):
                     continue
