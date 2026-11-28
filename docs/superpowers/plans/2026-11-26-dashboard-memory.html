@@ -434,28 +434,23 @@ def test_a_listed_route_answer_holds_every_row()</pre></li>
 <li><input type="checkbox"> Commit: <code>perf(api): large answers are encoded in a worker thread</code>.</li>
 </ul>
 
-<h3>Task 7: memory diagnostics, and the debug routes answer loopback only</h3>
-<p><b>Files:</b> modify <code>jacked/api/routes/system.py</code>; test <code>tests/unit/test_debug_routes_loopback.py</code>, <code>tests/unit/test_debug_memory.py</code>.</p>
+<h3>Task 7: moved to the stacked pull request</h3>
+<p><b>Ruling (2026-11-28, split).</b> Task 7 (the memory report, the loop switches and the one local-request rule) and Task 7b (the raw TCP forward lock) are now the branch <code>jack_20261128_local_request_rule</code>. That branch is stacked on this one. Five fix rounds of Task 7b each found new defects that the branch introduced, so by the owner's review rule the work leaves this pull request. The cut is before Task 7, because the Task 7 debug routes (with the loop-switch writes) are safe only with the raw TCP forward lock beside them.</p>
+
+<h3>Task 7a: the test environment scrub</h3>
+<p><b>Files:</b> create <code>tests/secret_env.py</code> and <code>tests/unit/test_secret_env.py</code>; modify <code>conftest.py</code> and <code>tests/conftest.py</code>.</p>
 <ul>
-<li>One router-level dependency gates every <code>/api/admin/debug/*</code> route (identity watcher at <code>system.py:129</code> and tasks at <code>:150</code> included): 403 for a client that is not loopback, also when remote access is on. Correct the <code>debug_tasks</code> docstring.</li>
-<li>The real remote path is <code>tailscale serve</code>: the peer is 127.0.0.1 and <code>X-Forwarded-For</code> holds the tailnet address (<code>serving.py:19-24</code>). The tests wrap the app in <code>ProxyHeadersMiddleware(trusted_hosts="127.0.0.1")</code> to walk that path.</li>
-<li><code>GET /api/admin/debug/memory</code>: process resident and private bytes (Windows <code>GetProcessMemoryInfo</code> through ctypes, POSIX from the OS), the tracemalloc traced total next to them (the C-heap part is private bytes minus traced: the service report puts 85-90% of the growth there), <code>sys.getallocatedblocks()</code>, GC counts. With tracing on: the top growth lines against the baseline (<code>top</code> query parameter, at least 1, default 30). The type census by <code>gc.get_objects()</code> runs only when asked (<code>census=1</code>), in a thread, because on a large heap it holds the GIL for seconds.</li>
-<li><code>POST /api/admin/debug/memory/trace</code> starts <code>tracemalloc</code> (25 frames) and takes the baseline; <code>DELETE</code> stops it. Tracing stops by itself after 12 hours and logs that it stopped, so a forgotten trace cannot grow the process. Snapshots and compares run in a thread.</li>
-<li>Bisection switch: <code>POST /api/admin/debug/loops/{name}/pause</code> and <code>/resume</code> for each background loop (the loops that <code>main.py</code> starts), so an operator can stop one loop at a time and watch private bytes. A paused loop logs one line at pause and at resume. The memory answer lists the paused loops.</li>
-<li>The answer holds sizes, counts, type names, loop names and file:line only, never a value.</li>
+<li>Port the scrub from the stacked branch, as it is at <code>5e871488</code>: the module, its canary test, the root <code>conftest.py</code> call before any test module loads, and the session-scoped autouse <code>_no_secret_env</code> fixture in <code>tests/conftest.py</code>. Port nothing else from those files.</li>
+<li>The scrub removes each variable whose name holds a secret word as a whole segment, each name that ends in DSN, and each variable whose value holds a URL with userinfo. It never prints or logs a value.</li>
+<li>The canary runs in a second pytest process with fake values only. It must fail when a rule is removed.</li>
 </ul>
-<ul class="checklist">
-<li><input type="checkbox"> Tests:
-<pre>def test_every_debug_route_is_behind_the_loopback_dependency()
-def test_a_tailnet_client_through_the_proxy_gets_403()
-def test_a_loopback_peer_with_no_forwarded_header_gets_200()
-def test_a_forwarded_localhost_from_a_remote_peer_is_not_trusted()
-def test_memory_answer_holds_the_named_fields_and_no_environment_value()
-def test_trace_growth_names_the_line_that_allocated()
-def test_the_census_runs_only_when_asked()
-def test_a_paused_loop_runs_no_tick_until_resumed()</pre>
-The first test enumerates <code>app.routes</code> by prefix, so a new debug route cannot ship ungated.</li>
-<li><input type="checkbox"> Commit: <code>feat(api): a loopback-only memory report and loop switches for the service</code>.</li>
+
+<h3>Task 7c: the JavaScript module size ratchet</h3>
+<p><b>Files:</b> modify <code>tests/unit/test_module_size_ratchet.py</code> (or a sibling test that reuses its helpers); split the JavaScript files that this branch grew past 500 lines.</p>
+<ul>
+<li>The ratchet also covers <code>jacked/data/web/js/**/*.js</code>, except <code>js/vendor/</code>. Its baseline for a file that is over 500 lines on master is the master line count. A file that is 500 lines or fewer on master has no baseline entry.</li>
+<li>Each JavaScript file that this branch grew past its master size, or past 500 lines, gets the growth of this branch moved out into a new module of its concern (for example <code>websocket.js</code> 755 on master). Do not raise a baseline. The script order in <code>index.html</code> and the JS test harness load lists follow the split.</li>
+<li>The test files that this branch grew past 500 lines get the same treatment, with the Python ratchet rule of the tests folder, if the repo has one. If it has none, split them by concern.</li>
 </ul>
 
 <h3>Task 8: live proof, gate, review, PR</h3>
