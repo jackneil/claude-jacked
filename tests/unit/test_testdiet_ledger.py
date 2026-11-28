@@ -483,3 +483,13 @@ def _speed_chain(world: World) -> tuple[dict, str, str, str, str]:
 def _write_ledger(world: World, data: dict) -> Path:
     ledger.save_ledger(world.top, (*RUN_FOLDER.split("/"), "ledger.json"), data)
     return world.ledger_dir / "ledger.json"
+
+
+@pytest.mark.parametrize("fields", [{"baseline_run": []}, {"baseline_run": {}},
+                                    {"batches": {"1": {"before_ref": [], "after_ref": {}}}}],
+                         ids=["list-run", "object-run", "list-refs"])
+def test_verify_never_raises_on_a_ref_that_is_not_text(tmp_path, fields):
+    # records_here reads only run IDs, so a value of another type never reaches a set.
+    place = ledger.LedgerPlace(store=tmp_path / "store", ledger_dir=tmp_path, top=tmp_path)
+    assert ledger.records_here(place, fields) is False
+    assert ledger.verify_ledger({"version": 1, **fields}, place)

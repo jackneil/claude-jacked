@@ -251,3 +251,14 @@ def test_prefetch_never_reads_a_path_that_ends_in_a_carriage_return(tmp_path, mo
         tree.prefetch(top, [f"{head}:README.md\r", f"{head}^{{tree}}"])
         assert tree.rev(top, f"{head}:README.md\r") is None
 
+
+
+def test_prefetch_sends_a_name_that_is_not_utf8_as_its_bytes(tmp_path, monkeypatch):
+    # git_name keeps a byte that is not UTF-8 as a lone surrogate; git needs the byte itself, as subprocess sends argv.
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    head = git(top, "rev-parse", "HEAD^{tree}")
+    with tree.command_scope():
+        tree.prefetch(top, [f"{head}:tests/test_\udcff.py", f"{head}^{{tree}}"])
+        assert tree.rev(top, f"{head}^{{tree}}") == head
+        assert tree.rev(top, f"{head}:tests/test_\udcff.py") is None

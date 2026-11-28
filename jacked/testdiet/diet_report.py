@@ -21,9 +21,12 @@ from jacked.testdiet.diet_numbers import Control, Saving, seconds_by_test
 from jacked.testdiet.ledger_model import EVIDENCE, has_text
 from jacked.testdiet.ledger_proofs import proof_rule
 from jacked.testdiet.loss import LossReport
-from jacked.testdiet.model import RunData, RunMeta
+from jacked.testdiet.model import RunData, RunMeta, clean_text, one_line
 
 #: The words of each reason of a file that the coverage block does not compare.
+#: The mark of a page of ``jacked tests report``. The command replaces an existing file only when it holds this mark.
+GENERATOR = '<meta name="generator" content="jacked tests report">'
+
 REASON_TEXT = {"changed": "changed in the branch", "two-files": "two sources give two files of the tree",
                "not-in-tree": "no source gives a file of the tree",
                "in-source-test": "a production file with an in-source test (a doctest or a test in the module)"}
@@ -72,7 +75,14 @@ class ReportInputs:
 
 
 def _e(value) -> str:
-    return html.escape("none" if value is None else str(value), quote=True)
+    """A stored value as page text: one line, each format character an escape, no control character, then escaped.
+
+    The page is where a person approves the cuts, so a bidi control or a
+    zero-width character must not turn a test ID around or hide text
+    (``one_line``), and a control character never reaches it
+    (``clean_text``, as on standard error).
+    """
+    return html.escape("none" if value is None else clean_text(one_line(value)), quote=True)
 
 
 def _id(value) -> str:
@@ -286,5 +296,5 @@ def render_report(inputs: ReportInputs) -> str:
                 ("numbers", "The numbers", _numbers(inputs)),
                 ("share", "The share of the time", _share(inputs.share))]
     body = "".join(f'<section id="{name}"><h2>{_e(title)}</h2>{content}</section>' for name, title, content in sections)
-    return ('<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><title>Test diet report</title>'
+    return (f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">{GENERATOR}<title>Test diet report</title>'
             f"<style>{_STYLE}</style></head><body><h1>Test diet report</h1>{body}</body></html>\n")

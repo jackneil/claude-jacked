@@ -173,7 +173,8 @@ def prefetch(cwd: Path, specs: Iterable[str]) -> None:
     if len(todo) < 2:
         return
     with tempfile.TemporaryFile() as names:
-        names.write("".join(f"{spec}\n" for spec in todo).encode("utf-8"))
+        # A name that is not UTF-8 (git_name keeps its byte as a lone surrogate) goes to git as that byte, as argv does.
+        names.write("".join(f"{spec}\n" for spec in todo).encode("utf-8", "surrogateescape"))
         names.seek(0)
         code, out = git(cwd, "cat-file", "--batch-check=%(objectname)", stdin=names)
     lines = out.decode("utf-8", "replace").splitlines()

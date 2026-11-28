@@ -195,12 +195,13 @@ def records_here(place: LedgerPlace, ledger: Mapping) -> bool:
     evidence checks never read the store. A store that cannot be read gives
     True (fail closed: the stricter check).
     """
-    names = {ledger.get("baseline_run")}
+    found = [ledger.get("baseline_run")]
     batches = ledger.get("batches")
     for entry in batches.values() if isinstance(batches, Mapping) else ():
         if isinstance(entry, Mapping):
-            names |= {entry.get("before_ref"), entry.get("after_ref")}
-    names = {name for name in names if history.is_run_id(name)}
+            found += [entry.get("before_ref"), entry.get("after_ref")]
+    # Only a run ID goes into the set: the static check has not read the types of these values yet.
+    names = {name for name in found if history.is_run_id(name)}
     if not names:
         return False
     try:

@@ -105,3 +105,22 @@ def test_the_report_is_refused_when_a_field_holds_the_home_path(world, tmp_path)
     assert result.exit_code == 1
     assert result.stderr.splitlines() == ["jacked tests: R001: the field detects holds a private value of this machine"]
     assert not out.exists()
+
+
+@pytest.mark.parametrize("target", ["ledger", "evidence", "proof", "readme"])
+def test_report_refuses_an_out_that_is_a_run_file_or_a_file_that_is_not_a_report(world, target):
+    # One slip in the command line must not replace the tracked evidence with the page.
+    folder = world.ledger_path.parent
+    out = {"ledger": world.ledger_path, "evidence": folder / "baseline.json", "proof": folder / "proofs" / "R001.patch",
+           "readme": world.top / "README.md"}[target]
+    kept = out.read_bytes() if out.exists() else None
+    result = _report(world, out)
+    assert result.exit_code == 1 and len(result.stderr.splitlines()) == 1, result.stderr
+    assert (out.read_bytes() if out.exists() else None) == kept
+
+
+def test_report_writes_over_a_report_that_it_wrote(world, tmp_path):
+    out = world.ledger_path.parent / "report.html"
+    assert _report(world, out).exit_code == 0
+    result = _report(world, out)
+    assert result.exit_code == 0, result.stderr

@@ -377,6 +377,7 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
   - The noise is the widest spread of the test seconds of the repeat runs of one tree: clean, passed runs with the gate command on the machine of the baseline. With no such repeats, the report says "noise not measured".
   - A change of the touched tests is a saving only when two rules hold. Its ratio is below the ratio of the control by more than the noise. The run total (the test seconds of the run) also falls by more than the noise, so a cost that moved to a kept test is not a saving. Else the report says "not measurable", with the reason. With no noise measure, a saving is not measurable.
   - `report` refuses a ledger with a problem of its fields, and a ledger or a report value that holds a private value of this machine. The line names the field. It also refuses a coverage block whose trees are not the trees of the chain: run `covdiff` again.
+  - `report` refuses an `--out` in the folder of the ledger other than its `report.html`, because the ledger, `baseline.json` and the files of `proofs/` are the tracked evidence. It also refuses an existing file that `report` did not write. It gives exit 1, prints one line, and writes nothing.
 
 ### Where the history is
 

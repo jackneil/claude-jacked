@@ -28,8 +28,9 @@ from pathlib import Path
 import click
 
 from jacked.atomic_io import atomic_write_bytes
+from jacked.regular_file import open_regular_fd
 from jacked.testdiet import diet_numbers, history, privacy, store, tree, treefiles
-from jacked.testdiet.diet_report import ReportInputs, render_report
+from jacked.testdiet.diet_report import GENERATOR, ReportInputs, render_report
 from jacked.testdiet.ledger import load_ledger, parse_batches, print_problems, run_folder
 from jacked.testdiet.ledger_model import (
     Check,
@@ -185,6 +186,34 @@ def _values(inputs: ReportInputs) -> list:
     return [value for value in values if value is not None]
 
 
+def _check_out(out: Path, place: LedgerPlace) -> None:
+    """Refuse an ``--out`` that would replace a run file or a file that is not a report of this command.
+
+    In the folder of the ledger, only ``report.html`` is a place for the
+    page: the ledger, ``baseline.json`` and the files of ``proofs/`` are the
+    tracked evidence. An existing file anywhere is replaced only when it
+    holds ``GENERATOR`` near its start.
+    """
+    path = Path(os.path.realpath(os.path.abspath(out)))
+    folder = Path(os.path.realpath(place.ledger_dir))
+    if path.is_relative_to(folder) and path != folder / "report.html":
+        raise _Refused(f"--out {one_line(str(out))} is a file of the run folder; the report of a run is its "
+                       "report.html, so nothing is written")
+    if path.exists():
+        try:
+            fd = open_regular_fd(path)  # a FIFO or a folder never blocks the command, it is refused
+            try:
+                head = os.read(fd, 4096)
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            raise _Refused(f"--out {one_line(str(out))} cannot be read ({error_text(exc)}), so nothing is written") \
+                from None
+        if GENERATOR.encode() not in head:
+            raise _Refused(f"--out {one_line(str(out))} is a file that jacked tests report did not write; give a new "
+                           "path, so nothing is written")
+
+
 def _write(out: Path, place: LedgerPlace, data: bytes) -> None:
     """Write ``out`` atomically. Below the top or the git directory, no part of its path may be a link."""
     out = Path(os.path.abspath(out))
@@ -208,6 +237,7 @@ def report_command(ledger_path: Path, after: str | None, out: Path) -> int:
         if check.problems:
             print_problems(check.problems)
             return 1
+        _check_out(out, place)
         inputs = _inputs(ledger, place, folder, after)
         if private_fields(_values(inputs), privacy.check_values(True)):
             raise _Refused("a value of the report (a run, a loss line or a file name) holds a private value of this "

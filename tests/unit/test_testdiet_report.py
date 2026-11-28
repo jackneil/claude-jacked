@@ -184,6 +184,15 @@ def test_the_report_escapes_a_test_id_with_markup():
     assert "<script" not in page and "&lt;script&gt;" in page
 
 
+def test_the_report_shows_a_control_or_format_character_of_a_value_as_an_escape():
+    # A right-to-left override can turn a test ID around on the page where a person approves the cuts.
+    test_id = "tests/test_x.py::test_\u202egnp.exe\u202c_ok\u2066\u200b\x00\x1b[2J\udcff"
+    page = _render(ledger=_ledger(rows=[make_row("R009", test_id, keeper="tests/test_k.py::k")]))
+    for ch in ("\u202e", "\u202c", "\u2066", "\u200b", "\x00", "\x1b", "\udcff"):
+        assert ch not in page, repr(ch)
+    assert "\\u202e" in page and page.encode("utf-8")
+
+
 def test_the_report_loads_nothing_from_the_network():
     page = _render(final=_final()).lower()
     for text in ("http", "src=", "@import", "url(", "<link", "<script"):
