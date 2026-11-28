@@ -66,25 +66,34 @@ def in_source(runner: str, test_id: str) -> bool:
     ID (the part before the first space) has no ``::``, or a target with a
     ``/`` (``crate::bin/name``). Only an integration-test binary
     (``crate::name``) is in a test file; the captured report has ``sample``
-    and ``sample::integration``. pytest: a doctest (the name after the file
-    holds a dot, or is the module name) of a file without a default
-    test-file name (``loss_scan.scan_kind``). A vitest in-source test has no
-    form of its own; ``reconcile`` reads ``VITEST_IN_SOURCE`` in the file.
+    and ``sample::integration``. pytest: any test of a ``.py`` file without
+    a default test-file name (``loss_scan.scan_kind``): a doctest, also one
+    on the docstring of a package (``src/pkg/__init__.py::pkg``), and a
+    plain test function in a module that the selection names
+    (``src/calc.py::test_inline``). This structural rule fails closed: a
+    project whose ``python_files`` gives its test files other names cannot
+    delete them in a batch. A doctest file that is not ``.py`` (a
+    ``--doctest-glob`` text file) is a test file. A vitest in-source test
+    has no form of its own; ``deletions`` reads ``VITEST_IN_SOURCE`` in the
+    file.
 
     >>> in_source("nextest", "sample tests::passes"), in_source("nextest", "sample::integration t")
     (True, False)
     >>> in_source("pytest", "src/calc.py::calc.add"), in_source("pytest", "tests/test_calc.py::test_calc")
     (True, False)
+    >>> in_source("pytest", "src/pkg/__init__.py::pkg"), in_source("pytest", "src/calc.py::TestX::test_y[a::b]")
+    (True, True)
+    >>> in_source("pytest", "tests/test_mod.py"), in_source("pytest", "docs/guide.txt::guide.txt")
+    (False, False)
+    >>> in_source("pytest", "tests.test_a.TestX::test_y"), in_source("pytest", "tests/a_test.py::test_b")
+    (False, False)
     """
     if runner == "nextest":
         _, _, target = test_id.split(" ", 1)[0].partition("::")
         return not target or "/" in target
     if runner == "pytest":
-        head, separator, rest = test_id.partition("::")
-        name = rest.split("[", 1)[0]
-        if not separator or not head.endswith(".py") or "::" in name or scan_kind(head):
-            return False
-        return "." in name or name == head.rsplit("/", 1)[-1][:-3]
+        head = test_id.split(FILE_SEPARATORS["pytest"], 1)[0]
+        return head.endswith(".py") and not scan_kind(head)
     return False
 
 

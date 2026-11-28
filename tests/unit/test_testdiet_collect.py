@@ -802,6 +802,18 @@ def test_a_batch_that_deletes_a_module_whose_only_test_is_a_doctest_is_a_problem
         f"batch 1 deletes src/calc.py, {IN_SOURCE}"]
 
 
+@pytest.mark.parametrize("gone,problem", [("src/pkg/__init__.py", True), ("src/calc.py", True),
+                                          ("tests/test_ok.py", False), ("tests/test_mod.py", False)])
+def test_a_batch_cannot_delete_a_production_file_that_holds_a_captured_pytest_test(repo, gone, problem):
+    # R2-7 and R2-8, on the captured pytest_shapes run: a doctest in the docstring of a package __init__.py
+    # (src/pkg/__init__.py::pkg) and a plain test function in a production module (src/calc.py::test_inline).
+    project = fixture_project("pytest_shapes")
+    names = ("src/pkg/__init__.py", "src/calc.py", "tests/test_ok.py", "tests/test_mod.py")
+    files = {name: (project / name).read_bytes() for name in names}
+    found = texts(_deletion(repo, files, _shapes_cases(), gone, "pytest"))
+    assert found == ([f"batch 1 deletes {gone}, {IN_SOURCE}"] if problem else [])
+
+
 VITEST_IN_SOURCE = (b"export const sum = (a, b) => a + b;\n\nif (import.meta.vitest) {\n"
                     b"  const { test, expect } = import.meta.vitest;\n  test('adds', () => expect(sum(1, 2)).toBe(3));\n}\n")
 
@@ -1488,13 +1500,27 @@ def test_a_batch_1_collection_of_one_file_lacks_the_baseline_ids(world):
         "the two gates as the refs (jacked tests run --kind full)"]
 
 
+def _shapes_cases():
+    """The cases of the captured pytest_shapes run, through the real reader (R2-16: no hand-built case)."""
+    return read_junit(fixture_reports("pytest_shapes"), root=fixture_project("pytest_shapes"),
+                      report_root=REPORT_ROOT).tests
+
+
+def test_the_captured_module_skip_is_a_skipped_test_that_the_listing_omits():
+    module = [case for case in _shapes_cases() if case.id == "tests/test_mod.py"]
+    assert [(case.state, case.file) for case in module] == [("skipped", "tests/test_mod.py")]
+    listed = ids.ids_from_listing("pytest", fixture_listing("pytest_shapes"), root=fixture_project("pytest_shapes"))
+    assert "tests/test_mod.py" not in listed and "tests/test_ok.py::test_ok" in listed
+
+
 def test_a_module_that_pytest_skips_at_import_needs_run_refs(world):
-    # The real pytest shape (pytest 9, checked in a scratch run): a module-level skip is a JUnit test with the
-    # ID of the file, skipped, and the --collect-only -q listing has no line for it.
+    # The captured shape (pytest_shapes, pytest 9.2.0): a module-level skip is a JUnit test with the ID of the
+    # file, skipped, and the --collect-only -q listing has no line for it.
     module = "tests/test_mod.py"
     tests = [make_case(test_id, file, 1.0, state) for test_id, file, state in BASE_TESTS]
-    run_id = store_run(world.store, "20261127T090000", exit_code=0, tests=[*tests, make_case(module, module, 0.0,
-                       "skipped")], tree=world.base_tree, commit=world.base_commit, command_sha=GATE)
+    captured = [case for case in _shapes_cases() if case.id == module]
+    run_id = store_run(world.store, "20261127T090000", exit_code=0, tests=[*tests, *captured],
+                       tree=world.base_tree, commit=world.base_commit, command_sha=GATE)
     problems = check(world, BASE_IDS, BASE_IDS, [], baseline_run=run_id)
     assert texts(problems) == [
         f"the before side of batch 1 lacks 1 test ID that is skipped in the baseline run, such as {module}: a "
