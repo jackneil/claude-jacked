@@ -666,7 +666,7 @@ _REAL_SIGNS = tailscale_cli.tailscaled_signs  # conftest fakes it for every othe
         ("linux", {"/var/run/tailscale/tailscaled.sock"}, ("LocalAPI socket",)),
         ("linux", {"/var/packages/Tailscale/var/tailscaled.sock"}, ("LocalAPI socket",)),
         ("linux", {"/snap/bin/tailscale"}, ("installer path",)),
-        ("linux", {"/tmp/tailscale/tailscaled.sock"}, ()),  # /tmp: every user can write there
+        ("linux", {"/tmp/tailscale/tailscaled.sock"}, ("LocalAPI socket",)),  # QNAP: fail closed
         ("linux", set(), ()),
         ("freebsd14", {"/var/run/tailscale/tailscaled.sock"}, ("LocalAPI socket",)),
         ("darwin", set(), ()),
@@ -697,3 +697,37 @@ def test_the_windows_service_test_is_false_where_there_is_no_registry():
     if tailscale_cli.sys.platform == "win32":
         pytest.skip("the real registry decides on Windows")
     assert tailscale_cli._windows_service_installed() is False
+
+
+def test_a_qnap_socket_keeps_a_seen_forward_through_both_cli_misses(monkeypatch):
+    """The lead's ruling on reading 6: the QNAP path (/tmp) is a sign. If it
+    were not, a QNAP host where tailscaled runs and the CLI is not found
+    would clear the lock while the forward is there (fail open)."""
+    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform="linux"))
+    present = {"/tmp/tailscale/tailscaled.sock"}
+    monkeypatch.setattr(
+        tailscale_cli,
+        "tailscaled_signs",
+        lambda: _REAL_SIGNS(exists=present.__contains__, isdir=lambda path: False, service=lambda: False),
+    )
+
+    def no_cli(args, timeout):
+        raise FileNotFoundError(2, "No such file", "tailscale")
+
+    answers = [_cli(TOP_LEVEL_TCP), no_cli, no_cli, no_cli]
+    calls = []
+
+    def run(args, timeout):
+        calls.append(1)
+        return answers[min(len(calls), len(answers)) - 1](args, timeout)
+
+    clock = _Clock()
+    probe = ServeForwardProbe(run=run, clock=clock, spawn=lambda check: check(),
+                              watch_spawn=lambda loop: None, port=lambda: PORT, local=LocalAddresses)
+    states = []
+    for _ in range(4):
+        states.append(probe.state(PORT))
+        clock.now += serve_forward.WINDOW_SECONDS
+
+    assert states == [FORWARDED] * 4
+    assert len(calls) == 4

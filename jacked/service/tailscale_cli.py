@@ -28,8 +28,12 @@ _LINUX_CLI_PATHS = (
 )
 
 # Where tailscaled puts its LocalAPI socket: tailscale's paths/paths.go,
-# function DefaultTailscaledSocket. The QNAP path is in /tmp, which every
-# user can write, so it is not a sign.
+# function DefaultTailscaledSocket.
+# Trade-off of the QNAP path: it is in /tmp, so another local user can make a
+# fake socket there. That fake can only keep the lock on (fail closed): remote
+# access through this machine stays blocked, and the card shows the recovery.
+# Without the path, a QNAP host where tailscaled runs and jacked finds no CLI
+# would clear the lock while the forward is there (fail open).
 _DAEMON_SOCKETS = {
     "darwin": ("/var/run/tailscaled.socket",),
     "unix": (
@@ -37,6 +41,7 @@ _DAEMON_SOCKETS = {
         "/run/tailscale/tailscaled.sock",
         "/var/packages/Tailscale/var/tailscaled.sock",
         "/var/packages/Tailscale/etc/tailscaled.sock",
+        "/tmp/tailscale/tailscaled.sock",
         "/perm/tailscaled/tailscaled.sock",
     ),
 }
