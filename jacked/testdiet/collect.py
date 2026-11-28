@@ -271,10 +271,10 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
     if problems:
         print_problems(problems)
         return 1
-    wrote = baseline.needs_evidence(value)
-    if wrote:
-        # The first ids of a ledger whose rows need the baseline writes its evidence, so verify needs no store.
-        line = baseline.write_evidence(Path(place.store), sides.runs, (top, folder), value)
+    wrote = False
+    if baseline.needs_evidence(value):
+        # Each ids compares the store with the evidence of HEAD, and writes it again when they differ (ruling 53).
+        wrote, line = baseline.write_evidence(Path(place.store), sides.runs, (top, folder), value, when_changed=True)
         if line is not None:
             print_problems([Problem(None, line)])
             return 1

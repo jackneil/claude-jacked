@@ -339,9 +339,10 @@ def ledger_verify_command(ctx, path):
 def ledger_baseline_command(ctx, path):
     """Write the baseline evidence of the ledger at PATH from the history store, for ledger verify in any clone.
 
-    jacked tests ids writes it at its first batch that needs it. Use this
-    command for a ledger with no batch, or to write the evidence again
-    after a change of baseline_run. Commit the file with the ledger.
+    jacked tests ids writes it at each batch where the history store and
+    the evidence of HEAD differ. Use this command for a ledger with no
+    batch, or to write the evidence again after a change of baseline_run.
+    Commit the file with the ledger.
     """
     from jacked.testdiet import ledger_command as _ledger_command
 

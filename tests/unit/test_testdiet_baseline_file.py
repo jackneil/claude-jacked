@@ -218,7 +218,7 @@ def test_the_writer_refuses_evidence_that_holds_a_private_value_and_writes_nothi
                     tests=[make_case(test_id, "/home/zed9/repo/" + file, 1.0, state)
                            for test_id, file, state in BASE_TESTS])
     value = make_ledger(world, [covered_row(world)], baseline_run=run_id, evidence=False)
-    line = baseline.write_evidence(world.store, None, (world.top, RUN_FOLDER), value)
+    _, line = baseline.write_evidence(world.store, None, (world.top, RUN_FOLDER), value)
     assert line == "the baseline evidence holds a private value of this machine"
     assert not (world.ledger_dir / "baseline.json").exists() and "baseline_sha" not in value
 
@@ -228,7 +228,7 @@ def test_the_writer_refuses_a_link_in_place_of_the_evidence(world, tmp_path):
     target.write_bytes(b"")
     (world.ledger_dir / "baseline.json").symlink_to(target)
     value = make_ledger(world, [covered_row(world)], evidence=False)
-    line = baseline.write_evidence(world.store, None, (world.top, RUN_FOLDER), value)
+    _, line = baseline.write_evidence(world.store, None, (world.top, RUN_FOLDER), value)
     assert line is not None and line.startswith("the baseline evidence cannot be written ("), line
     assert target.read_bytes() == b"" and "baseline_sha" not in value
 
@@ -421,3 +421,51 @@ def test_ids_runs_the_full_check_so_the_login_in_a_path_is_refused_where_the_led
     ledger_rows.check_static(check, world.top)
     assert "the field detects holds a private value of this machine" in [p.text for p in check.problems]
     assert ledger_rows.static_problems(make_ledger(None, [row]), world.top) == []
+
+
+# --------------------------------------------------------------------------- ids keeps the evidence current
+
+
+def _two_batches(world: World, between=None):
+    """Batch 1 cuts test_shape_one (ids writes the evidence), then batch 2 renames test_subtracts.
+
+    ``between`` runs after the commit of batch 1. Returns the result of the ids of batch 2.
+    """
+    rows = [prove(world, make_row("R001", "tests/test_shape.py::test_shape_one", kind="shape", batch=1),
+                  subject="passed"),
+            make_row("R002", SUBTRACTS, mark="retain", kind=None, batch=2, renamed_to=["tests/test_calc.py::test_minus"])]
+    before = start(world, rows)
+    after = apply_batch(world, 1, lambda: git(world.repo, "rm", "-q", "tests/test_shape.py"))
+    assert check_ids(before, after, ledger_file(world)).exit_code == 0
+    commit_all(world.repo, "the ledger and the evidence of batch 1")
+    if between is not None:
+        between()
+
+    def rename():
+        path = world.top / "tests" / "test_calc.py"
+        path.write_bytes(path.read_bytes().replace(b"def test_subtracts():", b"def test_minus():"))
+    return check_ids(after, apply_batch(world, 2, rename), ledger_file(world), batch=2)
+
+
+def test_ids_keeps_the_committed_evidence_when_the_store_has_no_new_run(world):
+    result = _two_batches(world)
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr.splitlines() == ["jacked tests: batch 2 checked; commit the ledger before the next collect."]
+    assert git(world.top, "status", "--porcelain", "--", REL) == ""
+
+
+def test_ids_rewrites_the_evidence_when_the_store_has_a_new_run_of_the_base_tree(world):
+    # The lead's ruling: ids compares the live store with the committed evidence each time it runs. A run of the
+    # base tree that the store got after batch 1 is a part of the evidence of the dead-target check, so ids writes
+    # the evidence again, and its line says to commit it. After an ids, the two cannot disagree.
+    newer = []
+    result = _two_batches(world, lambda: newer.append(record(world, "20261127T090000", command_sha="f1" * 32)))
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr.splitlines() == ["jacked tests: batch 2 checked; commit the ledger and its baseline evidence "
+                                          f"{REL} before the next collect."]
+    assert newer[0] in {run["id"] for run in evidence(world)["runs"]}
+    assert read_ledger(world)["baseline_sha"] == hashlib.sha256((world.ledger_dir / "baseline.json")
+                                                                .read_bytes()).hexdigest()
+    commit_all(world.repo, "the ledger of batch 2 and the new evidence")
+    assert invoke("ledger", "verify", str(ledger_file(world))).stderr.splitlines() == [
+        "jacked tests: the ledger is ready: 2 rows."]

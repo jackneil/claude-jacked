@@ -9,8 +9,9 @@ file is the ledger, and ``verify_ledger`` refuses each applied row of it.
 
 ``ledger baseline`` writes the baseline evidence of a ledger of a run folder
 (``baseline.write_evidence``), the file that ``ledger verify`` reads for the
-baseline. ``jacked tests ids`` writes it too, at its first batch that needs
-it; a ledger with no batch (each cut is proposed) gets it from this command.
+baseline. ``jacked tests ids`` writes it too, at each batch where the store
+and the evidence of HEAD differ; a ledger with no batch (each cut is
+proposed) gets it from this command.
 """
 
 from __future__ import annotations
@@ -131,7 +132,7 @@ def baseline_command(path: Path) -> int:
     if opened is None:
         return 1
     value, place, folder = opened
-    line = baseline.write_evidence(Path(place.store), None, (Path(place.top), folder), value)
+    _, line = baseline.write_evidence(Path(place.store), None, (Path(place.top), folder), value)
     if line is None:
         try:
             save_ledger(Path(place.top), (*folder.split("/"), "ledger.json"), value)

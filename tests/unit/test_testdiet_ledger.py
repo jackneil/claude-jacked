@@ -172,8 +172,8 @@ def commit_evidence(world: World, data: dict) -> str | None:
     """Write and commit the baseline evidence of ``data`` (or remove a stale one); None, or the line of the writer."""
     path = world.ledger_dir / "baseline.json"
     rel = path.relative_to(world.top).as_posix()
-    line = baseline.write_evidence(world.store, None, (world.top, rel.rsplit("/", 1)[0]), data) \
-        if baseline.needs_evidence(data) else "no row needs the baseline"
+    _, line = baseline.write_evidence(world.store, None, (world.top, rel.rsplit("/", 1)[0]), data) \
+        if baseline.needs_evidence(data) else (False, "no row needs the baseline")
     if line is None:
         git(world.top, "add", "--", rel)
     elif path.exists():

@@ -1,10 +1,11 @@
 """The baseline evidence of a run folder: what the baseline checks read, as a run file of git (ruling 53).
 
 ``jacked tests ids`` reads the baseline run from the history store of its
-clone. At its first batch that needs the baseline it writes what the checks
-read of that run to ``baseline.json`` in the run folder, and its SHA-256 to
-the ledger field ``baseline_sha`` (``jacked tests ledger baseline`` writes
-them for a ledger with no batch). The user commits both with the ledger. ``ledger verify``
+clone. At each batch of a ledger that needs the baseline, it compares what
+the checks read of that run with ``baseline.json`` of HEAD. When they
+differ, it writes the file in the run folder and its SHA-256 to the ledger
+field ``baseline_sha`` (``jacked tests ledger baseline`` writes them for a
+ledger with no batch). The user commits both with the ledger. ``ledger verify``
 of a ledger in the work tree reads the evidence from HEAD, so a clone with
 no history store (a fresh clone, a CI runner) gives the result of the clone
 that ran ``ids``.
@@ -102,6 +103,12 @@ def write_evidence(top: Path, folder: str, data: bytes) -> None:
     atomic_write_bytes(path, data, new_file_mode=0o644, before_replace=lambda: refuse_links(Path(top), parts))
 
 
+def head_bytes(top: Path, folder: str) -> bytes | None:
+    """The evidence that HEAD holds in the run folder ``folder``, or None."""
+    rel = EVIDENCE_NAME if folder == "." else f"{folder}/{EVIDENCE_NAME}"
+    return treefiles.blob_at(Path(top), "HEAD", rel)
+
+
 def head_evidence(check: Check) -> tuple[dict | None, str]:
     """The fields of the baseline from the evidence of HEAD, or None and the reason, as one line.
 
@@ -114,7 +121,7 @@ def head_evidence(check: Check) -> tuple[dict | None, str]:
     if ledger.get("baseline_run") is None:
         return None, "the ledger names no baseline run"
     rel = EVIDENCE_NAME if folder == "." else f"{folder}/{EVIDENCE_NAME}"
-    data = treefiles.blob_at(top, "HEAD", rel)
+    data = head_bytes(top, folder)
     if data is None:
         # A file of the work tree that is not committed needs the commit; with no file, the writer runs first.
         here = (Path(check.place.ledger_dir) / EVIDENCE_NAME).is_file()

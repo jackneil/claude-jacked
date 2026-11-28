@@ -760,7 +760,7 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
 
 - A cut needs its evidence and a proof that belongs to the row as it is now. It also needs a baseline run that proves the start tree, as `seen` does.
 - The baseline of a cut, speed or fix row is the baseline evidence `baseline.json` of the run folder. It holds each case of the baseline run and each other run of the start tree, with no size limit.
-  - `ids` writes it at its first batch that needs it. `jacked tests ledger baseline PATH` writes it for a ledger with no batch.
+  - Each `ids` writes it again when the history store and the evidence of HEAD differ, and its line names it. `jacked tests ledger baseline PATH` writes it for a ledger with no batch.
   - Commit it with the ledger. `ledger verify` reads it from HEAD and needs no history store.
 - The rule for the test of a cut depends on its kind:
   - For a dead-target cut, the test must not pass in the baseline or in a run of the start tree. A skipped test must stay skipped.

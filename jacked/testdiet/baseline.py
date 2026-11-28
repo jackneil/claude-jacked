@@ -103,44 +103,48 @@ def load_baseline(store_path: Path, ledger: Mapping, runs: Sequence[RunMeta]) ->
 
 
 def needs_evidence(value: Mapping) -> bool:
-    """True when ``jacked tests ids`` writes the baseline evidence of the ledger ``value``.
+    """True when a row of the ledger ``value`` needs the baseline (``BASELINE_MARKS``), so it needs the evidence.
 
-    That is when a row needs the baseline (``BASELINE_MARKS``) and the ledger
-    has no ``baseline_sha`` yet. A ledger of retain and tier rows needs none.
+    A ledger of retain and tier rows needs none.
 
     >>> needs_evidence({"rows": [{"mark": "retain"}]}), needs_evidence({"rows": [{"mark": "delete"}]})
     (False, True)
     """
     rows = value.get("rows")
-    return value.get("baseline_sha") is None and isinstance(rows, list) and any(
-        isinstance(row, Mapping) and row.get("mark") in BASELINE_MARKS for row in rows)
+    return isinstance(rows, list) and any(isinstance(row, Mapping) and row.get("mark") in BASELINE_MARKS
+                                          for row in rows)
 
 
 def write_evidence(store_path: Path, runs: Sequence[RunMeta] | None, place: tuple[Path, str],
-                   value: dict) -> str | None:
+                   value: dict, *, when_changed: bool = False) -> tuple[bool, str | None]:
     """Write the baseline evidence of the ledger ``value`` to its run folder, and its SHA-256 to ``value``.
 
-    ``jacked tests ids`` (``needs_evidence``) and ``jacked tests ledger
-    baseline`` call it. ``place`` is the top of the work tree and the run
-    folder. ``runs`` is the one read of the store, or None to read it. The
-    evidence is what the checks read of the baseline run of the store
-    (``load_baseline``), so ``ledger verify`` needs no store. It gives None
-    when it wrote the evidence, else the one line of the cause; then it
-    writes nothing.
+    ``jacked tests ids`` and ``jacked tests ledger baseline`` call it.
+    ``place`` is the top of the work tree and the run folder. ``runs`` is
+    the one read of the store, or None to read it. The evidence is what the
+    checks read of the baseline run of the store (``load_baseline``), so
+    ``ledger verify`` needs no store. ``when_changed`` (``ids``) compares it
+    with the evidence of HEAD first: when the two are the same and the ledger
+    holds their SHA-256, it writes nothing. So after an ``ids``, the store
+    and the evidence agree. It gives (True when it wrote the evidence, None),
+    or (False, the one line of the cause); then it writes nothing.
     """
     found, reason = load_baseline(store_path, value, store.read_runs(store_path) if runs is None else runs)
     if found is None:
-        return f"{reason}, so the baseline evidence cannot be written"
+        return False, f"{reason}, so the baseline evidence cannot be written"
     data = baseline_file.evidence_bytes(baseline_file.to_evidence(found, value))
+    sha = hashlib.sha256(data).hexdigest()
+    if when_changed and value.get("baseline_sha") == sha and baseline_file.head_bytes(*place) == data:
+        return False, None
     line = baseline_file.private_line(data, writes=True)
     if line is not None:
-        return line
+        return False, line
     try:
         baseline_file.write_evidence(Path(place[0]), place[1], data)
     except (LedgerError, OSError) as exc:
-        return f"the baseline evidence cannot be written ({error_text(exc)})"
-    value["baseline_sha"] = hashlib.sha256(data).hexdigest()
-    return None
+        return False, f"the baseline evidence cannot be written ({error_text(exc)})"
+    value["baseline_sha"] = sha
+    return True, None
 
 
 def state_of(states: tuple[str, ...] | None) -> str | None:

@@ -256,7 +256,8 @@ jacked tests ids --before REF --after REF --ledger PATH --batch N
     - `ids` and `ledger baseline` write the ledger and the evidence, so they look for the login of the machine too. The SHA-256 in the ledger finds a later edit of a file.
 - `jacked tests ledger baseline PATH` writes the baseline evidence of the ledger at `PATH`. That is the file `baseline.json` of its run folder, and its SHA-256 in the ledger field `baseline_sha`.
   - The evidence holds what the baseline checks read: the run, its runner, folder, commit, tree and command, each case of the run, and each other recorded run of the base tree. It has no size limit.
-  - `ids` writes the evidence at its first batch when a row needs the baseline. Run `ledger baseline` for a ledger with no batch, for example when each cut is `proposed`. Run it again after a change of `baseline_run`.
+  - When a row needs the baseline, each `ids` compares the history store with the evidence of HEAD. When they differ, for example after a new run of `base_tree`, `ids` writes the evidence again, and its line names `baseline.json`. So after an `ids`, the store and the evidence agree.
+  - Run `ledger baseline` for a ledger with no batch, for example when each cut is `proposed`. Run it again after a change of `baseline_run`.
   - The baseline run must be in the history store of the current folder, and it must prove `base_tree`. Else the command gives exit 1 and one line, and it writes nothing. Evidence that holds a home path, a host name or a login of this machine is not written.
   - Commit `baseline.json` with the ledger. `ledger verify` reads it from HEAD and needs no history store, so it gives one result in each clone that holds the history of the branch.
   - `ledger verify` gives one line for evidence that HEAD does not hold, a file in the work tree that is not the file of HEAD, a SHA-256 that is not `baseline_sha`, or evidence of another run, tree or command.
