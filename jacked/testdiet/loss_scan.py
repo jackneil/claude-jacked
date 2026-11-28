@@ -171,7 +171,8 @@ def _head(body: list[ast.stmt]) -> str:
 
     Each statement goes in whole (an import, an assignment, a ``with`` block,
     a helper or a fixture def, a helper class), except a test function
-    (``test*``), whose own body is the item of that test. A class gives its
+    (``test*``): it gives only the parts that run at import time
+    (``_import_time``), and its body is the item of that test. A class gives its
     decorators, bases and keywords and its own head, so a test method of a
     class is left out the same way. An ``if`` gives its condition and the head
     of each branch. So the print of a test changes when any part of its file
@@ -181,6 +182,7 @@ def _head(body: list[ast.stmt]) -> str:
     found = []
     for node in body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
+            found.append(_import_time(node))
             continue
         if isinstance(node, ast.ClassDef):
             heads = "".join(ast.dump(part) for part in (*node.decorator_list, *node.bases, *node.keywords))
@@ -192,6 +194,20 @@ def _head(body: list[ast.stmt]) -> str:
         else:
             found.append(ast.dump(node))
     return "".join(found)
+
+
+def _import_time(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """The parts of a test function that run at import time: its decorators, defaults and annotations.
+
+    Its body runs only when the test runs, so it is left out. A plain test
+    (no decorator, no default, no annotation) gives nothing.
+    """
+    args = node.args
+    parts = [*node.decorator_list, *args.defaults, *(d for d in args.kw_defaults if d is not None),
+             *(a.annotation for a in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg)
+               if a is not None and a.annotation is not None),
+             *([node.returns] if node.returns is not None else [])]
+    return "".join(ast.dump(part) for part in parts)
 
 
 def _python_body(body: list[ast.stmt], scope: _Scope, found: list[Declaration]) -> None:

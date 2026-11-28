@@ -403,6 +403,10 @@ OUTSIDE_TESTS = {
                         b"import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _off():\n    pytest.skip('off')\n\n\n"),
     "helper-def": (b"\n", b"def helper():\n    return 3\n\n\n"),
     "helper-class": (b"\n", b"class Helper:\n    LIMIT = 2\n\n\n"),
+    # The sixth security review (of 920d7715): the decorators and default values of another test function run at
+    # import time, so they are a part of the context. Only the body of a test function is left out.
+    "test-decorator": (b"\n", b"@patch_everything()\ndef test_other():\n    assert 2\n\n\n"),
+    "test-default": (b"\n", b"def test_other(n=setup_db()):\n    assert n\n\n\n"),
 }
 
 
