@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jacked.public_errors import os_error_reason
-from jacked.testdiet import globs, history, machine, reports, tree
+from jacked.testdiet import globs, history, machine, reports, summary, tree
 from jacked.testdiet.cleanup import remove_tree_quietly
 from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import SCHEMA, RunMeta, TreeId, emit
@@ -304,7 +304,7 @@ class _Run:
             "find the verdict", lambda: history.verdict_of(code, data), None)
         if verdict != "conflict":
             return code
-        failing = len(history.failing_of(data))
+        failing = summary.failing_tests(data)  # tests, not IDs (R3-13)
         tests = "test" if failing == 1 else "tests"
         suite = data.suite_failures if data is not None else 0
         at_suite = f", and {suite} that only a suite counts" if suite else ""

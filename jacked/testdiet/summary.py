@@ -29,18 +29,45 @@ def failing_signature(cases: Iterable[CaseResult]) -> str | None:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
+def per_state_counts(case: CaseResult) -> dict[str, int]:
+    """The count of the tests of ``case`` in each state.
+
+    >>> per_state_counts(CaseResult("a", None, None, "failed", None, 2, 2, (("failed", 1), ("passed", 1))))
+    {'failed': 1, 'passed': 1}
+    >>> per_state_counts(CaseResult("a", None, None, "passed", None, 1))
+    {'passed': 1}
+    """
+    return dict(case.state_counts) if case.state_counts else {case.state: case.count}
+
+
 def counts_of(data: RunData | None) -> dict[str, int] | None:
     """Return the number of tests in each state, or None for a run with no report.
 
-    A case counts ``case.count`` tests (ruling 38), so the counts match the
-    total that the runner prints: two vitest tests with one title are two.
+    A case counts ``case.count`` tests (ruling 38), each in its own state
+    (``per_state_counts``), so the counts match the total that the runner
+    prints: two vitest tests with one title, one failed and one passed, are
+    1 failed and 1 passed (R3-5).
 
     >>> counts_of(None) is None
     True
     """
     if data is None:
         return None
-    return {state: sum(case.count for case in data.tests if case.state == state) for state in STATES}
+    found = dict.fromkeys(STATES, 0)
+    for case in data.tests:
+        for state, count in per_state_counts(case).items():
+            found[state] += count
+    return found
+
+
+def failing_tests(data: RunData | None) -> int:
+    """The number of failed and error tests: ``case.count`` tests per case, each in its own state (R3-13).
+
+    ``len(failing_of(data))`` is the number of failing IDs, which is less
+    when two tests of vitest or jest with one title fail.
+    """
+    counts = counts_of(data)
+    return 0 if counts is None else sum(counts[state] for state in FAILING_STATES)
 
 
 def failing_of(data: RunData | None) -> tuple[str, ...]:

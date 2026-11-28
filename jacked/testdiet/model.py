@@ -177,7 +177,10 @@ class CaseResult:
     the ``type`` attribute of the failure element, never its message.
     ``count`` is the number of tests with this ID (ruling 38): two tests of
     vitest or jest can have one title, so it can be more than 1 for them. A
-    record with no count reads as 1.
+    record with no count reads as 1. ``state_counts`` holds the count of
+    the tests in each state when the tests of the ID have more than one
+    state (one failed and one passed, R3-5). It is empty when all ``count``
+    tests have ``state`` (``summary.per_state_counts``).
     """
 
     id: str
@@ -187,6 +190,8 @@ class CaseResult:
     failure_type: str | None
     attempts: int
     count: int = 1
+    state_counts: tuple[tuple[str, int], ...] = ()
+
 
 
 @dataclass(frozen=True)

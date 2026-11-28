@@ -198,6 +198,16 @@ def test_history_lists_a_tree_that_ran_green_two_times(store):
     assert views.history(store, machine="ci")["repeated_green"] == []
 
 
+def test_history_counts_failing_tests_not_failing_ids(tmp_path):
+    # R3-13: two failed vitest tests with one title are 2 failing tests (len(m.failing) gave 1, the IDs).
+    from jacked.testdiet.model import CaseResult
+    from tests._testdiet import store_run
+
+    twice = CaseResult("src/a.test.js > reads", "src/a.test.js", 0.1, "failed", "E", 2, 2)
+    store_run(tmp_path, "20261127T100000", exit_code=1, tests=[twice], runner="vitest")
+    assert views.history(tmp_path)["failing_counts"] == [2]
+
+
 def test_history_counts_each_verdict(store):
     local = views.history(store)
     assert local["verdicts"] == {"passed": 3, "failed": 3, "conflict": 0, "no-data": 0, "unknown": 0}

@@ -462,3 +462,50 @@ def test_the_run_counts_and_the_file_column_count_tests_as_the_runner_does(proje
     passed = int(re.search(r"(\d+) passed", total.read_text(encoding="utf-8")).group(1))  # the runner's own total
     assert summary.counts_of(data)["passed"] == passed == 3
     assert {row["file"]: row["tests"] for row in views._file_rows(data.tests)} == {"src/duplicate.test.js": passed}
+
+
+def _mixed_duplicate(tmp_path: Path) -> Path:
+    """The captured vitest_duplicate report with a failure in the first of its two tests with one title.
+
+    vitest writes a failure as a <failure> element of its testcase (DOCS of capture.py), so only that element is
+    added; each other byte is the capture.
+    """
+    text = fixture_reports("vitest_duplicate")[0].read_text(encoding="utf-8")
+    first = '<testcase classname="src/duplicate.test.js" name="group &gt; reads a number" time="0.000858708">\n'
+    assert text.count(first) == 1
+    path = tmp_path / "mixed.xml"
+    path.write_text(text.replace(first, first + '            <failure message="no" type="AssertionError">no'
+                                                "</failure>\n"), encoding="utf-8")
+    return path
+
+
+def test_a_duplicate_title_with_one_failed_and_one_passed_test_counts_1_failed_and_1_passed(tmp_path):
+    # R3-5: the case keeps a count per state, so the run counts are what the runner prints ("1 failed | 2 passed"),
+    # not 2 failed (the merged state times the count, as dd46c952 gave).
+    from jacked.testdiet import summary
+
+    data = read_junit([_mixed_duplicate(tmp_path)], root=fixture_project("vitest_duplicate"), report_root=REPORT_ROOT)
+    case = next(case for case in data.tests if case.count == 2)
+    assert (case.state, case.state_counts) == ("failed", (("failed", 1), ("passed", 1)))
+    counts = summary.counts_of(data)
+    assert (counts["failed"], counts["passed"]) == (1, 2)
+    # R3-13: the failing count is tests, not IDs: two failing tests with one title are 2.
+    assert summary.failing_tests(data) == 1 and len(summary.failing_of(data)) == 1
+
+
+def test_the_state_counts_survive_the_store_and_an_old_record_reads_as_one_state(tmp_path):
+    # R3-5: a mixed case writes its state_counts; a case of one state writes none, so its record is as before.
+    import gzip
+
+    from jacked.testdiet import history
+    from jacked.testdiet.model import CaseResult
+    from tests._testdiet import store_run
+
+    mixed = CaseResult("a", None, 0.1, "failed", "E", 2, 2, (("failed", 1), ("passed", 1)))
+    plain = CaseResult("b", None, 0.1, "passed", None, 1)
+    run_id = store_run(tmp_path, "20261127T100000", exit_code=1, tests=[mixed, plain], runner="vitest")
+    assert history.load_tests(tmp_path, run_id).tests == (mixed, plain)
+    raw = json.loads(gzip.decompress((tmp_path / history.RUNS / f"{run_id}{history.TESTS_SUFFIX}").read_bytes()))
+    assert [sorted(case) for case in raw["tests"]][1] == sorted(
+        ["id", "file", "seconds", "state", "failure_type", "attempts", "count"])
+    assert raw["tests"][0]["state_counts"] == [["failed", 1], ["passed", 1]]

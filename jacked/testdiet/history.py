@@ -159,7 +159,7 @@ def write_run(store: Path, meta: RunMeta, data: RunData | None) -> None:
     runs = Path(store) / RUNS
     if data is not None:
         payload = {"runner": data.runner, "seconds_reported": data.seconds_reported,
-                   "tests": [dataclasses.asdict(case) for case in data.tests]}
+                   "tests": [_case_dict(case) for case in data.tests]}
         # ASCII JSON: a file name that is not UTF-8 (a lone surrogate) is kept as an escape.
         raw = json.dumps(payload, ensure_ascii=True, separators=(",", ":")).encode("ascii")
         atomic_write_bytes(runs / f"{run_id}{TESTS_SUFFIX}", gzip.compress(raw, mtime=0), fsync=True)
@@ -309,11 +309,20 @@ def _hash_value(name: str, value):
     return INPUTS_INVALID if name == "inputs_sha" else None
 
 
+def _case_dict(case: CaseResult) -> dict:
+    """One test for a tests file. An empty ``state_counts`` is left out, so a file of one state per ID is as before."""
+    value = dataclasses.asdict(case)
+    if not case.state_counts:
+        del value["state_counts"]
+    return value
+
+
 def _case_from(case: dict) -> CaseResult:
     """One test of a tests file. A field of the wrong type makes the file damaged."""
     values = {k: case.get(k) for k in _CASE_FIELDS}
     # A record of a version with no count holds one test for each ID (ruling 38).
     values["count"] = case.get("count", 1)
+    values["state_counts"] = _state_counts_from(case.get("state_counts", []), values["count"])
     ok = (isinstance(values["id"], str)
           and (values["file"] is None or isinstance(values["file"], str))
           and (values["seconds"] is None or _is_number(values["seconds"]))
@@ -324,6 +333,19 @@ def _case_from(case: dict) -> CaseResult:
     if not ok:
         raise DamagedRecordError("a test has a field of the wrong type")
     return CaseResult(**values)
+
+
+def _state_counts_from(value, count) -> tuple[tuple[str, int], ...]:
+    """The ``state_counts`` of a stored test: pairs of a state and a count, which sum to ``count`` (R3-5)."""
+    if value == []:
+        return ()
+    ok = (isinstance(value, list) and all(isinstance(pair, list) and len(pair) == 2 and pair[0] in STATES
+                                          and isinstance(pair[1], int) and not isinstance(pair[1], bool)
+                                          and pair[1] >= 1 for pair in value)
+          and sum(pair[1] for pair in value) == count)
+    if not ok:
+        raise DamagedRecordError("a test has state counts of the wrong form")
+    return tuple((state, number) for state, number in value)
 
 
 def run_ids(store: Path) -> set[str]:

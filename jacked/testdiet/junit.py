@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import xml.etree.ElementTree as ET
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -211,6 +212,18 @@ def _merged_state(runner: str, elements: list[list[tuple[str, str | None]]]) -> 
     return next(state for state in _MERGE_ORDER if state in states)
 
 
+def _state_counts(runner: str, elements: list[list[tuple[str, str | None]]]) -> tuple[tuple[str, int], ...]:
+    """The count of the elements in each state, when the elements are tests and their states differ (R3-5).
+
+    >>> _state_counts("vitest", [[("failed", "E")], [("passed", None)]]), _state_counts("vitest", [[("passed", None)]] * 2)
+    ((('failed', 1), ('passed', 1)), ())
+    """
+    if runner not in _COUNTS_ELEMENTS:
+        return ()
+    counts = Counter(_state([state for state, _ in element]) for element in elements)
+    return tuple(sorted(counts.items())) if len(counts) > 1 else ()
+
+
 def read_junit(paths: Sequence[Path], *, root: Path, report_root: str | None = None,
                runner: str | None = None) -> RunData:
     """Read the JUnit files ``paths`` of one run.
@@ -278,6 +291,7 @@ def read_cases(paths: Sequence[Path], lookup: TreeLookup, *, report_root: str | 
             failure_type=failure_type,
             attempts=len(attempts),
             count=len(entry["elements"]) if entry["runner"] in _COUNTS_ELEMENTS else 1,
+            state_counts=_state_counts(entry["runner"], entry["elements"]),
         ))
     distinct = set(runners)
     return RunData(

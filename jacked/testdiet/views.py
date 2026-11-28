@@ -21,6 +21,7 @@ from pathlib import Path
 from jacked.testdiet import history as _history
 from jacked.testdiet.model import (
     DEFAULT_TOP,
+    FAILING_STATES,
     NO_START,
     NO_VERDICT,
     VERDICTS,
@@ -280,7 +281,9 @@ def history(store: Path, *, machine: str | None = None, days: int | None = None,
         "machine": key[0], "notes": notes, "days": days, "runs": len(mine), "store_runs": len(runs),
         "labelled_full_runs": sum(1 for m in mine if m.kind == "full"),
         "verdicts": verdicts,
-        "failing_counts": [len(m.failing) for m in mine if m.counts is not None],
+        # Tests, not IDs (R3-13): the run counts hold case.count tests per state.
+        "failing_counts": [sum(m.counts.get(state, 0) for state in FAILING_STATES) for m in mine
+                           if m.counts is not None],
         "repeated_green": repeated, "failing_sets": failing_sets,
         "flaky": [{"id": i, "runs": n} for i, n in sorted(flaky.items(), key=lambda x: (-x[1], x[0]))],
         "other_machines": others, "size_bytes": _store_size(store),
