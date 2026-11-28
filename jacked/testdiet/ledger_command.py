@@ -16,7 +16,7 @@ from pathlib import Path
 
 from jacked.testdiet import batch_history, tree
 from jacked.testdiet.ledger import parse_ledger, print_problems, read_ledger_bytes, run_folder, verify_ledger
-from jacked.testdiet.ledger_model import LedgerError, LedgerPlace, Problem
+from jacked.testdiet.ledger_model import LedgerError, LedgerPlace, LinkError, Problem
 from jacked.testdiet.model import emit, error_text, one_line
 
 #: What the line of a ledger that is not the committed one tells the user to do.
@@ -60,7 +60,10 @@ def committed_ledger(place: LedgerPlace, name: str) -> tuple[Mapping | None, str
     checkout with other line ends (``core.autocrlf``) is the same ledger.
     """
     data = read_ledger_bytes(Path(place.ledger_dir) / name)
-    folder = run_folder(place)
+    try:
+        folder = run_folder(place)
+    except LinkError as exc:  # the line of verify_ledger for a linked folder, one time
+        return None, f"the ledger cannot be checked: {exc}"
     if folder is None:
         return parse_ledger(data), ""
     rel = name if folder == "." else f"{folder}/{name}"

@@ -124,6 +124,33 @@ CASES = {
         lambda: [applied("R001", A, kind="shape", keeper=None)], BASE, _without(BASE, A), 2,
         {(None, f"the test {A} is gone after batch 2, and no applied delete, consolidate or rename row of batch 2 "
                 "names it")}),
+    # The implementer's readings (labelled in the report; the lead rules). Each fails closed.
+    # Reading 1: two rows of one batch take tests from one old ID. Each gets the full gross loss as its count.
+    "reading1-two-renames-from-one-old-id": (
+        lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y])], [*BASE, A], [*_without(BASE, A), X, Y], 1,
+        {("R001", _count_line(2, A, X, 1)), ("R002", _count_line(2, A, Y, 1))}),
+    "reading1-a-cut-and-a-rename-of-one-old-id": (
+        lambda: [applied("R001", A, kind="shape", keeper=None), _rename("R002", A, [X])], [*BASE, A],
+        [*_without(BASE, A), X], 1, {("R002", _count_line(2, A, X, 1))}),
+    # Reading 2: a cut and a restore of one ID in one batch.
+    "reading2-a-cut-and-a-restore-of-one-id": (
+        lambda: [_restore("R001", A), applied("R002", A, kind="shape", keeper=None, batch=2)], BASE, BASE, 2,
+        {("R001", f"the row restores the test {A}, and a row of batch 2 cuts it: a batch cuts a test or restores "
+                  "it, not both")}),
+    # Reading 3: two restore rows of one ID need one added test each.
+    "reading3-two-restores-with-one-added-test": (
+        lambda: [_restore("R001", A), _restore("R002", A)], _without(BASE, A), BASE, 2,
+        {(key, f"the row restores the test {A}, and batch 2 added 1 test of that ID that no other row claims, for "
+               "2 restore rows: each restored test must be added in batch 2") for key in ("R001", "R002")}),
+    # Reading 4: a rename row whose old ID lost no test.
+    "reading4-a-rename-whose-old-id-lost-nothing": (
+        lambda: [_rename("R001", A, [X])], BASE, [*BASE, X], 1,
+        {("R001", f"the row renames the test {A}, and no test of that ID is gone in batch 1"),
+         (None, f"the test {X} is new after batch 1, and the rows of batch 1 give that ID 0: 1 more test has no row")}),
+    # Reading 5: a merge that the static rule refuses gives no second line from the count.
+    "reading5-a-retain-and-a-consolidate-onto-one-new-id": (
+        lambda: [_rename("R001", A, [X]), _consolidate("R002", B, X)], BASE, [*_without(BASE, A, B), X], 1,
+        {("R001", static_merge_line(X))}),
     "swap-a-rename-cycle-uses-the-count-before": (
         lambda: [_rename("R001", A, [B]), _rename("R002", B, [A])], BASE, BASE, 1, set()),
     "chain-a-rename-onto-an-id-that-a-rename-gives-away": (

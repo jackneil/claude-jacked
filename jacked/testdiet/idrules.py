@@ -110,7 +110,8 @@ class _Flow:
         counts = _rename_counts([row for _, row in renames], self.before, self.after, self.merged)
         self.claimed.update(self.merged)
         for (label, row), count in zip(renames, counts):
-            self.out[row["id"]] += count
+            # The old ID loses its gross loss one time, however many rows name it (each row claims all of it).
+            self.out[row["id"]] = max(self.out[row["id"]], count)
             for new in sorted(set(row["renamed_to"]) - {row["id"]}):
                 self.claimed[new] += count
                 self.givers.setdefault(new, []).append((label, row["id"], count))
@@ -156,14 +157,19 @@ class _Flow:
         """Ruling 47, amended: a restore claims the arrivals of its ID that no other row claims, one at least."""
         if left >= len(self.restores[test_id]):
             return
+        rows = len(self.restores[test_id])
         for label in self.restores[test_id]:
             if not self.after[test_id]:
                 self._row(label, f"the row restores the test {one_line(test_id)}, and it is not in the tests after "
                                  f"batch {self.batch}")
-            else:
+            elif left < 1:
                 self._row(label, f"the row restores the test {one_line(test_id)}, and batch {self.batch} added no "
                                  "test of that ID that another row does not claim: the restored test must be added "
                                  f"in batch {self.batch}")
+            else:
+                self._row(label, f"the row restores the test {one_line(test_id)}, and batch {self.batch} added {left} "
+                                 f"test{'' if left == 1 else 's'} of that ID that no other row claims, for {rows} "
+                                 f"restore rows: each restored test must be added in batch {self.batch}")
 
     def _arrival_line(self, test_id: str, arrived: int) -> str:
         claimed = self.claimed[test_id]

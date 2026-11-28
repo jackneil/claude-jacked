@@ -937,6 +937,21 @@ def test_a_link_inside_the_work_tree_on_the_way_to_the_ledger_is_refused(repo):
     assert any("link" in t for t in texts(problems, None))
 
 
+def test_the_cli_verify_of_a_ledger_in_a_linked_folder_gives_the_link_line_once(repo, monkeypatch):
+    # The advisor's check of 1bb1b2bf: verify now reads the run folder before verify_ledger. A linked folder must
+    # still give the link line of verify_ledger ("the ledger cannot be checked: ..."), one time, with no traceback.
+    real = repo.top / "real"
+    real.mkdir()
+    (real / "ledger.json").write_text(json.dumps(make_ledger(repo, [])), encoding="utf-8")
+    _link_or_skip(repo.top / "docs" / "linked", real)
+    monkeypatch.chdir(repo.top)
+    result = CliRunner().invoke(main, ["tests", "ledger", "verify", "docs/linked/ledger.json"], catch_exceptions=False)
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [
+        "jacked tests: the ledger cannot be checked: a folder on the way from the top of the work tree or the git "
+        "directory to the ledger is a link"], result.stderr
+
+
 @pytest.mark.parametrize("folder", [".", "tests/unit", "docs/test-diet", "docs/test-diet/a/b", "docs/other/a"])
 def test_a_ledger_in_a_folder_that_is_not_a_run_folder_is_refused(repo, folder):
     ledger_dir = repo.top / folder
