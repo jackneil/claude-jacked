@@ -96,17 +96,22 @@ def read_serve_config(run: Callable | None = None, local: LocalAddresses = Local
 
 
 def plan_addresses() -> LocalAddresses:
-    """The addresses of the bind plan that the server published, if any."""
+    """Where this dashboard listens: the bind plan, else ``JACKED_HOST``.
+
+    ``jacked webux --reload`` publishes no plan and binds ``JACKED_HOST``. A
+    host that is not an IP literal (``--host studio.local``) sets
+    ``any_address``, so the address test decides (fail closed).
+    """
     from jacked.service.bind import get_active_plan
 
     plan = get_active_plan()
-    if plan is None:
-        return LocalAddresses()
+    hosts = plan.addresses if plan is not None else (os.environ.get("JACKED_HOST") or "127.0.0.1",)
     addresses, any_address = set(), False
-    for text in plan.addresses:
+    for text in hosts:
         try:
             address = ipaddress.ip_address(text)
         except ValueError:
+            any_address = True
             continue
         addresses.add(str(address))
         any_address = any_address or address.is_unspecified

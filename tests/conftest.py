@@ -473,6 +473,8 @@ def tailscale_serve_config(monkeypatch):
 
     monkeypatch.setattr(bind, "_active_plan", None)
     monkeypatch.setenv("JACKED_PORT", "8321")
+    # With no plan, serve_forward.plan_addresses reads JACKED_HOST.
+    monkeypatch.delenv("JACKED_HOST", raising=False)
     # Never the host's own interfaces: only loopback is "this machine" here.
     # A test that needs another answer patches serve_config.is_own_address.
     monkeypatch.setattr(serve_config, "is_own_address", is_loopback_address)

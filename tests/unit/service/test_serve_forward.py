@@ -573,3 +573,58 @@ def test_the_installer_folders_of_each_platform(monkeypatch, platform, program_f
         monkeypatch.delenv("ProgramFiles", raising=False)
 
     assert tailscale_cli._tailscale_install_paths() == expected
+
+
+# --- Where this dashboard listens: names and webux --reload (S-F7, L-F7) ----------
+
+OWN_TAILNET = "100.64.12.7"
+LAN = "192.0.2.44"
+
+
+def _forward_to(address):
+    return {"TCP": {"443": {"TCPForward": f"{address}:{PORT}"}}}
+
+
+def test_a_plan_host_that_is_a_name_lets_the_address_test_decide(monkeypatch, tailscale_serve_config):
+    """`jacked webux --host studio.local`: resolve_bind keeps the name, and
+    the socket binds whatever it resolves to. The forward target is tested."""
+    import dataclasses
+
+    from jacked.service import serve_config
+
+    probe = tailscale_serve_config(_forward_to(LAN), local=serve_forward.plan_addresses)
+    plan = dataclasses.replace(bind._loopback_plan(PORT), mode="cli", addresses=("studio.local",),
+                               primary_host="studio.local")
+    monkeypatch.setattr(bind, "_active_plan", plan)
+    monkeypatch.setattr(serve_config, "is_own_address", lambda ip: ip == LAN)
+
+    assert probe.state(PORT) == FORWARDED
+
+
+@pytest.mark.parametrize(
+    ("jacked_host", "target", "expected"),
+    [
+        (OWN_TAILNET, OWN_TAILNET, FORWARDED),  # webux --reload --host <tailnet address>
+        ("0.0.0.0", LAN, FORWARDED),  # webux --reload --host 0.0.0.0
+        ("studio.local", LAN, FORWARDED),  # a name: the address test decides
+        ("127.0.0.1", LAN, NOT_FORWARDED),  # loopback only: a LAN target reaches nothing
+    ],
+)
+def test_with_no_plan_the_jacked_host_says_where_the_dashboard_listens(
+    monkeypatch, tailscale_serve_config, jacked_host, target, expected
+):
+    from jacked.service import serve_config
+
+    probe = tailscale_serve_config(_forward_to(target), local=serve_forward.plan_addresses)
+    monkeypatch.setenv("JACKED_HOST", jacked_host)
+    monkeypatch.setattr(serve_config, "is_own_address", lambda ip: ip == LAN)
+
+    assert probe.state(PORT) == expected
+
+
+def test_with_no_plan_a_client_at_the_jacked_host_address_is_this_machine(monkeypatch, tailscale_serve_config):
+    tailscale_serve_config({})
+    monkeypatch.setenv("JACKED_HOST", OWN_TAILNET)
+
+    assert serve_forward.is_this_machine(OWN_TAILNET) is True
+    assert serve_forward.is_this_machine("100.64.99.1") is False
