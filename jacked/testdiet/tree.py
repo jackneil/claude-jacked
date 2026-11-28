@@ -49,6 +49,7 @@ from jacked.testdiet.gitproc import (  # noqa: F401 -- the public names of tree,
     git_detail,
     command_scope,
     output_lines,
+    prefetch,
     rev,
     scoped,
 )

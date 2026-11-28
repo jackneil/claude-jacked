@@ -69,6 +69,7 @@ def proof_rule(row: Mapping) -> dict[str, dict[str, str]] | None:
 
 def check_proofs(check: Check) -> None:
     """Add a problem for each row whose proof is missing, stale, or not the proof of its kind."""
+    tree.prefetch(Path(check.place.top), _fixed_specs(check))
     for label, row in check.rows:
         rule = proof_rule(row)
         if rule is None:
@@ -143,6 +144,30 @@ def patch_problem(ledger_dir: Path, key, proof: Mapping, head: tuple[Path, str] 
     if privacy.private_hits(data.decode("utf-8", "replace"), found, allowed=LEDGER_WORDS):
         return "the proof patch file holds a private value of this machine"
     return None
+
+
+def _fixed_specs(check: Check) -> list[str]:
+    """The git specs that the proof checks of each row ask for: each blob in its trees, each commit and its tree.
+
+    ``tree.prefetch`` reads them with one git process. A spec that this
+    list misses still works: ``tree.rev`` asks git for it.
+    """
+    specs = []
+    for _, row in check.rows:
+        proof = row.get("proof")
+        if proof_rule(row) is None or not isinstance(proof, Mapping):
+            continue
+        commits = proof.get("commits")
+        for value in [proof.get("commit"), *(commits.values() if isinstance(commits, Mapping) else ())]:
+            if is_hex(value):
+                specs += [f"{value}^{{commit}}", f"{value}^{{tree}}"]
+        blobs = proof.get("blobs")
+        for name in BLOB_NAMES:
+            entry = blobs.get(name) if isinstance(blobs, Mapping) else None
+            path = entry.get("path") if isinstance(entry, Mapping) else None
+            if isinstance(path, str) and treelookup.relative_path(path, root=check.place.top) == path:
+                specs += [f"{tree_hash}:{path}" for _, tree_hash in _trees(check, row, name)]
+    return specs
 
 
 def _commits(check: Check, label: str, row: Mapping) -> None:

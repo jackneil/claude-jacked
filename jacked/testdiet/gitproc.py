@@ -15,8 +15,10 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import os
+import re
 import subprocess
-from collections.abc import Callable, Iterator, Mapping
+import tempfile
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
 from jacked import git_guard
@@ -126,16 +128,59 @@ def output_lines(data: bytes, decode=git_name) -> list[str]:
     return [decode(line) for line in data.splitlines() if line]
 
 
+#: A spec that names fixed content: a full object ID, then ``^{tree}``, ``^{commit}`` or ``:<path>`` (one line).
+_FIXED_SPEC_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\^\{(?:tree|commit)\}|:[^\n]*)", re.ASCII)
+#: An object name in the output of ``git cat-file --batch-check=%(objectname)``.
+_OBJECT_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}", re.ASCII)
+
+
 def rev(cwd: Path, spec: str) -> str | None:
     """Return the object name that ``spec`` names, or None when it names no object.
 
     A spec that starts with "-" (one that a user typed) comes after
-    ``--end-of-options``, so git never reads it as an option.
+    ``--end-of-options``, so git never reads it as an option. In a
+    ``command_scope``, the object of a fixed spec (``_FIXED_SPEC_RE``) is
+    kept for the command, as ``prefetch`` keeps it. A spec that names no
+    object is asked again each time, so each error path runs as before.
     """
+    answers = _SCOPE.get()
+    key = ("rev " + spec, os.path.abspath(cwd))
+    if answers is not None and key in answers:
+        return answers[key]
     end = ("--end-of-options",) if spec.startswith("-") else ()
     code, out = git(cwd, "rev-parse", "--verify", "-q", *end, spec)
     lines = output_lines(out)
-    return lines[0] if code == 0 and len(lines) == 1 else None
+    found = lines[0] if code == 0 and len(lines) == 1 else None
+    if answers is not None and found is not None and _FIXED_SPEC_RE.fullmatch(spec):
+        answers[key] = found
+    return found
+
+
+def prefetch(cwd: Path, specs: Iterable[str]) -> None:
+    """In a ``command_scope``, read the objects of the fixed specs ``specs`` with one ``git cat-file --batch-check``.
+
+    ``rev`` then gives each one with no git process. Outside a scope, or
+    for fewer than two specs, it does nothing. A spec that names no object
+    is not kept, and a failed read keeps nothing: ``rev`` asks git again.
+    """
+    answers = _SCOPE.get()
+    if answers is None:
+        return
+    folder = os.path.abspath(cwd)
+    todo = sorted({spec for spec in specs if _FIXED_SPEC_RE.fullmatch(spec)
+                   and ("rev " + spec, folder) not in answers})
+    if len(todo) < 2:
+        return
+    with tempfile.TemporaryFile() as names:
+        names.write("".join(f"{spec}\n" for spec in todo).encode("utf-8"))
+        names.seek(0)
+        code, out = git(cwd, "cat-file", "--batch-check=%(objectname)", stdin=names)
+    lines = out.decode("utf-8", "replace").splitlines()
+    if code != 0 or len(lines) != len(todo):
+        return
+    for spec, line in zip(todo, lines):
+        if _OBJECT_RE.fullmatch(line):
+            answers[("rev " + spec, folder)] = line
 
 
 #: The answers of one command (``command_scope``): (the question, the absolute folder) to the answer. None outside it.

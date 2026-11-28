@@ -14,7 +14,7 @@ import subprocess
 
 import pytest
 
-from jacked.testdiet import tree
+from jacked.testdiet import gitproc, tree
 from tests._testdiet import git, hermetic_git, make_repo
 from tests.unit.test_testdiet_collect import (
     apply_batch,
@@ -24,14 +24,28 @@ from tests.unit.test_testdiet_collect import (
     lister,
     shape_row,
     start,
+    write_ledger,
 )
-from tests.unit.test_testdiet_ledger import World, make_world
+from tests.unit.test_testdiet_ledger import (
+    blob,
+    World,
+    commit_all,
+    covered_row,
+    make_ledger,
+    make_row,
+    make_world,
+    prove,
+)
 
 #: The most git processes of one collect of the default lister, and of one ids of a batch that cuts one test, measured
 #: with git 2.54. They were 20 and 12: read_tree_id asked git four times, and ids asked three times for the common git
 #: directory. A git before 2.34 retries one add for each tree read, so it can run more: the pins allow that.
 COLLECT_GITS = 14
 IDS_GITS = 10
+#: The most git processes of one ledger verify of a ledger with three proved rows (two covered cuts and one speed
+#: row). It was 22: each blob, commit and tree of each proof had its own rev-parse. The fixed specs of the proofs now
+#: come from one cat-file --batch-check in the command (gitproc.prefetch), and a found fixed spec is asked one time.
+VERIFY_GITS = 12
 
 
 @pytest.fixture
@@ -87,6 +101,21 @@ def test_one_ids_runs_a_fixed_number_of_git_processes(world, monkeypatch):
     result = check_ids(before, after, ledger_file(world))
     assert result.exit_code == 0, result.stderr
     assert len(seen) - _retries(seen) <= IDS_GITS, "; ".join(_names(seen))
+
+
+def test_one_ledger_verify_runs_at_most_a_fixed_number_of_git_processes(world, monkeypatch):
+    rows = [covered_row(world), covered_row(world, "R002", id="tests/test_calc.py::test_subtracts"),
+            prove(world, make_row("R003", "tests/test_shape.py::test_shape_one", mark="speed", kind=None),
+                  subject="failed", after="failed", blobs={name: {"path": "tests/test_shape.py", "blob": blob(
+                      world.repo, world.base_tree, "tests/test_shape.py")} for name in ("subject", "after")})]
+    path = write_ledger(world, make_ledger(world, rows))
+    commit_all(world.repo, "the ledger")
+    ready = invoke("ledger", "verify", str(path))
+    assert ready.exit_code == 0, ready.stderr
+    seen = _git_processes(monkeypatch)
+    result = invoke("ledger", "verify", str(path))
+    assert result.exit_code == 0, result.stderr
+    assert len(seen) <= VERIFY_GITS, "; ".join(_names(seen))
 
 
 # --------------------------------------------------------------------------- the answers of read_tree_id
@@ -156,3 +185,58 @@ def test_the_count_leaves_out_the_add_retry_of_a_git_before_2_34(tmp_path, monke
     write = next(argv for argv in seen if "write-tree" in argv)
     assert _retries([sparse, retry, write]) == 1
     assert _retries([sparse, write]) == 0 and _retries([retry, write]) == 0
+
+
+# --------------------------------------------------------------------------- the fixed specs of a command
+
+
+def test_a_fixed_spec_that_names_an_object_is_asked_one_time_in_a_command(tmp_path, monkeypatch):
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    head = git(top, "rev-parse", "HEAD^{tree}")
+    seen = _git_processes(monkeypatch)
+    with tree.command_scope():
+        assert tree.rev(top, f"{head}^{{tree}}") == tree.rev(top, f"{head}^{{tree}}") == head
+        assert tree.rev(top, f"{'ab' * 20}^{{tree}}") is None and tree.rev(top, f"{'ab' * 20}^{{tree}}") is None
+        assert tree.rev(top, "HEAD^{tree}") == tree.rev(top, "HEAD^{tree}") == head
+    # One read of the found fixed spec; the missing spec and HEAD (not a fixed spec) are asked each time.
+    assert len(seen) == 5, _names(seen)
+    tree.rev(top, f"{head}^{{tree}}")
+    assert len(seen) == 6, _names(seen)  # outside a command, each call asks git
+
+
+def test_prefetch_reads_the_fixed_specs_with_one_process_and_keeps_only_the_found_ones(tmp_path, monkeypatch):
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    commit, head = git(top, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    readme = git(top, "rev-parse", "HEAD:README.md")
+    specs = [f"{commit}^{{commit}}", f"{head}:README.md", f"{head}:no-such-file", "HEAD^{tree}"]
+    seen = _git_processes(monkeypatch)
+    tree.prefetch(top, specs)
+    assert seen == []  # outside a command it does nothing
+    with tree.command_scope():
+        tree.prefetch(top, specs)
+        assert [name.split()[0:2] for name in _names(seen)] == [["cat-file", "--batch-check=%(objectname)"]]
+        assert tree.rev(top, f"{commit}^{{commit}}") == commit and tree.rev(top, f"{head}:README.md") == readme
+        assert len(seen) == 1, _names(seen)
+        assert tree.rev(top, f"{head}:no-such-file") is None  # not kept: rev asks git, and its error path runs
+        assert len(seen) == 2, _names(seen)
+
+
+def test_a_prefetch_that_git_refuses_keeps_nothing(tmp_path, monkeypatch):
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    commit, head = git(top, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    real = tree.git
+
+    def failing(cwd, *args, **options):
+        return (128, b"") if "cat-file" in args else real(cwd, *args, **options)
+
+    with tree.command_scope():
+        monkeypatch.setattr(gitproc, "git", failing)
+        tree.prefetch(top, [f"{commit}^{{commit}}", f"{head}^{{tree}}"])
+        monkeypatch.setattr(gitproc, "git", real)
+        seen = _git_processes(monkeypatch)
+        assert tree.rev(top, f"{head}^{{tree}}") == head
+        assert len(seen) == 1, _names(seen)
+
