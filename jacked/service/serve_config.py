@@ -118,6 +118,14 @@ def flush_bind_warnings(*, every: bool = False) -> None:
     _log_folded(counts)
 
 
+def flush_folded(*, every: bool = False) -> None:
+    """Write the folded counts of the bind lines and of the DENIED lines of ``mutation_gate`` (review L8)."""
+    from jacked.api.mutation_gate import flush_denial_throttle
+
+    flush_bind_warnings(every=every)
+    flush_denial_throttle(every=every)
+
+
 def _end_bind_errors(address: str) -> None:
     """A good bind or a foreign answer for ``address`` ends its stretches of errors.
 

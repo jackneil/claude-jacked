@@ -68,6 +68,16 @@ def _first_check_on_a_daemon_thread() -> asyncio.Future:
 
 
 def stop_watch() -> None:
-    """The app lifespan end: stop the watch thread, and write every folded bind-error count (ruling PR2-B)."""
+    """The app lifespan end: stop the watch, then write every folded count (ruling PR2-B).
+
+    A check in flight can still fold a bind error, so the flush waits for it
+    first, at most ``serve_forward.STUCK_SECONDS`` (review L4). The flush
+    writes the folded bind-error counts and the folded DENIED counts (L8).
+    """
     serve_forward.PROBE.stop_watch()
-    serve_config.flush_bind_warnings(every=True)
+    if not serve_forward.PROBE.wait_idle(serve_forward.STUCK_SECONDS):
+        logger.warning(
+            "A tailscale serve check still ran when the service stopped. A count that it folds after "
+            "this line is not written."
+        )
+    serve_config.flush_folded(every=True)

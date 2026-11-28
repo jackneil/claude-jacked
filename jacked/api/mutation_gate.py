@@ -11,6 +11,7 @@ its address is inside the enabled scope. The policy itself lives in
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Mapping
 
@@ -46,6 +47,8 @@ logger = logging.getLogger(__name__)
 DENIAL_LOG_INTERVAL_SECONDS = 60.0
 # (action, host, reason, subject) -> (time of the last line, folded count).
 _denial_log_state: dict[tuple[str, str, str, str], tuple[float, int]] = {}
+# Worker threads write denials, and the 30 s tick of serve_forward flushes them.
+_denial_lock = threading.Lock()
 
 CREDENTIAL_MUTATION = "credential mutation"
 
@@ -55,31 +58,49 @@ RELAYED_CLIENT = "relayed"
 
 def reset_denial_throttle() -> None:
     """Forget the denial throttle (the test suite calls this between tests)."""
-    _denial_log_state.clear()
+    with _denial_lock:
+        _denial_log_state.clear()
 
 
-def _prune_denial_throttle(now: float, keep: tuple[str, str, str, str]) -> None:
-    """Drop every window that has ended, and write the count that it folded.
+def _take_ended(now: float, keep=None, every: bool = False) -> list[tuple[tuple[str, str, str, str], int]]:
+    """Drop each window that has ended (each window, with ``every``) and give its folded count.
 
-    A peer that stops being refused never reaches the line that would carry
-    its folded count, so the count is written here instead of being lost.
-    This runs only when a line is written, so a denial loop on one key costs
-    one walk per interval.
+    Call it with :data:`_denial_lock` held. ``keep`` is the key of the line
+    that the caller writes now.
     """
+    ended = []
     for key, (last_at, folded) in list(_denial_log_state.items()):
-        if key == keep or now - last_at < DENIAL_LOG_INTERVAL_SECONDS:
+        if key == keep or (not every and now - last_at < DENIAL_LOG_INTERVAL_SECONDS):
             continue
         _denial_log_state.pop(key, None)
         if folded:
-            audit, host, reason, subject = key
-            logger.info(
-                "Remote %s DENIED (%s) for client %s: %s (%d more after the last line)",
-                subject,
-                audit,
-                host,
-                reason,
-                folded,
-            )
+            ended.append((key, folded))
+    return ended
+
+
+def _write_folded(ended) -> None:
+    for (audit, host, reason, subject), folded in ended:
+        logger.info(
+            "Remote %s DENIED (%s) for client %s: %s (%d more after the last line)",
+            subject,
+            audit,
+            host,
+            reason,
+            folded,
+        )
+
+
+def flush_denial_throttle(*, every: bool = False) -> None:
+    """Write the folded count of each window that has ended, or of every window (``every``).
+
+    A peer that stops being refused never reaches the line that would carry
+    its folded count, so the count is written here instead of being lost.
+    The 30 s tick of ``serve_forward`` calls this, and the app lifespan stop
+    calls it with ``every``, as for the bind fold (review L8 of PR-2).
+    """
+    with _denial_lock:
+        ended = _take_ended(time.monotonic(), every=every)
+    _write_folded(ended)
 
 
 def log_denial(
@@ -94,11 +115,14 @@ def log_denial(
     """
     now = time.monotonic()
     key = (audit, host, reason, subject)
-    last_at, folded = _denial_log_state.get(key, (None, 0))
-    if last_at is not None and now - last_at < DENIAL_LOG_INTERVAL_SECONDS:
-        _denial_log_state[key] = (last_at, folded + 1)
-        return
-    _prune_denial_throttle(now, key)
+    with _denial_lock:
+        last_at, folded = _denial_log_state.get(key, (None, 0))
+        if last_at is not None and now - last_at < DENIAL_LOG_INTERVAL_SECONDS:
+            _denial_log_state[key] = (last_at, folded + 1)
+            return
+        ended = _take_ended(now, keep=key)
+        _denial_log_state[key] = (now, 0)
+    _write_folded(ended)
     suffix = f" ({folded} more in the last {int(DENIAL_LOG_INTERVAL_SECONDS)} s)" if folded else ""
     logger.info(
         "Remote %s DENIED (%s) for client %s: %s%s%s",
@@ -109,7 +133,6 @@ def log_denial(
         f" ({detail})" if detail else "",
         suffix,
     )
-    _denial_log_state[key] = (now, 0)
 
 
 def local_denial(conn) -> tuple[str, str] | None:

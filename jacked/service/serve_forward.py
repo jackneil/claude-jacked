@@ -155,6 +155,7 @@ class ServeForwardProbe:
         self._port = port or (lambda: service_port())
         self._local, self._store = local, store
         self._lock = threading.Lock()
+        self._idle = threading.Condition(self._lock)  # notified when a check ends (wait_idle)
         self._answer: ServeAnswer | None = None
         self._cause: str | None = PENDING
         self._checked_at: float | None = None
@@ -221,6 +222,7 @@ class ServeForwardProbe:
             with self._lock:
                 self._checked_at = self._clock()
                 self._checking = False
+                self._idle.notify_all()
 
     def _read(self, port: int) -> tuple[ServeAnswer | None, str | None, list]:
         signs: list = []
@@ -390,11 +392,20 @@ class ServeForwardProbe:
         if stop is not None:
             stop.set()
 
+    def wait_idle(self, timeout: float) -> bool:
+        """Wait until no check runs, at most ``timeout`` seconds. True when none runs.
+
+        The app lifespan stop calls it before its flush, so a check in flight
+        cannot fold a count after the flush (review L4 of PR-2).
+        """
+        with self._idle:
+            return self._idle.wait_for(lambda: not self._checking, timeout)
+
     def _watch_loop(self, stop: threading.Event) -> None:
         while not stop.is_set():
             if self._claim(only_when_old=True):
                 self.refresh()
-            serve_config.flush_bind_warnings()  # a folded count waits at most one tick (ruling PR2-B)
+            serve_config.flush_folded()  # a folded count waits at most one tick (ruling PR2-B, review L8)
             if stop.wait(self._window):
                 return
 
