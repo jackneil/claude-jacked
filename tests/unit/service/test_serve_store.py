@@ -346,3 +346,22 @@ def test_a_seen_forward_is_stored_per_port_with_its_fix_only(store, tmp_path):
     assert json.loads(files[0].read_text()) == {
         "version": 1, "port": PORT, "off": [OFF], "foreground": False, "by_name": False,
     }
+
+
+def test_an_unreadable_store_clears_after_two_no_cli_checks_with_no_sign(store, tmp_path, monkeypatch):
+    """The card claims the F3 exit also for an unreadable record (R5-c): two
+    checks, one window apart, with no CLI and no sign of Tailscale, clear it."""
+    from jacked.service import tailscale_cli
+    from tests.unit.service.serve_fakes import _no_cli
+
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: ())
+    for path in _seed(store, tmp_path):
+        _write(path, "{not json")
+    clock = _Clock()
+    restarted = _probe(_no_cli, clock, store)
+
+    assert restarted.state(PORT) == FORWARDED  # the first miss
+    clock.now += serve_forward.WINDOW_SECONDS - 1
+    assert restarted.state(PORT) == FORWARDED  # inside the window: no second check yet
+    clock.now += 1
+    assert restarted.state(PORT) == NOT_FORWARDED  # the second miss, one window later

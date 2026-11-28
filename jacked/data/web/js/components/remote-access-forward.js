@@ -95,7 +95,12 @@ function _remoteAccessCliFixText(fix, steps) {
     // a terminal searches its own PATH in place of the service PATH (ruling R5-h).
     let main = folders ? ` The jacked service looks for the tailscale CLI in these folders: ${folders}.` : '';
     if (folders && !fix.cli_refused) {
-        main += ' A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the service PATH, and then in the installer folders. For that jacked, put the tailscale CLI in a folder of that PATH, or start jacked as the service.';
+        main += ' A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the service PATH, and then in the installer folders.';
+        // The fix puts the CLI in /usr/local/bin. "Put the CLI in a folder of that
+        // PATH" would invite a link to the macOS app binary, which does not work.
+        if ((fix.cli_folders || []).includes('/usr/local/bin')) {
+            main += ` For that jacked, add ${_remoteAccessCode('/usr/local/bin')} to the PATH of that terminal, or start jacked as the service.`;
+        }
     }
     if (fix.cli_fix) main += ` To fix this, ${escapeHtml(fix.cli_fix)}. jacked then reads the config at the next check.`;
     if (steps.length) main += ` To turn off the forward, ${steps.join(', and ')}.`;

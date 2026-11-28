@@ -37,8 +37,8 @@ REFUSED_FIX = ("reinstall Tailscale from a trusted source, with the package mana
                "owns the tailscale CLI and each folder above it. jacked does not run a tailscale CLI that another user can change")
 CLEAR = "Then jacked clears the lock when two checks, 30 seconds apart, find no tailscale CLI and no sign of Tailscale."
 TERMINAL = ("A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the "
-            "service PATH, and then in the installer folders. For that jacked, put the tailscale CLI in a folder of "
-            "that PATH, or start jacked as the service.")
+            "service PATH, and then in the installer folders. For that jacked, add "
+            '<code class="font-mono break-all">/usr/local/bin</code> to the PATH of that terminal, or start jacked as the service.')
 TAIL = "jacked keeps the lock until a check can read the serve config. Until then, it refuses"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
@@ -81,6 +81,7 @@ def test_no_cli_found_names_the_folders_and_how_to_make_the_cli_findable(tmp_pat
             f"{_code('/usr/local/bin')}, {_code('/usr/bin')}, {_code('/bin')}, {_code('/snap/bin')}.") in html
     # R5-h (TERMINAL-PATH-ALSO): a terminal jacked searches its PATH in place of the service PATH.
     assert TERMINAL in html and "also looks" not in html
+    assert "put the tailscale CLI in a folder" not in html  # no link to the macOS app binary
     assert ("To fix this, put the tailscale CLI, or a link to it, in /usr/local/bin. "
             "jacked then reads the config at the next check.") in html
     assert f"To turn off the forward, run {_code(OFF)}." in html
@@ -117,7 +118,7 @@ def test_a_refused_cli_names_the_cause_and_never_a_launcher(tmp_path):
     assert ("Now jacked does not run the tailscale CLI that it found, because another user can change that file. "
             "So jacked cannot read the config again.") in html
     assert f"To fix this, {REFUSED_FIX}. jacked then reads the config at the next check." in html
-    for word in ("shell script", "a link to it", "Add Now", "launcher", "put the tailscale CLI in a folder"):
+    for word in ("shell script", "a link to it", "Add Now", "launcher", "to the PATH of that terminal"):
         assert word not in html, word
 
 
@@ -132,6 +133,16 @@ def test_no_cli_found_with_an_unreadable_store_names_both_causes(tmp_path):
     assert "To fix this, put the tailscale CLI, or a link to it, in /usr/local/bin." in html
     assert "To turn off the forward" not in html
     assert EM_DASH not in html
+
+
+def test_the_terminal_step_shows_only_with_usr_local_bin(tmp_path):
+    """Windows has no /usr/local/bin: there the installer folders that a terminal jacked searches suffice."""
+    fields = dict(CLI_FIELDS, cli_fix="reinstall Tailscale, so that its CLI is in Program Files",
+                  cli_folders=[r"C:\Windows\System32", r"C:\Windows", r"C:\Program Files\Tailscale"])
+    html = _note(tmp_path, kept=True, kept_reason=CLI_REASON, **fields)
+
+    assert "in place of the service PATH, and then in the installer folders." in html
+    assert "to the PATH of that terminal" not in html
 
 
 def test_no_cli_found_on_windows_says_to_reinstall(tmp_path):
