@@ -142,8 +142,12 @@ class _Target:
 _MIN_EXPAT = (2, 4, 1)
 
 
-def _check_expat() -> None:
-    """Refuse to parse with an expat that has no limit on entity expansion. It fails closed."""
+def check_expat() -> None:
+    """Refuse to parse with an expat that has no limit on entity expansion. It fails closed.
+
+    Ruling 19: the JUnit reader and the Cobertura reader (``covdiff``) call
+    this one check. It raises ``JUnitError``.
+    """
     import pyexpat
 
     if tuple(pyexpat.version_info) < _MIN_EXPAT:
@@ -153,7 +157,7 @@ def _check_expat() -> None:
 
 
 def _parse(path: Path) -> _Target:
-    _check_expat()
+    check_expat()
     target = _Target()
     parser = ET.XMLParser(target=target)
     try:

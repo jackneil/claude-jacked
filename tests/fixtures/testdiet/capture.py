@@ -8,6 +8,11 @@ To capture only some sample runs, give their names after ``--only``:
 
     uv run python tests/fixtures/testdiet/capture.py --only vitest_duplicate jest_duplicate
 
+To capture only the two coverage files of ``projects/pytest_coverage``, with no
+download and no other runner, give ``coverage`` (``capture_coverage.py``):
+
+    uv run python tests/fixtures/testdiet/capture.py coverage
+
 Then the script keeps each other report and each other run of
 ``PROVENANCE.json`` as it is, and each new run gets its own ``date``. It
 stops when a tool version is not the version in ``PROVENANCE.json``: then
@@ -365,7 +370,12 @@ def _write_partial(only: set[str], captured: Captured, private: dict[str, str]) 
 
 
 def main(argv: list[str] | None = None) -> int:
-    only = _only(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv == ["coverage"]:
+        from tests.fixtures.testdiet.capture_coverage import main as capture_coverage
+
+        return capture_coverage()
+    only = _only(argv)
     private = {"host": socket.gethostname(), "login": getpass.getuser(), "home": str(Path.home())}
     with tempfile.TemporaryDirectory(prefix="testdiet-capture-") as tmp_name:
         tmp = Path(tmp_name).resolve()

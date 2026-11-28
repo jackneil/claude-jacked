@@ -752,6 +752,8 @@ jacked tests ledger verify docs/test-diet/2026-11-27-trim/ledger.json   # exit 0
 jacked tests ledger baseline docs/test-diet/2026-11-27-trim/ledger.json   # writes the baseline evidence that verify reads
 jacked tests collect --runner pytest -- uv run python -m pytest --collect-only -q   # stores the test IDs of a clean tree
 jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-trim/ledger.json --batch 1   # checks one batch
+jacked tests covdiff --before base.xml --before-commit REV --after final.xml --after-commit REV --ledger docs/test-diet/2026-11-27-trim/ledger.json   # writes the coverage block
+jacked tests report --ledger docs/test-diet/2026-11-27-trim/ledger.json --after RUN_ID --out docs/test-diet/2026-11-27-trim/report.html   # writes the HTML report
 ```
 
 `jacked tests run` returns the exit code of the gate command. A recorder error never changes it. An argument that holds `{junit}` gets the path of a private report file. For a runner that writes its report at a fixed path, give that path with `run --junit GLOB`. A run with no report cannot prove a tree, and `run` says so before the gate starts. After each record, `run` prints the run ID, the verdict and the time of the recorder itself. `seen` matches the tree hash (with the changes that are not committed), the command as you typed it, the folder that the gate ran in and the machine. Run `seen` in the folder where the gate runs. It never compares the times of two machines. When no run proves the tree, `seen` names the nearest record and what to do. Ctrl-C before the gate starts gives exit 130, and jacked records nothing. A run that Ctrl-C stopped during or after the gate never proves a tree.
@@ -801,6 +803,17 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - A `.py` file of pytest tests that no `python_files` pattern names is in-source too. It is a test file only when each pytest config from the gate folder down to its folder names it.
   - A pytest file that is not `.py` is a test file only when a doctest glob names it. A glob that matches a production name, such as `*`, names no test file.
 - jest and go list no ID for each test, and `vitest list` omits skipped tests. So the refs of their batches are runs of the full gate, from batch 1 on.
+
+`jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH` compares two Cobertura files: the coverage of the base tree and of the final tree of a /test-diet run. It writes the coverage block into the ledger. The tree of `covdiff --before-commit` must be `base_tree`, and the tree of `covdiff --after-commit` must be the after tree of the last batch. Only the files of the run can differ.
+
+- `covdiff` compares only a file whose blob is the same in the two trees. A changed file is "not compared", and a file that holds a test is left out. A lost line is a production line that a test ran before the batches and that no test runs after them.
+- Give `covdiff --report-root PATH` when another machine (for example a hosted runner) wrote the files. It is the root folder of the work tree on that machine.
+
+`jacked tests report --ledger PATH [--after RUN_ID] --out PATH` writes the HTML report of a /test-diet run. It shows the evidence and the proof of each cut, the lines of loss, the coverage block and the numbers. It holds no failure text, and it loads nothing from the network.
+
+- `report --after RUN_ID` is the final gate: a run that proves its tree, with the gate command, the folder and the machine of the baseline run, on the after tree of the last batch. With no `report --after`, the report compares no times.
+- A saving counts only when the touched tests get faster than a control by more than the noise of the repeat runs. The control is each test in no row and in a file that the branch did not change. Else the report says "not measurable".
+- `report` refuses a ledger or a value that holds a private value of this machine, and the line names the field.
 
 To use the recorder in a gate script and keep the script working with an older jacked, use this gate line. When the `tests` group is not there, it runs the bare command and prints one line:
 

@@ -52,6 +52,12 @@ AREA_FIELDS = ("files", "state")
 FAILING_SET_FIELDS = ("signature", "tests", "base", "verdict", "row")
 BLOB_FIELDS = ("path", "blob")
 COMMITS_FIELDS = ("subject", "after")
+#: The coverage block that ``jacked tests covdiff`` writes (ruling 32): its sides, its lost lines, its files not compared.
+COVERAGE_FIELDS = ("before", "after", "lost", "not_compared")
+COVERAGE_SIDE_FIELDS = ("xml_sha256", "tree")
+LOST_FIELDS = ("file", "lines")
+NOT_COMPARED_FIELDS = ("file", "reason")
+NOT_COMPARED_REASONS = ("changed", "two-files", "not-in-tree")
 BLOB_NAMES = ("subject", "keeper", "after")
 #: The fields of a row that ``row_digest`` reads: the claim of the row. ``protected`` is a part of it (ruling 54), so a
 #: row that gets protected after its ids is a row that changed, and a new ids applies the rename gate to it.
@@ -60,7 +66,9 @@ DIGEST_FIELDS = ("id", "mark", "kind", "keeper", "renamed_to", "dead_target", "p
 #: The name of the object of each field list, for the line of an unknown field.
 _OBJECT_NAMES = {LEDGER_FIELDS: "a ledger", ROW_FIELDS: "a row", PROOF_FIELDS: "a proof", AREA_FIELDS: "an area",
                  FAILING_SET_FIELDS: "a failing set", BLOB_FIELDS: "a blob entry",
-                 COMMITS_FIELDS: "the commits of a proof"}
+                 COMMITS_FIELDS: "the commits of a proof", COVERAGE_FIELDS: "the coverage block",
+                 COVERAGE_SIDE_FIELDS: "a side of the coverage block", LOST_FIELDS: "a lost entry of the coverage block",
+                 NOT_COMPARED_FIELDS: "a not_compared entry of the coverage block"}
 
 KEY_RE = re.compile(r"R[0-9]{3,}")
 #: The folder that holds each run folder of the work tree: ``docs/test-diet/<name>``.
@@ -76,7 +84,8 @@ SHA256_RE = re.compile(r"[0-9a-f]{64}")
 LEDGER_WORDS = frozenset(word.lower() for word in (
     LOCAL, *model.KINDS, *model.VERDICTS, *model.RUNNERS, *model.STATES, *MARKS, *CUT_KINDS, *STATUSES,
     *METHODS, *SET_VERDICTS, *AREA_STATES, *LEDGER_FIELDS, *ROW_FIELDS, *PROOF_FIELDS, *BATCH_FIELDS,
-    *AREA_FIELDS, *FAILING_SET_FIELDS, *BLOB_FIELDS,
+    *AREA_FIELDS, *FAILING_SET_FIELDS, *BLOB_FIELDS, *COVERAGE_FIELDS, *COVERAGE_SIDE_FIELDS, *LOST_FIELDS,
+    *NOT_COMPARED_FIELDS, *NOT_COMPARED_REASONS,
     "skip", "jacked", "tests", "gate", "junit"))
 
 

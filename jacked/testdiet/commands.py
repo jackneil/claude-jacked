@@ -1,4 +1,5 @@
-"""The ``jacked tests`` command group: run, record, seen, profile, history, prune, loss, ledger, collect and ids.
+"""The ``jacked tests`` command group: run, record, seen, profile, history, prune, loss, ledger, collect, ids, covdiff
+and report.
 
 ``jacked.cli`` adds this group to ``main``. Each command imports its module
 inside the function, so ``jacked --help`` does not load the recorder.
@@ -393,3 +394,49 @@ def ids_command(ctx, before, after, ledger_path, batch):
     from jacked.testdiet import collect as _collect
 
     ctx.exit(_collect.ids_command(before, after, ledger_path, batch))
+
+
+@recorder_group.command(name="covdiff")
+@click.option("--before", required=True, type=click.Path(path_type=Path), metavar="XML",
+              help="The Cobertura file of the base tree.")
+@click.option("--before-commit", required=True, metavar="REV", help="The commit of the before file. Its tree is base_tree.")
+@click.option("--after", required=True, type=click.Path(path_type=Path), metavar="XML",
+              help="The Cobertura file of the final tree.")
+@click.option("--after-commit", required=True, metavar="REV",
+              help="The commit of the after file. Its tree is the after tree of the last batch.")
+@click.option("--ledger", "ledger_path", required=True, type=click.Path(path_type=Path), metavar="PATH",
+              help="The ledger.json of the /test-diet run.")
+@click.option("--report-root", "report_root", default=None, metavar="PATH",
+              help="The root folder of the work tree on the machine that wrote the two files.")
+@click.pass_context
+def covdiff_command(ctx, before, before_commit, after, after_commit, ledger_path, report_root):
+    """Compare the coverage of the base tree and of the final tree, and write the coverage block into the ledger.
+
+    Only a file whose blob is the same in the two trees is compared. Exit 1
+    and print one line for each problem when a commit does not match the
+    chain of the ledger or a file cannot be read.
+    """
+    from jacked.testdiet import covdiff as _covdiff
+
+    sides = [_covdiff.CoverageSide(xml=xml, commit=commit, report_root=report_root)
+             for xml, commit in ((before, before_commit), (after, after_commit))]
+    ctx.exit(_covdiff.covdiff_command(_covdiff.CovdiffOptions(before=sides[0], after=sides[1], ledger=ledger_path)))
+
+
+@recorder_group.command(name="report")
+@click.option("--ledger", "ledger_path", required=True, type=click.Path(path_type=Path), metavar="PATH",
+              help="The ledger.json of the run, or a candidate ledger of /test-diet report.")
+@click.option("--after", default=None, metavar="RUN_ID", help="The run ID of the final gate. With no value, no times.")
+@click.option("-o", "--out", required=True, type=click.Path(path_type=Path), metavar="PATH",
+              help="The HTML file to write.")
+@click.pass_context
+def report_command(ctx, ledger_path, after, out):
+    """Write the HTML report of a /test-diet run: the evidence of each cut and the saving against a control.
+
+    Exit 1 and print one line for each problem when the ledger, the final
+    gate or a value of the report is refused. The last line is the path of
+    the report.
+    """
+    from jacked.testdiet import diet_report_command as _report
+
+    ctx.exit(_report.report_command(ledger_path, after, out))

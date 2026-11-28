@@ -16,14 +16,19 @@ from pathlib import Path
 from jacked.testdiet import deadtarget, privacy, treelookup
 from jacked.testdiet.ledger_model import (
     AREA_STATES,
+    COVERAGE_FIELDS,
+    COVERAGE_SIDE_FIELDS,
     CUT_KINDS,
     CUTS,
     EVIDENCE,
     KEY_RE,
     LEDGER_FIELDS,
     LEDGER_VERSION,
+    LOST_FIELDS,
     MARKS,
     METHODS,
+    NOT_COMPARED_FIELDS,
+    NOT_COMPARED_REASONS,
     PROOF_FIELDS,
     RESULTS,
     ROW_FIELDS,
@@ -79,6 +84,7 @@ def check_static(check: Check, top: Path) -> None:
     _heirs(check)
     _areas(check, top)
     _failing_sets(check)
+    _coverage(check, top)
     _privacy(check)
 
 
@@ -293,6 +299,47 @@ def _failing_sets(check: Check) -> None:
             check.add(None, "a brittle failing set names no fix row or cut row")
         if item.get("base") not in RESULTS:
             check.add(None, "the base of a failing set is not passed or failed")
+
+
+def _coverage(check: Check, top: Path) -> None:
+    """Ruling 32: the shape of the coverage block, each unknown key refused. Its trees are checked by covdiff and
+    the report on the final tree only (ruling 44), never here."""
+    block = check.ledger.get("coverage")
+    if block is None:
+        return
+    if not isinstance(block, Mapping):
+        check.add(None, "the field coverage is not an object")
+        return
+    unknown_fields(check, None, block, COVERAGE_FIELDS)
+    for side in ("before", "after"):
+        value = block.get(side)
+        if not (isinstance(value, Mapping) and set(COVERAGE_SIDE_FIELDS) <= set(value)):
+            check.add(None, f"the coverage block {side} is not an object with xml_sha256 and tree")
+            continue
+        unknown_fields(check, None, value, COVERAGE_SIDE_FIELDS)
+        if not (isinstance(value["xml_sha256"], str) and SHA256_RE.fullmatch(value["xml_sha256"])):
+            check.add(None, f"the coverage block {side} has no valid xml_sha256")
+        if not is_hex(value["tree"]):
+            check.add(None, f"the coverage block {side} has no valid tree")
+    for name, fields, valid, what in (
+            ("lost", LOST_FIELDS, lambda e: _lost_entry(e, top), "a relative file and its sorted line numbers"),
+            ("not_compared", NOT_COMPARED_FIELDS,
+             lambda e: has_text(e.get("file")) and e.get("reason") in NOT_COMPARED_REASONS, "a file and a known reason")):
+        entries = block.get(name)
+        if not isinstance(entries, list):
+            check.add(None, f"the field {name} of the coverage block is not a list")
+            continue
+        for entry in entries:
+            if isinstance(entry, Mapping):
+                unknown_fields(check, None, entry, fields)
+            if not (isinstance(entry, Mapping) and valid(entry)):
+                check.add(None, f"a {name} entry of the coverage block is not {what}")
+
+
+def _lost_entry(entry: Mapping, top: Path) -> bool:
+    lines, path = entry.get("lines"), entry.get("file")
+    return (isinstance(path, str) and treelookup.relative_path(path, root=top) == path and isinstance(lines, list)
+            and bool(lines) and all(type(n) is int and n > 0 for n in lines) and lines == sorted(set(lines)))
 
 
 def _privacy(check: Check) -> None:
