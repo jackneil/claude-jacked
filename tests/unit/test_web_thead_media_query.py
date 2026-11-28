@@ -93,19 +93,25 @@ def read_page(page):
 
 
 def header_builders(page):
-    """The scripts of a page (its own script files, and "inline") that build a table header."""
+    """The scripts of a page (its own script files, and "inline") that build a table header.
+
+    Each local script ("/..." but not "//host/...") must exist, so that no script is skipped.
+    """
     parts = read_page(page)
     found = []
     for src in parts.script_srcs:
-        path = WEB / src.lstrip("/")
-        if src.startswith("/js/") and builds_a_table_header(path.read_text(encoding="utf-8")):
+        if not src.startswith("/") or src.startswith("//"):
+            continue
+        path = WEB / src.split("?", 1)[0].lstrip("/")
+        assert path.is_file(), f"{page.name} loads {src}, which is not a file in jacked/data/web"
+        if builds_a_table_header(path.read_text(encoding="utf-8")):
             found.append(src)
     if any(builds_a_table_header(text) for text in parts.inline_scripts):
         found.append("inline")
     return found
 
 
-PAGES = sorted(WEB.glob("*.html"))
+PAGES = sorted(WEB.rglob("*.html"))
 
 
 def test_style_css_gives_thead_and_tfoot_their_own_break_inside():
@@ -114,7 +120,7 @@ def test_style_css_gives_thead_and_tfoot_their_own_break_inside():
     )
 
 
-@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.name)
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.relative_to(WEB).as_posix())
 def test_each_page_that_builds_a_table_header_loads_style_css(page):
     builders = header_builders(page)
     if builders:
