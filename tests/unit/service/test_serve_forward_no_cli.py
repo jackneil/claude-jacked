@@ -108,7 +108,7 @@ def test_no_cli_with_a_sign_of_tailscaled_keeps_a_stored_forward(store, tmp_path
     assert _stored(tmp_path).exists()
     warned = [r for r in caplog.records if r.levelno == logging.WARNING and "found no tailscale CLI" in r.getMessage()]
     assert len(warned) == 1
-    assert "it found these Tailscale files: LocalAPI socket /run/tailscale/tailscaled.sock." in warned[0].getMessage()
+    assert "it found these Tailscale files and settings: LocalAPI socket /run/tailscale/tailscaled.sock." in warned[0].getMessage()
     assert "Tailscale is on this machine" not in warned[0].getMessage()  # R4-b: a file is not an install
     # R3-b: the log and the card name the same folders and the same fix, and
     # both hold constants only (round 4, addition 1: the log reaches the tailnet too).
@@ -153,7 +153,9 @@ def test_the_card_fix_of_no_cli_found_names_the_signs_the_folders_and_the_fix(st
     assert fix["cli_signs"] == ["tailscaled binary /usr/sbin/tailscaled"]
     assert fix["cli_unchecked"] == ["LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)"]
     assert fix["cli_folders"] == tailscale_cli.cli_folders()  # constants (round 4, addition 1)
-    assert fix["cli_fix"] == tailscale_cli.cli_fix(fix["cli_folders"])
+    assert fix["cli_fix"] == tailscale_cli.cli_fix()
+    assert fix["cli_refused"] is False
+    assert fix["clear_seconds"] == int(serve_forward.WINDOW_SECONDS)
     assert fix["off"] == [f"tailscale serve --tcp={PORT} off"]
 
 
@@ -163,6 +165,7 @@ def test_another_kept_cause_has_no_cli_fix(store, monkeypatch, run):
 
     assert fix["kept"] is True and fix["cli_not_found"] is False
     assert fix["cli_signs"] == [] and fix["cli_unchecked"] == [] and fix["cli_folders"] == [] and fix["cli_fix"] is None
+    assert fix["cli_refused"] is False
 
 
 # --- R4-h (SIGNS-1): the signs of the check, kept on the probe -------------------
@@ -206,10 +209,10 @@ def test_a_path_that_jacked_could_not_check_is_not_named_as_found(store, monkeyp
     assert fix["cli_signs"] == [] and fix["cli_unchecked"] == [str(UNCHECKED)]
 
 
-def test_a_viewer_that_did_not_come_through_this_machine_gets_no_paths(store, monkeypatch):
-    """The GET is readable from the tailnet. The paths of this machine go only
-    to a browser that came in through this machine. Under a raw TCP forward that
-    is also each relayed tailnet device: jacked cannot tell them from the owner."""
+def test_every_viewer_gets_the_same_constant_lists(store, monkeypatch):
+    """R5-i: every field is a constant of the code, and the server log shows the
+    same lists to every viewer. So a direct tailnet viewer gets the same fix as
+    a browser that came in through this machine."""
     from fastapi.testclient import TestClient
 
     from jacked.api.main import app
@@ -220,11 +223,53 @@ def test_a_viewer_that_did_not_come_through_this_machine_gets_no_paths(store, mo
     direct = TestClient(app, client=("100.64.47.72", 50000)).get("/api/settings/remote-access").json()
     relayed = TestClient(app, client=("127.0.0.1", 50000)).get("/api/settings/remote-access").json()
 
-    assert relayed["raw_tcp_forward_relayed"] is True
-    assert relayed["raw_tcp_forward_fix"]["cli_signs"] == [str(BINARY)]
-    assert direct["raw_tcp_forward_relayed"] is False
-    hidden = {key: direct["raw_tcp_forward_fix"][key] for key in ("cli_signs", "cli_unchecked", "cli_folders")}
-    assert hidden == {"cli_signs": [], "cli_unchecked": [], "cli_folders": []}
+    assert relayed["raw_tcp_forward_relayed"] is True and direct["raw_tcp_forward_relayed"] is False
+    assert direct["raw_tcp_forward_fix"] == relayed["raw_tcp_forward_fix"]
+    assert direct["raw_tcp_forward_fix"]["cli_signs"] == [str(BINARY)]
+    assert direct["raw_tcp_forward_fix"]["cli_unchecked"] == [str(UNCHECKED)]
+
+
+# --- R5-b: a CLI that the trust check refuses -----------------------------------
+
+
+def test_a_refused_cli_names_the_cause_and_a_reinstall_fix(store, monkeypatch, caplog):
+    refused = Sign("installer path that another user can change", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+    _signs(monkeypatch, refused)
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+
+    fix = _kept_by(monkeypatch, store, _no_cli)
+
+    assert fix["cli_refused"] is True
+    assert fix["cli_fix"] == tailscale_cli.cli_fix(refused=True)
+    assert fix["cli_signs"] == [str(refused)]
+    (warned,) = [r.getMessage() for r in caplog.records if "does not run the tailscale CLI" in r.getMessage()]
+    assert "jacked does not run the tailscale CLI that it found, because another user can change it" in warned
+    assert tailscale_cli.cli_fix(refused=True) in warned
+    for word in ("shell script", "Add Now", "a link to it"):
+        assert word not in warned
+
+
+# --- R5-g (F7): the card reads one snapshot of the probe -------------------------
+
+
+def test_the_card_never_mixes_two_checks(store, monkeypatch):
+    """A check that ends between two reads of the probe must not pair
+    cli_not_found of one check with the evidence of another."""
+    _signs(monkeypatch, BINARY)
+    _kept_by(monkeypatch, store, _no_cli)
+    probe = serve_forward.PROBE
+    real_kept = probe.kept
+
+    def kept_then_a_new_check():
+        answer = real_kept()
+        probe._apply(PORT, None, "TimeoutExpired")  # a check with another cause ends now
+        return answer
+
+    monkeypatch.setattr(probe, "kept", kept_then_a_new_check)
+
+    fix = serve_fix.raw_tcp_forward_fix()
+
+    assert fix["cli_not_found"] is False or fix["cli_signs"] == [str(BINARY)], fix
 
 
 # --- Round 4, addition 1: the card gets constants of the code only --------------
@@ -241,7 +286,7 @@ def test_the_card_and_the_log_never_name_the_live_path_or_an_environment_value(s
 
     home = os.environ["HOME"]
     monkeypatch.setenv("PATH", os.pathsep.join(["/opt/private/bin", os.path.join(home, ".grok", "bin")]))
-    _signs(monkeypatch, Sign("installer path", tailscale_cli.IN_PROGRAM_FILES, fixed=False), BINARY)
+    _signs(monkeypatch, Sign("installer path", "Tailscale\\tailscale.exe " + tailscale_cli.IN_PROGRAM_FILES), BINARY)
     caplog.set_level(logging.WARNING, logger=LOGGER)
 
     fix = _kept_by(monkeypatch, store, _no_cli)
@@ -253,5 +298,5 @@ def test_the_card_and_the_log_never_name_the_live_path_or_an_environment_value(s
         assert value not in shown, value
     assert fix["cli_folders"] == tailscale_cli.cli_folders()
     assert fix["cli_fix"] == tailscale_cli.cli_fix()
-    assert fix["cli_signs"] == ["installer path in the folder that ProgramFiles names", str(BINARY)]
+    assert fix["cli_signs"] == ["installer path Tailscale\\tailscale.exe in the folder that ProgramFiles names", str(BINARY)]
     assert ", ".join(tailscale_cli.cli_folders()) in warned

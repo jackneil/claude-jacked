@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import errno
 import inspect
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -34,8 +35,15 @@ def _signs_with(present: set, *, folders: frozenset = frozenset(), service=False
     return tuple(map(str, _raw_signs_with(present, folders=folders, service=service)))
 
 
-def _raw_signs_with(present: set, *, folders: frozenset = frozenset(), service=False):
-    return _REAL_SIGNS(exists=present.__contains__, isdir=folders.__contains__, service=lambda: service)
+def _raw_signs_with(present: set, *, folders: frozenset = frozenset(), service=False, refused=frozenset(), hit=None):
+    """``refused``: the paths that the trust check refuses. ``hit``: the PATH hit of the CLI."""
+    return _REAL_SIGNS(
+        exists=present.__contains__,
+        isdir=folders.__contains__,
+        service=lambda: service,
+        refused=refused.__contains__,
+        which=lambda: hit,
+    )
 
 
 @pytest.fixture
@@ -60,12 +68,12 @@ def store(tmp_path):
             ),
         ),
         # Round 4, addition 1: a path in the home folder shows a constant phrase, no path.
-        ("darwin", {"/home/owner/Applications/Tailscale.app"}, ("app bundle in your home folder",)),
+        ("darwin", {"/home/owner/Applications/Tailscale.app"}, ("app bundle Applications/Tailscale.app in your home folder",)),
         # R4-a: the app binary in ~/Applications is an installer path too, shown without the home path.
         (
             "darwin",
             {"/home/owner/Applications/Tailscale.app/Contents/MacOS/Tailscale"},
-            ("installer path in your home folder",),
+            ("installer path Applications/Tailscale.app/Contents/MacOS/Tailscale in your home folder",),
         ),
         ("linux", {"/var/run/tailscale/tailscaled.sock"}, ("LocalAPI socket /var/run/tailscale/tailscaled.sock",)),
         (
@@ -135,12 +143,12 @@ def test_the_state_folder_of_a_tailscaled_that_is_not_root(monkeypatch, platform
     host, also on Windows CI."""
     _on(monkeypatch, platform, home="/home/owner")
 
-    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder in your home folder",)
+    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder .local/share/tailscale in your home folder",)
     monkeypatch.setenv("XDG_DATA_HOME", "/home/owner/data")
-    assert _signs_with({"/home/owner/data/tailscale"}) == ("state folder in the folder that XDG_DATA_HOME names",)
+    assert _signs_with({"/home/owner/data/tailscale"}) == ("state folder tailscale in the folder that XDG_DATA_HOME names",)
     # A relative value names no fixed folder, so the HOME form still counts (fail closed).
     monkeypatch.setenv("XDG_DATA_HOME", "relative/data")
-    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder in your home folder",)
+    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder .local/share/tailscale in your home folder",)
 
 
 @pytest.mark.parametrize(
@@ -149,10 +157,10 @@ def test_the_state_folder_of_a_tailscaled_that_is_not_root(monkeypatch, platform
         (
             frozenset({r"C:\Program Files\Tailscale"}),
             True,
-            (r"install folder C:\Program Files\Tailscale", "Windows service Tailscale"),
+            (r"install folder C:\Program Files\Tailscale", r"Windows service registry key HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Tailscale"),
         ),
-        (frozenset(), True, ("Windows service Tailscale",)),
-        (frozenset(), "PermissionError", ("Windows service Tailscale (PermissionError)",)),
+        (frozenset(), True, (r"Windows service registry key HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Tailscale",)),
+        (frozenset(), "PermissionError", (r"Windows service registry key HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Tailscale (PermissionError)",)),
         (frozenset(), False, ()),
     ],
 )
@@ -236,6 +244,8 @@ def test_the_default_checks_are_the_fail_closed_ones():
         "exists": tailscale_cli._exists,
         "isdir": tailscale_cli._is_folder,
         "service": tailscale_cli._windows_service_installed,
+        "refused": tailscale_cli._refused,
+        "which": tailscale_cli._path_hit,
     }
 
 
@@ -347,11 +357,10 @@ def test_on_windows_an_installer_path_from_program_files_is_not_a_constant(monke
     signs = _raw_signs_with(present, folders=frozenset({r"D:\Apps\Tailscale"}))
 
     assert [str(sign) for sign in signs] == [
-        "installer path in the folder that ProgramFiles names",
+        r"installer path Tailscale\tailscale.exe in the folder that ProgramFiles names",
         r"installer path C:\Program Files\Tailscale\tailscale.exe",
-        "install folder in the folder that ProgramFiles names",
+        "install folder Tailscale in the folder that ProgramFiles names",
     ]
-    assert [sign.fixed for sign in signs] == [False, True, False]
 
 
 _PHRASES = {tailscale_cli.IN_HOME, tailscale_cli.IN_PROGRAM_FILES, tailscale_cli.IN_XDG_DATA_HOME}
@@ -375,12 +384,53 @@ def test_no_sign_shows_a_path_built_from_the_home_folder_or_the_environment(monk
     else:
         monkeypatch.delenv("XDG_DATA_HOME", raising=False)
 
-    signs = _REAL_SIGNS(exists=lambda path: True, isdir=lambda path: True, service=lambda: True)
+    signs = _REAL_SIGNS(
+        exists=lambda path: True, isdir=lambda path: True, service=lambda: True,
+        refused=lambda path: False, which=lambda: None,
+    )
     shown = [str(sign) for sign in signs] + tailscale_cli.cli_folders() + [tailscale_cli.cli_fix()]
 
     assert signs
-    assert not [text for text in shown if "~" in text or "$" in text], shown
+    # "$@" is the argument list of the macOS script line, not a variable of this machine.
+    assert not [text for text in shown if "~" in text or re.search(r"\$(?!@)", text)], shown
     if home == "/home/owner":
         assert not [text for text in shown if "/home/owner" in text], shown
-    assert all(sign.shown in _PHRASES for sign in signs if not sign.fixed)
-    assert all(sign.shown.startswith("/") for sign in signs if sign.fixed)
+    # R5-h: a constant path, or a constant suffix with a phrase. No home value.
+    assert all(sign.shown.startswith("/") or sign.shown.endswith(tuple(_PHRASES)) for sign in signs)
+
+
+# --- R5-b: a CLI that the trust check refuses is its own sign -------------------
+
+
+def test_an_installer_path_that_another_user_can_change_is_its_own_sign(monkeypatch):
+    _on(monkeypatch, "darwin")
+    app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
+    signs = _raw_signs_with({app}, refused=frozenset({app}))
+
+    assert [str(sign) for sign in signs] == [f"installer path that another user can change {app}"]
+    assert tailscale_cli.any_refused(signs)
+
+
+@pytest.mark.parametrize(
+    ("hit", "shown"),
+    [
+        ("/usr/local/bin/tailscale", "/usr/local/bin/tailscale"),
+        ("/opt/x/bin/tailscale", "tailscale in a folder of the PATH of jacked"),
+    ],
+)
+def test_a_path_hit_that_another_user_can_change_is_its_own_sign(monkeypatch, hit, shown):
+    """A PATH hit outside the service folders is a value of the environment, so no path shows."""
+    _on(monkeypatch, "darwin")
+
+    signs = _raw_signs_with(set(), refused=frozenset({hit}), hit=hit)
+
+    assert [str(sign) for sign in signs] == [f"tailscale CLI that another user can change {shown}"]
+    assert tailscale_cli.any_refused(signs)
+
+
+def test_a_trusted_path_hit_is_no_sign(monkeypatch):
+    _on(monkeypatch, "linux")
+
+    assert _raw_signs_with(set(), hit="/usr/local/bin/tailscale") == ()
+    assert not tailscale_cli.any_refused(_raw_signs_with({"/usr/sbin/tailscaled"}))

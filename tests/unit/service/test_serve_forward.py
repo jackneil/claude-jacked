@@ -506,7 +506,9 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
         "cli_signs": [],
         "cli_unchecked": [],
         "cli_folders": [],
+        "cli_refused": False,
         "cli_fix": None,
+        "clear_seconds": int(serve_forward.WINDOW_SECONDS),
     }
 
     tailscale_serve_config(OTHER_PORT)

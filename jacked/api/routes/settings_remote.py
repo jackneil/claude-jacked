@@ -97,7 +97,6 @@ def _settings_local_only(request: Request) -> JSONResponse:
 
     fix = raw_tcp_forward_fix()
     relayed = fix is not None and raw_tcp_forward_relay(request)
-    fix = _fix_for_viewer(fix, relayed)
     return JSONResponse(
         status_code=403,
         content={
@@ -111,22 +110,6 @@ def _settings_local_only(request: Request) -> JSONResponse:
         },
         headers={"Cache-Control": "no-store"},
     )
-
-
-def _fix_for_viewer(fix: dict | None, relayed: bool) -> dict | None:
-    """The fix with the paths of this machine only for a browser that came in through this machine.
-
-    That is the browser on this machine, and also each tailnet device that the
-    raw TCP forward relays: jacked cannot tell them apart. A direct tailnet
-    browser can read the GET, and it never sees the forward note, so it gets
-    no sign paths, no folders and no CLI fix (ruling R4-h). The fields that a
-    relayed browser gets hold constants of the code only (``serve_fix``), so a
-    relayed device never gets the live PATH or a home path of this machine
-    (round 4, addition 1).
-    """
-    if fix is None or relayed:
-        return fix
-    return {**fix, "cli_signs": [], "cli_unchecked": [], "cli_folders": [], "cli_fix": None}
 
 
 def _read_state(db) -> dict:
@@ -182,12 +165,12 @@ def get_remote_access(request: Request):
     is the forward fix for this viewer (a direct tailnet browser can never
     change the setting).
     """
-    state, relayed = _read_state(_get_db(request)), _relayed(request)
+    # Every field of the fix is a constant of the code, so every viewer gets the
+    # same fix (ruling R5-i of Task 7b fix round 5).
     return {
-        **state,
-        "raw_tcp_forward_fix": _fix_for_viewer(state["raw_tcp_forward_fix"], relayed),
+        **_read_state(_get_db(request)),
         "editable": _is_loopback_client(request),
-        "raw_tcp_forward_relayed": relayed,
+        "raw_tcp_forward_relayed": _relayed(request),
     }
 
 

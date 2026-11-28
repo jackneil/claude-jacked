@@ -285,11 +285,10 @@ class ServeForwardProbe:
     def _warn_cli_not_found(self, cause: str | None) -> None:
         """One WARNING for each stretch of checks with no CLI found and a sign of Tailscale.
 
-        It names the signs that jacked found apart from the paths that it
-        could not check (ruling R4-b), from the check itself (R4-h). It holds
-        constants of the code only, as the card does: ``GET /api/logs/server``
-        returns the log, and under a raw TCP forward a relayed tailnet device
-        reads it as 127.0.0.1 (round 4, addition 1).
+        The words are those of the card (``serve_fix.cli_not_found_warning``):
+        constants of the code only, because ``GET /api/logs/server`` returns
+        the log, and under a raw TCP forward a relayed tailnet device reads it
+        as 127.0.0.1 (round 4, addition 1). The signs come from the check (R4-h).
         """
         if cause != CLI_NOT_FOUND:
             self._cli_warned = False
@@ -297,19 +296,33 @@ class ServeForwardProbe:
         if self._cli_warned:
             return
         self._cli_warned = True
-        from jacked.service.tailscale_cli import cli_fix, cli_folders
+        from jacked.service.serve_fix import cli_not_found_warning
 
-        found, unchecked = self.cli_evidence()
-        folders = cli_folders()
-        clauses = [f"it found these Tailscale files: {', '.join(map(str, found))}."] if found else []
-        clauses += [f"it could not check these paths: {', '.join(map(str, unchecked))}."] if unchecked else []
-        logger.warning(
-            "jacked found no tailscale CLI, and %s jacked cannot read the tailscale serve config, so it cannot "
-            "see a raw TCP forward. The jacked service looks for the CLI in these folders: %s. To fix this, %s.",
-            " Also, ".join(clauses),
-            ", ".join(folders),
-            cli_fix(folders),
-        )
+        logger.warning("%s", cli_not_found_warning(*self.cli_evidence()))
+
+    def snapshot(self, port: int) -> dict:
+        """What the card reads, from one check under one lock (ruling R5-g).
+
+        The state of ``port``, its fix, the kept flag and cause, the signs that
+        jacked found, the paths that it could not check, and the store flag. Like
+        :meth:`state`, it starts a new check when the answer is old.
+        """
+        self.prime()
+        with self._lock:
+            answer, cause, keeping = self._answer, self._cause, self._keeping
+            signs, unreadable = self._cli_evidence, self._keeping and self._unreadable_store
+        ports = answer.ports if answer is not None else {}
+        state = UNKNOWN if answer is None else (FORWARDED if port in ports else NOT_FORWARDED)
+        self._log_change(port, state, cause)
+        return {
+            "state": state,
+            "fix": ports.get(port, {"off": (), "foreground": False, "by_name": False}),
+            "keeping": keeping,
+            "cause": cause if keeping else None,
+            "found": tuple(s for s in signs if not s.error),
+            "unchecked": tuple(s for s in signs if s.error),
+            "unreadable_store": unreadable,
+        }
 
     def cli_evidence(self) -> tuple[tuple, tuple]:
         """The signs that the last no-CLI check found, and the paths that it could not check."""
@@ -405,11 +418,6 @@ class ServeForwardProbe:
         """Whether the answer is a kept one, and the cause of the last failed check."""
         with self._lock:
             return self._keeping, (self._cause if self._keeping else None)
-
-    def unreadable_store(self) -> bool:
-        """Whether the kept forward came from a store that did not read (no check read the config since)."""
-        with self._lock:
-            return self._keeping and self._unreadable_store
 
     def _fix_text(self, port: int) -> str:
         fix = self.fix_for(port)

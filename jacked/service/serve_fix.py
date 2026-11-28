@@ -34,6 +34,28 @@ def describe_cause(cause: str | None) -> str:
     return _CAUSE_TEXT.get(cause or "", "the tailscale command failed")
 
 
+def cli_not_found_warning(found: tuple, unchecked: tuple) -> str:
+    """The WARNING of a stretch of checks that run no tailscale CLI, in the words of the card.
+
+    It names the files and settings that jacked found apart from the paths
+    that it could not check (ruling R4-b), and a CLI that the trust check
+    refused (ruling R5-b). Every value is a constant of the code.
+    """
+    refused = tailscale_cli.any_refused(found + unchecked)
+    lead = (
+        "jacked does not run the tailscale CLI that it found, because another user can change it"
+        if refused
+        else "jacked found no tailscale CLI"
+    )
+    clauses = [f"it found these Tailscale files and settings: {', '.join(map(str, found))}."] if found else []
+    clauses += [f"it could not check these paths: {', '.join(map(str, unchecked))}."] if unchecked else []
+    return (
+        f"{lead}, and {' Also, '.join(clauses)} jacked cannot read the tailscale serve config, so it cannot "
+        "see a raw TCP forward. The jacked service looks for the CLI in these folders: "
+        f"{', '.join(tailscale_cli.cli_folders())}. To fix this, {tailscale_cli.cli_fix(refused=refused)}."
+    )
+
+
 def raw_tcp_forward_fix() -> dict | None:
     """How to fix a raw TCP forward to this port, or None when none is found.
 
@@ -50,23 +72,27 @@ def raw_tcp_forward_fix() -> dict | None:
     the reason is "no CLI found, and a sign of Tailscale". Then
     ``cli_signs`` names the signs that jacked found, ``cli_unchecked`` the
     paths that it could not check (ruling R4-b), ``cli_folders`` the folders
-    where the jacked service looks for the CLI, and ``cli_fix`` how to make it
-    findable. The signs come from the check (``ServeForwardProbe.cli_evidence``),
-    so the card names what decided the state and a GET does no scan (R4-h).
+    where the jacked service looks for the CLI, and ``cli_fix`` how to give
+    jacked a CLI that it runs. ``cli_refused`` says that the trust check
+    refused a CLI, so the fix is to reinstall Tailscale (ruling R5-b).
+    ``clear_seconds`` is the time between the two checks that clear the lock
+    when they find no CLI and no sign (ruling F3). The fields come from one
+    snapshot of the probe (``ServeForwardProbe.snapshot``, ruling R5-g), so
+    the card names what decided the state and a GET does no scan (R4-h).
     Each field holds constants of the code only (``tailscale_cli.Sign`` and
-    ``tailscale_cli.cli_folders``): under a raw TCP forward the card can go to
-    a relayed tailnet device. The log names the same (round 4, addition 1).
+    ``tailscale_cli.cli_folders``), and the server log names the same, so
+    every viewer gets the same fields (ruling R5-i).
     """
     port = serve_forward.service_port()
-    if serve_forward.PROBE.state(port) != serve_forward.FORWARDED:
+    snap = serve_forward.PROBE.snapshot(port)  # one check, one lock (ruling R5-g)
+    if snap["state"] != serve_forward.FORWARDED:
         return None
-    fix = serve_forward.PROBE.fix_for(port)
-    keeping, cause = serve_forward.PROBE.kept()
+    fix, keeping, cause = snap["fix"], snap["keeping"], snap["cause"]
     cli_not_found = keeping and cause == CLI_NOT_FOUND
-    found, unchecked = serve_forward.PROBE.cli_evidence() if cli_not_found else ((), ())
-    folders = tailscale_cli.cli_folders() if cli_not_found else []
+    found, unchecked = (snap["found"], snap["unchecked"]) if cli_not_found else ((), ())
+    refused = tailscale_cli.any_refused(found + unchecked)
     return {
-        "unreadable_store": serve_forward.PROBE.unreadable_store(),
+        "unreadable_store": snap["unreadable_store"],
         "off": list(fix["off"]),
         "foreground": fix["foreground"],
         "http_mode": f"tailscale serve --bg {port}",
@@ -75,9 +101,12 @@ def raw_tcp_forward_fix() -> dict | None:
         "kept_reason": describe_cause(cause) if keeping else None,
         "daemon_down": keeping and cause == NO_DAEMON,
         "cli_not_found": cli_not_found,
-        # Constants of the code only (tailscale_cli.Sign): the card can go to a relayed tailnet device.
+        # Constants of the code only (tailscale_cli.Sign): every viewer gets the same lists (ruling R5-i).
         "cli_signs": [str(sign) for sign in found],
         "cli_unchecked": [str(sign) for sign in unchecked],
-        "cli_folders": folders,
-        "cli_fix": tailscale_cli.cli_fix(folders) if cli_not_found else None,
+        "cli_folders": tailscale_cli.cli_folders() if cli_not_found else [],
+        "cli_refused": refused,
+        "cli_fix": tailscale_cli.cli_fix(refused=refused) if cli_not_found else None,
+        # Two checks this far apart with no CLI and no sign clear the lock (ruling F3).
+        "clear_seconds": int(serve_forward.WINDOW_SECONDS),
     }
