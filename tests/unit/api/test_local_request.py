@@ -985,3 +985,49 @@ def _real_is_own_address():
 
 
 _REAL_IS_OWN_ADDRESS = _real_is_own_address()
+
+
+# --- Fix round 2: the refusal copy is true in every state (L-F3), and the ------
+# --- status says whether the viewer came through this machine (L-F6) ----------
+
+
+def _switch_hint_for_a_forward() -> str:
+    import re
+
+    source = (PACKAGE / "data" / "web" / "js" / "components" / "accounts.js").read_text(encoding="utf-8")
+    return re.search(r'raw_tcp_forward: "([^"]*)"', source).group(1)
+
+
+def test_no_refusal_copy_offers_http_mode_as_an_alternative():
+    """HTTP mode does not lift the lock: only removing the TCPForward does. The
+    copy also must not say "sends raw TCP", which is false while tailscaled is down."""
+    from jacked.api.remote_access import RAW_TCP_FORWARD_MESSAGE
+    from jacked.api.routes.settings_remote import _TCP_FORWARD_MESSAGE
+
+    for text in (RAW_TCP_FORWARD_MESSAGE, _TCP_FORWARD_MESSAGE, _switch_hint_for_a_forward()):
+        assert "or use HTTP mode" not in text
+        assert "Then, to keep remote access, use HTTP mode." in text
+        assert "sends raw TCP" not in text
+        assert "—" not in text
+
+
+def test_the_status_says_whether_the_viewer_came_through_this_machine(db, tailscale_serve_config):
+    tailscale_serve_config(RAW_TCP_FORWARDS["top level"])
+    body = {"enabled": False, "scope": "tailscale"}
+
+    relayed = _client(*LOCAL).get("/api/settings/remote-access").json()
+    direct = _client((TAILNET_IP, 50000), {}).get("/api/settings/remote-access").json()
+    refused = _client(*LOCAL).put("/api/settings/remote-access", json=body)
+
+    assert relayed["raw_tcp_forward_relayed"] is True
+    assert direct["raw_tcp_forward"] is True and direct["raw_tcp_forward_relayed"] is False
+    assert refused.status_code == 403
+    assert refused.json()["raw_tcp_forward_relayed"] is True
+
+
+def test_with_no_forward_the_status_is_never_relayed(db):
+    client = _client(*LOCAL)
+
+    assert client.get("/api/settings/remote-access").json()["raw_tcp_forward_relayed"] is False
+    saved = client.put("/api/settings/remote-access", json={"enabled": False, "scope": "tailscale"})
+    assert saved.status_code == 200 and saved.json()["raw_tcp_forward_relayed"] is False

@@ -234,37 +234,57 @@ function _remoteAccessStatusHTML(effective, port) {
     `;
 }
 
-// The toggle tooltip while tailscale serve relays raw TCP to this port.
+// The toggle tooltip while a raw TCP forward of tailscale serve goes to this
+// port, for a browser that came in through this machine.
 const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'Turn off the raw TCP forward of tailscale serve to change this setting.';
 
-// Shown in place of the local-only note while tailscale serve relays raw TCP
-// to this port. The commands come from the server. No em-dashes: user-facing.
+// The first sentences of the forward note, true for each state of the answer:
+// a fresh read, Tailscale not running, a store that did not read, or a kept
+// answer after a check that could not read the config. No em-dashes.
+function _remoteAccessTcpForwardLead(fix) {
+    const refused = 'every change that comes in through this machine, also from the browser on this machine.';
+    if (!fix.kept) {
+        return `Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine. So it refuses ${refused}`;
+    }
+    let lead;
+    if (fix.daemon_down) {
+        lead = 'The saved Tailscale serve config holds a raw TCP forward to this dashboard. Tailscale is not running now, and the forward comes back when it starts.';
+    } else if (fix.unreadable_store) {
+        lead = 'jacked could not read its saved tailscale serve state, so it counts a raw TCP forward to this dashboard until a check reads the config.';
+    } else {
+        const reason = fix.kept_reason ? ` (${escapeHtml(fix.kept_reason)})` : '';
+        lead = `The last check found a raw TCP forward of tailscale serve to this dashboard. jacked could not read the tailscale serve config again${reason}, so it keeps that answer.`;
+    }
+    return `${lead} Until a check reads the config, jacked refuses ${refused}`;
+}
+
+// Shown in place of the local-only note while a raw TCP forward of tailscale
+// serve goes to this port and this browser came in through this machine. The
+// commands come from the server. One instruction for each sentence, and HTTP
+// mode is a second step: it does not lift the lock. No em-dashes: user-facing.
 function _remoteAccessTcpForwardHTML(fix) {
+    fix = fix || {};
     const code = (text) => `<code class="font-mono break-all">${escapeHtml(text)}</code>`;
-    const off = (fix && Array.isArray(fix.off) ? fix.off : []).map(code);
+    const off = (Array.isArray(fix.off) ? fix.off : []).map(code);
     const steps = [];
     if (off.length) steps.push(`run ${off.join(' and ')}`);
-    if (fix && fix.foreground) {
-        steps.push(`stop the ${code('tailscale serve')} command that runs in the foreground`);
+    if (fix.foreground) steps.push(`stop the ${code('tailscale serve')} command that runs in the foreground`);
+    const then = steps.map((step, index) => ` ${index ? 'Also' : 'Then'} ${step}.`).join('');
+    let fixText;
+    if (fix.kept && fix.daemon_down) {
+        fixText = ` To fix this, start Tailscale on this machine.${then} jacked clears the lock at the next check.`;
+    } else if (fix.kept) {
+        fixText = ` To fix this, make sure that ${code('tailscale serve status --json')} works on this machine.${then}`;
+    } else {
+        fixText = steps.length ? ` To fix this, ${steps[0]} on this machine.${steps.length > 1 ? ` Also ${steps[1]}.` : ''}` : '';
     }
-    const stepText = steps.join(', and ');
-    let fixText = steps.length ? ` To fix this, ${stepText} on this machine.` : '';
-    let keptText = '';
-    if (fix && fix.kept && fix.daemon_down) {
-        keptText = ' Tailscale is not running, and its saved config holds a raw TCP forward to this port.';
-        fixText = ` To fix this, start Tailscale on this machine and remove the forward${steps.length ? `: ${stepText}` : ''}. jacked clears the lock at the next check.`;
-    } else if (fix && fix.kept) {
-        const reason = fix.kept_reason ? ` (${escapeHtml(fix.kept_reason)})` : '';
-        keptText = ` jacked could not read the tailscale serve config again${reason}, so it keeps the last answer.`;
-        fixText = ` To fix this, start Tailscale on this machine so that jacked can read the config${steps.length ? `, then ${stepText}` : ''}.`;
-    }
-    const byName = fix && fix.by_name
+    const byName = fix.by_name
         ? ' The forward uses a host name. jacked cannot see how Tailscale resolves that name, so it counts the forward as one to this machine.'
         : '';
-    const httpMode = fix && fix.http_mode
-        ? ` To keep remote access, use HTTP mode: ${code(fix.http_mode)}.`
+    const httpMode = fix.http_mode
+        ? ` Then, to keep remote access, use HTTP mode: ${code(fix.http_mode)}.`
         : '';
-    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">Tailscale serve sends raw TCP from your tailnet to this dashboard. jacked cannot tell those devices from this machine, so it refuses every change that comes in through this machine, from the browser on this machine too.${byName}${keptText}${fixText}${httpMode}</p>`;
+    return `<p class="text-xs text-yellow-300 mt-2 text-pretty">${_remoteAccessTcpForwardLead(fix)}${byName}${fixText}${httpMode}</p>`;
 }
 
 function renderRemoteAccessCardHTML(state) {
@@ -506,7 +526,10 @@ async function renderRemoteAccessCard(container) {
         _remoteAccessState.effective = (state && state.effective) || null;
         // Absent field (older server) must not lock the host's own controls.
         _remoteAccessState.editable = !state || state.editable !== false;
-        _remoteAccessState.rawTcpForwardFix = (state && state.raw_tcp_forward && state.raw_tcp_forward_fix) || null;
+        // The forward fix is for a browser that came in through this machine
+        // only. A direct tailnet browser can never change this setting, so it
+        // gets the local-only note.
+        _remoteAccessState.rawTcpForwardFix = (state && state.raw_tcp_forward && state.raw_tcp_forward_relayed === true && state.raw_tcp_forward_fix) || null;
         _remoteAccessState.loaded = true;
         container.innerHTML = renderRemoteAccessCardHTML(_remoteAccessState);
         _bindRemoteAccessEvents(container);

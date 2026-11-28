@@ -64,12 +64,13 @@ _SETTINGS_LOCAL_ONLY_MESSAGE = (
 )
 
 
-# The 403 message while tailscale serve relays raw TCP to this port. Then the
-# browser on the host is refused too, so the usual message is wrong for it.
+# The 403 message while a raw TCP forward of tailscale serve goes to this port.
+# Then the browser on the host is refused too, so the usual message is wrong for
+# it. HTTP mode is a second step: it does not lift the lock.
 _TCP_FORWARD_MESSAGE = (
-    "Tailscale serve sends raw TCP from your tailnet to this dashboard, so "
-    "jacked cannot tell those devices from this machine. Turn off the raw TCP "
-    "forward, or use HTTP mode, to change these settings."
+    "The tailscale serve config holds a raw TCP forward to this dashboard, so "
+    "jacked cannot tell a tailnet device from this machine. Turn off the raw TCP "
+    "forward to change these settings. Then, to keep remote access, use HTTP mode."
 )
 
 
@@ -88,7 +89,8 @@ def _settings_local_only(request: Request) -> JSONResponse:
     ``raw_tcp_forward`` tells the page when a raw TCP forward of tailscale
     serve exists. A request that came in through this machine under such a
     forward gets the forward message, because the host's own browser is
-    refused too (``mutation_gate.raw_tcp_forward_relay``).
+    refused too (``mutation_gate.raw_tcp_forward_relay``), and
+    ``raw_tcp_forward_relayed`` is True.
     """
     from jacked.api.mutation_gate import raw_tcp_forward_relay
     from jacked.service.serve_fix import raw_tcp_forward_fix
@@ -104,6 +106,7 @@ def _settings_local_only(request: Request) -> JSONResponse:
             },
             "raw_tcp_forward": fix is not None,
             "raw_tcp_forward_fix": fix,
+            "raw_tcp_forward_relayed": relayed,
         },
         headers={"Cache-Control": "no-store"},
     )
@@ -157,9 +160,22 @@ def get_remote_access(request: Request):
     Readable from anywhere the dashboard is reachable: a remote viewer may see
     the policy that applies to it. ``editable`` tells that viewer whether it
     may CHANGE it, so the UI can disable the controls instead of offering a
-    toggle that 403s.
+    toggle that 403s. ``raw_tcp_forward_relayed`` is True when a raw TCP
+    forward exists and this request came in through this machine: only then
+    is the forward fix for this viewer (a direct tailnet browser can never
+    change the setting).
     """
-    return {**_read_state(_get_db(request)), "editable": _is_loopback_client(request)}
+    return {
+        **_read_state(_get_db(request)),
+        "editable": _is_loopback_client(request),
+        "raw_tcp_forward_relayed": _relayed(request),
+    }
+
+
+def _relayed(request: Request) -> bool:
+    from jacked.api.mutation_gate import raw_tcp_forward_relay
+
+    return raw_tcp_forward_relay(request)
 
 
 @router.put("/remote-access")
@@ -190,7 +206,7 @@ async def update_remote_access(request: Request, body: RemoteAccessSettings):
             "remote_access_changed",
             {},
         )
-    return {**(await asyncio.to_thread(_read_state, db)), "editable": True}
+    return {**(await asyncio.to_thread(_read_state, db)), "editable": True, "raw_tcp_forward_relayed": _relayed(request)}
 
 
 async def _restart_broadcast(ws_registry, event: str, payload: dict) -> None:

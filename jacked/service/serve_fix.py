@@ -17,7 +17,7 @@ _CAUSE_TEXT = {
     "TimeoutExpired": "the tailscale command did not answer in time",
     "JSONDecodeError": "the tailscale command gave an answer that jacked cannot read",
     "not a JSON object": "the tailscale command gave an answer that jacked cannot read",
-    KEPT_AFTER_RESTART: "jacked started again and could not read the config yet",
+    KEPT_AFTER_RESTART: "the first check after a restart has not ended",
     NO_DAEMON: "Tailscale is not running",
     STORE_UNREADABLE: "the saved state could not be read",
     NO_CLI: "jacked found no tailscale CLI",

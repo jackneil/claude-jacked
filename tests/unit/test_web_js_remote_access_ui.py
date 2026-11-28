@@ -74,10 +74,14 @@ texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'all',
     effective: { addresses: ['0.0.0.0'], tailscale_ip: null, fallback_reason: null } }));
 texts.push(_remoteAccessLoadingHTML());
 texts.push(_remoteAccessErrorHTML('some failure'));
-// The raw TCP forward note of tailscale serve.
-texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'tailscale', editable: false,
-    rawTcpForwardFix: { off: ['tailscale serve --tcp=8321 off'], http_mode: 'tailscale serve --bg 8321' },
-    effective: { addresses: ['127.0.0.1'], tailscale_ip: null, fallback_reason: null } }));
+// The raw TCP forward note of tailscale serve, in each state of the answer.
+[{}, { kept: true, kept_reason: 'the tailscale command failed' },
+ { kept: true, daemon_down: true, kept_reason: 'Tailscale is not running' },
+ { kept: true, unreadable_store: true, off: [] }, { by_name: true, foreground: true }].forEach((extra) => {
+    texts.push(renderRemoteAccessCardHTML({ enabled: true, scope: 'tailscale', editable: false,
+        rawTcpForwardFix: Object.assign({ off: ['tailscale serve --tcp=8321 off'], http_mode: 'tailscale serve --bg 8321' }, extra),
+        effective: { addresses: ['127.0.0.1'], tailscale_ip: null, fallback_reason: null } }));
+});
 
 // Every confirm variant.
 push(_remoteAccessConfirmOptions({ enabled: false, scope: 'tailscale' }, { enabled: true, scope: 'tailscale' }, false));
@@ -100,6 +104,9 @@ out({ combined: texts.join('\n') });
     # The scope-switch lockout copy cites the Tailscale address, not "turning off".
     assert "Tailscale address" in combined
     assert "sends raw TCP from your tailnet" in combined
+    assert "The saved Tailscale serve config holds a raw TCP forward" in combined
+    assert "jacked could not read its saved tailscale serve state" in combined
+    assert "or use HTTP mode" not in combined
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +219,7 @@ class TestRawTcpForward:
             "enabled": True, "scope": "tailscale", "editable": False,
             "effective": {"mode": "tailscale", "addresses": ["127.0.0.1"],
                           "tailscale_ip": None, "fallback_reason": None},
-            "raw_tcp_forward": True,
+            "raw_tcp_forward": True, "raw_tcp_forward_relayed": True,
             "raw_tcp_forward_fix": {
                 "off": ["tailscale serve --tcp=8321 off",
                         "tailscale serve --tls-terminated-tcp=443 off"],
@@ -220,44 +227,55 @@ class TestRawTcpForward:
             },
         })["html"]
 
-        assert "Tailscale serve sends raw TCP from your tailnet to this dashboard." in html
+        assert ("Tailscale serve sends raw TCP from your tailnet to this dashboard. "
+                "jacked cannot tell those devices from this machine.") in html
         # Review M1: what is really refused, with remote access on or off.
-        assert ("so it refuses every change that comes in through this machine, "
-                "from the browser on this machine too.") in html
+        assert ("So it refuses every change that comes in through this machine, "
+                "also from the browser on this machine.") in html
         assert "refuses changes from every browser" not in html
         assert "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>" in html
         assert "tailscale serve --tls-terminated-tcp=443 off" in html
-        assert "use HTTP mode: <code class=\"font-mono break-all\">tailscale serve --bg 8321</code>" in html
+        # L-F3: HTTP mode is a second step, never an alternative to the fix.
+        assert ("Then, to keep remote access, use HTTP mode: "
+                "<code class=\"font-mono break-all\">tailscale serve --bg 8321</code>.") in html
+        assert "or use HTTP mode" not in html
         # The owner is on the host: "open the dashboard on the host" is wrong here.
         assert "Open the dashboard on the host" not in html
         assert 'title="Turn off the raw TCP forward of tailscale serve to change this setting."' in html
         assert 'disabled aria-disabled="true"' in html
         assert EM_DASH not in html
 
-    def test_a_kept_answer_names_its_reason_and_the_recovery(self, tmp_path):
-        """Review M4: the CLI could not read the config again, so jacked keeps
-        the last answer. The card says why, and to start Tailscale first."""
+    @pytest.mark.parametrize(
+        "reason",
+        ["the tailscale command did not answer in time", "the tailscale command failed",
+         "the first check after a restart has not ended", "jacked found no tailscale CLI"],
+    )
+    def test_a_kept_answer_names_its_reason_and_a_fix_that_reads_the_config(self, tmp_path, reason):
+        """L-F3 (c): Tailscale runs here (a time-out, an error exit). The fix is
+        to make the read work, never "start Tailscale"."""
         html = self._render(tmp_path, {
             "enabled": True, "scope": "all", "editable": False, "effective": None,
-            "raw_tcp_forward": True, "raw_tcp_forward_kept": True,
+            "raw_tcp_forward": True, "raw_tcp_forward_kept": True, "raw_tcp_forward_relayed": True,
             "raw_tcp_forward_fix": {
                 "off": ["tailscale serve --tcp=8321 off"], "foreground": False,
-                "http_mode": "tailscale serve --bg 8321",
-                "kept": True, "kept_reason": "the tailscale command did not answer in time",
+                "http_mode": "tailscale serve --bg 8321", "kept": True, "kept_reason": reason,
             },
         })["html"]
 
-        assert ("jacked could not read the tailscale serve config again (the tailscale "
-                "command did not answer in time), so it keeps the last answer.") in html
-        assert ("To fix this, start Tailscale on this machine so that jacked can read the "
-                "config, then run <code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>.") in html
+        assert "The last check found a raw TCP forward of tailscale serve to this dashboard." in html
+        assert f"jacked could not read the tailscale serve config again ({reason}), so it keeps that answer." in html
+        assert ("To fix this, make sure that <code class=\"font-mono break-all\">tailscale serve status --json</code> "
+                "works on this machine. Then run <code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>.") in html
+        assert "start Tailscale" not in html
+        assert "sends raw TCP" not in html
         assert EM_DASH not in html
 
     def test_tailscale_not_running_says_start_it_and_remove_the_forward(self, tmp_path):
-        """Ruling V1: the saved config of tailscaled holds the forward."""
+        """Ruling V1 and L-F3 (a): the saved config of tailscaled holds the
+        forward. Nothing sends raw TCP now, so the card does not say so."""
         html = self._render(tmp_path, {
             "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
-            "raw_tcp_forward": True, "raw_tcp_forward_kept": True,
+            "raw_tcp_forward": True, "raw_tcp_forward_kept": True, "raw_tcp_forward_relayed": True,
             "raw_tcp_forward_fix": {
                 "off": ["tailscale serve --tcp=8321 off"], "foreground": False, "by_name": False,
                 "http_mode": "tailscale serve --bg 8321", "kept": True,
@@ -265,18 +283,52 @@ class TestRawTcpForward:
             },
         })["html"]
 
-        assert "Tailscale is not running, and its saved config holds a raw TCP forward to this port." in html
-        assert ("To fix this, start Tailscale on this machine and remove the forward: run "
+        assert html.count("The saved Tailscale serve config holds a raw TCP forward to this dashboard.") == 1
+        assert "Tailscale is not running now, and the forward comes back when it starts." in html
+        assert ("To fix this, start Tailscale on this machine. Then run "
                 "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>. "
                 "jacked clears the lock at the next check.") in html
+        assert "sends raw TCP" not in html
         assert "could not read the tailscale serve config again" not in html
         assert EM_DASH not in html
+
+    def test_a_store_that_did_not_read_says_so(self, tmp_path):
+        html = self._render(tmp_path, {
+            "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
+            "raw_tcp_forward": True, "raw_tcp_forward_kept": True, "raw_tcp_forward_relayed": True,
+            "raw_tcp_forward_fix": {
+                "off": [], "foreground": False, "by_name": False, "http_mode": "tailscale serve --bg 8321",
+                "kept": True, "kept_reason": "the saved state could not be read", "unreadable_store": True,
+            },
+        })["html"]
+
+        assert ("jacked could not read its saved tailscale serve state, so it counts a raw TCP forward "
+                "to this dashboard until a check reads the config.") in html
+        assert ("To fix this, make sure that <code class=\"font-mono break-all\">tailscale serve status --json</code> "
+                "works on this machine.") in html
+        assert "The last check found" not in html
+        assert "sends raw TCP" not in html
+        assert EM_DASH not in html
+
+    def test_a_viewer_that_did_not_come_through_this_machine_sees_the_local_only_note(self, tmp_path):
+        """L-F6: a direct tailnet browser can never change the setting (the
+        PUT is local-only), so the forward fix is not for it."""
+        html = self._render(tmp_path, {
+            "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
+            "raw_tcp_forward": True, "raw_tcp_forward_relayed": False,
+            "raw_tcp_forward_fix": {"off": ["tailscale serve --tcp=8321 off"], "foreground": False,
+                                    "http_mode": "tailscale serve --bg 8321"},
+        })["html"]
+
+        assert "Open the dashboard on the host" in html
+        assert "tailscale serve --tcp=8321 off" not in html
+        assert "Turn off the raw TCP forward of tailscale serve to change this setting." not in html
 
     def test_a_forward_by_name_says_why_it_counts(self, tmp_path):
         """Ruling V2: jacked cannot see how Tailscale resolves the name."""
         html = self._render(tmp_path, {
             "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
-            "raw_tcp_forward": True,
+            "raw_tcp_forward": True, "raw_tcp_forward_relayed": True,
             "raw_tcp_forward_fix": {"off": ["tailscale serve --tcp=443 off"], "foreground": False,
                                     "by_name": True, "http_mode": "tailscale serve --bg 8321"},
         })["html"]
@@ -289,7 +341,7 @@ class TestRawTcpForward:
     def test_a_kept_reason_is_escaped(self, tmp_path):
         html = self._render(tmp_path, {
             "enabled": False, "scope": "tailscale", "editable": False, "effective": None,
-            "raw_tcp_forward": True,
+            "raw_tcp_forward": True, "raw_tcp_forward_relayed": True,
             "raw_tcp_forward_fix": {"off": [], "foreground": False, "kept": True,
                                     "kept_reason": "<img src=x>"},
         })["html"]
@@ -299,7 +351,7 @@ class TestRawTcpForward:
     def test_a_foreground_forward_says_to_stop_its_command(self, tmp_path):
         html = self._render(tmp_path, {
             "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
-            "raw_tcp_forward": True,
+            "raw_tcp_forward": True, "raw_tcp_forward_relayed": True,
             "raw_tcp_forward_fix": {"off": [], "foreground": True,
                                     "http_mode": "tailscale serve --bg 8321"},
         })["html"]
@@ -312,7 +364,7 @@ class TestRawTcpForward:
         html = self._render(tmp_path, {
             "enabled": False, "scope": "tailscale", "editable": False,
             "effective": None,
-            "raw_tcp_forward": True,
+            "raw_tcp_forward": True, "raw_tcp_forward_relayed": True,
             "raw_tcp_forward_fix": {"off": ["<img src=x>"], "http_mode": "<b>x</b>"},
         })["html"]
 
