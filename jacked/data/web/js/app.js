@@ -251,6 +251,8 @@ async function loadVersion() {
 async function loadActiveSessions() {
     try {
         const mins = Math.round(window.jackedState.sessionStalenessMs / 60000) || 60;
+        // The time before the read: the answer holds no activity older than it.
+        const readAt = Date.now();
         const data = await api.get(`/api/auth/session-states?staleness=${mins}`);
         const rows = Array.isArray(data.sessions) ? data.sessions : [];
         const grouped = {};
@@ -263,6 +265,7 @@ async function loadActiveSessions() {
             grouped[key].push(row);
         }
         window.jackedState.activeSessions = grouped;
+        window.jackedState.sessionsReadAt = readAt;
         window.jackedState.desiredGlobalAccount = data.desired_global || null;
     } catch (e) {
         console.error('Failed to load active sessions:', e);

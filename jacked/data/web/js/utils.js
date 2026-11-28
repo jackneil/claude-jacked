@@ -122,18 +122,25 @@ function formatTimeAgo(isoStr) {
 // render notes the time of each such change with noteTimeBoundary(), and the
 // accounts view renders again at the earliest one.
 // ---------------------------------------------------------------------------
-const _timeBoundaries = { at: Infinity, fadeAt: Infinity };
+const _timeBoundaries = { at: Infinity, fadeAt: Infinity, readAt: Infinity };
 
 /**
- * Note a future time (epoch ms) at which the rendered markup changes. A
- * fade time (fade = true) is the time at which a shown session passes the
- * staleness setting: the page then reads the session states again.
- * A time that is not in the future is ignored, except for a fade time.
+ * Note a time (epoch ms) at which the rendered markup changes.
+ *   kind true   a fade time: a shown session passes the staleness setting,
+ *               and the page reads the session states again.
+ *   kind 'read' a time at which the page reads the session states again
+ *               once (sessions.js _noteSessionFades).
+ *   no kind     a future time at which the markup changes; a time that is
+ *               not in the future is ignored.
  */
-function noteTimeBoundary(ms, fade) {
+function noteTimeBoundary(ms, kind) {
     const t = Number(ms);
     if (!Number.isFinite(t)) return;
-    if (fade) {
+    if (kind === 'read') {
+        if (t < _timeBoundaries.readAt) _timeBoundaries.readAt = t;
+        return;
+    }
+    if (kind) {
         if (t < _timeBoundaries.fadeAt) _timeBoundaries.fadeAt = t;
         return;
     }
@@ -145,11 +152,12 @@ function noteTimeBoundary(ms, fade) {
 function resetTimeBoundaries() {
     _timeBoundaries.at = Infinity;
     _timeBoundaries.fadeAt = Infinity;
+    _timeBoundaries.readAt = Infinity;
 }
 
-/** The earliest noted times: {at, fadeAt} (Infinity when none). */
+/** The earliest noted times: {at, fadeAt, readAt} (Infinity when none). */
 function takeTimeBoundaries() {
-    return { at: _timeBoundaries.at, fadeAt: _timeBoundaries.fadeAt };
+    return { at: _timeBoundaries.at, fadeAt: _timeBoundaries.fadeAt, readAt: _timeBoundaries.readAt };
 }
 
 /** Epoch ms of an ISO time (no zone reads as UTC), or NaN. */

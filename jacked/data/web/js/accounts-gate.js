@@ -19,11 +19,12 @@
 // A time-dependent branch or class stays in the markup (the token-expiry
 // status, a reset that passed). The render notes the time of each one
 // (noteTimeBoundary, utils.js). ONE timer renders through the gate at the
-// earliest of these times, a shown session's fade time and local midnight.
+// earliest of these times, a shown session's fade time and read time, and
+// local midnight.
 
 const _accountsGate = {
     markup: null,        // the compared markup of the last write or skip
-    boundaries: null,    // {at, fadeAt} that the last render noted
+    boundaries: null,    // {at, fadeAt, readAt} that the last render noted
     timer: null,         // the next-time-boundary setTimeout
     fadeRead: null,      // the fade time that the page last read the sessions for
 };
@@ -113,9 +114,13 @@ function armAccountsBoundaryTimer() {
     // a loop. A fade time that passed while the page was hidden is read at once.
     let fadeAt = b.fadeAt;
     if (fadeAt <= now) fadeAt = fadeAt === _accountsGate.fadeRead ? now + _FADE_RETRY_MS : now;
-    const at = Math.min(b.at, _nextLocalMidnight(now), fadeAt);
+    // A read time is noted only when it is after the last session read, so
+    // a read time that passed (the page was hidden) is read at once.
+    const readAt = Math.max(now, b.readAt === undefined ? Infinity : b.readAt);
+    const at = Math.min(b.at, _nextLocalMidnight(now), fadeAt, readAt);
     if (!Number.isFinite(at)) return;
     const fade = fadeAt <= at;
+    const readSessions = fade || readAt <= at;
     const fadeTime = b.fadeAt;
     const delay = Math.max(_TIME_BOUNDARY_MIN_MS, at - now + _TIME_BOUNDARY_SLACK_MS);
     _accountsGate.timer = setTimeout(() => {
@@ -123,26 +128,27 @@ function armAccountsBoundaryTimer() {
         if (fade) _accountsGate.fadeRead = fadeTime;
         // onAccountsTimeBoundary sets the timer again after a failed read;
         // the failure is logged here, not left unhandled.
-        Promise.resolve(onAccountsTimeBoundary(fade)).catch((e) => {
+        Promise.resolve(onAccountsTimeBoundary(readSessions)).catch((e) => {
             console.error('Time boundary render failed:', e);
         });
     }, delay);
 }
 
 /**
- * A noted time is here. At a fade time the page reads the session states
- * again: the server leaves out the sessions that passed the staleness
- * setting, and keeps a session that had new activity. The page never drops
- * a session from its own old copy. Then the view renders through the gate.
+ * A noted time is here. At a fade time or a read time (readSessions) the
+ * page reads the session states again: the server leaves out the sessions
+ * that passed the staleness setting, and keeps a session that had new
+ * activity. The page never drops a session from its own old copy. Then the
+ * view renders through the gate.
  */
-async function onAccountsTimeBoundary(fade) {
+async function onAccountsTimeBoundary(readSessions) {
     if (window.jackedState.activeRoute !== 'accounts') return;
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     // Each path below sets the timer again, or leaves that to a draw that
     // follows. A failed read must not leave the timer dead.
     let handedOn = false;
     try {
-        if (fade) await loadActiveSessions();
+        if (readSessions) await loadActiveSessions();
         // A bulk usage refresh draws the view, and sets the timer, when it
         // finishes. Setting it here would fire again each second.
         if (window.jackedState._usageRefreshInProgress) {

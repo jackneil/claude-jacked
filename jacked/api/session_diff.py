@@ -15,7 +15,11 @@ The hash removes these columns, and only these columns:
   heartbeat and the hook observation update, ``write_span`` when it touches
   an open span, ``Database.heartbeat_session`` and
   ``Database.bump_all_stale_sessions`` (the sweeper). The page shows it only
-  as an "ago" age and as a sort key. The activity rule below handles it.
+  as an "ago" age and as a sort key. The activity rule below sends only a
+  step of the floor or more (a resurrection). A shorter step sends nothing,
+  so the page reads the session states again once at the activity time plus
+  the floor (``_noteSessionFades`` in ``js/components/sessions.js``). The
+  age and the order on the page can lag by up to the floor.
 * ``observed_at``: each observation writes it. It is the publish time of
   the credential snapshot that the hook read (``write_span`` and the hook
   observation update, both with ``COALESCE``). The page does not show it.
