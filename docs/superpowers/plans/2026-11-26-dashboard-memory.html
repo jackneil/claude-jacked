@@ -453,6 +453,16 @@ def test_a_listed_route_answer_holds_every_row()</pre></li>
 <li>The test files that this branch grew past 500 lines get the same treatment, with the Python ratchet rule of the tests folder, if the repo has one. If it has none, split them by concern.</li>
 </ul>
 
+<h3>Task 7d: no new table header leaks a media query</h3>
+<p><b>Root cause (measured 2026-11-28).</b> Chrome 158's user-agent stylesheet has <code>thead, tfoot { break-inside: if(media(overflow-block: paged): avoid;) }</code>. For each new <code>&lt;thead&gt;</code> or <code>&lt;tfoot&gt;</code>, the style engine keeps one more functional media-query set in a strongly keyed map, and never removes it. The page makes a new <code>&lt;thead&gt;</code> each time it rebuilds a table, for example the decision log on each <code>decision_log_entry</code>. Each kept set is a few small Blink heap objects. With the other render work in between, each set holds a heap page that is otherwise empty, and the Blink heap does not compact those pages. The soak shows 1,265 kept sets and about 22 KB of heap per simulated minute. A soak without the decision log drops to 4.7 KB per minute. microsoft/vscode #337444i shows the same pattern, tracked upstream as Chromium issue 578309740.</p>
+<p><b>Files:</b> modify <code>jacked/data/web/css/style.css</code>; test in a <code>tests/unit/test_web_*.py</code> file of its concern.</p>
+<ul>
+<li>Add the author rule <code>thead, tfoot { break-inside: avoid; }</code> to <code>style.css</code>, with a comment in ASD-STE100 that gives the cause and the two references above. An author declaration wins the cascade, so Chrome never evaluates the user-agent <code>if()</code>. The value <code>avoid</code> keeps the print behavior that the user-agent rule wants for paged media. On screen, <code>break-inside</code> has no effect.</li>
+<li>The A/B proof: with the rule, the count of <code>blink::MediaQuerySet</code> in a heap snapshot stays flat (14 to 14 over 46 decision-log rebuilds). Without it, the count grows (18 to 85).</li>
+<li>Pin: a test that reads <code>style.css</code> and finds the rule, and a test that every page that loads a script that builds a <code>&lt;thead&gt;</code> or <code>&lt;tfoot&gt;</code> also loads <code>style.css</code>.</li>
+<li>The Task 8 soak is the live proof of this task.</li>
+</ul>
+
 <h3>Task 8: live proof, gate, review, PR</h3>
 <ul class="checklist">
 <li><input type="checkbox"> Point the soak harness at the branch demo rig, never at :8321. First measure the noise between two fresh tabs. Then run two simulated weeks: frozen data, and varied data at the observed real-change rate (3 real <code>sessions_changed</code> per 10 minutes, account and usage changes, subagent rows). Bar: the week-old tab is within twice the fresh-tab noise of a fresh tab, and one socket after five wakes while connecting. Put the before and after table in the PR.</li>
