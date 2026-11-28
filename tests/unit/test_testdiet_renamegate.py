@@ -14,6 +14,7 @@ tests/unit/test_testdiet_rename_facts.py.
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -25,7 +26,7 @@ from jacked.testdiet.idset import IdSet, Sides
 from jacked.testdiet.ledger_model import LedgerPlace, file_of
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.reconcile import reconcile
-from tests._testdiet import git, hermetic_git, make_repo
+from tests._testdiet import copy_shape, git, hermetic_git, make_repo, repo_shape
 from tests.unit.test_testdiet_collect import (
     SUBTRACTS,
     apply_batch,
@@ -182,8 +183,19 @@ TABLE = _table()
 
 
 def _repo(tmp_path, monkeypatch, runner: str, after: bytes):
+    """A copy of the repository of (``runner``, ``after``): the before commit and the after commit of the test file.
+
+    Each pair is built one time in a session (``repo_shape``). Returns the top and [c1, t1, c2, t2].
+    """
     hermetic_git(tmp_path, monkeypatch)
-    top = make_repo(tmp_path / "repo")
+    key = hashlib.sha256(runner.encode() + b"\0" + after).hexdigest()[:16]
+    folder, trees = repo_shape(f"renamegate-{runner}-{key}", lambda dest: _build_pair(dest, runner, after))
+    top = copy_shape(folder, tmp_path / "repo")
+    return tree.work_tree_top(top), list(trees)
+
+
+def _build_pair(top: Path, runner: str, after: bytes) -> list[str]:
+    make_repo(top)
     path, extra, _, _, before = RUNNERS[runner]
     for name, data in {**extra, path: before}.items():
         (top / name).parent.mkdir(parents=True, exist_ok=True)
@@ -194,8 +206,7 @@ def _repo(tmp_path, monkeypatch, runner: str, after: bytes):
     (top / path).write_bytes(after)
     git(top, "add", "-A")
     git(top, "commit", "-q", "-m", "after")
-    trees += [git(top, "rev-parse", "HEAD"), git(top, "rev-parse", "HEAD^{tree}")]
-    return tree.work_tree_top(top), trees
+    return trees + [git(top, "rev-parse", "HEAD"), git(top, "rev-parse", "HEAD^{tree}")]
 
 
 def _side(runner: str, test_id: str, commit: str, tree_hash: str, cases: Counter | None = PASSED) -> IdSet:

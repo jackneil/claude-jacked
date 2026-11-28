@@ -6,8 +6,9 @@ on the machine that recorded the ledger:
 - ``jacked tests ids`` checks each row of the ledger and each proof patch that exists, not only the rows that it
   counts. The counted-row rule never filters a privacy problem.
 - ``jacked tests ledger baseline`` checks the ledger and its proof patches before it writes anything.
-- ``jacked tests ledger verify`` runs the full check when the history store of this machine holds the baseline run
-  of the ledger. Another machine (a CI runner, a clone with no store) looks for the home path and the host name only.
+- ``jacked tests ledger verify`` runs the full check when the history store of this machine holds a record that the
+  ledger names (the baseline run, or a ref of a batch). Another machine (a CI runner, a clone with no store) looks for
+  the home path and the host name only.
 """
 
 from __future__ import annotations
