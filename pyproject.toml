@@ -28,7 +28,12 @@ dependencies = [
     # from resolving a release older than the CVE-2026-28684 fix (1.2.2).
     "python-dotenv>=1.2.2,<2",
     "rich>=13.0,<16",
-    "fastapi>=0.100,<1",
+    # Explicit floor, for jacked/api/threaded_json.py: EndpointContext and
+    # ResponseValidationError(endpoint_ctx=...) first appeared in fastapi
+    # 0.124.0 (older: the service fails at import), and fastapi 0.130.0 first
+    # encodes a route with a response model in pydantic (Rust), the bytes
+    # that threaded_json.model_response gives (older: other number bytes).
+    "fastapi>=0.130,<1",
     # Explicit floor: status.HTTP_422_UNPROCESSABLE_CONTENT (RFC9110 names)
     # first appeared in starlette 0.48.0; the fastapi range alone permits
     # far older starlette in shared envs.
