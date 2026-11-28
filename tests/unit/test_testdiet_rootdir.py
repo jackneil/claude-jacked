@@ -320,3 +320,57 @@ def test_a_pytest_run_that_is_not_full_gets_no_rootdir_line(scratch, monkeypatch
     _, result = _run_gate(scratch, monkeypatch, files, args, kind=())
     assert result.exit_code == 0, result.stderr
     assert not [text for text in result.stderr.splitlines() if "rootdir" in text], result.stderr
+
+
+# --------------------------------------------------------------------------- R4-6: the config reads of pytest_files
+
+
+def test_the_config_search_runs_git_only_for_a_config_file_that_the_tree_holds(scratch, monkeypatch):
+    # R4-6, git cost: _folder_config read each of the 7 config names of each folder with git cat-file. Now the one
+    # listing of the tree says which files exist. A monorepo of five packages with one config: one call.
+    from jacked.testdiet import pytest_files
+
+    files = {f"packages/p{index}/tests/test_x.py": TEST for index in range(5)}
+    files["packages/p2/pytest.ini"] = b"[pytest]\n"
+    top, tree_hash = _tree_of(scratch, files)
+    calls = _count_cat_file(monkeypatch)
+    for index in range(5):
+        pytest_files.path_rules(top, tree_hash, ".", f"packages/p{index}/tests/test_x.py")
+    assert [call[-1].split(":", 1)[1] for call in calls] == ["packages/p2/pytest.ini"]
+
+
+def test_a_config_file_that_git_cannot_read_stops_the_check(scratch, monkeypatch):
+    # R4-6, read errors: a config that the tree holds but git cannot read stops the check with one line. It never
+    # falls back to the default patterns, which can be wider than the real config.
+    from jacked.testdiet import pytest_files
+
+    top, tree_hash = _tree_of(scratch, {"pytest.ini": b"[pytest]\npython_files = check_*.py\n",
+                                        "tests/check_a.py": TEST})
+    real = tree.git
+
+    def failing(cwd, *args, **kwargs):
+        if args[:2] == ("cat-file", "blob") and args[2].endswith(":pytest.ini"):
+            return 128, b""
+        return real(cwd, *args, **kwargs)
+
+    monkeypatch.setattr(tree, "git", failing)
+    with pytest.raises(pytest_files.ConfigReadError, match="git cannot read the pytest config pytest.ini"):
+        pytest_files.file_rule(top, tree_hash, ".")
+
+
+def test_a_config_that_git_cannot_read_gives_collect_one_line_and_no_store(scratch, monkeypatch):
+    real = tree.git
+
+    def failing(cwd, *args, **kwargs):
+        if args[:2] == ("cat-file", "blob") and args[2].endswith(":tests/pytest.ini"):
+            return 128, b""
+        return real(cwd, *args, **kwargs)
+
+    monkeypatch.setattr(tree, "git", failing)
+    result, store_path = _collect(scratch, monkeypatch, (".", {"tests/pytest.ini": b"[pytest]\n",
+                                                             "tests/test_a.py": TEST}, ["tests"]))
+    assert result.exit_code == 1, result.stderr
+    lines = result.stderr.splitlines()
+    assert len(lines) == 1 and "git cannot read the pytest config tests/pytest.ini" in lines[0], result.stderr
+    assert lines[0].endswith(", so collect stores nothing."), result.stderr
+    assert store.collection_ids(store_path) == set()

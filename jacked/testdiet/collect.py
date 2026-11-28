@@ -25,7 +25,18 @@ from pathlib import Path
 
 import click
 
-from jacked.testdiet import checkrecord, history, ids, listing, process, pytest_rootdir, record, store, tree
+from jacked.testdiet import (
+    checkrecord,
+    history,
+    ids,
+    listing,
+    process,
+    pytest_files,
+    pytest_rootdir,
+    record,
+    store,
+    tree,
+)
 from jacked.testdiet.ledger import (
     link_problem,
     load_ledger,
@@ -155,7 +166,10 @@ def _collect(argv: list[str], cwd: Path, runner: str, signals: process.Signals) 
         return 1, None
     if runner == "pytest":
         # Rulings 48 (b) and 49: the file part of each ID must resolve from one rootdir, with no ambiguity.
-        problem = pytest_rootdir.listing_problem(top, before.tree, folder, pytest_rootdir.id_files(found))
+        try:
+            problem = pytest_rootdir.listing_problem(top, before.tree, folder, pytest_rootdir.id_files(found))
+        except pytest_files.ConfigReadError as exc:
+            problem = f"{exc}, so collect stores nothing."
         if problem is not None:
             emit(problem)
             return 1, None
@@ -317,7 +331,10 @@ def _check_refs(request: IdsRequest, led: _Ledger) -> tuple[list[Problem], Sides
         side = found[flag]
         if side.states is not None and side.runner == "pytest":
             # Ruling 51: a pytest run ref gets the rootdir check of collect, with the same line.
-            line = pytest_rootdir.run_problem(Path(led.place.top), side.tree.tree, side.folder, list(side.ids))
+            try:
+                line = pytest_rootdir.run_problem(Path(led.place.top), side.tree.tree, side.folder, list(side.ids))
+            except pytest_files.ConfigReadError as exc:
+                line = f"{exc}, so ids cannot check the rootdir of this run"
             if line is not None:
                 problems.append(Problem(None, f"{flag} {one_line(ref)}: {line}"))
     if len(found) < 2 or problems:

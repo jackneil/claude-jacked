@@ -1124,6 +1124,22 @@ def test_the_patterns_match_the_files_that_a_real_pytest_collects(repo, config):
     assert {name for name in names if rule.is_test_file(f"proj/{name}")} == collected
 
 
+@pytest.mark.parametrize("pattern", ["repo/*.py", "{top}/*.py", "repo/src/*.py"])
+def test_a_pattern_that_names_production_code_through_the_checkout_folder_names_no_test_file(repo, pattern):
+    # The security review of 65925fc2: a pattern with "/" now matches the absolute path, as pytest does, so
+    # "repo/*.py" (the folder of the checkout) names each .py file at the top. The production-name probe ran with
+    # the top "/", so it kept that pattern, and calc.py became a test file that a batch can delete. The probe now
+    # runs under the real top of the work tree, so such a pattern names no test file (it fails closed).
+    from jacked.testdiet import pytest_files
+
+    value = pattern.format(top=repo.top.as_posix())
+    (repo.top / "pytest.ini").write_text(f"[pytest]\npython_files = {value} test_*.py\n", encoding="utf-8")
+    _, tree_hash = commit_all(repo.repo, "a pattern that names the checkout folder")
+    rule = pytest_files.file_rule(repo.top, tree_hash, ".")
+    assert rule.patterns == ("test_*.py",), rule.patterns
+    assert not rule.is_test_file("src/calc.py") and rule.is_test_file("tests/test_calc.py")
+
+
 def doctest_in_source(path: str, shown: str = "test*.txt of the pytest default") -> str:
     return (f"batch 1 deletes {path}, a file of pytest tests that no doctest glob names ({shown}): its tests are "
             "in-source unit tests, so it holds production code, and a batch edits it and never deletes it")

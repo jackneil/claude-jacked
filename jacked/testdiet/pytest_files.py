@@ -43,7 +43,8 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
 
-from jacked.testdiet import pytest_ini, tree
+from jacked.testdiet import pytest_ini, tree, treefiles
+from jacked.testdiet.model import one_line
 
 #: The pytest config files of one folder, in the order of pytest 9 (``locate_config``).
 CONFIG_NAMES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
@@ -62,6 +63,10 @@ PROBE_NAMES = ("__init__.py", "conftest.py", "setup.py", "models.py", "views.py"
                "utils.py", "settings.py", "a.py")
 #: The folders that the probe names sit in for a pattern with a ``/``: the top, a source folder, a nested package.
 _PROBE_FOLDERS = ("", "src/", "src/pkg/sub/")
+
+
+class ConfigReadError(RuntimeError):
+    """A pytest config file that the tree holds and git cannot read. The check stops: it fails closed (R4-6)."""
 
 
 class _Unreadable(ValueError):
@@ -182,17 +187,22 @@ def folder_config(top: Path, tree_hash: str, directory: str) -> tuple[str, FileR
 
 @functools.lru_cache(maxsize=256)
 def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileRule] | None:
+    # R4-6: the one listing of the tree says which config files exist, so no git call runs for an absent file, and a
+    # file that the listing holds but git cannot read stops the check (it never falls back to the default).
+    entries = treefiles.tree_entries(Path(top), tree_hash)
     for name in CONFIG_NAMES:
         path = name if directory == "." else f"{directory}/{name}"
+        if path not in entries:
+            continue
         code, data = tree.git(Path(top), "cat-file", "blob", f"{tree_hash}:{path}")
         if code != 0:
-            continue
+            raise ConfigReadError(f"git cannot read the pytest config {one_line(path)} of the tree {tree_hash[:12]}")
         try:
             found = _config(name, data)
             if found is not None:
                 values, mode = found
                 globs = DEFAULT_DOCTEST_GLOBS + _doctest_globs(values.get("addopts"), mode)
-                return path, FileRule(_patterns(values.get("python_files"), mode), path, globs, top)
+                return path, FileRule(_patterns(values.get("python_files"), mode, top), path, globs, top)
         except (_Unreadable, TypeError, AttributeError, ValueError):
             # A config that pytest refuses, or a value of a type that no rule here expects: fail closed
             # to the default, never "a check of the batch stopped" (R3-6).
@@ -276,8 +286,12 @@ def _toml_config(name: str, text: str) -> tuple[dict, str] | None:
     return {key: item if isinstance(item, list) else str(item) for key, item in ini.items()}, "ini"
 
 
-def _patterns(value, mode: str) -> tuple[str, ...]:
+def _patterns(value, mode: str, top: str = "/") -> tuple[str, ...]:
     """The test-file patterns of a ``python_files`` value, with each pattern that names production code left out.
+
+    The probe runs under ``top``, the absolute top of the work tree that the
+    rule matches in, so a pattern that names production code through a
+    folder above the top (``repo/*.py``) is left out too.
 
     pytest reads python_files with the "args" type: in INI mode a text is
     split with ``shlex.split``, and in TOML mode the value must be a list
@@ -299,7 +313,7 @@ def _patterns(value, mode: str) -> tuple[str, ...]:
         items = value
     else:
         raise _Unreadable(f"python_files is not a list of texts in {mode.upper()} mode")
-    return tuple(item for item in items if not names_production(item))
+    return tuple(item for item in items if not names_production(item, top))
 
 
 def _doctest_globs(value, mode: str) -> tuple[str, ...]:
@@ -325,11 +339,18 @@ def _doctest_globs(value, mode: str) -> tuple[str, ...]:
     return tuple(globs)
 
 
-def names_production(pattern: str) -> bool:
+def names_production(pattern: str, top: str = "/") -> bool:
     """True when ``pattern`` matches a name of ``PROBE_NAMES`` (in a probe folder, for a pattern with a ``/``).
+
+    The probe folders are under ``top``, the absolute top of the work tree
+    that the rule matches in: a pattern with a ``/`` matches the absolute
+    path (``_matches``), so the probe must see the same path (the security
+    review of 65925fc2).
 
     >>> [names_production(p) for p in ("*.py", "?*.py", "[!t]*.py", "test_*.py", "tests.py", "*_test.py")]
     [True, True, True, False, False, False]
+    >>> names_production("repo/*.py", "/home/u/repo"), names_production("repo/*.py", "/home/u/other")
+    (True, False)
     """
-    probe = FileRule((pattern,), "probe")
+    probe = FileRule((pattern,), "probe", top=top)
     return any(probe.is_test_file(folder + name) for folder in _PROBE_FOLDERS for name in PROBE_NAMES)
