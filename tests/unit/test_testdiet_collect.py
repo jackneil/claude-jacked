@@ -1607,8 +1607,11 @@ def read_ledger(world: World) -> dict:
 
 
 def start(world: World, rows, **fields) -> str:
-    """Commit the ledger with ``rows`` and collect the before side of batch 1. Return the collection ID."""
-    write_ledger(world, make_ledger(world, rows, **fields))
+    """Commit the ledger with ``rows`` and collect the before side of batch 1. Return the collection ID.
+
+    The ledger has no baseline evidence: ``ids`` writes it at its first batch, as in a real run.
+    """
+    write_ledger(world, make_ledger(world, rows, evidence=False, **fields))
     commit_all(world.repo, "the ledger")
     return collect_id()
 

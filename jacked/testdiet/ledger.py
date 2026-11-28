@@ -8,7 +8,7 @@ problem.
 
 The chain of trees is compared modulo the run folder: each write of the
 ledger changes the tree, so only the files of the run (``ledger.json``,
-``report.html`` and ``proofs/<row key>.patch``) may differ between two
+``report.html``, ``baseline.json`` and ``proofs/<row key>.patch``) may differ between two
 links of the chain. Each other path counts as outside, a path in the run
 folder too. The run folder must be ``docs/test-diet/<one plain name>``.
 """
@@ -150,13 +150,25 @@ def _same(a: Path, b: Path) -> bool:
 def outside_run_folder(place: LedgerPlace, expected: str, actual: str) -> list[str]:
     """The paths that differ between the trees ``expected`` and ``actual`` and are not files of the run.
 
-    The files of the run are ``ledger.json``, ``report.html`` and
-    ``proofs/<row key>.patch`` of the run folder ``docs/test-diet/<name>``.
+    The files of the run are ``ledger.json``, ``report.html``,
+    ``baseline.json`` and ``proofs/<row key>.patch`` of the run folder
+    ``docs/test-diet/<name>``.
     Each other path counts as outside, a path in the run folder too. A
     ledger outside the work tree, or in a folder that is not a run folder,
     has no run file. A tree that git cannot find raises ``TreeError``.
     """
     return outside_paths(Path(place.top), run_folder(place), expected, actual)
+
+
+#: The one line of ``verify_ledger`` in a shallow clone: it names the cause and the fix, never a generic failure.
+SHALLOW = ("this clone is shallow, so it does not hold the commits of the chain of the run: fetch the full history "
+           "of the branch (git fetch --unshallow, or fetch-depth: 0 in actions/checkout), then run ledger verify")
+
+
+def is_shallow(top: Path) -> bool:
+    """True when the repository of ``top`` is a shallow clone (``git rev-parse --is-shallow-repository``)."""
+    code, out = tree.git(Path(top), "rev-parse", "--is-shallow-repository")
+    return code == 0 and out.strip() == b"true"
 
 
 #: The default of ``verify_ledger``: it reads the run folder itself.
@@ -172,6 +184,8 @@ def verify_ledger(ledger, place: LedgerPlace, *, folder: str | None | object = _
     """
     if not isinstance(ledger, Mapping):
         return [Problem(None, "the ledger is not a JSON object")]
+    if is_shallow(Path(place.top)):
+        return [Problem(None, SHALLOW)]
     check = Check(ledger=ledger, place=place)
     try:
         ledger_rows.check_static(check, Path(place.top))

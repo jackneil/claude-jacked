@@ -39,8 +39,8 @@ BASELINE_MARKS = ("delete", "consolidate", "speed", "fix")
 #: The marks whose proof holds ``commits`` (the subject and the after commit of the chain), not ``commit``.
 CHAIN_PROOF_MARKS = ("speed", "fix", "consolidate")
 
-LEDGER_FIELDS = ("version", "scope", "base_tree", "gate_command_sha", "baseline_run", "id_command_sha",
-                 "coverage", "areas", "failing_sets", "batches", "rows")
+LEDGER_FIELDS = ("version", "scope", "base_tree", "gate_command_sha", "baseline_run", "baseline_sha",
+                 "id_command_sha", "coverage", "areas", "failing_sets", "batches", "rows")
 #: ``restore_reason`` is the reason of a restore (ruling 4): the old cut row becomes a retain row of the
 #: restore batch, and ``jacked tests ids`` accepts its test as an added ID only with this text.
 ROW_FIELDS = ("key", "id", "mark", "kind", "area", "batch", "status", *EVIDENCE, "dead_target", "keeper",
@@ -66,7 +66,7 @@ KEY_RE = re.compile(r"R[0-9]{3,}")
 #: The folder that holds each run folder of the work tree: ``docs/test-diet/<name>``.
 RUN_FOLDER_PARENT = ("docs", "test-diet")
 #: The files of a run folder that a link of the chain may change. Each other path counts as outside.
-RUN_FILES = ("ledger.json", "report.html")
+RUN_FILES = ("ledger.json", "report.html", "baseline.json")
 PROOF_FILE_RE = re.compile(rf"proofs/{KEY_RE.pattern}\.patch")
 BATCH_KEY_RE = re.compile(r"[1-9][0-9]*")
 HEX_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -170,7 +170,7 @@ def is_run_folder(folder) -> bool:
 
 
 def is_run_file(path: str, folder: str | None) -> bool:
-    """True when ``path`` is a file of the run folder ``folder``: ``ledger.json``, ``report.html`` or a proof patch.
+    """True when ``path`` is a run file of ``folder``: ``ledger.json``, ``report.html``, ``baseline.json``, a proof patch.
 
     A folder that is not a run folder has no run file.
 
@@ -318,7 +318,7 @@ def baseline_files(top: Path, base_tree: str, baseline) -> dict[str, str]:
     (``treefiles.FILE_ROOTS``). A test whose file the tree does not hold is
     not in the map.
     """
-    paths = resolve_files(top, base_tree, treefiles.file_folder(baseline.meta.runner, baseline.meta.folder),
+    paths = resolve_files(top, base_tree, treefiles.file_folder(baseline.runner, baseline.folder),
                           baseline.files.values())
     return {test_id: paths[name] for test_id, name in baseline.files.items() if name in paths}
 

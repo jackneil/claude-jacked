@@ -20,7 +20,7 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import ledger, ledger_proofs, ledger_rows, privacy, tree
+from jacked.testdiet import baseline, ledger, ledger_proofs, ledger_rows, privacy, tree
 from jacked.testdiet.model import VERDICTS
 from jacked.testdiet.privacy import Machine
 from tests._testdiet import git, hermetic_git, make_case, make_repo, skip_or_fail_in_ci, store_run
@@ -152,12 +152,36 @@ def make_row(key: str, test_id: str, mark: str = "delete", kind: str | None = "c
     return row
 
 
-def make_ledger(world: World | None, rows: list[dict], **fields) -> dict:
+def make_ledger(world: World | None, rows: list[dict], *, evidence: bool = True, **fields) -> dict:
+    """A ledger of ``rows``. With a world, the baseline evidence is written and committed as ``ids`` writes it.
+
+    The evidence comes from ``baseline.write_evidence``, the writer of ``ids`` and of ``ledger baseline``, when a
+    row needs the baseline and the baseline run proves the base tree. Else the run folder of HEAD holds none.
+    ``evidence`` False writes none: a test of the real flow lets ``ids`` write it.
+    """
     data = {"version": 1, "scope": "full", "base_tree": world.base_tree if world else "ab" * 20,
             "gate_command_sha": GATE, "baseline_run": world.baseline if world else None, "id_command_sha": None,
             "coverage": None, "areas": {}, "failing_sets": [], "batches": {}, "rows": rows}
     data.update(fields)
+    if evidence and world is not None and world.ledger_dir.is_relative_to(world.top):
+        commit_evidence(world, data)
     return data
+
+
+def commit_evidence(world: World, data: dict) -> str | None:
+    """Write and commit the baseline evidence of ``data`` (or remove a stale one); None, or the line of the writer."""
+    path = world.ledger_dir / "baseline.json"
+    rel = path.relative_to(world.top).as_posix()
+    line = baseline.write_evidence(world.store, None, (world.top, rel.rsplit("/", 1)[0]), data) \
+        if baseline.needs_evidence(data) else "no row needs the baseline"
+    if line is None:
+        git(world.top, "add", "--", rel)
+    elif path.exists():
+        git(world.top, "rm", "-q", "--", rel)
+    else:
+        return line
+    git(world.top, "commit", "-q", "--allow-empty", "-m", "the baseline evidence", "--", rel)
+    return line
 
 
 def prove(world: World, row: dict, *, method: str = "defect", blobs: dict | None = None,
@@ -278,8 +302,8 @@ def test_the_field_lists_are_exported_and_hold_each_field_of_the_brief():
     assert set(ledger.EVIDENCE) <= set(ledger.ROW_FIELDS)
     assert {"key", "id", "mark", "kind", "area", "batch", "status", "dead_target", "keeper", "renamed_to",
             "protected", "proof", "tier_runner", "tier_cadence"} <= set(ledger.ROW_FIELDS)
-    assert {"version", "scope", "base_tree", "gate_command_sha", "baseline_run", "id_command_sha", "coverage",
-            "areas", "failing_sets", "batches", "rows"} == set(ledger.LEDGER_FIELDS)
+    assert {"version", "scope", "base_tree", "gate_command_sha", "baseline_run", "baseline_sha", "id_command_sha",
+            "coverage", "areas", "failing_sets", "batches", "rows"} == set(ledger.LEDGER_FIELDS)
     assert {"method", "patch", "patch_sha", "row_digest", "commit", "commits", "blobs", "subject", "keeper",
             "after", "rest", "ran_at"} == set(ledger.PROOF_FIELDS)
     assert ledger.CUT_KINDS == ("dead-target", "the-past", "shape", "duplicate", "covered", "test")
@@ -400,12 +424,26 @@ def test_a_ready_covered_delete_row_passes(store):
     assert ledger.verify_ledger(make_ledger(store, [covered_row(store)]), store.place) == []
 
 
+#: The line of verify for a run folder of HEAD with no baseline evidence.
+NO_EVIDENCE = (f"HEAD holds no {RUN_FOLDER}/baseline.json, the baseline evidence: write it with jacked tests ledger "
+               "baseline <ledger> in the clone that recorded the baseline run, commit it with the ledger, then run "
+               "ledger verify")
+
+
 def _refuses_each_cut(world: World, run_id: str, fragment: str, **fields) -> None:
+    """The writer of the evidence refuses a baseline that does not prove the base tree, so verify refuses each cut.
+
+    The rule of the store (``record.proves`` and ``seen_answer``) runs when ``ids`` or ``ledger baseline`` writes
+    the evidence. With no evidence in HEAD, verify gives its line and the line of each row that needs it.
+    """
     rows = [covered_row(world), prove(world, make_row("R002", "tests/test_shape.py::test_shape_one", mark="speed",
                                                        kind=None), subject="failed", after="failed")]
-    problems = ledger.verify_ledger(make_ledger(world, rows, baseline_run=run_id, **fields), world.place)
-    lines = texts(problems, None)
-    assert any("proves no base tree" in t and fragment in t for t in lines), lines
+    value = make_ledger(world, rows, baseline_run=run_id, **fields)
+    line = commit_evidence(world, dict(value))
+    assert line is not None and "the baseline run proves no base tree" in line and fragment in line, line
+    assert line.endswith(", so the baseline evidence cannot be written"), line
+    problems = ledger.verify_ledger(value, world.place)
+    assert NO_EVIDENCE in texts(problems, None)  # a base_tree of another tree gives the line of the HEAD link too
     assert "a delete row needs a baseline that proves the base tree" in texts(problems, "R001")
     assert "a speed row needs a baseline that proves the base tree" in texts(problems, "R002")
 
@@ -414,9 +452,10 @@ def test_a_ledger_with_a_delete_row_and_no_baseline_is_refused(store):
     problems = ledger.verify_ledger(make_ledger(store, [covered_row(store)], baseline_run=None), store.place)
     assert "the ledger names no baseline run" in texts(problems, None)
     assert "a delete row needs a baseline that proves the base tree" in texts(problems, "R001")
-    problems = ledger.verify_ledger(make_ledger(store, [covered_row(store)],
-                                                baseline_run="20261126T090000000000Z-00000000"), store.place)
-    assert "the baseline run is not in the history of this clone" in texts(problems, None)
+    value = make_ledger(store, [covered_row(store)], baseline_run="20261126T090000000000Z-00000000")
+    assert commit_evidence(store, dict(value)) == ("the baseline run is not in the history of this clone, so the "
+                                                   "baseline evidence cannot be written")
+    assert texts(ledger.verify_ledger(value, store.place), None) == [NO_EVIDENCE]
 
 
 def test_a_baseline_of_a_different_tree_is_refused(store):
@@ -1363,14 +1402,17 @@ def test_the_signature_and_the_tests_of_a_failing_set_are_checked(item, fragment
     assert texts(problems, None) == [fragment]
 
 
-def test_one_verify_reads_the_store_one_time(store, capsys):
+def test_the_evidence_writer_reads_the_store_one_time_and_verify_reads_no_store(store, capsys):
     runs = store.store / "runs"
     # Newer than the baseline, so each read of the store (newest first) gets to it before the baseline.
     (runs / "20261127T000000000000Z-0a0b0c0d.meta.json").write_bytes(b"{damaged")
-    data = make_ledger(store, [covered_row(store), dead_row(store)])
-    assert ledger.verify_ledger(data, store.place) == []
+    data = make_ledger(store, [covered_row(store), dead_row(store)])  # the writer of ids and ledger baseline
     warnings = [line for line in capsys.readouterr().err.splitlines() if "damaged record" in line]
     assert len(warnings) == 1
+    # verify of a ledger of a run folder reads the committed evidence, so it needs no store at all.
+    shutil.rmtree(store.store)
+    assert ledger.verify_ledger(data, store.place) == []
+    assert capsys.readouterr().err == ""
 
 
 def test_verify_reads_the_ledger_at_the_checked_path(repo, monkeypatch):

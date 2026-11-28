@@ -88,9 +88,10 @@ def _ledger_fields(check: Check) -> None:
         check.add(None, f"the ledger version is not {LEDGER_VERSION}")
     if not is_hex(ledger.get("base_tree")):
         check.add(None, "the field base_tree is not a tree hash")
-    command = ledger.get("gate_command_sha")
-    if command is not None and not (isinstance(command, str) and SHA256_RE.fullmatch(command)):
-        check.add(None, "the field gate_command_sha is not a SHA-256")
+    for name in ("gate_command_sha", "baseline_sha"):
+        value = ledger.get(name)
+        if value is not None and not (isinstance(value, str) and SHA256_RE.fullmatch(value)):
+            check.add(None, f"the field {name} is not a SHA-256")
     for name in ("scope", "baseline_run", "id_command_sha"):
         if ledger.get(name) is not None and not isinstance(ledger.get(name), str):
             check.add(None, f"the field {name} is not text")

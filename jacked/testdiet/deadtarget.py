@@ -77,7 +77,7 @@ def check_dead_targets(check: Check) -> None:
         link_tree = entry["before"] if entry is not None else base_tree
         kind, path, name = form
         if kind == "path":
-            for text in _path_problems(top, base_tree, base.meta.tree.commit, path):
+            for text in _path_problems(top, base_tree, base.commit, path):
                 check.add(label, text)
             word, what = PurePosixPath(path).stem, "stem"
         else:

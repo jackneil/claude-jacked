@@ -16,7 +16,6 @@ of batch N can be the before ref of batch N+1.
 from __future__ import annotations
 
 import dataclasses
-import os
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -26,6 +25,7 @@ from pathlib import Path
 import click
 
 from jacked.testdiet import (
+    baseline,
     history,
     ids,
     listing,
@@ -38,10 +38,8 @@ from jacked.testdiet import (
 )
 from jacked.testdiet.ledger import (
     link_problem,
-    load_ledger,
     parse_batches,
     print_problems,
-    run_folder,
     save_ledger,
 )
 from jacked.testdiet.ledger_model import (
@@ -49,11 +47,11 @@ from jacked.testdiet.ledger_model import (
     LedgerPlace,
     Problem,
     is_hex,
-    is_run_folder,
 )
 from jacked.testdiet.model import ListingError, emit, error_text, git_name, one_line
 from jacked.testdiet.batch_history import LEDGER_NAME, committed_problems, history_problems
 from jacked.testdiet.idset import RefError, Sides, id_set
+from jacked.testdiet.ledger_command import open_run_ledger
 from jacked.testdiet.reconcile import reconcile
 
 #: The runners whose list command names no ID for each test. Their refs are runs of the full gate.
@@ -258,20 +256,11 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
     at its first pass) and prints one line.
     """
     request = IdsRequest(before=before, after=after, ledger_path=Path(ledger_path), batch=batch)
-    try:
-        top = tree.work_tree_top(Path(os.getcwd()))
-        given = Path(os.path.abspath(request.ledger_path))
-        place = LedgerPlace(store=tree.store_dir(top), ledger_dir=given.parent, top=top)
-        folder = run_folder(place)
-        # The place first: a file with another name is never read (quality F10).
-        if folder is None or not is_run_folder(folder) or given.name != LEDGER_NAME:
-            print_problems([Problem(None, "ids writes the entry of a batch, so the ledger must be the file "
-                                          "ledger.json of a run folder docs/test-diet/<name> of the work tree")])
-            return 1
-        value = load_ledger(place.ledger_dir / given.name)
-    except (LedgerError, tree.TreeError, OSError) as exc:
-        print_problems([Problem(None, f"the ledger cannot be read: {error_text(exc)}")])
+    opened = open_run_ledger(request.ledger_path, "ids writes the entry of a batch")
+    if opened is None:
         return 1
+    value, place, folder = opened
+    top = Path(place.top)
     led = _Ledger(value=value, place=place, folder=folder)
     try:
         problems, sides = _check_refs(request, led)
@@ -282,6 +271,12 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
     if problems:
         print_problems(problems)
         return 1
+    if baseline.needs_evidence(value):
+        # The first ids of a ledger whose rows need the baseline writes its evidence, so verify needs no store.
+        line = baseline.write_evidence(Path(place.store), sides.runs, (top, folder), value)
+        if line is not None:
+            print_problems([Problem(None, line)])
+            return 1
     batches = dict(value.get("batches") or {})
     batches[str(batch)] = {"before": sides.before.tree.tree, "after": sides.after.tree.tree,
                            "before_ref": request.before, "after_ref": request.after}

@@ -320,7 +320,7 @@ def loss_command(base, as_json):
 
 @recorder_group.group(name="ledger")
 def ledger_group():
-    """Check the ledger of a /test-diet run."""
+    """Check the ledger of a /test-diet run, and write its baseline evidence."""
 
 
 @ledger_group.command(name="verify")
@@ -331,6 +331,21 @@ def ledger_verify_command(ctx, path):
     from jacked.testdiet import ledger_command as _ledger_command
 
     ctx.exit(_ledger_command.verify_command(path))
+
+
+@ledger_group.command(name="baseline")
+@click.argument("path", type=click.Path(path_type=Path))
+@click.pass_context
+def ledger_baseline_command(ctx, path):
+    """Write the baseline evidence of the ledger at PATH from the history store, for ledger verify in any clone.
+
+    jacked tests ids writes it at its first batch that needs it. Use this
+    command for a ledger with no batch, or to write the evidence again
+    after a change of baseline_run. Commit the file with the ledger.
+    """
+    from jacked.testdiet import ledger_command as _ledger_command
+
+    ctx.exit(_ledger_command.baseline_command(path))
 
 
 @recorder_group.command(name="collect", context_settings={"ignore_unknown_options": True,

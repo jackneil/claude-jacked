@@ -749,6 +749,7 @@ jacked tests loss                  # tests that the change removes or weakens, a
 jacked tests record --junit report.xml --exit-code 0 --machine ci   # a run that run did not wrap
 jacked tests prune --dry-run --before 2026-01-01   # prints the runs that it would delete
 jacked tests ledger verify docs/test-diet/2026-11-27-trim/ledger.json   # exit 0: the ledger of a /test-diet run is ready
+jacked tests ledger baseline docs/test-diet/2026-11-27-trim/ledger.json   # writes the baseline evidence that verify reads
 jacked tests collect --runner pytest -- uv run python -m pytest --collect-only -q   # stores the test IDs of a clean tree
 jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-trim/ledger.json --batch 1   # checks one batch
 ```
@@ -758,6 +759,9 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
 `jacked tests ledger verify PATH` checks the ledger of a /test-diet run. It reads the ledger that HEAD holds at PATH. When the file in the work tree is not that ledger, it prints one line: commit the ledger first. It gives exit 0 when the ledger is ready. Else it gives exit 1 and prints one line for each problem. A report ledger outside the work tree is not a gate, and its line says so.
 
 - A cut needs its evidence and a proof that belongs to the row as it is now. It also needs a baseline run that proves the start tree, as `seen` does.
+- The baseline of a cut, speed or fix row is the baseline evidence `baseline.json` of the run folder. It holds each case of the baseline run and each other run of the start tree, with no size limit.
+  - `ids` writes it at its first batch that needs it. `jacked tests ledger baseline PATH` writes it for a ledger with no batch.
+  - Commit it with the ledger. `ledger verify` reads it from HEAD and needs no history store.
 - The rule for the test of a cut depends on its kind:
   - For a dead-target cut, the test must not pass in the baseline or in a run of the start tree. A skipped test must stay skipped.
   - For each other kind, the test must pass in the baseline.
@@ -766,10 +770,10 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
 - Each batch is history: its applied rows must be the rows of that batch in the ledger of its after tree.
   - So a row that a later commit adds to a batch, edits or removes is a problem.
   - The one change that the history allows is the restore of a cut test. The old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
-  - This check reads only git, so it gives one result in each clone that holds the commits of the branch. A shallow clone does not hold them.
-  - The baseline of a cut, speed or fix row is in the history store of the clone that recorded it, so another clone cannot prove that row.
-- The ledger and its proof patches must hold no home path, host name or login of this machine.
-- `ledger verify` reads the ledger and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.
+  - This check reads only git, so it gives one result in each clone that holds the commits of the branch.
+  - A shallow clone does not hold those commits. Then `ledger verify` gives one line with the fix: `git fetch --unshallow`, or `fetch-depth: 0` in `actions/checkout`.
+- The ledger, its baseline evidence and its proof patches must hold no home path, host name or login of this machine.
+- `ledger verify` reads the ledger, the baseline evidence and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.
 
 `jacked tests collect --runner NAME -- LISTCMD...` runs the list command of a runner on a clean tree. It stores the test IDs of the listing as an ID collection. The collection holds the tree, the folder and the SHA-256 of the command. `collect` prints the collection ID as its last line. A listing with an error line stores nothing, and the line names the line number, never the text.
 

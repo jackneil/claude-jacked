@@ -48,8 +48,8 @@ def deleted_problems(sides: Sides, check: Check, batch: int,
     if value is not None:
         by_id = baseline_files(top, check.ledger["base_tree"], value)
         known |= set(by_id.values())
-        source |= {path for test_id, path in by_id.items() if ids.in_source(value.meta.runner or "", test_id)}
-        of_pytest |= set(by_id.values()) if value.meta.runner == "pytest" else set()
+        source |= {path for test_id, path in by_id.items() if ids.in_source(value.runner or "", test_id)}
+        of_pytest |= set(by_id.values()) if value.runner == "pytest" else set()
     source |= _vitest_in_source(top, sides.before.tree.tree, [path for path in deleted if path in known])
     others = [path for path in deleted if path not in known]
     emptied = _emptied_folder_files(top, sides.after.tree.tree, [path for path in deleted if path in known], others)

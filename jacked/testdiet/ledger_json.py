@@ -22,12 +22,26 @@ def parse_ledger(data: bytes) -> dict:
     >>> parse_ledger(b'{"rows": []}')
     {'rows': []}
     """
+    return parse_object(data, "the ledger")
+
+
+def parse_object(data: bytes, what: str) -> dict:
+    """The JSON object in ``data``: ``LedgerError`` names ``what`` for bytes that are not one JSON object.
+
+    A key that an object holds two times, and NaN or Infinity, are not JSON
+    of a run file.
+
+    >>> parse_object(b'{"a": 1, "a": 2}', "the baseline evidence")
+    Traceback (most recent call last):
+    ...
+    jacked.testdiet.ledger_model.LedgerError: the baseline evidence is not valid JSON (a key is in one object two times)
+    """
     try:
         value = json.loads(data.decode("utf-8"), object_pairs_hook=_no_twin_keys, parse_constant=_no_constant)
     except (UnicodeDecodeError, ValueError) as exc:
-        raise LedgerError(f"the ledger is not valid JSON ({one_line(str(exc))[:200]})") from None
+        raise LedgerError(f"{what} is not valid JSON ({one_line(str(exc))[:200]})") from None
     if not isinstance(value, dict):
-        raise LedgerError("the ledger is not a JSON object")
+        raise LedgerError(f"{what} is not a JSON object")
     return value
 
 
