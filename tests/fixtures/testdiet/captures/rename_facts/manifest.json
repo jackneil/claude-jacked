@@ -332,6 +332,17 @@
    ],
    "sha256": "2f39f20c36ea3b02100c449ab48d1194f24766b6c85a367f28910296009103a4"
   },
+  "skip-to-skip": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "skip-to-skip.0.xml",
+    "skip-to-skip.1.xml"
+   ],
+   "sha256": "573e2a287213500dd7147d1d8130327b4e696a731e00ef8f6461f934081ad1b5"
+  },
   "star-import": {
    "exit": [
     0,
@@ -364,6 +375,17 @@
     "with-block.1.xml"
    ],
    "sha256": "73c0a93c90c76947ed0d5ca3e5532636a820ecfd50d24fff78ebc0d041741250"
+  },
+  "xfail-to-xfail": {
+   "exit": [
+    0,
+    0
+   ],
+   "outputs": [
+    "xfail-to-xfail.0.xml",
+    "xfail-to-xfail.1.xml"
+   ],
+   "sha256": "97974ef062fa41bdb054757637eadd056644f9bc2a97aa193b7af7b16d6bf8fd"
   }
  },
  "script": "tests/fixtures/testdiet/capture_runs.py",

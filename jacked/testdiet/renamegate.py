@@ -23,7 +23,9 @@ proposes the change, and the run does not make it. The gate has two parts.
    approval (fail closed).
 
 2. The context, by what the runs show (``renamefacts``): the old ID and the
-   new ID must have the same cases, with the same state for each. A mark of
+   new ID must have the same cases, with the same state for each, and the
+   old ID must have a case that passed: a skipped, xfailed or failed old
+   test ran no body, so its runs show no context. A mark of
    a class or a module, a fixture, a ``describe.skip`` or a runner filter
    shows as a case that is skipped or not run. The limit: an ``xfail`` mark
    of an enclosing class over a test that passes. pytest records the case as
@@ -91,6 +93,10 @@ def _case_difference(facts: renamefacts.Facts, sides: Sides, old: str, new: str)
             return why
     then = facts.of(sides.before, "before")[0].get(old) or Counter()
     now = facts.of(sides.after, "after")[0].get(new) or Counter()
+    if then and not then.get("passed"):
+        # A skipped, xfailed or failed old test ran no body, so the same states after the batch prove no context.
+        return (f"the old test did not pass in the runs of the batch ({renamefacts.describe(then)}), so the runs "
+                "cannot show its context")
     if then and then == now:
         return None
     return (f"the runs of the batch show other cases: {renamefacts.describe(then)} for the old test and "

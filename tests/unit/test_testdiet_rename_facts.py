@@ -42,7 +42,7 @@ from tests._testdiet import git, hermetic_git, make_case, make_repo, store_run
 from tests._testdiet_captures import PRINT, REPLAY, Step, captured, live_mismatches, stale_scenarios
 from tests.unit.test_testdiet_collect import invoke
 from tests.unit.test_testdiet_ledger import FAKE_MACHINE, make_ledger, make_row
-from tests.unit.test_testdiet_renamegate import PROTECTED, gate_line, missing_run, other_cases
+from tests.unit.test_testdiet_renamegate import PROTECTED, gate_line, missing_run, no_pass, other_cases
 
 PASSED, SKIPPED = "1 case (1 passed)", "1 case (1 skipped)"
 
@@ -223,6 +223,16 @@ SAME_CASES = {
 }
 
 
+#: F3 of the review: the old test passed in no case, so the runs cannot show its context, and the gate asks for the
+#: approval. A conditional skip that becomes an unconditional skip, and an xfail (JUnit: skipped) kept as an xfail.
+FAILING_CHECK = b"def check(x):\n    return False\n\n\n"
+NO_PASS_BEFORE = {
+    "skip-to-skip": (IMPORT + b"pytestmark = pytest.mark.skipif(True, reason='off')\n\n" + CHECK + LOGIN,
+                     IMPORT + b"pytestmark = pytest.mark.skip\n\n" + CHECK + SIGN_IN, MODULE),
+    "xfail-to-xfail": (IMPORT + b"pytestmark = pytest.mark.xfail\n\n" + FAILING_CHECK + LOGIN,
+                       IMPORT + b"pytestmark = [pytest.mark.xfail(strict=False)]\n\n" + FAILING_CHECK + SIGN_IN,
+                       MODULE),
+}
 PARAMETRIZE_HEAD = IMPORT + CHECK + b"@pytest.mark.parametrize('n', [{cases}])\nclass TestAuth:\n"
 #: The rename of case [1] keeps its cases; case [2] is gone with no row.
 PARAMETRIZE = (PARAMETRIZE_HEAD.replace(b"{cases}", b"1, 2") + b"    def test_login(self, n):\n        assert check('a') is True\n",
@@ -244,7 +254,7 @@ def _collection_pair(before: bytes, after: bytes) -> list[Step]:
 #: name: the steps of its capture (tests/fixtures/testdiet/capture_runs.py).
 CAPTURE_SCENARIOS = {
     **{name: _pair(before, after) for name, (before, after, _) in
-       {**SKIPPED_BY_CONTEXT, **NOT_RUN_BY_CONTEXT, **SAME_CASES}.items()},
+       {**SKIPPED_BY_CONTEXT, **NOT_RUN_BY_CONTEXT, **SAME_CASES, **NO_PASS_BEFORE}.items()},
     "parametrize-drop": _pair(*PARAMETRIZE),
     "collection-plain-rename": _collection_pair(*SAME_CASES["plain-rename"][:2]),
     "collection-module-pytestmark": _collection_pair(*SKIPPED_BY_CONTEXT["module-pytestmark"][:2]),
@@ -294,6 +304,12 @@ def test_a_context_that_stops_the_run_of_the_renamed_test_is_a_difference_that_t
     old, new = NOT_RUN_BY_CONTEXT[name][2]
     found = _pytest_lines(top, name, (old, new))
     assert ("R001", gate_line(old, new, other_cases(PASSED, "no case"))) in found, found
+
+
+@pytest.mark.parametrize("name", sorted(NO_PASS_BEFORE))
+def test_an_old_test_with_no_passing_case_needs_the_approval(top, name):
+    old, new = NO_PASS_BEFORE[name][2]
+    assert _pytest_lines(top, name, (old, new)) == [("R001", gate_line(old, new, no_pass("1 case (1 skipped)")))]
 
 
 def test_a_parametrize_case_that_a_class_drops_is_a_removal_of_its_id(top):

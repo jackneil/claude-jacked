@@ -55,6 +55,11 @@ def missing_run(side: str, tree_hash: str) -> str:
             "that tree with jacked tests run --kind full, then run ids again")
 
 
+def no_pass(then: str) -> str:
+    """The reason of the gate line for an old test with no case that passed (F3 of the review)."""
+    return f"the old test did not pass in the runs of the batch ({then}), so the runs cannot show its context"
+
+
 def other_cases(then: str, now: str) -> str:
     """The reason of the gate line for runs that show other cases, for example ``1 case (1 passed)``."""
     return f"the runs of the batch show other cases: {then} for the old test and {now} for the new test"
@@ -147,6 +152,10 @@ FACTS = {
     "same": (PASSED, PASSED, None),
     "skipped": (PASSED, Counter({"skipped": 1}), other_cases("1 case (1 passed)", "1 case (1 skipped)")),
     "two-cases": (PASSED, Counter({"passed": 2}), other_cases("1 case (1 passed)", "2 cases (2 passed)")),
+    # F3 of the review: an old test with no case that passed (skipped, or an xfail, which JUnit shows as skipped)
+    # cannot show its context, so the same states on both sides prove nothing.
+    "skipped-before": (Counter({"skipped": 1}), Counter({"skipped": 1}), no_pass("1 case (1 skipped)")),
+    "failed-before": (Counter({"failed": 1}), Counter({"failed": 1}), no_pass("1 case (1 failed)")),
     "collections": (None, None, COLLECTIONS),
 }
 #: The refs of each runner: nextest has collections only (its JUnit omits #[ignore] tests), jest and go have runs
@@ -162,7 +171,8 @@ def _table() -> list[tuple[str, str, bool, str, str | None]]:
         rows += [(runner, "same", True, refs, FACTS[refs][2]), (runner, "other", True, refs, BODY),
                  (runner, "unreadable", True, refs, UNREADABLE), (runner, "other", False, refs, None)]
         if refs == "same":
-            rows += [(runner, "same", True, facts, FACTS[facts][2]) for facts in ("skipped", "two-cases")]
+            rows += [(runner, "same", True, facts, FACTS[facts][2])
+                     for facts in ("skipped", "two-cases", "skipped-before", "failed-before")]
         if runner in ("pytest", "vitest", "playwright"):
             rows.append((runner, "same", True, "collections", COLLECTIONS))
     return rows
