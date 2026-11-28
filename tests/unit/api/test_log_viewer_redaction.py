@@ -331,6 +331,34 @@ def test_a_longer_folder_name_is_not_the_home_folder(monkeypatch):
     assert _format_entry(_record("in %s", (f"{HOME}x/data",)))["msg"] == f"in {HOME}x/data"
 
 
+def test_the_windows_short_form_of_the_home_folder_shows_as_a_tilde(monkeypatch):
+    """Review L7 of PR-2: with a long user name or one with a space, TEMP and
+    some APIs give the 8.3 short form (C:\\Users\\JACKNE~1), which names the
+    first characters of the user name."""
+    from jacked.api import log_capture
+
+    home, short = r"C:\Users\Jack Neil", r"C:\Users\JACKNE~1"
+    monkeypatch.setenv("USERPROFILE", home)
+    monkeypatch.setattr(log_capture, "_short_path", lambda path: short if path == home else None, raising=False)
+    log_capture._home_forms.cache_clear()
+    try:
+        entry = _format_entry(_record("open %s and %r", (r"C:\Users\JACKNE~1\AppData\Local\Temp\x.tmp", r"c:\users\jackne~1\y")))
+    finally:
+        log_capture._home_forms.cache_clear()
+
+    assert entry["msg"] == r"open ~\AppData\Local\Temp\x.tmp and '~\\y'"
+
+
+def test_the_short_form_lookup_is_none_off_windows():
+    from jacked.api import log_capture
+
+    if __import__("sys").platform == "win32":
+        import pytest
+
+        pytest.skip("the lookup reads the real file system on Windows")
+    assert log_capture._short_path("/home/owner") is None
+
+
 def test_a_windows_home_path_shows_as_a_tilde_in_any_case(monkeypatch):
     home = r"C:\Users\owner"
     monkeypatch.setenv("USERPROFILE", home)

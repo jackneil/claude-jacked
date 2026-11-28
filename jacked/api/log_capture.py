@@ -21,6 +21,7 @@ import functools
 import logging
 import os
 import re
+import sys
 import threading
 from collections import deque
 from collections.abc import Mapping
@@ -308,13 +309,38 @@ def _client_message(record: logging.LogRecord) -> str:
         return f"{template} [message did not format]"
 
 
+def _short_path(path: str) -> str | None:
+    """The Windows 8.3 short form of the folder ``path`` (``C:\\Users\\JACKNE~1``), else None.
+
+    Windows gives it for a user name that is long or holds a space, in TEMP
+    and in the answers of some APIs (review L7 of PR-2). Off Windows, or when
+    the folder has no short form, None.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+
+        get_short = ctypes.windll.kernel32.GetShortPathNameW
+        size = get_short(path, None, 0)
+        if not size:
+            return None
+        buffer = ctypes.create_unicode_buffer(size)
+        if not get_short(path, buffer, size):
+            return None
+    except (AttributeError, OSError, ValueError):
+        return None
+    return buffer.value.rstrip("\\/") or None
+
+
 @functools.lru_cache(maxsize=8)
 def _home_forms(*values: str) -> tuple[str, ...]:
-    """Each text form of the home folder values and their real paths, the longest first.
+    """Each text form of the home folder values, their real paths and short forms, the longest first.
 
     A form is the path as it is, the path with each backslash doubled (``repr``
     and ``OSError.__str__`` give a Windows path so), and the path with forward
-    slashes (``pathlib`` gives a Windows path so). Ruling PR2-C.
+    slashes (``pathlib`` gives a Windows path so). Ruling PR2-C. On Windows the
+    8.3 short form of each path is a form too (:func:`_short_path`).
     """
     forms = set()
     for value in values:
@@ -322,6 +348,7 @@ def _home_forms(*values: str) -> tuple[str, ...]:
         if len(value) <= 1:
             continue
         paths = {value, os.path.realpath(value).rstrip("\\/")} if os.path.isabs(value) else {value}
+        paths |= {short for short in map(_short_path, sorted(paths)) if short}
         for path in paths:
             forms |= {path, path.replace("\\", "\\\\"), path.replace("\\", "/")}
     return tuple(sorted((form for form in forms if len(form) > 1), key=len, reverse=True))
