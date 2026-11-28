@@ -91,8 +91,19 @@ def check_baseline(check: Check) -> None:
         for label, row in needs:
             check.add(label, f"a {row['mark']} row needs a baseline that proves the base tree")
         return
+    check_with_baseline(check, base)
+
+
+def check_with_baseline(check: Check, base: Baseline) -> None:
+    """The baseline checks of ``check_baseline`` with a baseline that the caller read (``load_baseline``).
+
+    ``jacked tests ids`` reads the baseline one time for a batch (R2-9), so
+    it calls this and not ``check_baseline``.
+    """
     check.baseline = base
-    for label, row in needs:
+    if check.runs is None:
+        check.runs = store.read_runs(check.place.store)
+    for label, row in check.rows:
         if row["mark"] in CUTS:
             _cut_states(check, label, row)
     _skip_history(check)

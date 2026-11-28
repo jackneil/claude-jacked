@@ -931,7 +931,7 @@ def test_the_blobs_are_views_of_one_batch_output_with_no_copy(repo, monkeypatch)
             buffers.append(self.data)
 
     monkeypatch.setattr(_tree, "_All", Recording)
-    found = loss._read_blobs(repo, blobs, env)
+    found = loss.read_blobs(repo, blobs, env)
     views = [found[b] for b in blobs]
     assert all(isinstance(v, memoryview) for v in views)
     assert views[0].obj is views[1].obj  # one buffer

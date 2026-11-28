@@ -12,8 +12,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import baseline, ids, tree
-from jacked.testdiet.idset import Sides, deleted_paths, side_files
+from jacked.testdiet import baseline, ids, loss, tree
+from jacked.testdiet.idset import Sides, deleted_paths, side_paths
 from jacked.testdiet.ledger import run_folder
 from jacked.testdiet.ledger_model import Check, Problem, baseline_files, is_run_file
 from jacked.testdiet.model import SCRIPT_FILE_RE, git_name, one_line
@@ -38,8 +38,9 @@ def deleted_problems(sides: Sides, check: Check, batch: int,
                if not is_run_file(path, folder)]
     if not deleted:
         return []
-    known = side_files(top, sides.before)
-    source = side_files(top, sides.before, in_source=True)
+    paths = side_paths(top, sides.before)  # one resolve of the before tree (R2-13)
+    known = set(paths.values())
+    source = {paths[name] for name in sides.before.source_files if name in paths}
     value = get_baseline()
     if value is not None:
         by_id = baseline_files(top, check.ledger["base_tree"], value)
@@ -56,17 +57,29 @@ def deleted_problems(sides: Sides, check: Check, batch: int,
 
 
 def _vitest_in_source(top: Path, tree_hash: str, paths: Sequence[str]) -> set[str]:
-    """Each script file of ``paths`` whose body in ``tree_hash`` holds ``ids.VITEST_IN_SOURCE``: one git grep."""
-    scripts = [path for path in paths if SCRIPT_FILE_RE.search(path)]
+    """Each script file of ``paths`` whose body in ``tree_hash`` holds ``ids.VITEST_IN_SOURCE``.
+
+    No path goes on a command line (R2-14: Windows limits one to 32,767
+    characters): one ``git ls-tree -r -z`` gives the blob of each path, and
+    ``loss.read_blobs`` reads the bodies with one ``git cat-file --batch``
+    on standard input. A git failure raises, so the batch fails closed.
+    """
+    scripts = {path for path in paths if SCRIPT_FILE_RE.search(path)}
     if not scripts:
         return set()
-    code, out = tree.git(top, "grep", "-z", "-l", "-F", "-e", ids.VITEST_IN_SOURCE, tree_hash, "--",
-                         *(f":(literal){path}" for path in scripts))
-    if code not in (0, 1):  # 1: no file holds the text
-        raise tree.TreeError(f"git grep exited with {code}")
-    prefix = f"{tree_hash}:"
-    return {name[len(prefix):] for name in (git_name(item) for item in out.split(b"\0") if item)
-            if name.startswith(prefix)}
+    code, out = tree.git(top, "ls-tree", "-r", "-z", "--end-of-options", tree_hash)
+    if code != 0:
+        raise tree.TreeError(f"git ls-tree exited with {code}; a tree object can be missing")
+    blobs: dict[str, str] = {}
+    for item in out.split(b"\0"):
+        meta, _, name = item.partition(b"\t")
+        fields = meta.split()
+        path = git_name(name)
+        if len(fields) == 3 and fields[1] == b"blob" and path in scripts:
+            blobs[path] = fields[2].decode("ascii")
+    bodies = loss.read_blobs(top, sorted(set(blobs.values())), {})
+    marker = ids.VITEST_IN_SOURCE.encode()
+    return {path for path, blob in blobs.items() if marker in bodies[blob].tobytes()}
 
 
 def _emptied_folder_files(top: Path, after_tree: str, tests: Sequence[str], others: Sequence[str]) -> set[str]:

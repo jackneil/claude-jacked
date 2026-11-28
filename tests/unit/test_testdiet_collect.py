@@ -24,11 +24,23 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import baseline, history, ids, ledger, ledger_rows, listing, privacy, store, tree
+from jacked.testdiet import (
+    baseline,
+    deletions,
+    history,
+    ids,
+    ledger,
+    ledger_rows,
+    listing,
+    privacy,
+    store,
+    tree,
+    treefiles,
+)
 from jacked.testdiet.junit import read_junit
 from jacked.testdiet.idset import IdSet, RefError, Sides, id_set, side_files
-from jacked.testdiet.ledger_model import baseline_files, file_of, resolve_files
-from jacked.testdiet.model import ListingError, TreeId
+from jacked.testdiet.ledger_model import Check, baseline_files, file_of, resolve_files
+from jacked.testdiet.model import ListingError, TreeId, one_line
 from jacked.testdiet.reconcile import reconcile
 from tests._testdiet import (
     REPORT_ROOT,
@@ -856,6 +868,53 @@ def test_a_batch_cannot_delete_a_production_file_that_holds_a_captured_pytest_te
     files = {name: (project / name).read_bytes() for name in names}
     found = texts(_deletion(repo, files, _shapes_cases(), gone, "pytest"))
     assert found == ([f"batch 1 deletes {gone}, {IN_SOURCE}"] if problem else [])
+
+
+def test_a_missing_baseline_of_a_dead_target_batch_gives_one_line(world):
+    # R2-9: the baseline is read one time, and its reason prints one time.
+    row = applied("R002", OLD, kind="dead-target", dead_target="skip", keeper=None)
+    problems = check(world, BASE_IDS, BASE_IDS - {OLD}, [row], baseline_run="20261101T000000000000Z-0a0b0c0d")
+    lines = [text for text in texts(problems) if "the baseline run is not in the history of this clone" in text]
+    assert lines == ["the baseline run is not in the history of this clone, so ids cannot read the baseline that "
+                     "this batch needs"]
+
+
+def test_the_deletion_rule_reads_the_before_tree_of_a_subfolder_gate_one_time(repo, monkeypatch):
+    # R2-13: the known files and the in-source files come from one resolve of the before tree.
+    (repo.top / "app" / "tests").mkdir(parents=True)
+    (repo.top / "app" / "tests" / "test_x.py").write_bytes(b"def test_x():\n    pass\n")
+    commit, tree_hash = commit_all(repo.repo, "a subfolder gate")
+    first = TreeId(commit=commit, tree=tree_hash, clean=True)
+    after = commit_without(repo, "app/tests/test_x.py")
+    test_id = "tests/test_x.py::test_x"
+    sides = Sides(IdSet(ids=Counter({test_id: 1}), tree=first, command_sha=GATE, states=None,
+                        files=frozenset({"tests/test_x.py"}), folder="app", runner="pytest"),
+                  IdSet(ids=Counter(), tree=after, command_sha=GATE, states=None, files=frozenset(), folder="app",
+                        runner="pytest"))
+    calls = []
+    real = treefiles.tree_paths
+    monkeypatch.setattr(treefiles, "tree_paths", lambda top, tree_id, env=None: calls.append(tree_id) or real(
+        top, tree_id, env))
+    found = deletions.deleted_problems(sides, Check(ledger=make_ledger(repo, []), place=repo.place), 1, lambda: None)
+    assert found == [] and calls.count(tree_hash) == 1
+
+
+@pytest.mark.parametrize("name", ["src/a b.js", "src/a\nb.js", "src/caf\u00e9.js"])
+def test_the_vitest_in_source_check_reads_the_body_of_any_path(repo, monkeypatch, name):
+    # R2-14: the bodies come from git cat-file --batch on standard input, so no deleted path goes on a command
+    # line (Windows limits one to 32,767 characters, and a large batch of script files passed that).
+    files = {name: VITEST_IN_SOURCE, "src/b.test.js": b"test('b', () => {});\n"}
+    cases = [make_case(f"{name} > adds", name, 0.1), make_case("src/b.test.js > b", "src/b.test.js", 0.1)]
+    argvs = []
+    real = tree.git
+
+    def recorded(cwd, *args, **kwargs):
+        argvs.append(args)
+        return real(cwd, *args, **kwargs)
+
+    monkeypatch.setattr(tree, "git", recorded)
+    assert texts(_deletion(repo, files, cases, name, "vitest")) == [f"batch 1 deletes {one_line(name)}, {IN_SOURCE}"]
+    assert not any(name in arg for args in argvs for arg in args if isinstance(arg, str))
 
 
 VITEST_IN_SOURCE = (b"export const sum = (a, b) => a + b;\n\nif (import.meta.vitest) {\n"

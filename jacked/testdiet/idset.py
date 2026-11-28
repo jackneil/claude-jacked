@@ -29,7 +29,7 @@ class IdSet:
     collection. ``files`` holds the file of each test as the runner names
     it: ``file_of`` of each ID, and for a run also the file of each case.
     ``folder`` is the folder of the command, relative to the top of the
-    work tree, so a file can be found in the tree (``side_files``).
+    work tree, so a file can be found in the tree (``side_paths``).
     ``runner`` is the runner of the list command or of the run.
     ``source_files`` holds the files of the in-source tests of the side
     (``ids.in_source``), as the runner names them: production files that a
@@ -151,10 +151,15 @@ def deleted_paths(top: Path, before: TreeId, after: TreeId) -> list[str]:
     return sorted(git_name(name) for name in out.split(b"\0") if name)
 
 
-def side_files(top: Path, side: IdSet, *, in_source: bool = False) -> set[str]:
-    """The files that hold a test of ``side``, as paths from the top of the work tree, in its own tree.
+def side_paths(top: Path, side: IdSet) -> dict[str, str]:
+    """Each file of ``side`` (as the runner names it) and its path from the top of the work tree, in its own tree.
 
-    With ``in_source``, only the files of its in-source tests (``IdSet.source_files``).
+    One resolve of the tree: ``IdSet.source_files`` is a part of ``IdSet.files``, so a caller reads the
+    in-source files from the same map (R2-13).
     """
-    names = side.source_files if in_source else side.files
-    return set(resolve_files(top, side.tree.tree, file_folder(side.runner, side.folder), names).values())
+    return resolve_files(top, side.tree.tree, file_folder(side.runner, side.folder), side.files)
+
+
+def side_files(top: Path, side: IdSet) -> set[str]:
+    """The files that hold a test of ``side``, as paths from the top of the work tree, in its own tree."""
+    return set(side_paths(top, side).values())

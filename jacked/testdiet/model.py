@@ -169,7 +169,10 @@ def label_order(label: str | None) -> tuple[bool, str]:
 class CaseResult:
     """The result of one test, with one normalized ID.
 
-    ``file`` is a repository-relative POSIX path inside the root, or None.
+    ``file`` is the file as the runner names it, or None: a POSIX path
+    from the root of the runner (``treefiles.FILE_ROOTS``: the gate folder
+    for pytest, vitest, jest and Playwright, the top for go and nextest).
+    ``ledger_model.resolve_files`` maps it to the top of the work tree.
     ``seconds`` is None when the report holds no time. ``failure_type`` is
     the ``type`` attribute of the failure element, never its message.
     ``count`` is the number of tests with this ID (ruling 38): two tests of

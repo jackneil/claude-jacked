@@ -74,10 +74,6 @@ class _Baseline:
                                                    "needs"))
         return self.value
 
-    def take(self, value: baseline.Baseline | None) -> None:
-        """Keep a baseline that ``baseline.check_baseline`` read; its own line says why when it is None."""
-        self.read, self.value = True, value
-
 
 def _baseline_coverage(sides: Sides, batch: int, base: _Baseline) -> list[Problem]:
     """Ruling 40: the before side of batch 1 holds each test ID of the baseline run.
@@ -142,13 +138,14 @@ def _dead_target_problems(sides: Sides, check: Check, batch: int, base: _Baselin
             if row.get("kind") == "dead-target" and row["mark"] in CUTS}
     if not dead:
         return []
+    value = base.get()  # one read for the batch; a baseline that cannot load has its one line (R2-9)
+    if value is None:
+        return []
     deep = Check(ledger=check.ledger, place=check.place, rows=list(check.rows),
                  runs=None if sides.runs is None else list(sides.runs))
-    baseline.check_baseline(deep)
-    base.take(deep.baseline)
+    baseline.check_with_baseline(deep, value)
     raw = check.ledger.get("batches")
     deep.batches = {**parse_batches(raw if isinstance(raw, Mapping) else {})[0],
                     batch: {"before": sides.before.tree.tree, "after": sides.after.tree.tree}}
-    if deep.baseline is not None:
-        deadtarget.check_dead_targets(deep)
-    return [p for p in deep.problems if p.row in dead or (p.row is None and deep.baseline is None)]
+    deadtarget.check_dead_targets(deep)
+    return [p for p in deep.problems if p.row in dead]
