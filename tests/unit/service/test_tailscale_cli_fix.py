@@ -326,6 +326,9 @@ def test_the_cli_runs_as_a_cli_with_no_terminal(monkeypatch):
     assert run.call_count == 1
     env = run.call_args.kwargs["env"]  # compare single keys only: never print the whole env
     assert env.get("TAILSCALE_BE_CLI") == "1"
+    # The multicall tailscaled of Nix runs the CLI only for argv[0] "tailscale" or TS_BE_CLI.
+    # Its wrapper passes "$0", which is the checked real path (.../tailscaled), so jacked sets TS_BE_CLI.
+    assert env.get("TS_BE_CLI") == "1"
     assert env.get("PATH") == "/usr/bin"
 
 

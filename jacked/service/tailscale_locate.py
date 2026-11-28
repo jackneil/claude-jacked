@@ -9,10 +9,11 @@ before it:
   hop target. The path is normalized first and never resolved.
 - What runs is what was checked: :class:`Located` holds the real path that
   the walk gives.
-- A launcher script (a file that starts with ``#!``) runs only in the
-  Standalone shape of the macOS app: ``#!/bin/sh`` and one line that runs one
-  absolute ``.app/Contents/MacOS/`` binary with ``"$@"``. The interpreter and
-  that binary get the walk too, on the path as written. Any other script is
+- A launcher script (a file that starts with ``#!``) runs only in a known
+  shape: the Standalone launcher of the macOS app (:func:`standalone_app`)
+  or the wrapper that nixpkgs makeWrapper writes (:func:`nix_wrapper`). The
+  interpreter, each folder that the script puts on a PATH and the binary
+  that it runs get the walk too, on the path as written. Any other script is
   refused (:data:`SCRIPT_REFUSAL`).
 - Each reason falls into one category (:func:`category`), so the card and
   the log name only what jacked read.
@@ -51,6 +52,15 @@ CHANGEABLE_REASONS = frozenset({
 _NAME = r"[^\s\"'$`\\;&|<>()*?\[\]{}#!~/]"  # no shell syntax and no separator
 _LAUNCH = re.compile(rf'(?:exec[ \t]+)?("?)(/(?:{_NAME}+/)*{_NAME}+\.app/Contents/MacOS/{_NAME}+)\1[ \t]+"\$@"')
 _SHELL = "/bin/sh"
+
+# The Nix store. A test moves it to a temporary folder.
+NIX_STORE = "/nix/store"
+# The lines that makeShellWrapper writes for --prefix and --suffix (addValue in
+# pkgs/build-support/setup-hooks/make-wrapper.sh of nixpkgs): a list variable,
+# a separator and a value, each value quoted with ${v@Q}.
+_ADD_START = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=\$\{\1:\+('[^'\n]*')\$\1\2\}")
+_NIX_SHEBANG = re.compile(r"#! (/\S+) -e")
+_NIX_EXEC = re.compile(r'exec -a "\$0" "(/[^"\n]+)" +"\$@" *')
 
 
 class Located(NamedTuple):
@@ -96,12 +106,77 @@ def standalone_app(script: str) -> str | None:
     return match.group(2)
 
 
+def _in_store(path: str) -> str | None:
+    """``path`` when it is a normalized path in :data:`NIX_STORE`, else None."""
+    return path if path.startswith(NIX_STORE.rstrip("/") + "/") and os.path.normpath(path) == path else None
+
+
+def _store_path(quoted: str) -> str | None:
+    """The path in a value that ``${v@Q}`` quoted, when it is in the store (:func:`_in_store`)."""
+    return _in_store(quoted[1:-1]) if len(quoted) > 1 and quoted[0] == quoted[-1] == "'" else None
+
+
+def _add_value(lines: list[str], at: int) -> tuple[int, str | None]:
+    """Read one --prefix or --suffix block of makeShellWrapper at ``lines[at]``: (the next line, the value)."""
+    start = _ADD_START.fullmatch(lines[at])
+    if start is None or at + 1 >= len(lines):
+        return at, None
+    var, sep = start.groups()
+    prefix = re.fullmatch(rf"{var}=\$\{{{var}/{re.escape(sep)}('[^'\n]*'){re.escape(sep)}/{re.escape(sep)}\}}", lines[at + 1])
+    suffix = re.fullmatch(rf"if \[\[ \${var} != \*{re.escape(sep)}('[^'\n]*'){re.escape(sep)}\* \]\]; then", lines[at + 1])
+    match = prefix or suffix
+    if match is None:
+        return at, None
+    value = match.group(1)
+    body = [f"{var}={value}${var}"] if prefix else [f"    {var}=${var}{value}", "fi"]
+    expected = body + [f"{var}=${{{var}#{sep}}}", f"{var}=${{{var}%{sep}}}", f"export {var}"]
+    end = at + 2 + len(expected)
+    return (end, value) if lines[at + 2:end] == expected else (at, None)
+
+
+def nix_wrapper(script: str) -> tuple[list[str], list[str]] | None:
+    """``(the files, the folders)`` that a nixpkgs makeWrapper wrapper runs and puts on a PATH, else None.
+
+    The shape is exactly what ``makeShellWrapper`` writes for ``wrapProgram``
+    with --prefix and --suffix (nixpkgs pkgs/build-support/setup-hooks/
+    make-wrapper.sh, read 2026-11-28): ``#! <store shell> -e``, then the
+    blocks of ``addValue``, then ``exec -a "$0" "<store binary>" "$@"``. The
+    tailscale package writes such a wrapper: its postInstall runs ``ln -s
+    $out/bin/tailscaled $out/bin/tailscale`` and ``wrapProgram
+    $out/bin/tailscaled --prefix PATH : ...`` (pkgs/by-name/ta/tailscale/
+    package.nix). Each path must be in :data:`NIX_STORE`. Any other line, and
+    any path outside the store, gives None.
+    """
+    lines = script.split("\n")
+    while lines and lines[-1] == "":
+        lines.pop()
+    shebang = _NIX_SHEBANG.fullmatch(lines[0]) if lines else None
+    run = _NIX_EXEC.fullmatch(lines[-1]) if len(lines) > 1 else None
+    if shebang is None or run is None:
+        return None
+    files = [_in_store(shebang.group(1)), _in_store(run.group(1))]
+    folders, at = [], 1
+    while at < len(lines) - 1:
+        at, value = _add_value(lines, at)
+        if value is None:
+            return None
+        folders.append(_store_path(value))
+    paths = files + folders
+    return (files, folders) if all(paths) else None
+
+
+def _launcher_targets(script: str) -> tuple[list[str], list[str]] | None:
+    """``(the files, the folders)`` of a launcher script of a known shape, else None."""
+    app = standalone_app(script)
+    return ([_SHELL, app], []) if app is not None else nix_wrapper(script)
+
+
 def check(path: str) -> tuple[str | None, str | None]:
     """``(the real path to run, None)``, or ``(None, the reason)`` when jacked must not run ``path``.
 
     Fail closed. The reason never holds a path.
     """
-    from jacked.findbin import trusted_real_path
+    from jacked.findbin import trusted_folder_refusal, trusted_real_path
 
     real, reason = trusted_real_path(os.path.normpath(os.path.abspath(path)))
     if reason is not None:
@@ -115,11 +190,11 @@ def check(path: str) -> tuple[str | None, str | None]:
         return None, f"jacked could not read the CLI file ({type(exc).__name__})"
     if script is None:
         return real, None
-    app = standalone_app("#!" + script)
-    if app is None:
+    targets = _launcher_targets("#!" + script)
+    if targets is None:
         return None, SCRIPT_REFUSAL
-    for step in (_SHELL, app):
-        reason = trusted_real_path(step)[1]
+    files, folders = targets
+    for reason in [trusted_real_path(step)[1] for step in files] + [trusted_folder_refusal(f) for f in folders]:
         if reason is not None:
             return None, reason
     return real, None

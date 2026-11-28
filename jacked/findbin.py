@@ -114,6 +114,19 @@ def trusted_path_refusal(path: str) -> str | None:
 _fallback_refusal = trusted_path_refusal
 
 
+def trusted_folder_refusal(path: str) -> str | None:
+    """Why someone but the user or root can change the absolute, normalized folder ``path``, or None.
+
+    The same walk as :func:`trusted_real_path`. Windows: always None.
+    """
+    if os.name != "posix":
+        return None
+    _real, reason = _resolve_trusted(path)
+    if reason == "candidate is a directory":  # every step passed, and the last one is a folder
+        return None
+    return reason or "a path component is not a directory"
+
+
 _MAX_SYMLINK_HOPS = 40  # Linux's ELOOP limit
 _HOST_IS_DARWIN = sys.platform == "darwin"
 

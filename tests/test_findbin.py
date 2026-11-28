@@ -803,3 +803,19 @@ def test_windows_path_hits_keep_a_cwd_that_is_on_path_and_never_search_another_c
 
     monkeypatch.setenv("PATH", os.pathsep.join([str(repo), str(bindir)]))
     assert fb.path_hits("git") == [str(repo / "git.cmd"), str(bindir / "git.exe")]
+
+
+@posix_only
+def test_trusted_folder_refusal_walks_a_folder_as_trusted_real_path_walks_a_file(tmp_path):
+    import jacked.findbin as fb
+
+    folder = tmp_path.resolve() / "store" / "bin"
+    tool = _executable(folder / "tool")
+
+    assert fb.trusted_folder_refusal(str(folder)) is None
+    assert fb.trusted_folder_refusal(str(tool)) == "a path component is not a directory"
+    folder.parent.chmod(0o777)
+    try:
+        assert fb.trusted_folder_refusal(str(folder)) == "a directory is world-writable"
+    finally:
+        folder.parent.chmod(0o755)

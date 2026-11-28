@@ -265,9 +265,13 @@ def run_tailscale(args: list[str], timeout: float) -> subprocess.CompletedProces
         timeout=timeout,
         creationflags=NO_WINDOW,  # hidden console on Windows, no-op on POSIX
         # The macOS app binary is also the CLI. With no terminal variables (a
-        # service), it can start as the app; this makes it a CLI (Tailscale
-        # CLI docs, macOS tab). Other tailscale CLIs ignore it.
-        env={**os.environ, "TAILSCALE_BE_CLI": "1"},
+        # service), it can start as the app; TAILSCALE_BE_CLI makes it a CLI
+        # (Tailscale CLI docs, macOS tab). The multicall tailscaled of Nix
+        # runs the CLI only when argv[0] is "tailscale" or TS_BE_CLI is set
+        # (cmd/tailscaled/tailscaled.go, shouldRunCLI). Its wrapper passes the
+        # checked real path (.../tailscaled) as argv[0], so TS_BE_CLI is set.
+        # Other tailscale CLIs ignore both.
+        env={**os.environ, "TAILSCALE_BE_CLI": "1", "TS_BE_CLI": "1"},
     )
 
 
