@@ -390,11 +390,11 @@ def test_trailing_dot_does_not_rescue_registrable_domains():
 
 
 def test_cors_middleware_honors_in_place_refresh(client):
-    """The lifespan sync (main.py) refreshes the module-level _cors_origins
-    list IN PLACE, relying on CORSMiddleware holding the same list object and
+    """The lifespan sync (main.py) refreshes middleware_stack.cors_origins
+    IN PLACE, relying on CORSMiddleware holding the same list object and
     doing per-request membership checks. If a future Starlette copies the
     list at init, this test fails and the sync strategy must be revisited."""
-    from jacked.api.main import _cors_origins
+    from jacked.api.middleware_stack import cors_origins as _cors_origins
 
     probe = "http://cors-probe.example.com"
     _cors_origins.append(probe)

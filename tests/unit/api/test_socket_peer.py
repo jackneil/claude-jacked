@@ -97,6 +97,25 @@ def test_the_peer_step_is_the_outermost_app_layer():
     assert [m.cls for m in app.user_middleware].count(SocketPeerMiddleware) == 1
 
 
+def test_the_middleware_stack_keeps_its_order():
+    """R4-j: middleware_stack.install adds every layer. Index 0 is the outermost."""
+    from fastapi.middleware.cors import CORSMiddleware
+    from starlette.middleware.base import BaseHTTPMiddleware
+
+    from jacked.api import middleware_stack
+    from jacked.api.security import HostValidationMiddleware, SocketPeerMiddleware
+
+    layers = [(m.cls, m.kwargs.get("dispatch")) for m in app.user_middleware]
+
+    assert layers == [
+        (SocketPeerMiddleware, None),
+        (BaseHTTPMiddleware, middleware_stack.document_security_headers),
+        (BaseHTTPMiddleware, middleware_stack.no_cache_static),
+        (HostValidationMiddleware, None),
+        (CORSMiddleware, None),
+    ]
+
+
 def test_uvicorn_runs_no_proxy_header_step_of_its_own():
     """A second step outside the app would rewrite the peer before jacked keeps it."""
     assert SERVER_SETTINGS["proxy_headers"] is False

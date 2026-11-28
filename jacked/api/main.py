@@ -10,7 +10,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect, status
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -32,7 +31,11 @@ from jacked.api.log_capture import server_log_buffer
 from jacked.api.loop_switches import next_tick
 from jacked.api.error_handlers import not_found_handler, value_error_handler
 from jacked.api.provider_slot_sync import sync_provider_slots
-from jacked.api.security import HostValidationMiddleware, SocketPeerMiddleware, build_allowed_origins, origin_allowed
+from jacked.api import middleware_stack
+from jacked.api.security import (
+    build_allowed_origins,
+    origin_allowed,
+)
 from jacked.api.websocket import WebSocketRegistry
 from jacked.api.write_gate import MutationRefused, mutation_refused_handler, require_mutation_access
 from jacked.credentials.startup_recovery import recover_pending_switches
@@ -313,13 +316,13 @@ async def lifespan(app: FastAPI):
     app.state.port = port
     app.state.allowed_origins = build_allowed_origins(host, port)
     # Keep the CORS layer consistent with the live allowlist: CORSMiddleware
-    # holds a reference to _cors_origins (an import-time env read), while the
+    # holds a reference to middleware_stack.cors_origins (an import-time env read), while the
     # WS gate and CSRF guard evaluate at request time. Refresh in place so an
     # env change between import and startup (e.g. the tray's in-process
     # uvicorn restart) cannot make CORS drift from enforcement. Pinned by
     # test_cors_middleware_honors_in_place_refresh, which fails loudly if a
     # future Starlette stops honoring in-place mutation.
-    _cors_origins[:] = app.state.allowed_origins
+    middleware_stack.cors_origins[:] = app.state.allowed_origins
 
     # Wire server log capture (buffer-only until loop/registry set)
     _log_handler = server_log_buffer.handler
@@ -538,19 +541,8 @@ app = FastAPI(
     dependencies=[Depends(require_mutation_access)],
 )
 
-_cors_origins = build_allowed_origins(
-    os.environ.get("JACKED_HOST", "127.0.0.1"),
-    int(os.environ.get("JACKED_PORT", "8321")),
-)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-# Covers HTTP and WebSocket handshakes (DNS-rebinding guard).
-app.add_middleware(HostValidationMiddleware)
+# CORS, the DNS-rebinding guard, the page headers and the socket peer, in order.
+middleware_stack.install(app, web=WEB_DIR.exists())
 
 
 # Fixed client text for exceptions no route handled (#289i); see error_handlers.
@@ -671,49 +663,10 @@ except ImportError:
 
 # --- Static files + SPA catch-all ---
 
-# The pages use inline <script> blocks, inline on* handlers and injected
-# <style> (SweetAlert2) and style attributes, so script-src and style-src keep
-# 'unsafe-inline'; nothing needs eval. The policy still stops any script,
-# style, image, frame or connection from another origin, <base> hijacks and
-# plugins (tests/unit/test_web_vendor_scripts.py keeps the pages honest).
-_DOCUMENT_CSP = (
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
-)
-# The update progress page is framed by the local file the tray writes
-# (update_bootstrap.html), an ancestor frame-ancestors cannot name. It only
-# reads status, so it keeps the CSP without the framing ban.
-_FRAMEABLE_PAGES = frozenset({"/update.html"})
-
 if WEB_DIR.exists():
     _css_dir = WEB_DIR / "css"
     _js_dir = WEB_DIR / "js"
     _assets_dir = WEB_DIR / "assets"
-
-    # No browser cache for static assets: a reinstall then needs no hard refresh.
-    @app.middleware("http")
-    async def no_cache_static(request, call_next):
-        response = await call_next(request)
-        path = request.url.path
-        if path.startswith(("/js/", "/css/")):
-            response.headers["Cache-Control"] = "no-cache, must-revalidate"
-        return response
-
-    @app.middleware("http")
-    async def document_security_headers(request, call_next):
-        """Every HTML page the dashboard serves runs only same-origin code and
-        cannot be framed by another site (clickjacking: a framing page could
-        trick clicks onto account, OAuth or remote-access controls)."""
-        response = await call_next(request)
-        if response.headers.get("content-type", "").startswith("text/html"):
-            framed = request.url.path in _FRAMEABLE_PAGES
-            response.headers["Content-Security-Policy"] = (
-                _DOCUMENT_CSP if framed else _DOCUMENT_CSP + "; frame-ancestors 'none'"
-            )
-            if not framed:
-                response.headers["X-Frame-Options"] = "DENY"
-        return response
 
     if _css_dir.exists():
         app.mount("/css", StaticFiles(directory=_css_dir), name="css")
@@ -775,7 +728,3 @@ if WEB_DIR.exists():
             status_code=status.HTTP_404_NOT_FOUND,
             content={"error": {"message": "Frontend not found", "code": "NOT_FOUND"}},
         )
-
-
-# Last, so it is the outermost layer: it keeps the socket peer, then runs the proxy-header step (serving.py).
-app.add_middleware(SocketPeerMiddleware)
