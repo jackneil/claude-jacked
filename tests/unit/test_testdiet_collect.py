@@ -456,6 +456,7 @@ def test_the_captures_are_the_runs_of_these_configs():
     assert stale_scenarios("pytest_configs", CAPTURE_SCENARIOS) == []
 
 
+@pytest.mark.live_tool
 @pytest.mark.parametrize("name", ["real-pytest.ini", "real-pytest.ini-inline-hash", "refused-pytest.toml-text",
                                   "doctest-glob-md"])
 def test_live_real_pytest_gives_the_captured_listing(tmp_path, name):

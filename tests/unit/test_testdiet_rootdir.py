@@ -475,6 +475,7 @@ def test_the_captures_are_the_runs_of_these_shapes():
     assert stale_scenarios("rootdir", CAPTURE_SCENARIOS) == []
 
 
+@pytest.mark.live_tool
 @pytest.mark.parametrize("name", ["collect-config-below", "collect-config-option-outside", "collect-no-config",
                                   "run-shifted"])
 def test_live_real_pytest_gives_the_captured_output(tmp_path, name):

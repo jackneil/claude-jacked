@@ -306,6 +306,7 @@ def test_provenance_names_the_two_rewrites_as_the_only_changes():
     assert listed == {path.name for path in (FIXTURES / "reports").iterdir()}
 
 
+@pytest.mark.live_tool
 def test_pytest_collects_nothing_under_the_fixture_projects():
     env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER")}
     proc = subprocess.run(

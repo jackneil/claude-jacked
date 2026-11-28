@@ -61,3 +61,9 @@ def _stop_signal_handlers_unchanged():
     assert not changed, (
         f"the test left these stop-signal handlers changed: {changed}"
     )
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "live_tool: the test runs a real tool (pytest) and compares its output with a capture of "
+                   "tests/fixtures/testdiet/captures; it runs in the default run")

@@ -278,6 +278,7 @@ def test_the_captures_are_the_runs_of_these_scenarios():
     assert stale_scenarios("rename_facts", CAPTURE_SCENARIOS) == []
 
 
+@pytest.mark.live_tool
 @pytest.mark.parametrize("name", ["class-skip", "if-branch-that-is-false", "class-xfail",
                                   "collection-module-pytestmark"])
 def test_live_real_pytest_gives_the_captured_cases(tmp_path, name):

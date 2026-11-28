@@ -223,6 +223,7 @@ def test_the_captures_are_the_runs_of_these_batches():
     assert stale_scenarios("real_batch", CAPTURE_SCENARIOS) == []
 
 
+@pytest.mark.live_tool
 @pytest.mark.parametrize("name", ["run-addopts-glob-names-it", "collect-default-glob-in-a-dotted-folder"])
 def test_live_real_pytest_gives_the_captured_output(tmp_path, name):
     # The live contract test: one batch of each behavior (the doctest glob of addopts in a run, the default glob and
