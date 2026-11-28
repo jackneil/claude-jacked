@@ -310,32 +310,44 @@ def _client_message(record: logging.LogRecord) -> str:
 
 @functools.lru_cache(maxsize=8)
 def _home_forms(*values: str) -> tuple[str, ...]:
-    """The home folder values and their real paths, the longest first."""
+    """Each text form of the home folder values and their real paths, the longest first.
+
+    A form is the path as it is, the path with each backslash doubled (``repr``
+    and ``OSError.__str__`` give a Windows path so), and the path with forward
+    slashes (``pathlib`` gives a Windows path so). Ruling PR2-C.
+    """
     forms = set()
     for value in values:
         value = value.rstrip("\\/")
-        if len(value) > 1:
-            forms.add(value)
-            if os.path.isabs(value):
-                forms.add(os.path.realpath(value).rstrip("\\/"))
+        if len(value) <= 1:
+            continue
+        paths = {value, os.path.realpath(value).rstrip("\\/")} if os.path.isabs(value) else {value}
+        for path in paths:
+            forms |= {path, path.replace("\\", "\\\\"), path.replace("\\", "/")}
     return tuple(sorted((form for form in forms if len(form) > 1), key=len, reverse=True))
 
 
+# Where a home path ends: the end of the text, a separator, a quote, whitespace,
+# a period or a closing bracket. So a longer folder name is not the home folder.
+_HOME_END = r"(?=$|[\\/'\"\s.)\]}])"
+_WINDOWS_PATH = re.compile(r"[A-Za-z]:[\\/]|\\")
+
+
 def _hide_home(text: str, homes: tuple[str, ...] | None = None) -> str:
-    """``text`` with the home folder of this user shown as "~".
+    """``text`` with each text form of the home folder of this user shown as "~".
 
     The homes are HOME and USERPROFILE (and their real paths), unless
-    ``homes`` gives them. A longer folder name is not the home folder. A
-    Windows path matches in any case.
+    ``homes`` gives them (:func:`_home_forms`). A Windows path matches in any
+    case.
 
-    >>> _hide_home("open /home/a/x and /home/ab/y", ("/home/a",))
-    'open ~/x and /home/ab/y'
+    >>> _hide_home("open /home/a/x and /home/ab/y, in /home/a.", ("/home/a",))
+    'open ~/x and /home/ab/y, in ~.'
     """
     if homes is None:
         homes = _home_forms(os.environ.get("HOME") or "", os.environ.get("USERPROFILE") or "")
     for home in homes:
-        flags = re.IGNORECASE if "\\" in home else 0
-        text = re.sub(re.escape(home) + r"(?![\w.-])", "~", text, flags=flags)
+        flags = re.IGNORECASE if _WINDOWS_PATH.match(home) else 0
+        text = re.sub(re.escape(home) + _HOME_END, "~", text, flags=flags)
     return text
 
 

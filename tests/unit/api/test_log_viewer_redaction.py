@@ -356,3 +356,38 @@ def test_the_logs_route_serves_no_home_path_to_any_viewer(monkeypatch):
 
     assert HOME not in text
     assert "~/.claude/jacked-server.log" in text and "PermissionError(EACCES)" in text
+
+
+# --- PR2-C (R5F-WINDOWS-FORMS / R6-4): every text form of the home folder -------
+
+_WIN_HOME = r"C:\Users\owner"
+
+
+def _forms():
+    from pathlib import PureWindowsPath
+
+    return [
+        pytest.param(HOME, "open /home/owner/x", "open ~/x", id="POSIX literal"),
+        pytest.param(HOME, "HOME is /home/owner.", "HOME is ~.", id="POSIX then a period"),
+        pytest.param(HOME, "a quote '/home/owner' and (/home/owner) and [/home/owner]", "a quote '~' and (~) and [~]",
+                     id="POSIX then a quote or a closing bracket"),
+        pytest.param(_WIN_HOME, r"open C:\Users\owner\x.log", r"open ~\x.log", id="Windows literal"),
+        pytest.param(_WIN_HOME, str(PermissionError(13, "x", r"C:\Users\owner\a.log")), r"[Errno 13] x: '~\\a.log'",
+                     id="Windows doubled (str of OSError)"),
+        pytest.param(_WIN_HOME, repr(PureWindowsPath(r"C:\Users\owner\a")), "PureWindowsPath('~/a')",
+                     id="Windows forward slash (pathlib)"),
+        pytest.param(_WIN_HOME, r"open c:\users\OWNER\x and C:/USERS/owner/y", r"open ~\x and ~/y", id="Windows other case"),
+        pytest.param(_WIN_HOME, r"open C:\Users\owner2\x and C:/Users/owner2/y", r"open C:\Users\owner2\x and C:/Users/owner2/y",
+                     id="Windows longer name"),
+        pytest.param(HOME, "open /home/owner2/x", "open /home/owner2/x", id="POSIX longer name"),
+    ]
+
+
+@pytest.mark.parametrize(("home", "text", "shown"), _forms())
+def test_every_text_form_of_the_home_folder_shows_as_a_tilde(monkeypatch, home, text, shown):
+    """The literal form, the doubled-backslash form of repr and OSError, and the
+    forward-slash form of pathlib. A Windows home matches in any case. The match
+    ends at a path boundary, so a longer folder name is not the home folder."""
+    _home(monkeypatch, home)
+
+    assert _format_entry(_record("%s", (text,)))["msg"] == shown
