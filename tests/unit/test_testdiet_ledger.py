@@ -21,12 +21,13 @@ import pytest
 from jacked.testdiet import baseline, ledger, ledger_rows, privacy, tree
 from jacked.testdiet.privacy import Machine
 from tests._testdiet import (
-    copy_shape,
     git,
     hermetic_git,
     make_case,
     make_repo,
     repo_shape,
+    shape_store,
+    shape_top,
     skip_or_fail_in_ci,
     store_run,
 )
@@ -124,8 +125,8 @@ def make_world(tmp_path: Path, monkeypatch) -> World:
         skip_or_fail_in_ci("the ledger tests drive the real git binary")
     hermetic_git(tmp_path, monkeypatch)
     folder, (base_commit, base_tree, baseline) = repo_shape("world", _build_world)
-    top = tree.work_tree_top(copy_shape(folder, tmp_path / "repo"))
-    store = tree.store_dir(top)
+    top = shape_top(folder, tmp_path / "repo")
+    store = shape_store(top)
     ledger_dir = top / RUN_FOLDER
     return World(repo=top, top=top, store=store, ledger_dir=ledger_dir, base_commit=base_commit,
                  base_tree=base_tree, baseline=baseline,

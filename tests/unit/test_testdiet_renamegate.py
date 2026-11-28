@@ -21,12 +21,12 @@ from pathlib import Path
 
 import pytest
 
-from jacked.testdiet import baseline, ledger_rows, loss_braces, loss_scan, privacy, renamegate, tree
+from jacked.testdiet import baseline, ledger_rows, loss_braces, loss_scan, privacy, renamegate
 from jacked.testdiet.idset import IdSet, Sides
 from jacked.testdiet.ledger_model import LedgerPlace, file_of
 from jacked.testdiet.model import TreeId
 from jacked.testdiet.reconcile import reconcile
-from tests._testdiet import copy_shape, git, hermetic_git, make_repo, repo_shape
+from tests._testdiet import git, hermetic_git, make_repo, repo_shape, shape_store, shape_top
 from tests.unit.test_testdiet_collect import (
     SUBTRACTS,
     apply_batch,
@@ -190,8 +190,7 @@ def _repo(tmp_path, monkeypatch, runner: str, after: bytes):
     hermetic_git(tmp_path, monkeypatch)
     key = hashlib.sha256(runner.encode() + b"\0" + after).hexdigest()[:16]
     folder, trees = repo_shape(f"renamegate-{runner}-{key}", lambda dest: _build_pair(dest, runner, after))
-    top = copy_shape(folder, tmp_path / "repo")
-    return tree.work_tree_top(top), list(trees)
+    return shape_top(folder, tmp_path / "repo"), list(trees)
 
 
 def _build_pair(top: Path, runner: str, after: bytes) -> list[str]:
@@ -233,7 +232,7 @@ def test_the_rename_gate_of_a_protected_test(tmp_path, monkeypatch, runner, case
                    protected="security and access control" if protected else None)
     then, now, _ = FACTS[facts]
     sides = Sides(before=_side(runner, old, c1, t1, then), after=_side(runner, new, c2, t2, now), runs=())
-    store = tree.store_dir(top)
+    store = shape_store(top)
     place = LedgerPlace(store=store, ledger_dir=top / "docs" / "test-diet" / "run", top=top)
     found = [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
     if why == COLLECTIONS:
@@ -259,7 +258,7 @@ def test_a_test_that_a_run_does_not_show_never_has_the_cases_of_the_old_test(tmp
         after = _side("pytest", new, c2, t2)
         sides = Sides(before=replace(before, cases={} if then is None else before.cases),
                       after=replace(after, cases={} if now is None else after.cases), runs=())
-        place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+        place = LedgerPlace(store=shape_store(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
         found = renamegate.rename_problems(renamegate.GateRun(place, make_ledger(None, [row]), sides, 2),
                                            [("R001", row)])
         assert [(p.row, p.text) for p in found] == [("R001", gate_line(old, new, why))], found
@@ -277,7 +276,7 @@ def test_the_gate_builds_one_tree_lookup_for_each_tree(tmp_path, monkeypatch):
     row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2,
                    renamed_to=[new, f"{new}Too", f"{new}Also"], protected=PROTECTED)
     sides = Sides(before=_side("go", old, c1, t1), after=_side("go", new, c2, t2), runs=())
-    place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+    place = LedgerPlace(store=shape_store(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
     renamegate.rename_problems(renamegate.GateRun(place, make_ledger(None, [row]), sides, 2), [("R001", row)])
     assert sorted(built) == sorted([t1, t2])
 
@@ -300,7 +299,7 @@ def test_a_mark_on_the_renamed_test_itself_is_a_change_of_its_body(tmp_path, mon
     row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2, renamed_to=[new],
                    protected=PROTECTED)
     sides = Sides(before=_side("pytest", old, c1, t1), after=_side("pytest", new, c2, t2), runs=())
-    place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+    place = LedgerPlace(store=shape_store(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
     found = [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
     assert found == [("R001", gate_line(old, new, BODY))], found
 
@@ -331,7 +330,7 @@ def test_a_proposed_protected_rename_keeps_its_test_and_passes_the_id_check(tmp_
     old, new = RUNNERS["pytest"][2], RUNNERS["pytest"][3]
     row = make_row("R001", old, mark="retain", kind=None, status="proposed", renamed_to=[new], protected=PROTECTED)
     sides = Sides(before=_side("pytest", old, c1, t1), after=_side("pytest", old, c1, t1), runs=())
-    place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+    place = LedgerPlace(store=shape_store(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
     assert reconcile(sides, make_ledger(None, [row]), 2, place) == []
 
 

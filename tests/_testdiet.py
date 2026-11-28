@@ -189,6 +189,31 @@ def copy_shape(folder: Path, dest: Path) -> Path:
     return dest
 
 
+_LAYOUT_SEEN: list[bool] = []
+
+
+def shape_top(folder: Path, dest: Path) -> Path:
+    """Copy the shape ``folder`` to ``dest`` and return the top of its work tree, with no git process.
+
+    The top is the real path of ``dest``: a shape is a plain repository with its ``.git`` folder. The first call
+    in a worker asks git for the top and the history store one time and checks that they agree with
+    ``shape_top`` and ``shape_store``, so a change of the layout fails at once.
+    """
+    top = Path(os.path.realpath(copy_shape(folder, dest)))
+    if not _LAYOUT_SEEN:
+        from jacked.testdiet import tree
+
+        assert tree.work_tree_top(top) == top, (tree.work_tree_top(top), top)
+        assert tree.store_dir(top) == shape_store(top), (tree.store_dir(top), shape_store(top))
+        _LAYOUT_SEEN.append(True)
+    return top
+
+
+def shape_store(top: Path) -> Path:
+    """The history store of the copy of a shape at ``top`` (``tree.store_dir`` gives the same path)."""
+    return top / ".git" / "jacked-tests"
+
+
 def make_repo(path: Path) -> Path:
     """Make a git repository at ``path`` with one commit, and return ``path``.
 
