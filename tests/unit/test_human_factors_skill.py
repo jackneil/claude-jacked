@@ -7,6 +7,7 @@ localhost needs injected latency; a non-persisted pageshow is "not tested").
 The continuity sidecar must parse, install itself, and ship with the skill.
 """
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -362,14 +363,19 @@ def test_names_only_env_commands_never_print_values(tmp_path):
     environ = tmp_path / "environ"
     environ.write_bytes(b"\0".join(x.encode() for x in (
         "AUTH_SECRET=s3cretVALUE", f"PEM_KEY={pem}", "DATABASE_URL=postgres://u:p@ss@db.internal:5432/app")) + b"\0")
-    linux = _command(r"`(perl -0ne [^`]+)`").replace("/proc/<pid>/environ", str(environ))
-    out = subprocess.run([BASH, "-c", linux], capture_output=True, text=True, check=True).stdout
+    # A relative path run from tmp_path: Git Bash on Windows reads the backslashes of an
+    # absolute D:\\ path as escapes, perl then opens nothing and still exits 0.
+    outputs = []
+    linux = _command(r"`(perl -0ne [^`]+)`").replace("/proc/<pid>/environ", environ.name)
+    out = subprocess.run([BASH, "-c", linux], capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+    outputs.append(out)
     assert sorted(out.split()) == ["AUTH_SECRET", "DATABASE_URL", "PEM_KEY"]
 
     line = "node server.js AUTH_SECRET=s3cretVALUE NOTE=user=admin password=hunter2 DATABASE_URL=postgres://u:p@ss@h/db"
     mac = _command(r"`(ps eww -o command= -p <pid> \| [^`]+)`").replace(
         "ps eww -o command= -p <pid>", "printf '%s\\n' \"$LINE\"")
-    out = subprocess.run([BASH, "-c", mac], capture_output=True, text=True, check=True, env={"LINE": line, "PATH": "/usr/bin:/bin"}).stdout
+    out = subprocess.run([BASH, "-c", mac], capture_output=True, text=True, check=True, env={**os.environ, "LINE": line}).stdout
+    outputs.append(out)
     assert sorted(out.split()) == ["AUTH_SECRET", "DATABASE_URL", "NOTE"]
 
     (tmp_path / ".env.local").write_text(
@@ -377,24 +383,28 @@ def test_names_only_env_commands_never_print_values(tmp_path):
         "DATABASE_URL=postgres://u:p@ss@db.internal:5432/app\n", encoding="utf-8")
     dot = _command(r"`(grep -hoE [^`]+)`")
     out = subprocess.run([BASH, "-c", dot], capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+    outputs.append(out)
     assert sorted(out.split()) == ["AUTH_SECRET", "DATABASE_URL", "HEALTH_DATA_KEY", "PEM_KEY"]
 
     host = _command(r"`(sed -nE 's#\^\(export[^`]+)`")
     out = subprocess.run([BASH, "-c", host], capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+    outputs.append(out)
     assert out.strip() == "db.internal:5432"
     (tmp_path / ".env.local").write_text('DATABASE_URL="postgres://localhost:55432/x"\n', encoding="utf-8")
     out = subprocess.run([BASH, "-c", host], capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+    outputs.append(out)
     assert out.strip() == "localhost:55432"
     (tmp_path / ".env.local").write_text("export DATABASE_URL=postgres://u:p@ss@db.internal:5432/app\n", encoding="utf-8")
     out = subprocess.run([BASH, "-c", host], capture_output=True, text=True, check=True, cwd=tmp_path).stdout
+    outputs.append(out)
     assert out.strip() == "db.internal:5432"
 
     # The qa and ux gates carry the same two process commands, verbatim.
     for engine in ("skills/qa/SKILL.md", "skills/ux/SKILL.md"):
         text = (ENGINES / engine).read_text(encoding="utf-8")
-        assert linux.replace(str(environ), "/proc/<pid>/environ") in text and _command(r"`(ps eww -o command= -p <pid> \| [^`]+)`") in text
-    for s in secrets:
-        assert s not in out
+        assert linux.replace(environ.name, "/proc/<pid>/environ") in text and _command(r"`(ps eww -o command= -p <pid> \| [^`]+)`") in text
+    for secret in secrets:
+        assert not [o for o in outputs if secret in o], secret
 
 
 def test_production_guard_survives_later_routes():
