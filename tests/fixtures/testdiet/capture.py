@@ -243,6 +243,10 @@ def captures(python: Path) -> list[dict]:
         # __init__.py, and a plain test function in a production module that the selection names.
         {"name": "pytest_shapes", "project": "pytest_shapes", "npm": [],
          "commands": [("run", pytest_run + SHAPES_SELECTION, {}), ("list", pytest_list + SHAPES_SELECTION, {})]},
+        # R2-19: a test module in a folder whose name holds a dot. pytest gives it the class name
+        # tests.api.v2.test_x, so a dot of the class name can be a dot in a folder name.
+        {"name": "pytest_dotted", "project": "pytest_dotted", "npm": [],
+         "commands": [("run", pytest_run + ["tests"], {}), ("list", pytest_list + ["tests"], {})]},
         {"name": "vitest", "project": "vitest", "npm": ["vitest"],
          "commands": [
              ("run", ["npx", "--no-install", "vitest", "run", "--reporter=default", "--reporter=junit",

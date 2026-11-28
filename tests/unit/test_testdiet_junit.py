@@ -298,7 +298,7 @@ def test_provenance_names_the_two_rewrites_as_the_only_changes():
     names = {run["name"] for run in data["runs"]}
     assert set(RUNNERS) | {"pytest_rerun", "pytest_import_error", "playwright_moved", "go_rerun", "vitest_duplicate",
                            "jest_duplicate", "vitest_retry", "jest_retry", "pytest_shapes", "nextest_ignored",
-                           "nextest_json"} == names
+                           "nextest_json", "pytest_dotted"} == names
     # One run changes its file past the two rewrites, and its own record says how.
     own = {run["name"]: run["changes"] for run in data["runs"] if "changes" in run}
     assert own == {"nextest_json": ["The JSON listing keeps only rust-suites, and in each test case only the fields "

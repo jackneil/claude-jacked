@@ -14,7 +14,8 @@ import tomllib
 from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
-from jacked.testdiet.treefiles import TreeView
+from jacked.testdiet.model import emit, one_line
+from jacked.testdiet.treefiles import TreeView, dotted_paths
 
 _SKIP_DIRS = {".git", "node_modules", "target", "vendor", "__pycache__"}
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:/")
@@ -35,9 +36,9 @@ def _read_tree_file(path: Path) -> bytes | None:
         os.close(fd)
 
 
-def _is_file_in_root(root: Path, rel: str) -> bool:
+def _is_file_in_root(root: Path, rel: str, *, folder: bool = False) -> bool:
     path = root / rel
-    if not path.is_file():
+    if not (path.is_dir() if folder else path.is_file()):
         return False
     real_root = os.path.realpath(root)
     return os.path.realpath(path).startswith(real_root.rstrip(os.sep) + os.sep)
@@ -137,14 +138,31 @@ class TreeLookup:
         return self._cached(("pytest", dotted), lambda: self._pytest_module(dotted))
 
     def _pytest_module(self, dotted: str) -> tuple[str, list[str]] | None:
+        """The longest dotted prefix that is a file; a dot can be a folder separator or a dot in a folder name (R2-19).
+
+        Two files with one dotted name (``a/b.c/t.py`` and ``a/b/c/t.py``)
+        are not a guess: the ID keeps its class name, and one line says why.
+        """
         parts = dotted.split(".")
         if not dotted or any(part in ("", "..") for part in parts):
             return None
-        for end in range(len(parts), 0, -1):
-            rel = "/".join(parts[:end]) + ".py"
-            if relative_path(rel, root=self.root) and self._holds(rel):
-                return rel, parts[end:]
-        return None
+        found = dotted_paths(parts, lambda rel: bool(relative_path(rel, root=self.root)) and self._holds(rel),
+                             self._holds_folder)
+        if not found:
+            return None
+        end = max(count for _, count in found)
+        paths = sorted({rel for rel, count in found if count == end})
+        if len(paths) > 1:
+            emit(f"the pytest class name {one_line(dotted)} is the dotted name of {len(paths)} files, such as "
+                 f"{one_line(paths[0])} and {one_line(paths[1])}, so its tests keep the class name in their IDs.")
+            return None
+        return paths[0], parts[end:]
+
+    def _holds_folder(self, rel: str) -> bool:
+        """True when the tree holds the folder ``rel``: the view when there is one, else the root."""
+        if self.view is not None:
+            return self.view.holds_folder(rel)
+        return self._cached(("folder", rel), lambda: _is_file_in_root(self.root, rel, folder=True))
 
     def _holds(self, rel: str) -> bool:
         """True when the tree holds the file ``rel`` that pytest names: the view when there is one, else the root."""

@@ -244,6 +244,52 @@
       "date": "2026-11-27"
     },
     {
+      "project": "projects/pytest_dotted",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            ".",
+            "--junitxml",
+            "junit.xml",
+            "tests"
+          ],
+          "env": {},
+          "exit_code": 0
+        },
+        {
+          "kind": "list",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            ".",
+            "--collect-only",
+            "-q",
+            "tests"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "name": "pytest_dotted",
+      "files": [
+        "pytest_dotted.list.txt",
+        "pytest_dotted.total.txt",
+        "pytest_dotted.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
       "project": "projects/vitest",
       "commands": [
         {

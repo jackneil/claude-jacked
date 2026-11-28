@@ -305,7 +305,7 @@ When the gate is red, read the failing tests. When the same tests fail on the ba
 
 ### Runner settings
 
-- pytest: give `--junitxml={junit}`.
+- pytest: give `--junitxml={junit}`. The report of pytest names a test by a class name such as `tests.api.v2.test_x`, with no file. The reader finds the file in the tree. A dot of the class name can be a folder separator or a dot in a folder name, so `tests/api.v2/test_x.py` is found too. When two files have one dotted name (`tests/api.v2/test_x.py` and `tests/api/v2/test_x.py`), the ID keeps the class name, and one line names the two files.
 - vitest: give `--reporter=junit --outputFile.junit={junit}`.
 - gotestsum: give `--junitfile {junit}`.
 - PowerShell: quote the placeholder, for example `--junitfile '{junit}'`. Without quotes, PowerShell reads `{junit}` as a script block, and the command does not get the text `{junit}`.

@@ -305,16 +305,57 @@ def test_a_playwright_location_needs_ascii_digits():
     assert listing._PLAYWRIGHT_LOCATION.match("a.spec.ts:١٢:3 › t") is None
 
 
-class _View:
-    """A recorded tree of a gate in a folder: the paths of the tree, with the lookup rule of ruling 36."""
+def _View(paths, folder):
+    """A recorded tree of a gate in a folder: a real ``TreeView`` that holds ``paths``, so its rules are the real ones.
 
-    def __init__(self, paths, folder):
-        self.paths, self.folder = frozenset(paths), folder
+    No git tree is read: the paths are given (ruling 36, and R2-19 for the folders).
+    """
+    from jacked.testdiet.treefiles import TreeView
 
-    def find(self, name):
-        from jacked.testdiet.treefiles import tree_path
+    view = TreeView(Path("."), "0" * 40, folder)
+    view._paths = frozenset(paths)
+    return view
 
-        return tree_path(self.paths, self.folder, name)
+
+# --------------------------------------------------------------------------- R2-19: a folder name with a dot
+
+
+def test_a_pytest_class_name_finds_a_module_in_a_folder_whose_name_holds_a_dot():
+    # R2-19, on the captured pytest_dotted run (pytest 9.2.0): the class name tests.api.v2.test_x is the file
+    # tests/api.v2/test_x.py, so the JUnit IDs are the IDs of the listing.
+    from tests._testdiet import REPORT_ROOT, fixture_listing, fixture_project, fixture_reports
+
+    project = fixture_project("pytest_dotted")
+    cases = read_junit(fixture_reports("pytest_dotted"), root=project, report_root=REPORT_ROOT).tests
+    listed = ids_from_listing("pytest", fixture_listing("pytest_dotted"), root=project)
+    assert sorted(case.id for case in cases) == sorted(listed) == [
+        "tests/api.v2/test_x.py::TestGroup::test_two", "tests/api.v2/test_x.py::test_one", "tests/test_ok.py::test_ok"]
+    assert {case.file for case in cases} == {"tests/api.v2/test_x.py", "tests/test_ok.py"}
+
+
+def test_the_recorded_tree_of_a_gate_in_a_folder_finds_a_dotted_folder_too(tmp_path):
+    from jacked.testdiet.treelookup import TreeLookup
+
+    lookup = TreeLookup(tmp_path, _View({"app/tests/api.v2/test_x.py", "app/tests/test_ok.py"}, "app"))
+    assert normalize("pytest", "tests.api.v2.test_x.TestGroup", "test_two", None, root=tmp_path, lookup=lookup) == (
+        "tests/api.v2/test_x.py::TestGroup::test_two", "tests/api.v2/test_x.py")
+    # A folder at the top (rootdir at the top) with a dot in its name.
+    top = TreeLookup(tmp_path, _View({"lib.v1/tests/test_y.py"}, "app"))
+    assert normalize("pytest", "lib.v1.tests.test_y", "test_a", None, root=tmp_path, lookup=top) == (
+        "lib.v1/tests/test_y.py::test_a", "lib.v1/tests/test_y.py")
+
+
+def test_two_files_with_one_dotted_name_keep_the_class_name_and_say_why(tmp_path, capsys):
+    # tests/api.v2/test_x.py and tests/api/v2/test_x.py both give tests.api.v2.test_x: never a guess.
+    from jacked.testdiet.treelookup import TreeLookup
+
+    lookup = TreeLookup(tmp_path, _View({"tests/api.v2/test_x.py", "tests/api/v2/test_x.py"}, "."))
+    for name in ("test_one", "test_two"):
+        assert normalize("pytest", "tests.api.v2.test_x", name, None, root=tmp_path, lookup=lookup) == (
+            f"tests.api.v2.test_x::{name}", None)
+    err = capsys.readouterr().err
+    assert err.count("the pytest class name tests.api.v2.test_x is the dotted name of 2 files, such as "
+                     "tests/api.v2/test_x.py and tests/api/v2/test_x.py") == 1  # one line for the class name
 
 
 def test_a_pytest_gate_in_a_folder_gets_the_listing_id_from_a_view_of_its_recorded_tree(tmp_path):

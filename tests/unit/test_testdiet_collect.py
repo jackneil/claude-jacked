@@ -1881,6 +1881,21 @@ def test_a_module_that_pytest_skips_at_import_needs_run_refs(world):
     assert reconcile(with_runs, make_ledger(world, [], baseline_run=run_id), 1, world.place) == []
 
 
+def test_a_baseline_run_of_a_dotted_folder_matches_its_listing_at_batch_1(world):
+    # R2-19, on the captured pytest_dotted run: the JUnit IDs of tests/api.v2/test_x.py are its listing IDs, so the
+    # ruling 40 line does not blame a narrow selection (before the fix, the IDs kept the class name).
+    project = fixture_project("pytest_dotted")
+    dotted = [case for case in read_junit(fixture_reports("pytest_dotted"), root=project, report_root=REPORT_ROOT).tests
+              if "test_x" in case.id]
+    listed = [test_id for test_id in listing.ids_from_listing("pytest", fixture_listing("pytest_dotted"), root=project)
+              if "test_x" in test_id]
+    tests = [make_case(test_id, file, 1.0, state) for test_id, file, state in BASE_TESTS]
+    run_id = store_run(world.store, "20261127T090000", exit_code=0, tests=[*tests, *dotted],
+                       tree=world.base_tree, commit=world.base_commit, command_sha=GATE)
+    before = [*BASE_IDS, *listed]
+    assert len(listed) == 2 and check(world, before, before, [], baseline_run=run_id) == []
+
+
 def test_ids_refuses_a_narrow_list_command_at_batch_1(repo, here):
     narrow = [sys.executable, "-c", "print('tests/test_shape.py::test_shape_one')"]
     write_ledger(repo, make_ledger(repo, []))
