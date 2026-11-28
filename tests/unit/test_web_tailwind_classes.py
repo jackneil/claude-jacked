@@ -152,7 +152,7 @@ def test_the_class_reader_sees_each_context_shape():
 # its classes in the safelist or a house rule for each value.
 FRAGMENTS = {
     "provider-*": "provider-claude, -codex, -grok: house rules (panel.html); util/provider.js:66 and :77",
-    "provider-**": "accounts.js:554 and panel.js:152: provider-<name>, then ' opacity-60' or ' is-active'",
+    "provider-**": "accounts.js:502 and panel.js:152: provider-<name>, then ' opacity-60' or ' is-active'",
     "claude*": "panel.js:168: the 'claude' default of provider-${...}, then ' is-active'",
     "has-rail*": "panel.js:179: has-rail, then ' has-active' (house rules in panel.html)",
     "flex-1**": "usage.js:151 and :167: flex-1, then ' opacity-60' and ' opacity-40' (safelisted)",
