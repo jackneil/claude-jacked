@@ -89,10 +89,7 @@ def rename_problems(gate: GateRun, rows: Sequence[tuple[str, Mapping]]) -> list[
     """
     problems: list[Problem] = []
     sides = gate.sides
-    for label, row in rows:
-        news = protected_renames(row)
-        if row["status"] != "applied" or row.get("batch") != gate.batch or not news:
-            continue
+    for label, row, news in gated_rows(rows, gate.batch):
         old = item_print(gate, sides.before, row["id"])
         for new in news:
             now = item_print(gate, sides.after, new)
@@ -101,6 +98,24 @@ def rename_problems(gate: GateRun, rows: Sequence[tuple[str, Mapping]]) -> list[
                 problems.append(Problem(label, f"the row renames the protected test {one_line(row['id'])} to "
                                                f"{one_line(new)}, and {why}: {_APPROVAL}"))
     return problems
+
+
+def gated_rows(rows: Sequence[tuple[str, Mapping]], batch: int) -> list[tuple[str, Mapping, list[str]]]:
+    """The rows that the gate of batch ``batch`` checks, with their new IDs (``protected_renames``). No git.
+
+    A row counts when it is applied in the batch, is not a cut row, has
+    ``protected``, and names a new ID. A row of an earlier batch is history.
+
+    >>> row = {"id": "a", "mark": "retain", "protected": "security", "renamed_to": ["b"], "status": "applied"}
+    >>> [news for _, _, news in gated_rows([("R1", {**row, "batch": 2}), ("R2", {**row, "batch": 1})], 2)]
+    [['b']]
+    """
+    found = []
+    for label, row in rows:
+        news = protected_renames(row)
+        if row["status"] == "applied" and row.get("batch") == batch and news:
+            found.append((label, row, news))
+    return found
 
 
 def gate_reason(old: str | None, now: str | None, cases: Callable[[], str | None]) -> str | None:

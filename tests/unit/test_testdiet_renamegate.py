@@ -480,3 +480,19 @@ def test_a_row_that_becomes_protected_after_its_ids_fails_verify_and_a_new_ids_g
     commit_all(world.repo, "redo batch 1 with the protected row")
     redo = check_ids(before, collect_id(), ledger_file(world))
     assert redo.exit_code == 1 and APPROVAL in redo.stderr, redo.stderr
+
+
+@pytest.mark.parametrize("over, gated", [
+    ({}, True),
+    ({"batch": 1}, False),            # a row of an earlier batch is history
+    ({"status": "proposed"}, False),  # the approval of a cut
+    ({"protected": None}, False),
+    ({"mark": "delete"}, False),      # a cut row has the gates of a cut
+])
+def test_the_gate_checks_only_the_protected_rename_rows_applied_in_its_batch(monkeypatch, over, gated):
+    no_processes(monkeypatch)
+    fields = {"mark": "retain", "kind": None, "status": "applied", "batch": 2, "renamed_to": [RUNNERS["pytest"][3]],
+              "protected": PROTECTED, **over}
+    row = make_row("R001", RUNNERS["pytest"][2], **fields)
+    assert [label for label, _, _ in renamegate.gated_rows([("R001", row)], 2)] == (["R001"] if gated else [])
+

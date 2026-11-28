@@ -168,3 +168,18 @@ def test_each_row_change_of_a_later_commit_gives_the_history_line(data, change, 
         now["rows"] = now["rows"][1:]
     assert _problems(then, now, upto=2) == [GONE.format(n=2).replace("the row R001 is gone", such)]
 
+
+
+def test_a_row_of_the_batch_that_is_no_longer_applied_is_gone(data):
+    # Only an applied row is a row of the batch: a row that goes back to planned leaves the batch.
+    now = _ledger()
+    now["rows"][0]["status"] = "planned"
+    assert _problems(_ledger(), now, upto=2) == [GONE.format(n=2)]
+
+
+def test_the_claim_of_a_row_holds_its_status(data):
+    # ids compares the rows of the ledger with the rows of the after tree by their claims (ruling 40): a proposed row
+    # that the file applies is not the committed row.
+    applied = _ledger()
+    proposed = _ledger(status="proposed")
+    assert batch_history.row_claims(applied) != batch_history.row_claims(proposed)
