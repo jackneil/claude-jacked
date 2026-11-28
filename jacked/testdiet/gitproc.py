@@ -128,8 +128,9 @@ def output_lines(data: bytes, decode=git_name) -> list[str]:
     return [decode(line) for line in data.splitlines() if line]
 
 
-#: A spec that names fixed content: a full object ID, then ``^{tree}``, ``^{commit}`` or ``:<path>`` (one line).
-_FIXED_SPEC_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\^\{(?:tree|commit)\}|:[^\n]*)", re.ASCII)
+#: A spec that names fixed content: a full object ID, then ``^{tree}``, ``^{commit}`` or ``:<path>``. The path has no
+#: line end, no CR and no NUL: ``git cat-file --batch-check`` drops a CR before the line end, and ``rev-parse`` does not.
+_FIXED_SPEC_RE = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\^\{(?:tree|commit)\}|:[^\n\r\x00]*)", re.ASCII)
 #: An object name in the output of ``git cat-file --batch-check=%(objectname)``.
 _OBJECT_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}", re.ASCII)
 

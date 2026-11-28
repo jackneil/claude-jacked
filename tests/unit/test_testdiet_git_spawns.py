@@ -240,3 +240,14 @@ def test_a_prefetch_that_git_refuses_keeps_nothing(tmp_path, monkeypatch):
         assert tree.rev(top, f"{head}^{{tree}}") == head
         assert len(seen) == 1, _names(seen)
 
+
+def test_prefetch_never_reads_a_path_that_ends_in_a_carriage_return(tmp_path, monkeypatch):
+    # git cat-file --batch-check drops a CR before the line end, so "<tree>:README.md\r" would give the object of
+    # README.md. git rev-parse finds no such path. Such a spec is not a fixed spec: rev asks git each time.
+    hermetic_git(tmp_path, monkeypatch)
+    top = make_repo(tmp_path / "repo")
+    head = git(top, "rev-parse", "HEAD^{tree}")
+    with tree.command_scope():
+        tree.prefetch(top, [f"{head}:README.md\r", f"{head}^{{tree}}"])
+        assert tree.rev(top, f"{head}:README.md\r") is None
+
