@@ -1,18 +1,21 @@
-"""The rootdir check of a pytest listing, with a real pytest (rulings 48 (b) and 49).
+"""The rootdir check of a pytest listing and of a pytest run, with the output of a real pytest (rulings 48 (b) and 49).
 
-Each case builds a repository, runs a real ``pytest --collect-only -q``
-through ``jacked tests collect`` from the gate folder, and reads the line.
+Each case builds a repository and gives the output of a real ``pytest --collect-only -q`` (or the JUnit file of a
+real pytest run) from the gate folder to ``jacked tests collect`` (or ``jacked tests run``), and reads the line.
 pytest takes its rootdir from the first pytest config on the path up from
 its arguments, from a ``pyproject.toml`` with no pytest table, from a
 ``setup.py``, or from ``--rootdir`` (``_pytest.config.findpaths`` of the
 pinned pytest). These are the round 3 probes and the lead's ambiguity case.
+
+The outputs are captures of real pytest runs of each shape (``CAPTURE_SCENARIOS``,
+tests/fixtures/testdiet/captures/rootdir). test_the_captures_are_the_runs_of_these_shapes fails when a shape or the
+pytest version is not the one of the capture, and the live test runs real pytest on one shape of each behavior.
 """
 
 from __future__ import annotations
 
 import json
 import shutil
-import sys
 
 import pytest
 from click.testing import CliRunner
@@ -20,6 +23,7 @@ from click.testing import CliRunner
 from jacked.cli import main
 from jacked.testdiet import store, tree
 from tests._testdiet import hermetic_git, make_repo
+from tests._testdiet_captures import PRINT, REPLAY, Step, captured, live_mismatches, stale_scenarios
 from tests.unit.test_testdiet_ledger import commit_all
 
 TEST = b"def test_one():\n    pass\n"
@@ -140,25 +144,46 @@ def scratch(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _collect(scratch, monkeypatch, shape):
-    folder, files, args = shape
+LIST_ARGS = ("--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly")
+RUN_ARGS = ("-q", "-p", "no:cacheprovider", "-p", "no:randomly")
+#: A file that pytest collects in a gitignored folder.
+UNTRACKED = {".gitignore": b"gen/\n", "gen/test_g.py": TEST}
+
+
+def _scenarios() -> dict[str, list[Step]]:
+    found = {f"collect-{name}": [Step(files, (*LIST_ARGS, *args), "stdout", folder)]
+             for name, (folder, files, args, *_) in {**REFUSED, **STORED}.items()}
+    found["collect-untracked"] = [Step(UNTRACKED, (*LIST_ARGS, "gen"), "stdout")]
+    found.update({f"run-{name}": [Step(files, (*RUN_ARGS, *args, "--junitxml={junit}"))]
+                  for name, (files, args, _) in RUNS.items()})
+    return found
+
+
+def _captured(name: str) -> tuple[bytes, int]:
+    path, code = captured("rootdir", name)[0]
+    return path.read_bytes(), code
+
+
+def _collect(scratch, monkeypatch, shape, name: str):
+    """Commit the files of ``shape``, and give the captured listing of ``name`` to jacked tests collect."""
+    folder, files, _ = shape
     top = make_repo(scratch / "repo")
     for path, data in files.items():
         (top / path).parent.mkdir(parents=True, exist_ok=True)
         (top / path).write_bytes(data)
     commit_all(top, "the shape")
     monkeypatch.chdir(top / folder)
-    argv = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
-            *args]
-    result = CliRunner().invoke(main, ["tests", "collect", "--runner", "pytest", "--", *argv],
-                                catch_exceptions=False)
+    listing, code = _captured(name)
+    (scratch / "captured.txt").write_bytes(listing)
+    result = CliRunner().invoke(main, ["tests", "collect", "--runner", "pytest", "--", *PRINT,
+                                       str(scratch / "captured.txt"), str(code)], catch_exceptions=False)
     return result, tree.store_dir(tree.work_tree_top(top))
 
 
 @pytest.mark.parametrize("name", sorted(REFUSED))
 def test_collect_refuses_a_listing_that_pytest_named_from_another_rootdir(scratch, monkeypatch, name):
     folder, files, args, line = REFUSED[name]
-    result, store_path = _collect(scratch, monkeypatch, (folder, files, args))
+    result, store_path = _collect(scratch, monkeypatch, (folder, files, args), f"collect-{name}")
     assert result.exit_code == 1, result.stderr
     assert result.stderr.splitlines() == [f"jacked tests: {line}"], result.stderr
     assert store.collection_ids(store_path) == set()
@@ -166,7 +191,7 @@ def test_collect_refuses_a_listing_that_pytest_named_from_another_rootdir(scratc
 
 @pytest.mark.parametrize("name", sorted(STORED))
 def test_collect_stores_a_listing_that_one_rootdir_names(scratch, monkeypatch, name):
-    result, store_path = _collect(scratch, monkeypatch, STORED[name])
+    result, store_path = _collect(scratch, monkeypatch, STORED[name], f"collect-{name}")
     assert result.exit_code == 0, result.stderr
     assert len(store.collection_ids(store_path)) == 1
 
@@ -175,15 +200,15 @@ def test_collect_refuses_a_test_file_that_git_does_not_track(scratch, monkeypatc
     # Ruling 49: pytest collects a test file in a gitignored folder, and ids cannot track a file that is not in the
     # tree, so collect refuses the listing.
     top = make_repo(scratch / "repo")
-    (top / ".gitignore").write_bytes(b"gen/\n")
+    (top / ".gitignore").write_bytes(UNTRACKED[".gitignore"])
     commit_all(top, "ignore gen/")
     (top / "gen").mkdir()
-    (top / "gen" / "test_g.py").write_bytes(TEST)
+    (top / "gen" / "test_g.py").write_bytes(UNTRACKED["gen/test_g.py"])
     monkeypatch.chdir(top)
-    argv = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p", "no:randomly",
-            "gen"]
-    result = CliRunner().invoke(main, ["tests", "collect", "--runner", "pytest", "--", *argv],
-                                catch_exceptions=False)
+    listing, code = _captured("collect-untracked")
+    (scratch / "captured.txt").write_bytes(listing)
+    result = CliRunner().invoke(main, ["tests", "collect", "--runner", "pytest", "--", *PRINT,
+                                       str(scratch / "captured.txt"), str(code)], catch_exceptions=False)
     assert result.exit_code == 1, result.stderr
     assert result.stderr.splitlines() == [
         "jacked tests: the file gen/test_g.py of a pytest ID is not in the tree, from the gate folder . or from any "
@@ -294,15 +319,17 @@ LEDGER = ('{{"version": 1, "scope": "full", "base_tree": "{tree}", "gate_command
           '"id_command_sha": null, "coverage": null, "areas": {{}}, "failing_sets": [], "batches": {{}}, "rows": []}}\n')
 
 
-def _run_gate(scratch, monkeypatch, files: dict, args: list[str], kind: tuple = ("--kind", "full")):
-    """Commit ``files`` and a ledger, then run a real pytest gate through jacked tests run --kind full."""
-    top, tree_hash = _tree_of(scratch, files)
+def _run_gate(scratch, monkeypatch, name: str, kind: tuple = ("--kind", "full")):
+    """Commit the files of ``RUNS[name]`` and a ledger, then give the captured JUnit file of the real pytest run of
+    that shape to jacked tests run --kind full."""
+    top, tree_hash = _tree_of(scratch, RUNS[name][0])
     (top / "docs" / "test-diet" / "r1").mkdir(parents=True)
     (top / "docs" / "test-diet" / "r1" / "ledger.json").write_text(LEDGER.format(tree=tree_hash), encoding="utf-8")
     commit_all(top, "the ledger")
     monkeypatch.chdir(top)
-    argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", *args,
-            "--junitxml={junit}"]
+    report, code = _captured(f"run-{name}")
+    (scratch / "captured.xml").write_bytes(report)
+    argv = [*REPLAY, str(scratch / "captured.xml"), "{junit}", str(code)]
     result = CliRunner().invoke(main, ["tests", "run", *kind, "--runner", "pytest", "--", *argv],
                                 catch_exceptions=False)
     return argv, result
@@ -311,8 +338,8 @@ def _run_gate(scratch, monkeypatch, files: dict, args: list[str], kind: tuple = 
 @pytest.mark.parametrize("name", sorted(RUNS))
 def test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded(scratch, monkeypatch, name):
     # Ruling 51: the run keeps the gate result and its record (seen and the history read it), and prints the line.
-    files, args, line = RUNS[name]
-    argv, result = _run_gate(scratch, monkeypatch, files, args)
+    line = RUNS[name][2]
+    argv, result = _run_gate(scratch, monkeypatch, name)
     assert result.exit_code == 0, result.stderr
     lines = result.stderr.splitlines()
     assert any(text.startswith("jacked tests: recorded ") for text in lines), result.stderr
@@ -327,8 +354,8 @@ def test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded(scratch,
                                   "shifted-dotted-folder", "config-option-outside-functions-only",
                                   "plugin-item-with-no-file"])
 def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch, monkeypatch, name):
-    files, args, line = RUNS[name]
-    _, result = _run_gate(scratch, monkeypatch, files, args)
+    line = RUNS[name][2]
+    _, result = _run_gate(scratch, monkeypatch, name)
     run_id = next(text.split()[3].rstrip(",") for text in result.stderr.splitlines()
                   if text.startswith("jacked tests: recorded "))
     ids = CliRunner().invoke(main, ["tests", "ids", "--before", run_id, "--after", run_id, "--ledger",
@@ -341,8 +368,7 @@ def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch
 def test_ids_accepts_a_run_with_module_level_skips_as_a_ref(scratch, monkeypatch):
     # R5-1: since a4e0c8b4 an ID with no "::" (a module-level skip) counted as an empty file part, so the run got a
     # false -c / --rootdir line and ids refused it. Such a repository could never pass a batch.
-    files, args, _ = RUNS["module-level-skips"]
-    _, result = _run_gate(scratch, monkeypatch, files, args)
+    _, result = _run_gate(scratch, monkeypatch, "module-level-skips")
     run_id = next(text.split()[3].rstrip(",") for text in result.stderr.splitlines()
                   if text.startswith("jacked tests: recorded "))
     top = tree.work_tree_top(scratch / "repo")
@@ -373,8 +399,7 @@ def test_the_run_files_resolve_each_dotted_name_one_time(monkeypatch):
 
 def test_a_pytest_run_that_is_not_full_gets_no_rootdir_line(scratch, monkeypatch):
     # Only a full run can be a ref of ids, so only a full run gets the check (ruling 51).
-    files, args, _ = RUNS["shifted"]
-    _, result = _run_gate(scratch, monkeypatch, files, args, kind=())
+    _, result = _run_gate(scratch, monkeypatch, "shifted", kind=())
     assert result.exit_code == 0, result.stderr
     assert not [text for text in result.stderr.splitlines() if "rootdir" in text], result.stderr
 
@@ -424,10 +449,27 @@ def test_a_config_that_git_cannot_read_gives_collect_one_line_and_no_store(scrat
         return real(cwd, *args, **kwargs)
 
     monkeypatch.setattr(tree, "git", failing)
-    result, store_path = _collect(scratch, monkeypatch, (".", {"tests/pytest.ini": b"[pytest]\n",
-                                                             "tests/test_a.py": TEST}, ["tests"]))
+    result, store_path = _collect(scratch, monkeypatch, REFUSED["config-below"][:3], "collect-config-below")
     assert result.exit_code == 1, result.stderr
     lines = result.stderr.splitlines()
     assert len(lines) == 1 and "git cannot read the pytest config tests/pytest.ini" in lines[0], result.stderr
     assert lines[0].endswith(", so collect stores nothing."), result.stderr
     assert store.collection_ids(store_path) == set()
+
+
+# --------------------------------------------------------------------------- the captures
+
+#: name: the steps of its capture (tests/fixtures/testdiet/capture_runs.py).
+CAPTURE_SCENARIOS = _scenarios()
+
+
+def test_the_captures_are_the_runs_of_these_shapes():
+    assert stale_scenarios("rootdir", CAPTURE_SCENARIOS) == []
+
+
+@pytest.mark.parametrize("name", ["collect-config-below", "collect-config-option-outside", "collect-no-config",
+                                  "run-shifted"])
+def test_live_real_pytest_gives_the_captured_output(tmp_path, name):
+    # The live contract test: one shape of each behavior (a rootdir from a config below the gate folder, an empty
+    # file part, one rootdir, a shifted run) runs real pytest, and its cases are the cases of the capture.
+    assert live_mismatches("rootdir", CAPTURE_SCENARIOS, [name], tmp_path) == []

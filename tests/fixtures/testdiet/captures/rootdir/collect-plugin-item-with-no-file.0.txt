@@ -1,0 +1,4 @@
+tests/test_ok.py::test_one
+::plugin_item
+
+1 test collected in 0.01s

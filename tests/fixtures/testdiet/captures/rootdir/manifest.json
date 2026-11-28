@@ -1,0 +1,315 @@
+{
+ "date": "2026-11-28",
+ "pytest": "9.0.3",
+ "python": "3.12.12",
+ "scenarios": {
+  "collect-a-tox-ini-is-not-a-marker": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-a-tox-ini-is-not-a-marker.0.txt"
+   ],
+   "sha256": "f105c95c6e01c894aaca2a91070dc8d93c9907750873154e58a998eb1367982c"
+  },
+  "collect-ambiguous": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-ambiguous.0.txt"
+   ],
+   "sha256": "4365ab28ced91691c71c034ef2e9fbc02da58bf985d6e4171823d3e9612ce9c9"
+  },
+  "collect-ambiguous-above": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-ambiguous-above.0.txt"
+   ],
+   "sha256": "8a7ca624609823427fe60d36a89302530b5f8a6f01565708d3a6257e10fe4e96"
+  },
+  "collect-ambiguous-run-from-the-marker": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-ambiguous-run-from-the-marker.0.txt"
+   ],
+   "sha256": "45b8e56ad28158b4bab42bbee4868d89381dd54c724b1f3d7a9dbebc32b7a9dc"
+  },
+  "collect-bare-pyproject-above": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-bare-pyproject-above.0.txt"
+   ],
+   "sha256": "39fb5b49f3a3c3fc2d11aad4831fdbf58a39512562986dbdb74491c335446309"
+  },
+  "collect-bare-pyproject-below": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-bare-pyproject-below.0.txt"
+   ],
+   "sha256": "1379dc3ed658a9bf5baf62cfb8c83ddd4762778ef0dfc859a1cf9b265d87652b"
+  },
+  "collect-config-above": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-config-above.0.txt"
+   ],
+   "sha256": "865be57e8057d93ee952cfb5f299d398ac67f58431837d0089ab24601d92b3ed"
+  },
+  "collect-config-at-the-top-gate-in-a-folder": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-config-at-the-top-gate-in-a-folder.0.txt"
+   ],
+   "sha256": "8b657866c078c2f0dad17a88e4f4517440f58278e8129ec54c64ddac93f7d4b4"
+  },
+  "collect-config-below": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-config-below.0.txt"
+   ],
+   "sha256": "79977f2e3625bbafa7341837121056700c4ce569d7c7148ec69b26e2256935cc"
+  },
+  "collect-config-below-run-from-it": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-config-below-run-from-it.0.txt"
+   ],
+   "sha256": "124b77bf185a4813105f60ddba18e057dcaa255fae6f87c680926608bbb9584a"
+  },
+  "collect-config-in-the-gate-folder": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-config-in-the-gate-folder.0.txt"
+   ],
+   "sha256": "93e72caebc7c86aa981991cd77f7c518a259aa1c538f780c24e813efd192a01c"
+  },
+  "collect-config-option-outside": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-config-option-outside.0.txt"
+   ],
+   "sha256": "8ffdb7a6aae87e32ed59b07c8180c2ada12385f8eaa883f7a4e272d58c3087ca"
+  },
+  "collect-doctest-text-file-below": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-doctest-text-file-below.0.txt"
+   ],
+   "sha256": "4edaa73df3aa9c297805e34d391ed5c4e3dadffc0f3a960d498522a9ed97d156"
+  },
+  "collect-module-level-skips": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-module-level-skips.0.txt"
+   ],
+   "sha256": "5ea7401f900df0d4af5253c9176ec29b156e2c3f1ce1bb52989874e199db379c"
+  },
+  "collect-monorepo-at-the-top": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-monorepo-at-the-top.0.txt"
+   ],
+   "sha256": "474091bd3c0e5b64c11539d4ccc35976e377f7349832fd324a261a4a2629bf73"
+  },
+  "collect-monorepo-one-file": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-monorepo-one-file.0.txt"
+   ],
+   "sha256": "fa8cc400ba49a59e042b0191add68aae75f57f97ee129e5478a422449e4dc74b"
+  },
+  "collect-no-config": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-no-config.0.txt"
+   ],
+   "sha256": "bce5f402c42df003b1497e7b5db8e3c0c3145f4c609118c61ecd877c8d295d1e"
+  },
+  "collect-plugin-item-with-no-file": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-plugin-item-with-no-file.0.txt"
+   ],
+   "sha256": "f8dd9e1605d0887f4d6939d98368b818d580f062e11a5ff99df63ce3c663db33"
+  },
+  "collect-rootdir-option": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-rootdir-option.0.txt"
+   ],
+   "sha256": "eb8ad25c316ea8837d7d2e399b46d24c16aaa5231a6f934dc18dd0c7d6a59509"
+  },
+  "collect-rootdir-option-outside": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-rootdir-option-outside.0.txt"
+   ],
+   "sha256": "ecf5c8dd22270be767a3ce9d8ffe06914ce40aae14f98ec4e1439497a0574af1"
+  },
+  "collect-setup-py-below": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-setup-py-below.0.txt"
+   ],
+   "sha256": "5459d6d49298669b1473a4b0de4d113b36f6a1fb68e8448253fe991e03927828"
+  },
+  "collect-shift-with-a-second-copy": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-shift-with-a-second-copy.0.txt"
+   ],
+   "sha256": "37b36a08804ff147a18a6f9d1b4de18d0c78d92feef0f8be48cf49d75dc0422a"
+  },
+  "collect-the-top-is-not-a-marker": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-the-top-is-not-a-marker.0.txt"
+   ],
+   "sha256": "7ebf93d6429be859e6956ae3e639f7da6471524dc1022d7a4ab8d7594d3400fe"
+  },
+  "collect-untracked": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "collect-untracked.0.txt"
+   ],
+   "sha256": "f6d784d110a5a4acede27c0f8c6845e3857c5c18935b615c833c5d89cb2bfe71"
+  },
+  "run-ambiguous": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-ambiguous.0.xml"
+   ],
+   "sha256": "1bff9e969be1d333b3e28e3091987fcda1fd89c45f817508dc4e1e51e9dc6c59"
+  },
+  "run-config-option-outside": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-config-option-outside.0.xml"
+   ],
+   "sha256": "5b9f97bd90ea25eb09d65102bff67c38becd5c1930020074e9cb02fd769671b8"
+  },
+  "run-config-option-outside-functions-only": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-config-option-outside-functions-only.0.xml"
+   ],
+   "sha256": "0f4d5c0f15b970a91d4545bcafeb2009c2a19887f8673afb2dca446996a5b179"
+  },
+  "run-module-level-skips": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-module-level-skips.0.xml"
+   ],
+   "sha256": "f0fe136ae9f49c2bb34591ba42beca11ca2fa61a9a3601fd8cc45fee765e2d81"
+  },
+  "run-one-rootdir": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-one-rootdir.0.xml"
+   ],
+   "sha256": "d8caf227a7cc0b64e0143126cd8ee1547329ef79085e78748781a7e00ff162be"
+  },
+  "run-plugin-item-with-no-file": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-plugin-item-with-no-file.0.xml"
+   ],
+   "sha256": "4ca8936fd0d586fd183c6b75dc0bd3f3aa172818e55f3db7a177a159c84eef5d"
+  },
+  "run-shifted": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-shifted.0.xml"
+   ],
+   "sha256": "5b52d1d841856b12697f64ccfacf1f263f0a755be669b7c1e51fcb40622c2878"
+  },
+  "run-shifted-dotted-folder": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-shifted-dotted-folder.0.xml"
+   ],
+   "sha256": "1b8284b559584a6f130bffccfd85bf06974f90ad24fd5932b3f640d95887ff4c"
+  },
+  "run-shifted-function-named-as-its-module": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-shifted-function-named-as-its-module.0.xml"
+   ],
+   "sha256": "43f3b5a7431eb464835a17fe462bcabdc1dfd6bd7faaf8ba32f3f61fb49bbf76"
+  },
+  "run-shifted-two-folders": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "run-shifted-two-folders.0.xml"
+   ],
+   "sha256": "1c36a9f06f61bab26d0c9e9ee7a7ae1e3f2afdf963b858e08fcf38abb6c0a8b1"
+  }
+ },
+ "script": "tests/fixtures/testdiet/capture_runs.py",
+ "system": "Darwin arm64"
+}
