@@ -27,6 +27,7 @@ When this file is a repo copy with a `## Repo Config` section, use that config a
 | Slot | Use |
 | --- | --- |
 | `## Personas` | The people who use this product. Use these, not a generic pool. |
+| `## Core Value` | The capability that makes the product worth using, and its states. Probes A2 and E check every entry point shows its state. |
 | `## Critical Tasks` | Task, use error, harm, severity. Probe D walks these first. |
 | `## Seed Accounts` | The command that creates test accounts on a local instance, with its full database target. Run it only after the Step 1 gate, against the gate (b) database. Do not ask for a login. |
 | `## Recheck Window` | The app's own re-check time on return (for example 30 s). Probe A leaves the tab for this window + 5 s, and for 10 s. |

@@ -21,6 +21,7 @@ If this command was invoked via a local config wrapper (you see a `## Repo Confi
 - **Credential Hints** listed? → Use those variable names in Step 4 credential search
 - **UX Focus Areas** listed? → Emphasize those aspects in your test plan across all agents
 - **`## Personas`** listed? → Use them in Step 4 instead of the generic pool
+- **`## Core Value`** listed? → Every agent checks that each page under test shows that capability's current state to each persona, signed out included; a page that hides it is a finding
 - **`## Seed Accounts`** command listed? → In Step 7, run it on the isolated instance (Step 6 gate) instead of searching env files or asking for a login
 - **`## Recheck Window`** set? → Use it (plus 5 s) as the `away()` time in the continuity quick check
 - **`## Copy & Intake Rules`** listed? → Give them verbatim to every agent that checks copy, labels, disclaimers or forms, and flag violations against them

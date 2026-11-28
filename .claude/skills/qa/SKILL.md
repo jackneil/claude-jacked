@@ -58,6 +58,7 @@ If this command was invoked via a local config wrapper (you see a `## Repo Confi
 - **Framework-Specific Checks** listed? → Add them to Step 6 QA pass (in addition to standard checks)
 - **`## Seed Accounts`** command listed? → In Step 5, run it on the isolated instance (Step 4 gate) instead of searching env files or asking for a login
 - **`## Recheck Window`** set? → Use it (plus 5 s) as the `away()` time in the tab-return edge case
+- **`## Core Value`** listed? → Check that the page under test shows that capability's current state, signed out and signed in
 
 If the config overlay date is more than 90 days old, mention: "Your `/qa` config is over 90 days old — consider running `/jacked-setup qa` to refresh it."
 

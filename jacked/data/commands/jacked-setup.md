@@ -241,6 +241,9 @@ grep -niE "copy|wording|disclaimer|warning|consent|form|dropdown|checkbox|intake
 
 - **Personas:** name 2-5 real user types with what each knows and does not know. Pair each with
   a seed account if the seed command creates one.
+- **Core value:** the one capability that makes the product worth using, in the team's own
+  words (README, landing copy, the user's statements), and its states (available once signed
+  in, not set up, in progress, working and current, needs attention). Quote the source.
 - **Critical tasks:** the tasks where a use error causes harm, lost work or a blocked user
   (sign-in, payment, a data import, a consent decision, anything irreversible). Write each as
   `task (the person's goal) | possible use error | harm | severity 1-4`. Confirm the list with
@@ -681,6 +684,9 @@ description: "Human factors probes: tab return, Back/Forward, first frame, refus
 ## Personas
 | Persona | Knows | Does not know | Device and setting | Seed account |
 |---------|-------|---------------|--------------------|--------------|
+
+## Core Value
+<the capability that makes the product worth using, quoted from its source, and its states>
 
 ## Critical Tasks
 | Task (person's goal) | Possible use error | Harm | Severity (1-4) |
