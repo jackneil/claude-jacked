@@ -43,7 +43,8 @@ def check(value: dict, *, here: bytes | None | str = "same", full: bool = False,
     """
     data = baseline_file.evidence_bytes(value)
     fields = {**LEDGER, "baseline_sha": hashlib.sha256(data).hexdigest(), **ledger}
-    return baseline_file.evidence_fields(data, data if here == "same" else here, fields, REL, full=full)
+    return baseline_file.evidence_fields(baseline_file.EvidenceBytes(data, data if here == "same" else here, REL),
+                                         fields, full=full)
 
 
 def test_the_evidence_of_the_ledger_gives_the_fields_of_its_baseline():
@@ -67,7 +68,7 @@ def test_committed_evidence_that_is_not_the_evidence_of_the_ledger_gives_its_lin
 ])
 def test_committed_evidence_that_is_not_one_json_object_gives_the_write_line(data, start):
     fields = {**LEDGER, "baseline_sha": hashlib.sha256(data).hexdigest()}
-    found, line = baseline_file.evidence_fields(data, data, fields, REL, full=False)
+    found, line = baseline_file.evidence_fields(baseline_file.EvidenceBytes(data, data, REL), fields, full=False)
     assert found is None and line.startswith(start) and line.endswith(f": {WRITE}"), line
 
 

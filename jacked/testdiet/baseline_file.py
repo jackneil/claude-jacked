@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
@@ -126,18 +127,29 @@ def head_evidence(check: Check) -> tuple[dict | None, str]:
         # A file of the work tree that is not committed needs the commit; with no file, the writer runs first.
         here = (Path(check.place.ledger_dir) / EVIDENCE_NAME).is_file()
         return None, f"HEAD holds no {one_line(rel)}, the baseline evidence: {_COMMIT if here else _WRITE}"
-    return evidence_fields(data, _work_tree_bytes(Path(check.place.ledger_dir)), ledger, rel,
+    return evidence_fields(EvidenceBytes(data, _work_tree_bytes(Path(check.place.ledger_dir)), rel), ledger,
                            full=check.full_privacy)
 
 
-def evidence_fields(data: bytes, here: bytes | None, ledger: Mapping, rel: str, *,
-                    full: bool) -> tuple[dict | None, str]:
-    """The fields of the baseline from the evidence ``data`` of HEAD, or None and the reason, as one line. No git.
+@dataclass(frozen=True)
+class EvidenceBytes:
+    """The baseline evidence that ``evidence_fields`` reads: ``data`` of HEAD, ``here`` of the work tree, and its path.
 
-    ``here`` is the evidence file of the work tree, or None when it cannot
-    be read. ``rel`` is the path of the file from the top. ``full`` is the
-    full privacy check (``private_line``).
+    ``here`` is None when the file of the work tree cannot be read. ``rel``
+    is the path of the file from the top.
     """
+
+    data: bytes
+    here: bytes | None
+    rel: str
+
+
+def evidence_fields(found: EvidenceBytes, ledger: Mapping, *, full: bool) -> tuple[dict | None, str]:
+    """The fields of the baseline from the evidence ``found``, or None and the reason, as one line. No git.
+
+    ``full`` is the full privacy check (``private_line``).
+    """
+    data, here, rel = found.data, found.here, found.rel
     try:
         value = parse_object(data, "the baseline evidence")
         line = _work_tree_line(here, value, rel)

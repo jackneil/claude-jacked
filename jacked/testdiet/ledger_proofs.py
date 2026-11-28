@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from jacked.testdiet import privacy, tree, treefiles, treelookup
@@ -92,8 +93,8 @@ def check_proofs(check: Check) -> None:
                              "ledger digest prints it): run the proof again on the row, and write that digest with "
                              "the result")
         head = None if check.folder is None else (Path(check.place.top), check.folder)
-        problem = patch_problem(check.place.ledger_dir, row["key"], proof, head,
-                                machine=privacy.check_values(check.full_privacy))
+        problem = patch_problem(check.place.ledger_dir, row["key"], proof,
+                                PatchWhere(head=head, machine=privacy.check_values(check.full_privacy)))
         if problem is not None:
             check.add(label, problem)
         _commits(check, label, row)
@@ -103,17 +104,29 @@ def check_proofs(check: Check) -> None:
         _blobs(check, label, row, needed)
 
 
-def patch_problem(ledger_dir: Path, key, proof: Mapping, head: tuple[Path, str] | None = None, *,
-                  machine: privacy.Machine | None = None) -> str | None:
+@dataclass(frozen=True)
+class PatchWhere:
+    """Where ``patch_problem`` reads a proof patch: the top and the run folder of HEAD, and the values to refuse.
+
+    ``head`` is the top and the run folder of a ledger in the work tree
+    (R5-6): the patch that counts is then the blob of HEAD, and a work-tree
+    copy that is not that blob gives one line. A report ledger (outside the
+    work tree) has none. The text of the patch must hold no value of
+    ``machine`` (with None, the home path and the host name of this
+    machine, ``privacy.verify_values``).
+    """
+
+    head: tuple[Path, str] | None = None
+    machine: privacy.Machine | None = None
+
+
+def patch_problem(ledger_dir: Path, key, proof: Mapping, where: PatchWhere = PatchWhere()) -> str | None:
     """None when the patch of ``proof`` is the regular file ``proofs/<key>.patch`` of ``ledger_dir`` with its SHA-256.
 
-    Each part below ``ledger_dir`` must not be a link. The text of the
-    patch must hold no value of ``machine`` (with None, the home path and
-    the host name of this machine, ``privacy.verify_values``). ``head`` is the top
-    and the run folder of a ledger in the work tree (R5-6): the patch that
-    counts is then the blob of HEAD, and a work-tree copy that is not that
-    blob gives one line. A report ledger (outside the work tree) has none.
+    Each part below ``ledger_dir`` must not be a link. ``where`` gives the
+    HEAD copy that counts and the private values (``PatchWhere``).
     """
+    head, machine = where.head, where.machine
     if not (isinstance(key, str) and KEY_RE.fullmatch(key)):
         return "the proof patch has no name: the key of the row is not valid"
     want = f"proofs/{key}.patch"

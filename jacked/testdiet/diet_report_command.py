@@ -23,6 +23,7 @@ A red baseline is allowed: then the report is a report only.
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
 import click
@@ -109,8 +110,18 @@ def _check_coverage(ledger: dict, place: LedgerPlace, folder: str | None, final:
                            "outside the run files. Run jacked tests covdiff again.")
 
 
-def _final_run(after: str, runs: list[RunMeta], place: LedgerPlace, base: RunMeta, chain: tuple) -> tuple:
-    folder, final_tree, name = chain
+@dataclass(frozen=True)
+class _FinalPlace:
+    """The ledger place, the run folder, and the final tree of the chain with its name, for the final gate."""
+
+    place: LedgerPlace
+    folder: str | None
+    tree: str
+    name: str
+
+
+def _final_run(after: str, runs: list[RunMeta], base: RunMeta, final: _FinalPlace) -> tuple:
+    place, folder, final_tree, name = final.place, final.folder, final.tree, final.name
     meta = store.run_meta(runs, after)
     if meta is None:
         raise _Refused(f"the history of this clone has no run {one_line(after)}")
@@ -149,7 +160,7 @@ def _inputs(ledger: dict, place: LedgerPlace, folder: str | None, after: str | N
     top = Path(place.top)
     base_files = _test_files(top, base, data)
     files = dict(base_files)
-    final = None if after is None else _final_run(after, runs, place, base, (folder, final_tree, name))
+    final = None if after is None else _final_run(after, runs, base, _FinalPlace(place, folder, final_tree, name))
     loss, note = None, None
     try:
         loss = loss_report(top, base.tree.commit)
