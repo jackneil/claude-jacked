@@ -107,7 +107,7 @@ def tree_path(paths: Container[str], folder: str | None, name: str) -> str | Non
 
 
 def dotted_paths(parts: Sequence[str], holds: Callable[[str], bool],
-                 is_folder: Callable[[str], bool]) -> list[tuple[str, int]]:
+                 is_folder: Callable[[str], bool], suffix: str = ".py") -> list[tuple[str, int]]:
     """Each ``.py`` file whose dotted name starts ``parts``, with the count of parts that its path takes (R2-19).
 
     pytest names the class of a test from its path: each ``/`` becomes a
@@ -115,19 +115,23 @@ def dotted_paths(parts: Sequence[str], holds: Callable[[str], bool],
     ``tests.api.v2.test_x``. A dot of the name is then a folder separator or
     a dot in a folder name. The search tries each one, but goes only into
     a folder that ``is_folder`` finds, so it reads only folders of the tree.
-    ``holds`` proves a file.
+    ``holds`` proves a file. ``suffix`` follows each dotted prefix: ``.py``
+    for a module, or ``/`` and a file name for a doctest text file in a
+    folder (R4-6).
 
     >>> files, folders = {"tests/api.v2/test_x.py"}, {"tests", "tests/api.v2"}
     >>> dotted_paths("tests.api.v2.test_x.TestA".split("."), files.__contains__, folders.__contains__)
     [('tests/api.v2/test_x.py', 4)]
+    >>> dotted_paths(["docs", "v2"], {"docs.v2/test_a.txt"}.__contains__, folders.__contains__, "/test_a.txt")
+    [('docs.v2/test_a.txt', 2)]
     """
     found: list[tuple[str, int]] = []
 
     def walk(prefix: str, start: int) -> None:
         for end in range(start + 1, len(parts) + 1):
             name = prefix + ".".join(parts[start:end])
-            if holds(name + ".py"):
-                found.append((name + ".py", end))
+            if holds(name + suffix):
+                found.append((name + suffix, end))
             if end < len(parts) and is_folder(name):
                 walk(name + "/", end)
 

@@ -158,6 +158,46 @@ class TreeLookup:
             return None
         return paths[0], parts[end:]
 
+    def pytest_text_file(self, classname: str, name: str) -> str | None:
+        """The doctest text file of a JUnit case of pytest (R4-6), as pytest names it, or None.
+
+        pytest names the item of a doctest text file with the file name, so
+        ``docs/test_a.txt`` gives the class name ``docs.test_a.txt`` and the
+        name ``test_a.txt``. A Python test name has no dot outside its
+        parameters, so a name with no dot, or with ``[``, is no file name. The
+        folder part is a dotted name, as in ``pytest_module``; the tree must
+        hold the file. Two files with one dotted name are not a guess.
+
+        >>> class View:  # a tree with docs.v2/test_a.txt and README.md
+        ...     def find(self, rel): return rel if rel in ("docs.v2/test_a.txt", "README.md") else None
+        ...     def holds_folder(self, rel): return rel == "docs.v2"
+        >>> lookup = TreeLookup(Path("."), View())
+        >>> lookup.pytest_text_file("docs.v2.test_a.txt", "test_a.txt"), lookup.pytest_text_file("README.md", "README.md")
+        ('docs.v2/test_a.txt', 'README.md')
+        >>> lookup.pytest_text_file("tests.test_a", "test_a"), lookup.pytest_text_file("x.test_b.txt", "test_b.txt")
+        (None, None)
+        """
+        return self._cached(("text", classname, name), lambda: self._pytest_text_file(classname, name))
+
+    def _pytest_text_file(self, classname: str, name: str) -> str | None:
+        if "." not in name or "[" in name or "/" in name or name.endswith(".py"):
+            return None
+        if classname == name:
+            return name if relative_path(name, root=self.root) and self._holds(name) else None
+        if not classname.endswith("." + name):
+            return None
+        parts = classname[:-len(name) - 1].split(".")
+        if any(part in ("", "..") for part in parts):
+            return None
+        found = dotted_paths(parts, lambda rel: bool(relative_path(rel, root=self.root)) and self._holds(rel),
+                             self._holds_folder, "/" + name)
+        paths = sorted({rel for rel, count in found if count == len(parts)})
+        if len(paths) > 1:
+            emit(f"the pytest class name {one_line(classname)} is the dotted name of {len(paths)} files, such as "
+                 f"{one_line(paths[0])} and {one_line(paths[1])}, so its tests keep the class name in their IDs.")
+            return None
+        return paths[0] if paths else None
+
     def _holds_folder(self, rel: str) -> bool:
         """True when the tree holds the folder ``rel``: the view when there is one, else the root."""
         if self.view is not None:

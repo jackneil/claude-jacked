@@ -1150,7 +1150,8 @@ def doctest_in_source(path: str, shown: str = "test*.txt of the pytest default")
     (None, "README.md", "test*.txt of the pytest default"),
     ("[pytest]\naddopts = --doctest-glob='*.md'\n", "README.md", None),
     (None, "docs/test_guide.txt", None),
-    ("[pytest]\naddopts = --doctest-glob=*.rst\n", "README.md", "test*.txt *.rst of pytest.ini"),
+    # R4-6: a glob of addopts takes the place of the default test*.txt, as in pytest (_pytest/doctest.py:151).
+    ("[pytest]\naddopts = --doctest-glob=*.rst\n", "README.md", "*.rst of pytest.ini"),
 ])
 def test_a_doctest_text_file_is_a_test_file_only_when_a_doctest_glob_names_it(repo, config, gone, shown):
     files = {gone: b">>> 1 + 1\n2\n", "tests/test_keep2.py": b"def test_k():\n    pass\n"}

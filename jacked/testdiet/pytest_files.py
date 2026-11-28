@@ -78,8 +78,8 @@ class FileRule:
     """The patterns that name the pytest test files of a gate, and the source of the patterns.
 
     ``doctest_globs`` name the test files that are not ``.py``: doctest text
-    files (R3-4). They are the default ``test*.txt`` and each
-    ``--doctest-glob`` of the ``addopts`` of the config. A glob of the gate
+    files (R3-4). They are each ``--doctest-glob`` of the ``addopts`` of the
+    config, or the default ``test*.txt`` when it gives none, as in pytest. A glob of the gate
     command is not known (a record holds the SHA-256 of the command, never
     its text), so a file that only such a glob names is in-source: it fails
     closed.
@@ -201,7 +201,9 @@ def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileR
             found = _config(name, data)
             if found is not None:
                 values, mode = found
-                globs = DEFAULT_DOCTEST_GLOBS + _doctest_globs(values.get("addopts"), mode)
+                # pytest: config.getoption("doctestglob") or ["test*.txt"] (_pytest/doctest.py:151 of the pinned 9.0.3),
+                # so a glob of addopts takes the place of the default (R4-6: a default beside it was wider than pytest).
+                globs = _doctest_globs(values.get("addopts"), mode) or DEFAULT_DOCTEST_GLOBS
                 return path, FileRule(_patterns(values.get("python_files"), mode, top), path, globs, top)
         except (_Unreadable, TypeError, AttributeError, ValueError):
             # A config that pytest refuses, or a value of a type that no rule here expects: fail closed

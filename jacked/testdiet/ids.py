@@ -36,7 +36,7 @@ as pytest names it, so the ID is the ID of the listing
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from jacked.testdiet.model import SCRIPT_FILE_RE
 from jacked.testdiet.treelookup import TreeLookup, relative_path
@@ -88,6 +88,11 @@ def _normalize(runner: str, classname: str, name: str, file: str | None, root: P
             module = rel[:-3].replace("/", ".")
             if classname == module or classname.startswith(module + "."):
                 found = (rel, classname[len(module) + 1:].split(".") if classname != module else [])
+        if rel and not rel.endswith(".py") and PurePosixPath(rel).name == name:
+            return FILE_SEPARATORS["pytest"].join([rel, name]), rel  # a doctest text file (R4-6)
+        text = lookup.pytest_text_file(classname, name) if found is None and file is None else None
+        if text is not None:
+            return FILE_SEPARATORS["pytest"].join([text, name]), text
         if found is None and file is None:
             found = lookup.pytest_module(classname) if classname else lookup.pytest_module(name)
         if found is None:

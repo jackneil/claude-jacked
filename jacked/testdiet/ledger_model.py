@@ -13,7 +13,7 @@ import re
 import stat
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from jacked.regular_file import NotRegularFileError, is_reparse_point
 from jacked.testdiet import ids, model, privacy, tree, treefiles, treelookup
@@ -227,7 +227,10 @@ def file_of(runner: str, test_id: str) -> str | None:
     ``reconcile``, the coverage block, the control and the report call it.
     The rule is the rule of ``ids.normalize``: the ID starts with the file,
     then the separator of the runner. The file of a pytest ID is a ``.py``
-    file. The file of a vitest, jest or Playwright ID is a script file. A
+    file, or a doctest text file: pytest names its one item with the file
+    name, so the ID is ``<path>::<the file name of path>`` (R4-6). The tree
+    check comes after: a deleted path is in the tree, and the doctest globs
+    decide if such a file can go. The file of a vitest, jest or Playwright ID is a script file. A
     head that is not a relative path inside the root (the recorder then
     gives no file and keeps the class name) gives None. A Go or nextest ID
     holds no file, so it gives None, as does an unknown runner.
@@ -240,6 +243,10 @@ def file_of(runner: str, test_id: str) -> str | None:
     'tests/a.spec.js'
     >>> file_of("pytest", "tests.test_a.TestX::test_y") is None, file_of("go", "example.com/m.TestA") is None
     (True, True)
+    >>> file_of("pytest", "README.md::README.md"), file_of("pytest", "docs/test_a.txt::test_a.txt")
+    ('README.md', 'docs/test_a.txt')
+    >>> file_of("pytest", "docs/test_a.txt::other.txt") is None, file_of("pytest", "test_a.TestG::test_y") is None
+    (True, True)
     """
     separator = ids.FILE_SEPARATORS.get(runner)
     if separator is None or not isinstance(test_id, str):
@@ -248,7 +255,9 @@ def file_of(runner: str, test_id: str) -> str | None:
     if treelookup.relative_path(head, root=Path(".")) != head:
         return None
     if runner == "pytest":
-        return head if head.endswith(".py") else None
+        if head.endswith(".py") or test_id == f"{head}{separator}{PurePosixPath(head).name}":
+            return head
+        return None
     return head if model.SCRIPT_FILE_RE.search(head) else None
 
 

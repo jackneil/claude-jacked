@@ -102,7 +102,7 @@ def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
 
     >>> sorted(_run_files({"tests/test_a.py": None, "b/test_c.py": None},
     ...                   ["test_a::test_x", "test_a.TestG::test_y", "b/test_c.py::test_z", "README.md::README.md"]))
-    ['b/test_c.py', 'test_a.py']
+    ['README.md', 'b/test_c.py', 'test_a.py']
     >>> sorted(_run_files({}, ["test_one", ".TestGroup::test_two"]))
     ['']
     """
