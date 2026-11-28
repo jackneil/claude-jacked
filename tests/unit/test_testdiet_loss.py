@@ -19,7 +19,7 @@ from click.testing import CliRunner
 
 from jacked.cli import main
 from jacked.testdiet import braces, loss, loss_braces, loss_scan
-from tests._testdiet import git, hermetic_git, make_repo, skip_or_fail_in_ci
+from tests._testdiet import copy_shape, git, hermetic_git, make_repo, repo_shape, skip_or_fail_in_ci
 
 CALC = b"""\
 import pytest
@@ -45,15 +45,20 @@ def repo(tmp_path, monkeypatch):
     if shutil.which("git") is None:
         skip_or_fail_in_ci("this test drives the real git binary")
     hermetic_git(tmp_path, monkeypatch)
-    path = make_repo(tmp_path / "repo")
+    folder, _ = repo_shape("loss", _build_repo)
+    path = copy_shape(folder, tmp_path / "repo")
+    monkeypatch.chdir(path)
+    return path
+
+
+def _build_repo(path: Path) -> None:
+    """The base tests on the branch work, and a default branch as a clone has it, with no remote and no fetch."""
+    make_repo(path)
     write(path, "tests/test_calc.py", CALC)
     commit(path, "base tests")
-    # The default branch, as a clone has it, with no remote and no fetch.
     git(path, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     git(path, "checkout", "-q", "-b", "work")
-    monkeypatch.chdir(path)
-    return path
 
 
 def write(repo: Path, rel: str, data: bytes) -> None:

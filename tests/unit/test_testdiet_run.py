@@ -28,7 +28,7 @@ import pytest
 from jacked.testdiet import globs, history, junit, machine, process, record, reports, run, tree
 from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import TreeId
-from tests._testdiet import fixture_project, fixture_reports, make_repo, skip_or_fail_in_ci
+from tests._testdiet import copy_shape, fixture_project, fixture_reports, make_repo, repo_shape, skip_or_fail_in_ci
 from tests._testdiet import git as _git
 from tests._testdiet import tree_of
 from tests._testdiet import hermetic_git as _hermetic_git
@@ -91,13 +91,17 @@ def hermetic_git(tmp_path, monkeypatch):
 def repo(hermetic_git):
     if shutil.which("git") is None:
         skip_or_fail_in_ci("this test drives the real git binary")
-    path = make_repo(hermetic_git / "repo")
-    # The test files of the sample projects, so the pytest IDs have their files.
+    folder, _ = repo_shape("run", _build_repo)
+    return copy_shape(folder, hermetic_git / "repo")
+
+
+def _build_repo(path: Path) -> None:
+    """The test files of the sample projects, so the pytest IDs have their files."""
+    make_repo(path)
     for name in ("pytest", "pytest_rerun", "pytest_import_error"):
         shutil.copytree(fixture_project(name) / "tests", path / "tests", dirs_exist_ok=True)
     _git(path, "add", "-A")
     _git(path, "commit", "-q", "-m", "sample tests")
-    return path
 
 
 @pytest.fixture

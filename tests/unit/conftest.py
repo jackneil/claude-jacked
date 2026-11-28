@@ -1,6 +1,25 @@
 """Shared fixtures for every unit test (tests/unit and its subdirectories)."""
 
+import os
+
 import pytest
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _testdiet_shape_root(tmp_path_factory):
+    """The folder of the repository shapes of tests/_testdiet.py (``repo_shape``), for this session.
+
+    Under xdist each worker has its own base folder in the base folder of
+    the session, so the shapes go in that shared folder: each shape is built
+    one time for the whole session. pytest removes the folder with its old
+    base folders.
+    """
+    from tests import _testdiet
+
+    base = tmp_path_factory.getbasetemp()
+    root = (base.parent if os.environ.get("PYTEST_XDIST_WORKER") else base) / "testdiet-shapes"
+    root.mkdir(exist_ok=True)
+    _testdiet.SHAPE_ROOT = root
 
 
 @pytest.fixture(autouse=True)

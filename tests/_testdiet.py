@@ -2,15 +2,24 @@
 
 Import them as ``from tests._testdiet import ...``. Each test module that
 needs a repository defines its own fixture from ``make_repo``.
+
+A repository shape (``repo_shape``) is built one time in each test session,
+and each test gets its own copy of it. So a test never builds the same shape
+again.
 """
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
+import shutil
 import subprocess
+import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import pytest
 
@@ -118,6 +127,68 @@ def tree_of(cwd: Path, **kwargs):
     return tree.tree_state(cwd, **kwargs)[0]
 
 
+#: The folder of the shapes of this test session. The session fixture ``_testdiet_shape_root`` of
+#: tests/unit/conftest.py sets it: under xdist, a folder that every worker of the session shares.
+SHAPE_ROOT: Path | None = None
+#: name: (the folder of the shape, the value of its builder), for each shape that this process has read.
+_SHAPES: dict[str, tuple[Path, Any]] = {}
+#: The longest wait, in seconds, for a shape that another worker builds.
+_WAIT = 120.0
+
+
+def repo_shape(name: str, build: Callable[[Path], Any]) -> tuple[Path, Any]:
+    """The folder of the shape ``name`` and the value of its builder (as JSON gives it back).
+
+    ``build(folder)`` fills ``folder`` and returns a value that JSON can
+    hold. It runs one time in each test session: the first worker takes a
+    lock and builds, and the other workers wait for the folder. The finished
+    shape appears in one rename, so a reader never sees half of it. A build
+    that fails removes the lock, so the next call builds again. Copy the
+    shape with ``copy_shape``; never change it.
+    """
+    found = _SHAPES.get(name)
+    if found is None:
+        found = _SHAPES[name] = _shared_shape(name, build)
+    return found
+
+
+def _shared_shape(name: str, build: Callable[[Path], Any]) -> tuple[Path, Any]:
+    root = SHAPE_ROOT
+    if root is None:  # a process with no session fixture: a folder of its own
+        root = Path(tempfile.mkdtemp(prefix="testdiet-shapes-"))
+        atexit.register(shutil.rmtree, root, ignore_errors=True)
+    done, lock = root / name, root / f"{name}.lock"
+    deadline = time.monotonic() + _WAIT
+    while not done.is_dir():
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+        except FileExistsError:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"no shape {name} after {_WAIT:.0f} s: remove {lock} if no worker builds it")
+            time.sleep(0.02)
+            continue
+        try:
+            if not done.is_dir():
+                work = root / f".{name}-{os.getpid()}"
+                shutil.rmtree(work, ignore_errors=True)
+                value = build(work / "shape")
+                (work / "value.json").write_text(json.dumps(value), encoding="utf-8")
+                os.rename(work, done)
+        finally:
+            lock.unlink(missing_ok=True)
+    return done / "shape", json.loads((done / "value.json").read_text(encoding="utf-8"))
+
+
+def copy_shape(folder: Path, dest: Path) -> Path:
+    """Copy the shape ``folder`` to ``dest`` (a git repository with its store), and return ``dest``.
+
+    git hashes the files of a copy again when it compares them with the
+    index, because their inodes are new; the content and the times stay.
+    """
+    shutil.copytree(folder, dest, symlinks=True, dirs_exist_ok=True)
+    return dest
+
+
 def make_repo(path: Path) -> Path:
     """Make a git repository at ``path`` with one commit, and return ``path``.
 
@@ -125,8 +196,14 @@ def make_repo(path: Path) -> Path:
     system file, an empty global file and a fixed author. Call it inside a
     test that set ``GIT_CONFIG_NOSYSTEM``, ``GIT_CONFIG_GLOBAL`` and the
     author variables, or give those values here through the environment of
-    the test.
+    the test. Each session builds the repository one time (``repo_shape``),
+    and each call gets a copy of it.
     """
+    folder, _ = repo_shape("repo", _build_repo)
+    return copy_shape(folder, path)
+
+
+def _build_repo(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
     def git(*args: str) -> None:
@@ -139,7 +216,6 @@ def make_repo(path: Path) -> Path:
     git("add", "README.md")
     git("-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
         "commit", "-q", "-m", "first")
-    return path
 
 
 #: The machine identities of ``fill_store``. Fixed values, so a test can

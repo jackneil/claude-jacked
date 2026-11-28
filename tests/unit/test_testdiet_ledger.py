@@ -23,7 +23,16 @@ from jacked.cli import main
 from jacked.testdiet import baseline, ledger, ledger_proofs, ledger_rows, privacy, tree, treefiles
 from jacked.testdiet.model import VERDICTS
 from jacked.testdiet.privacy import Machine
-from tests._testdiet import git, hermetic_git, make_case, make_repo, skip_or_fail_in_ci, store_run
+from tests._testdiet import (
+    copy_shape,
+    git,
+    hermetic_git,
+    make_case,
+    make_repo,
+    repo_shape,
+    skip_or_fail_in_ci,
+    store_run,
+)
 
 GATE = "e5" * 32
 RUN_FOLDER = "docs/test-diet/2026-11-27-trim"
@@ -85,7 +94,8 @@ def commit_all(repo: Path, message: str) -> tuple[str, str]:
     """Commit every change of ``repo`` and return (commit, tree)."""
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--allow-empty", "-m", message)
-    return git(repo, "rev-parse", "HEAD"), git(repo, "rev-parse", "HEAD^{tree}")
+    commit, tree_hash = git(repo, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+    return commit, tree_hash
 
 
 def blob(repo: Path, tree_or_commit: str, path: str) -> str:
@@ -113,24 +123,33 @@ def world(tmp_path, monkeypatch) -> World:
 def make_world(tmp_path: Path, monkeypatch) -> World:
     """The sample repository at its base commit, its store, the run folder and a green baseline run.
 
-    tests/unit/test_testdiet_collect.py builds its world with it too.
+    tests/unit/test_testdiet_collect.py builds its world with it too. Each session builds the world one time
+    (``repo_shape``), and each test gets a copy of it in ``tmp_path``.
     """
     if shutil.which("git") is None:
         skip_or_fail_in_ci("the ledger tests drive the real git binary")
     hermetic_git(tmp_path, monkeypatch)
-    repo = make_repo(tmp_path / "repo")
+    folder, (base_commit, base_tree, baseline) = repo_shape("world", _build_world)
+    top = tree.work_tree_top(copy_shape(folder, tmp_path / "repo"))
+    store = tree.store_dir(top)
+    ledger_dir = top / RUN_FOLDER
+    return World(repo=top, top=top, store=store, ledger_dir=ledger_dir, base_commit=base_commit,
+                 base_tree=base_tree, baseline=baseline,
+                 place=ledger.LedgerPlace(store=store, ledger_dir=ledger_dir, top=top))
+
+
+def _build_world(path: Path) -> tuple[str, str, str]:
+    """Build the world in ``path``, and return its base commit, its base tree and the ID of its baseline run."""
+    repo = make_repo(path)
     _write(repo, {**FILES, "src/legacy.py": b"def old_func():\n    return 1\n"})
     commit_all(repo, "the sample project")
     git(repo, "rm", "-q", "src/legacy.py")
     base_commit, base_tree = commit_all(repo, "remove legacy")
     top = tree.work_tree_top(repo)
-    store = tree.store_dir(top)
-    ledger_dir = top / RUN_FOLDER
-    ledger_dir.mkdir(parents=True)
-    w = World(repo=top, top=top, store=store, ledger_dir=ledger_dir, base_commit=base_commit,
-              base_tree=base_tree, baseline="", place=ledger.LedgerPlace(store=store, ledger_dir=ledger_dir, top=top))
-    w.baseline = record(w, "20261126T090000")
-    return w
+    (top / RUN_FOLDER).mkdir(parents=True)
+    baseline = store_run(tree.store_dir(top), "20261126T090000", exit_code=0, tests=cases(), tree=base_tree,
+                         commit=base_commit, command_sha=GATE)
+    return base_commit, base_tree, baseline
 
 
 @pytest.fixture
