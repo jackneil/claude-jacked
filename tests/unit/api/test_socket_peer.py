@@ -97,6 +97,55 @@ def test_the_peer_step_is_the_outermost_app_layer():
     assert [m.cls for m in app.user_middleware].count(SocketPeerMiddleware) == 1
 
 
+# --- R4-i (TEST-1): the trusted set of the app step, and forged headers ---------
+
+LAN_PEER = "192.168.42.5"
+
+
+def test_the_app_step_trusts_only_127_0_0_1_whatever_the_environment(monkeypatch):
+    """forwarded_allow_ips is inert now (proxy_headers=False). The set that
+    counts is the one of SocketPeerMiddleware, and no environment widens it."""
+    from jacked.api import serving
+    from jacked.api.security import SocketPeerMiddleware
+
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    trusted = SocketPeerMiddleware(app).app.trusted_hosts
+
+    assert serving.PROXY_TRUSTED_HOSTS == "127.0.0.1"
+    assert "127.0.0.1" in trusted
+    for other in ("::1", TAILNET_IP, LAN_PEER):
+        assert other not in trusted, other
+
+
+def test_a_forged_header_from_a_peer_that_is_not_trusted_is_not_applied(db, settings_writes, caplog, monkeypatch):  # noqa: F811
+    """A LAN peer writes an in-scope tailnet address in X-Forwarded-For. The app
+    step does not apply it, so scope tailscale refuses the LAN peer."""
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "*")
+    _remote_access(db, True, "tailscale")
+    caplog.set_level(logging.INFO)
+
+    response = _client((LAN_PEER, 1), {"X-Forwarded-For": TAILNET_IP}).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 403, response.text
+    assert settings_writes == []
+    denied = _denied(caplog)
+    assert len(denied) == 1 and f"for client {LAN_PEER}: outside_scope" in denied[0]
+
+
+def test_the_same_header_from_127_0_0_1_is_applied_once(db, settings_writes, caplog):  # noqa: F811
+    """HTTP mode of tailscale serve: from the trusted loopback proxy, the header
+    names the client, and scope tailscale allows that tailnet client."""
+    _remote_access(db, True, "tailscale")
+    caplog.set_level(logging.INFO)
+
+    response = _client(("127.0.0.1", 1), {"X-Forwarded-For": TAILNET_IP}).put("/api/claude-settings/raw", json=HOOK)
+
+    assert response.status_code == 200, response.text
+    assert len(settings_writes) == 1
+    allowed = [r.getMessage() for r in caplog.records if "ALLOWED" in r.getMessage()]
+    assert len(allowed) == 1 and f"for client {TAILNET_IP}" in allowed[0]
+
+
 def test_the_middleware_stack_keeps_its_order():
     """R4-j: middleware_stack.install adds every layer. Index 0 is the outermost."""
     from fastapi.middleware.cors import CORSMiddleware
