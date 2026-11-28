@@ -279,6 +279,8 @@ def test_with_no_serve_config_the_same_writes_keep_todays_answers(db, settings_w
 def test_a_direct_tailnet_peer_under_a_forward_keeps_its_scope_answer(
     db, settings_writes, tailscale_serve_config, scope  # noqa: F811
 ):
+    from jacked.service import serve_forward
+
     tailscale_serve_config(RAW_TCP_FORWARDS["top level"])
     _remote_access(db, True, scope)
 
@@ -286,6 +288,8 @@ def test_a_direct_tailnet_peer_under_a_forward_keeps_its_scope_answer(
 
     assert response.status_code == 200, response.text
     assert len(settings_writes) == 1
+    # Review L9: the allow means something only while the forward is seen.
+    assert serve_forward.raw_tcp_forward_found() is True
 
 
 def test_a_forward_to_this_machines_tailnet_address_refuses_a_client_at_that_address(

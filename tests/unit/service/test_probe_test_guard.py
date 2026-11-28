@@ -1,10 +1,11 @@
-"""The guard of the probe tests (``tests/unit/service/conftest.py``, rulings R5-k and PR2-E).
+"""The guard of the probe tests (``tests/_tailscale_fixtures.py``, rulings R5-k and PR2-E, review L9).
 
-In a probe test file, a "tailscale serve check failed" record fails the test
-unless the test asks for ``allow_failed_check``. The guard listens on the
-``jacked.service`` logger, so it covers ``serve_lifespan`` as well as
-``serve_forward``. Each case runs in a child pytest with a copy of the
-conftest, in a test file with the name of a probe test file.
+In every test, a "tailscale serve check failed" record fails the test
+unless the test asks for ``allow_failed_check``: no list of file names can
+miss a probe test. The guard listens on the ``jacked.service`` logger, so
+it covers ``serve_lifespan`` as well as ``serve_forward``. Each case runs in
+a child pytest whose conftest imports the guard, in a test file with a name
+that no list holds.
 """
 
 from __future__ import annotations
@@ -52,18 +53,23 @@ def test_watch_check_raises():
 
 
 def test_the_guard_fails_a_probe_test_whose_lifespan_check_raised(tmp_path):
-    (tmp_path / "conftest.py").write_text(Path(__file__).with_name("conftest.py").read_text(encoding="utf-8"), encoding="utf-8")
-    (tmp_path / "test_serve_store.py").write_text(_INNER, encoding="utf-8")
+    (tmp_path / "conftest.py").write_text(
+        "from tests._tailscale_fixtures import _no_failed_probe_check, allow_failed_check  # noqa: F401\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test_any_route.py").write_text(_INNER, encoding="utf-8")
+    root = str(Path(__file__).resolve().parents[3])
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [root, os.environ.get("PYTHONPATH")]))}
 
     child = subprocess.run(
-        [sys.executable, "-m", "pytest", "test_serve_store.py", "-q", "-rA", "-p", "no:cacheprovider", "-p", "no:randomly",
+        [sys.executable, "-m", "pytest", "test_any_route.py", "-q", "-rA", "-p", "no:cacheprovider", "-p", "no:randomly",
          "--rootdir", str(tmp_path), "-c", os.devnull],
-        cwd=tmp_path, capture_output=True, text=True, timeout=120,
+        cwd=tmp_path, capture_output=True, text=True, timeout=120, env=env,
     )
 
     out = child.stdout
     # The guard fails a test in its teardown, so pytest counts that test as passed and as an error.
     assert re.search(r"\b3 passed, 2 errors\b", out), out[-2000:]
-    errors = set(re.findall(r"^ERROR test_serve_store\.py::(\w+)", out, re.M))
+    errors = set(re.findall(r"^ERROR test_any_route\.py::(\w+)", out, re.M))
     assert errors == {"test_lifespan_check_raises", "test_watch_check_raises"}, out[-2000:]
     assert "The first tailscale serve check failed (RuntimeError)" in out

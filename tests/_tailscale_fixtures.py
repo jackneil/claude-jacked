@@ -5,6 +5,7 @@ test. Moved from tests/conftest.py.
 """
 
 import json
+import logging
 import subprocess
 
 import pytest
@@ -147,3 +148,41 @@ def tailscale_serve_config(monkeypatch):
         return probe
 
     return install
+
+
+# A check of the serve-forward probe that raises fails the test that ran it
+# (rulings R5-k and PR2-E): a probe that catches the error and logs it would
+# let a test pass while the code under test fails. The guard covers every
+# test, so no list of probe test files can miss one (review L9 of PR-2). The
+# probe of _fake_tailscale_serve_status never raises.
+_FAILED_CHECK = "tailscale serve check failed"
+
+
+@pytest.fixture
+def allow_failed_check():
+    """A test that makes a check step raise on purpose asks for this fixture."""
+
+
+@pytest.fixture(autouse=True)
+def _no_failed_probe_check(request):
+    """Fail a test whose serve-forward check raised (the probe logs a values-free WARNING)."""
+    if "allow_failed_check" in request.fixturenames:
+        yield
+        return
+    failed = []
+
+    class _Catch(logging.Handler):
+        def emit(self, record):
+            if _FAILED_CHECK in record.getMessage():
+                failed.append(record.getMessage())
+
+    handler = _Catch(logging.WARNING)
+    # The parent of serve_forward and serve_lifespan, so each check of the probe is covered (ruling PR2-E).
+    log = logging.getLogger("jacked.service")
+    log.addHandler(handler)
+    try:
+        yield
+    finally:
+        log.removeHandler(handler)
+    if failed:
+        pytest.fail(f"a tailscale serve check raised in this test: {failed}")

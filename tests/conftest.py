@@ -92,7 +92,7 @@ assert (
 ), "the Keychain backend default bound to a patched subprocess.run"
 
 import tests._local_test_client  # noqa: E402, F401 - every TestClient connects as 127.0.0.1
-from tests._tailscale_fixtures import _fake_tailscale_serve_status, tailscale_serve_config  # noqa: E402, F401
+from tests._tailscale_fixtures import _fake_tailscale_serve_status, _no_failed_probe_check, allow_failed_check, tailscale_serve_config  # noqa: E402, F401, E501
 
 # --------------------------------------------------------------------------- #
 # Tripwire: nothing may replace the pytest process.

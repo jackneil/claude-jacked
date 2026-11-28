@@ -15,61 +15,9 @@ tests may still monkeypatch their own path; this autouse default only covers
 the ones that forget.
 """
 
-import logging
 import os
 
 import pytest
-
-# The test files that run the serve-forward probe (ruling R5-k of Task 7b fix
-# round 5). In them, a check that raises fails the test: a probe that catches
-# the error and logs it would let a test pass while the code under test fails.
-_PROBE_TEST_FILES = frozenset({
-    "test_serve_config.py",
-    "test_serve_config_bind_fold.py",
-    "test_serve_config_bind_lines.py",
-    "test_serve_forward.py",
-    "test_serve_forward_log.py",
-    "test_serve_forward_no_cli.py",
-    "test_serve_forward_state.py",
-    "test_serve_forward_wiring.py",
-    "test_serve_store.py",
-    "test_tailscale_cli_fix.py",
-    "test_tailscale_cli_trust.py",
-    "test_tailscale_cli_trust_reasons.py",
-    "test_tailscale_signs.py",
-})
-_FAILED_CHECK = "tailscale serve check failed"
-
-
-@pytest.fixture
-def allow_failed_check():
-    """A probe test that makes a check step raise on purpose asks for this fixture."""
-
-
-@pytest.fixture(autouse=True)
-def _no_failed_probe_check(request):
-    """Fail a probe test whose check raised (the probe logs a values-free WARNING)."""
-    if request.node.path.name not in _PROBE_TEST_FILES or "allow_failed_check" in request.fixturenames:
-        yield
-        return
-    failed = []
-
-    class _Catch(logging.Handler):
-        def emit(self, record):
-            if _FAILED_CHECK in record.getMessage():
-                failed.append(record.getMessage())
-
-    handler = _Catch(logging.WARNING)
-    # The parent of serve_forward and serve_lifespan, so each check of the probe is covered (ruling PR2-E).
-    log = logging.getLogger("jacked.service")
-    log.addHandler(handler)
-    try:
-        yield
-    finally:
-        log.removeHandler(handler)
-    if failed:
-        pytest.fail(f"a tailscale serve check raised in a probe test: {failed}")
-
 
 def isolate_windows_profile(monkeypatch, root):
     """Point APPDATA into ``root`` for the rest of the test.
