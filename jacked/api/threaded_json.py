@@ -14,7 +14,7 @@ it is, so the event loop does no encoding.
   in its threadpool, so the encoding runs in a worker thread.
 - An ``async def`` route must use ``await asyncio.to_thread(...)``. Do not
   call a function of this module directly in a coroutine.
-  ``tests/unit/test_threaded_json.py`` fails when a coroutine does.
+  ``tests/unit/test_threaded_json_encoder.py`` fails when a coroutine does.
 
 The bytes are the same as the bytes of FastAPI's default path:
 
