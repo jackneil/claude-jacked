@@ -137,12 +137,17 @@ CASES = {
         lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y])], [*BASE, A], [*_without(BASE, A), X, X, Y], 1,
         {(None, f"the rows R001 and R002 split the tests of {A}: they claim 3 tests, and batch 1 took 2 tests of that "
                 "ID: a split claims each test of its old ID one time")}),
-    # The implementer's readings (labelled in the report; the lead rules). Each fails closed.
-    # Reading 1, as the lead kept it: a cut row and a rename row of one old ID. The rename is the one row that is not
-    # consolidate, so it keeps the count of the whole gross loss.
-    "reading1-a-cut-and-a-rename-of-one-old-id": (
+    # Ruling 46, amended again: the cut rows of an old ID take what is left of its gross loss after the claims of the
+    # rows that are not consolidate, and each cut row takes one test at least.
+    "T19-a-delete-and-a-rename-of-two-duplicates": (
         lambda: [applied("R001", A, kind="shape", keeper=None), _rename("R002", A, [X])], [*BASE, A],
-        [*_without(BASE, A), X], 1, {("R002", _count_line(2, A, X, 1))}),
+        [*_without(BASE, A), X], 1, set()),
+    "T20-a-delete-that-takes-no-test": (
+        lambda: [applied("R001", A, kind="shape", keeper=None), _rename("R002", A, [X])], BASE,
+        [*_without(BASE, A), X], 1,
+        {("R001", f"the row deletes the test {A}, and it takes no test: the other rows of batch 1 claim each test of "
+                  "that ID that the batch took")}),
+    # The implementer's readings (labelled in the report; the lead rules). Each fails closed.
     # Reading 2: a cut and a restore of one ID in one batch.
     "reading2-a-cut-and-a-restore-of-one-id": (
         lambda: [_restore("R001", A), applied("R002", A, kind="shape", keeper=None, batch=2)], BASE, BASE, 2,
@@ -164,6 +169,19 @@ CASES = {
         {("R001", static_merge_line(X))}),
     "swap-a-rename-cycle-uses-the-count-before": (
         lambda: [_rename("R001", A, [B]), _rename("R002", B, [A])], BASE, BASE, 1, set()),
+    # The split-chain reading (accepted): a new ID of a split that the batch renames away again is no final ID.
+    "split-through-a-chain": (
+        lambda: [_rename("R001", A, [X]), _rename("R002", A, [Y]), _rename("R003", X, [Z])], [*BASE, A],
+        [*_without(BASE, A), Y, Z], 1,
+        {(None, f"the test {Z} is new after batch 1, and the rows of batch 1 give that ID 0: 1 more test has no row"),
+         (None, f"the rows R001 and R002 split the tests of {A}: they claim 1 test, and batch 1 took 2 tests of that "
+                "ID: a split claims each test of its old ID one time"),
+         ("R001", f"the new ID {X} of renamed_to is not in the tests after batch 1"),
+         ("R001", f"the row is a part of a split of the tests of {A}, and its new ID {X} is renamed away in batch 1 "
+                  "too: a split names the final IDs of its tests"),
+         ("R003", f"the row renames the test {X}, and it is not a test before batch 1")}),
+    "chain-a-to-b-to-c": (
+        lambda: [_rename("R001", A, [B]), _rename("R002", B, [C])], BASE, [*_without(BASE, A), C], 1, set()),
     "chain-a-rename-onto-an-id-that-a-rename-gives-away": (
         lambda: [_rename("R001", A, [C]), _rename("R002", B, [A])], BASE, [*_without(BASE, B), C], 1, set()),
 }

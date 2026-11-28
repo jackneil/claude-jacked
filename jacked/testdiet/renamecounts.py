@@ -20,7 +20,8 @@ class RenameCounts:
     losses: dict[str, int]
 
 
-def rename_counts(renames: Sequence[Mapping], before: Counter, after: Counter, merged: set[str]) -> RenameCounts:
+def rename_counts(renames: Sequence[Mapping], sides: tuple[Counter, Counter], merged: set[str],
+                  cut: set[str]) -> RenameCounts:
     """The count c of each rename row: the gross loss of its old ID; a row on a rename cycle uses the count before.
 
     The gross loss is before minus after, plus the tests that other rows of
@@ -28,18 +29,23 @@ def rename_counts(renames: Sequence[Mapping], before: Counter, after: Counter, m
     for a merge into it). A count below zero gives nothing. Two or more rows
     that share one old ID split its loss (ruling 46, amended): each claims
     the gain of its new IDs (the smallest one), and ``losses`` holds the
-    gross loss of that old ID for the check of the sum.
+    gross loss of that old ID for the check of the sum. A rename row of an
+    old ID in ``cut`` (an ID that a cut row of the batch names) claims the
+    gain of its new IDs too: the cut rows take the rest of the loss.
 
     >>> rename_counts([{"id": "a", "renamed_to": ["b"]}, {"id": "b", "renamed_to": ["a"]}],
-    ...                Counter(a=1, b=1), Counter(a=1, b=1), set()).counts
+    ...                (Counter(a=1, b=1), Counter(a=1, b=1)), set(), set()).counts
     [1, 1]
     >>> rename_counts([{"id": "a", "renamed_to": ["c"]}, {"id": "b", "renamed_to": ["a"]}],
-    ...                Counter(a=1, b=1), Counter(a=1, c=1), set()).counts
+    ...                (Counter(a=1, b=1), Counter(a=1, c=1)), set(), set()).counts
     [1, 1]
     >>> rename_counts([{"id": "a", "renamed_to": ["x"]}, {"id": "a", "renamed_to": ["y"]}],
-    ...                Counter(a=2), Counter(x=1, y=1), set())
+    ...                (Counter(a=2), Counter(x=1, y=1)), set(), set())
     RenameCounts(counts=[1, 1], losses={'a': 2})
+    >>> rename_counts([{"id": "a", "renamed_to": ["x"]}], (Counter(a=2), Counter(x=1)), set(), {"a"})
+    RenameCounts(counts=[1], losses={'a': 2})
     """
+    before, after = sides
     olds = [row["id"] for row in renames]
     news = [set(row["renamed_to"]) - {row["id"]} for row in renames]
     into: dict[str, list[int]] = {}
@@ -65,7 +71,7 @@ def rename_counts(renames: Sequence[Mapping], before: Counter, after: Counter, m
 
     cycle = [on_a_cycle(index) for index in range(len(renames))]
     found: dict[int, int] = {}
-    shared = {old for old, indexes in by_old.items() if len(indexes) > 1}
+    shared = {old for old, indexes in by_old.items() if len(indexes) > 1 or old in cut}
     for index, old in enumerate(olds):
         if old in shared:  # the gain of its final new IDs; a new ID that is renamed away again gains nothing here
             found[index] = max(min((after[new] - before[new] if new not in by_old else 0) for new in news[index]), 0)

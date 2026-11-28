@@ -21,7 +21,8 @@ and 47, and ruling 52).
   share one old ID split its loss: each claims the gain of its new IDs,
   one test at least, and the claims add up to the loss.
 - A cut row (delete or consolidate) takes the tests of its ID that the
-  batch removed; it must take one at least. A consolidate row merges: each
+  batch removed, after the claims of the rename rows of that ID; each cut
+  row must take one at least. A consolidate row merges: each
   of its new IDs gains exactly one test, and two or more consolidate rows
   that name one new ID share that test.
 - A restore row (retain, with ``restore_reason``) claims the arrivals of
@@ -115,7 +116,7 @@ class _Flow:
                 self.restores.setdefault(test_id, []).append(label)
             else:
                 self.others.add(test_id)
-        counts = rename_counts([row for _, row in renames], self.before, self.after, self.merged)
+        counts = rename_counts([row for _, row in renames], (self.before, self.after), self.merged, set(self.cuts))
         self.claimed.update(self.merged)
         for (label, row), count in zip(renames, counts.counts):
             self.out[row["id"]] += count
@@ -138,13 +139,14 @@ class _Flow:
         away again is no final ID, so its gain does not count (fails closed).
         """
         total = sum(count for _, _, count in rows)
-        self.out[old] = loss
-        if total != loss:
+        if old not in self.cuts:  # with a cut row, out keeps the claims, and the cut rows take the rest (_cut)
+            self.out[old] = loss
+        if old not in self.cuts and total != loss:
             keys = [one_line(label) for label, _, _ in rows]
             named = " and ".join(keys) if len(keys) < 3 else ", ".join(keys[:-1]) + f" and {keys[-1]}"
             self.split_lines.append(Problem(None, f"the rows {named} split the tests of {one_line(old)}: they claim "
-                                                  f"{total} tests, and batch {self.batch} took {loss} tests of that "
-                                                  "ID: a split claims each test of its old ID one time"))
+                                                  f"{_tests(total)}, and batch {self.batch} took {_tests(loss)} of "
+                                                  "that ID: a split claims each test of its old ID one time"))
         for label, row, _ in rows:
             for new in sorted(set(row["renamed_to"]) - {old}):
                 if new in self.renamed_away:
@@ -180,11 +182,27 @@ class _Flow:
         return removals + arrivals + self.split_lines
 
     def _cut(self, test_id: str, taken: int) -> None:
-        """The cut rows of an ID take the tests that the batch removed from it: one at least."""
-        if taken < 1 and self.after[test_id]:
-            for label, mark in self.cuts[test_id]:
-                self._row(label, f"the row {_CUT_VERBS[mark]} the test {one_line(test_id)}, and the test is still in "
-                                 f"the tests after batch {self.batch}")
+        """The cut rows of an ID take what the batch removed from it after the claims of its rename rows.
+
+        Each cut row takes one test at least (ruling 46, amended again). A cut
+        row whose test is still there, with no other row of its ID, gives the
+        old line; else the line says that the other rows claim each test.
+        """
+        rows = self.cuts[test_id]
+        if taken >= len(rows):
+            return
+        for label, mark in rows:
+            verb = _CUT_VERBS[mark]
+            if taken < 1 and self.after[test_id] and not self.out[test_id]:
+                self._row(label, f"the row {verb} the test {one_line(test_id)}, and the test is still in the tests "
+                                 f"after batch {self.batch}")
+            elif len(rows) == 1:
+                self._row(label, f"the row {verb} the test {one_line(test_id)}, and it takes no test: the other rows "
+                                 f"of batch {self.batch} claim each test of that ID that the batch took")
+            else:
+                self._row(label, f"the row {verb} the test {one_line(test_id)}, and the {len(rows)} cut rows of that "
+                                 f"ID take {max(taken, 0)} tests in batch {self.batch}: each cut row takes one test "
+                                 "at least")
 
     def _restore(self, test_id: str, left: int) -> None:
         """Ruling 47, amended: a restore claims the arrivals of its ID that no other row claims, one at least."""
@@ -288,6 +306,15 @@ def _row_of_the_batch(label: str, row: Mapping, context: _Batch) -> list[Problem
             problems.append(Problem(label, f"the new ID {one_line(new)} of renamed_to was already a test before "
                                            f"batch {batch}: a rename gives a test a new ID"))
     return problems
+
+
+def _tests(count: int) -> str:
+    """``1 test`` or ``N tests``.
+
+    >>> _tests(1), _tests(3)
+    ('1 test', '3 tests')
+    """
+    return f"{count} test{'' if count == 1 else 's'}"
 
 
 def _gone(test_id: str, before: int, after: int) -> str:
