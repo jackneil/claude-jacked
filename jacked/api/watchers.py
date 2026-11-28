@@ -8,7 +8,10 @@ import asyncio
 import logging
 import sqlite3
 import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from jacked.api import dashboard_digest, session_diff
 from jacked.api.websocket import WebSocketRegistry
@@ -18,44 +21,100 @@ from jacked.web.database import MAX_SESSION_STALENESS_MINUTES
 logger = logging.getLogger(__name__)
 
 
-async def session_accounts_watch_loop(app, interval: int = 3):
-    """Send ``sessions_changed`` for each visible change to the open sessions.
+# A failure that goes on for this many cycles in a row logs one WARNING:
+# about 30 s at the default 3 s cycle. A held lock or a busy writer can fail
+# a few cycles; 30 s with no update to an open page is a fault that a
+# person sees, and the push watchers are the only source of updates for it.
+WATCH_WARN_AFTER_FAILURES = 10
 
-    PRAGMA data_version (scoped to this loop's own connection) tells the loop
-    cheaply that another connection wrote to the database. After each such
-    write, a worker thread reads ``get_active_session_states`` with the
-    longest staleness window. ``jacked.api.session_diff`` compares the read
-    with the previous one. The loop broadcasts only when a session enters or
-    leaves the set, when a column that the page can show changes, or when an
-    idle session becomes active again (a resurrection).
 
-    The loop has no timer broadcast. A heartbeat inside an active session
-    sends nothing. The page removes a session that passes its own staleness
-    setting at that time, with no message from the server.
+@dataclass(frozen=True)
+class _WatchSpec:
+    """What one database watcher reads, compares and sends.
 
-    The loop reads the open sessions once before its first sleep. That read
-    seeds the comparison and sends nothing, so a change in the first
-    interval after start is a change from the seed and broadcasts. The loop
-    moves its data_version mark only after a read succeeds, so a read that
-    fails (for example ``database is locked``) is done again on the next
-    cycle and the change is not lost. When the seed read fails, the read
-    that seeds later also broadcasts once, because a change can land before
-    it.
-
-    A ``sqlite3`` error logs at DEBUG. Another error logs at WARNING the
-    first time that its type occurs, then at DEBUG until a cycle succeeds,
-    so an error that repeats does not log a warning every cycle.
-
-    >>> # Verified in tests/unit/test_session_watcher_broadcast.py
+    ``read(conn)`` runs in a worker thread and returns the current state.
+    ``diff(previous, current)`` returns the ``(event, payload)`` pairs of a
+    change. ``seed_events`` go out once when a failed seed read is followed
+    by a good one, because a change can land before it.
     """
-    db_obj = getattr(app.state, "db", None)
-    if db_obj is None:
-        return
+
+    name: str
+    source: str
+    read: Callable[[sqlite3.Connection], Any]
+    diff: Callable[[Any, Any], list[tuple[str, dict | None]]]
+    seed_events: tuple[tuple[str, dict | None], ...]
+
+
+def _error_kind(error: BaseException) -> str:
+    """The type of an error, and its SQLite code: never its text, which can
+    hold row values (emails, repo paths, tokens).
+
+    >>> _error_kind(ValueError("a@example.test"))
+    'ValueError'
+    >>> err = sqlite3.OperationalError("x")
+    >>> err.sqlite_errorname = "SQLITE_BUSY"
+    >>> _error_kind(err)
+    'OperationalError (SQLITE_BUSY)'
+    """
+    code = getattr(error, "sqlite_errorname", None)
+    return f"{type(error).__name__} ({code})" if isinstance(code, str) else type(error).__name__
+
+
+class _WatchLog:
+    """The log rule of a watcher: one helper, so the two loops cannot drift.
+
+    Each failed cycle logs at DEBUG. A new error type that is not a database
+    error warns at once, one time. A run of WATCH_WARN_AFTER_FAILURES failed
+    cycles warns once, and the next good cycle logs at INFO. Each line gives
+    the error type only (``_error_kind``).
+    """
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.failures = 0
+        self.warned_run = False
+        self.warned_kinds: set[type] = set()
+
+    def failed(self, error: Exception) -> None:
+        self.failures += 1
+        kind = _error_kind(error)
+        if not isinstance(error, sqlite3.Error) and type(error) not in self.warned_kinds:
+            self.warned_kinds.add(type(error))
+            logger.warning("%s error: %s", self.name, kind)
+        else:
+            logger.debug("%s error: %s", self.name, kind)
+        if self.failures >= WATCH_WARN_AFTER_FAILURES and not self.warned_run:
+            self.warned_run = True
+            logger.warning(
+                "%s failed %d cycles in a row: %s; the page gets no update until it reads again",
+                self.name, self.failures, kind,
+            )
+
+    def succeeded(self) -> None:
+        if self.warned_run:
+            logger.info("%s reads again after %d failed cycles", self.name, self.failures)
+        self.failures = 0
+        self.warned_run = False
+        self.warned_kinds.clear()
+
+
+async def _watch_database(app, db_obj, spec: _WatchSpec, interval: int) -> None:
+    """Run one database watcher: the seed, retry and log rule of both loops.
+
+    PRAGMA data_version (scoped to the watcher's own connection) tells it
+    cheaply that another connection wrote to the database. After each such
+    write, a worker thread reads the state (``spec.read``). The first read
+    seeds the comparison and sends nothing, so a change in the first
+    interval after start is a change from the seed and sends. The
+    data_version mark moves only after a read succeeds, so a read that fails
+    (for example ``database is locked``) is done again on the next cycle and
+    the change is not lost. When the seed read fails, the read that seeds
+    later sends ``spec.seed_events`` once. ``_WatchLog`` owns the log rule.
+    """
     db_path = getattr(db_obj, "db_path", None)
     if not db_path or not Path(db_path).exists():
         return
-
-    # Single raw connection: PRAGMA data_version is connection-scoped
+    # Single raw connection: PRAGMA data_version is connection-scoped.
     conn = sqlite3.connect(db_path, timeout=2.0, check_same_thread=False)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout = 5000")
@@ -63,60 +122,41 @@ async def session_accounts_watch_loop(app, interval: int = 3):
     def _data_version() -> int:
         return conn.execute("PRAGMA data_version").fetchone()[0]
 
-    def _read_states() -> list[dict]:
-        return db_obj.get_active_session_states(MAX_SESSION_STALENESS_MINUTES)
+    def _read() -> tuple[int, Any]:
+        return _data_version(), spec.read(conn)
 
-    last_data_version: int | None = None
-    previous: session_diff.Snapshot | None = None
-    warned_kinds: set[type] = set()
-    # True after a seed read fails: a change can land before the next read,
-    # so the read that seeds then broadcasts once.
-    seed_failed = False
+    state = {"version": None, "previous": None, "seeded": False, "seed_failed": False}
+    log = _WatchLog(spec.name)
 
     async def _cycle() -> None:
-        nonlocal last_data_version, previous, seed_failed
-        dv = await asyncio.to_thread(_data_version)
-        if previous is not None and dv == last_data_version:
+        if state["seeded"] and await asyncio.to_thread(_data_version) == state["version"]:
             return
-        current = session_diff.snapshot(await asyncio.to_thread(_read_states))
-        last_data_version = dv
-        if previous is None:
-            previous = current
-            if not seed_failed:
-                return
-            seed_failed = False
-            is_change = True
+        version, current = await asyncio.to_thread(_read)
+        state["version"] = version
+        if not state["seeded"]:
+            events = list(spec.seed_events) if state["seed_failed"] else []
+            state["seeded"], state["seed_failed"] = True, False
         else:
-            is_change = session_diff.changed(previous, current)
-            previous = current
-        if not is_change:
-            return
-
+            events = spec.diff(state["previous"], current)
+        state["previous"] = current
         registry: WebSocketRegistry = getattr(app.state, "ws_registry", None)
-        if registry and registry.client_count > 0:
-            await registry.broadcast("sessions_changed", source="session_watcher")
-            logger.debug(
-                "Open sessions changed: notified %d client(s)",
-                registry.client_count,
-            )
+        if not events or not registry or registry.client_count == 0:
+            return
+        for event, payload in events:
+            await registry.broadcast(event, payload, source=spec.source)
+        logger.debug(
+            "%s: notified %d client(s)",
+            ", ".join(name for name, _ in events), registry.client_count,
+        )
 
     async def _guarded_cycle() -> None:
-        nonlocal seed_failed
         try:
             await _cycle()
-        except sqlite3.Error as e:
-            seed_failed = seed_failed or previous is None
-            logger.debug("Session watcher DB error: %s", e)
-        except Exception as e:
-            seed_failed = seed_failed or previous is None
-            kind = type(e)
-            if kind in warned_kinds:
-                logger.debug("Session watcher error (repeated): %s", e)
-            else:
-                warned_kinds.add(kind)
-                logger.warning("Session watcher error: %s", e)
+        except Exception as e:  # each cycle is retried; _WatchLog logs it
+            state["seed_failed"] = state["seed_failed"] or not state["seeded"]
+            log.failed(e)
         else:
-            warned_kinds.clear()
+            log.succeeded()
 
     try:
         await _guarded_cycle()
@@ -128,6 +168,44 @@ async def session_accounts_watch_loop(app, interval: int = 3):
             conn.close()
         except Exception:
             pass
+
+
+async def session_accounts_watch_loop(app, interval: int = 3):
+    """Send ``sessions_changed`` for each visible change to the open sessions.
+
+    After each write to the database (``_watch_database``), a worker thread
+    reads ``get_active_session_states`` with the longest staleness window.
+    ``jacked.api.session_diff`` compares the read with the previous one. The
+    loop broadcasts only when a session enters or leaves the set, when a
+    column that the page can show changes, or when an idle session becomes
+    active again (a resurrection).
+
+    The loop has no timer broadcast. A heartbeat inside an active session
+    sends nothing. The page removes a session that passes its own staleness
+    setting at that time, with no message from the server, and reads the
+    session states again one floor after a shown activity time
+    (``session_diff``).
+
+    The seed, retry and log rules are those of ``_watch_database``: when the
+    seed read fails, the read that seeds later broadcasts once.
+
+    >>> # Verified in tests/unit/test_session_watcher_broadcast.py
+    """
+    db_obj = getattr(app.state, "db", None)
+    if db_obj is None:
+        return
+
+    def _read(_conn) -> session_diff.Snapshot:
+        return session_diff.snapshot(db_obj.get_active_session_states(MAX_SESSION_STALENESS_MINUTES))
+
+    def _diff(previous, current) -> list[tuple[str, dict | None]]:
+        return [("sessions_changed", None)] if session_diff.changed(previous, current) else []
+
+    spec = _WatchSpec(
+        name="Session watcher", source="session_watcher", read=_read, diff=_diff,
+        seed_events=(("sessions_changed", None),),
+    )
+    await _watch_database(app, db_obj, spec, interval)
 
 
 async def logs_watch_loop(app, interval: int = 3):
@@ -218,9 +296,8 @@ async def accounts_watch_loop(app, interval: int = 3):
 
     The writers of these tables are the API routes, the CLI and other
     jacked processes, so the loop watches the database file and not one
-    write path. PRAGMA data_version (scoped to this loop's own connection,
-    as in ``logs_watch_loop``) tells the loop that another connection
-    wrote. After each such write, a worker thread reads three digests from
+    write path (``_watch_database``). After each write by another
+    connection, a worker thread reads three digests from
     ``jacked.api.dashboard_digest``:
 
     * ``accounts_changed``: the account rows
@@ -241,109 +318,44 @@ async def accounts_watch_loop(app, interval: int = 3):
     own digest changed. The events carry no value (the usage event carries
     only account ids): each page refetches.
 
-    The seed, retry and failed-seed rules are those of
-    ``session_accounts_watch_loop``. The first read seeds the digests and
-    sends nothing. The data_version mark moves only after a read succeeds,
-    so a failed read is done again on the next cycle. When the seed read
-    fails, the read that seeds later sends ``accounts_changed``,
-    ``swap_log_changed`` and ``decision_log_entry`` once, because a
-    change can land before it.
+    The seed, retry and log rules are those of ``_watch_database``. When
+    the seed read fails, the read that seeds later sends
+    ``accounts_changed``, ``swap_log_changed`` and ``decision_log_entry``
+    once, because a change can land before it.
 
     >>> # Verified in tests/unit/test_dashboard_push_events.py
     """
     db_obj = getattr(app.state, "db", None)
     if db_obj is None:
         return
-    db_path = getattr(db_obj, "db_path", None)
-    if not db_path or not Path(db_path).exists():
-        return
 
-    conn = sqlite3.connect(db_path, timeout=2.0, check_same_thread=False)
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout = 5000")
-
-    def _data_version() -> int:
-        return conn.execute("PRAGMA data_version").fetchone()[0]
-
-    def _read() -> tuple[int, dict[str, object]]:
-        dv = _data_version()
+    def _read(conn: sqlite3.Connection) -> dict[str, object]:
         accounts = db_obj.list_accounts(include_inactive=True)
         swaps = conn.execute(dashboard_digest.SWAP_LOG_DIGEST_SQL).fetchall()
         decisions = conn.execute(dashboard_digest.SWAP_DECISION_DIGEST_SQL).fetchall()
-        return dv, {
+        return {
             "accounts": dashboard_digest.accounts_snapshot(accounts),
             "swap_log_changed": dashboard_digest.rows_digest(swaps),
             "decision_log_entry": dashboard_digest.rows_digest(decisions),
         }
 
-    last_data_version: int | None = None
-    previous: dict[str, object] | None = None
-    seed_failed = False
-    warned_kinds: set[type] = set()
-
-    async def _cycle() -> None:
-        nonlocal last_data_version, previous, seed_failed
-        if previous is not None:
-            if await asyncio.to_thread(_data_version) == last_data_version:
-                return
-        dv, current = await asyncio.to_thread(_read)
-        last_data_version = dv
+    def _diff(previous, current) -> list[tuple[str, dict | None]]:
         events: list[tuple[str, dict | None]] = []
-        if previous is None:
-            if seed_failed:
-                events = [("accounts_changed", None), ("swap_log_changed", None),
-                          ("decision_log_entry", None)]
-            seed_failed = False
-        else:
-            rebuild, usage_ids = dashboard_digest.account_changes(
-                previous["accounts"], current["accounts"]
-            )
-            if rebuild:
-                events.append(("accounts_changed", None))
-            elif usage_ids:
-                events.append(("accounts_usage_changed", {"account_ids": usage_ids}))
-            for name in ("swap_log_changed", "decision_log_entry"):
-                if current[name] != previous[name]:
-                    events.append((name, None))
-        previous = current
+        rebuild, usage_ids = dashboard_digest.account_changes(previous["accounts"], current["accounts"])
+        if rebuild:
+            events.append(("accounts_changed", None))
+        elif usage_ids:
+            events.append(("accounts_usage_changed", {"account_ids": usage_ids}))
+        for name in ("swap_log_changed", "decision_log_entry"):
+            if current[name] != previous[name]:
+                events.append((name, None))
+        return events
 
-        registry: WebSocketRegistry = getattr(app.state, "ws_registry", None)
-        if not events or not registry or registry.client_count == 0:
-            return
-        for event, payload in events:
-            await registry.broadcast(event, payload, source="accounts_watcher")
-        logger.debug(
-            "%s: notified %d client(s)",
-            ", ".join(name for name, _ in events),
-            registry.client_count,
-        )
-
-    async def _guarded_cycle() -> None:
-        nonlocal seed_failed
-        try:
-            await _cycle()
-        except Exception as e:
-            seed_failed = seed_failed or previous is None
-            kind = type(e)
-            if isinstance(e, sqlite3.Error) or kind in warned_kinds:
-                logger.debug("Accounts watcher error: %s", e)
-            else:
-                warned_kinds.add(kind)
-                # The type only: the text of an error can hold row values.
-                logger.warning("Accounts watcher error: %s", kind.__name__)
-        else:
-            warned_kinds.clear()
-
-    try:
-        await _guarded_cycle()
-        while True:
-            await asyncio.sleep(interval)
-            await _guarded_cycle()
-    finally:
-        try:
-            conn.close()
-        except Exception:
-            pass
+    spec = _WatchSpec(
+        name="Accounts watcher", source="accounts_watcher", read=_read, diff=_diff,
+        seed_events=(("accounts_changed", None), ("swap_log_changed", None), ("decision_log_entry", None)),
+    )
+    await _watch_database(app, db_obj, spec, interval)
 
 
 def _any_claude_process_alive() -> bool:

@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 
 from jacked.api import dashboard_digest, session_observer, watchers
 from jacked.web.database import Database
+from tests._watcher_driver import drive
 
 
 @pytest.fixture
@@ -74,24 +75,9 @@ def _drive_accounts(db, actions, idle_cycles=3, *, quiet_first_cycle=True):
 
 def _drive_accounts_calls(db, actions, idle_cycles=3, *, quiet_first_cycle=True):
     """As _drive_accounts, but return (event, payload) for each broadcast."""
-    registry = _registry()
-    app = SimpleNamespace(state=SimpleNamespace(db=db, ws_registry=registry))
-    script = ([None] if quiet_first_cycle else []) + list(actions)
-    script += [None] * idle_cycles
-    real_sleep = asyncio.sleep
-
-    async def _sleep(_seconds):
-        if not script:
-            raise asyncio.CancelledError
-        action = script.pop(0)
-        if action is not None:
-            await asyncio.to_thread(action)
-        await real_sleep(0)
-
-    with patch.object(watchers.asyncio, "sleep", _sleep):
-        with pytest.raises(asyncio.CancelledError):
-            asyncio.run(watchers.accounts_watch_loop(app, interval=0))
-    return [c.args for c in registry.broadcast.await_args_list]
+    calls = drive(watchers.accounts_watch_loop, db, actions, idle_cycles,
+                  quiet_first_cycle=quiet_first_cycle)
+    return [c.args for c in calls]
 
 
 # ---------------------------------------------------------------------------
@@ -292,24 +278,8 @@ def test_an_auto_swap_tick_row_sends_no_second_decision_log_entry(db):
 
 def test_the_events_carry_no_value(db):
     account_id = _account(db)
-    registry = _registry()
-    app = SimpleNamespace(state=SimpleNamespace(db=db, ws_registry=registry))
-    script = [None, _raw(db, "UPDATE accounts SET display_name = 'X' WHERE id = ?",
-                         (account_id,)), None]
-    real_sleep = asyncio.sleep
-
-    async def _sleep(_seconds):
-        if not script:
-            raise asyncio.CancelledError
-        action = script.pop(0)
-        if action is not None:
-            await asyncio.to_thread(action)
-        await real_sleep(0)
-
-    with patch.object(watchers.asyncio, "sleep", _sleep):
-        with pytest.raises(asyncio.CancelledError):
-            asyncio.run(watchers.accounts_watch_loop(app, interval=0))
-    (call,) = registry.broadcast.await_args_list
+    (call,) = drive(watchers.accounts_watch_loop, db, [
+        _raw(db, "UPDATE accounts SET display_name = 'X' WHERE id = ?", (account_id,))], idle_cycles=1)
     assert call.args == ("accounts_changed", None)
     assert call.kwargs == {"source": "accounts_watcher"}
 

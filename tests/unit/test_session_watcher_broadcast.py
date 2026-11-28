@@ -10,15 +10,15 @@ the loop return at once.
 import asyncio
 import logging
 import sqlite3
-import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from jacked.api import session_diff, watchers
 from jacked.web.database import Database
+from tests._watcher_driver import drive
 
 
 @pytest.fixture
@@ -47,40 +47,9 @@ def _session(db, session_id, account_id=1, *, idle_minutes=1.0, **fields):
 
 
 def _drive(db, actions, idle_cycles=3, *, quiet_first_cycle=True):
-    """Run the loop: one quiet cycle, each action in its own cycle, then idle.
-
-    The loop seeds before its first sleep. With ``quiet_first_cycle`` False,
-    the first action runs inside the first sleep, between the seed and the
-    first tick. Each action runs in a worker thread (the Database refuses
-    the event loop). The return value is the list of broadcast calls.
-    """
-    registry = MagicMock()
-    registry.client_count = 1
-    registry.broadcast = AsyncMock()
-    app = SimpleNamespace(state=SimpleNamespace(db=db, ws_registry=registry))
-    script = ([None] if quiet_first_cycle else []) + list(actions)
-    script += [None] * idle_cycles
-    real_sleep = asyncio.sleep
-    # A fake wall clock: each cycle is 3 s, so a timer-based broadcast
-    # (the removed 60 s force) would show up in these tests.
-    clock = {"now": 1_800_000_000.0}
-
-    async def _sleep(_seconds):
-        if not script:
-            raise asyncio.CancelledError
-        clock["now"] += 3.0
-        action = script.pop(0)
-        if action is not None:
-            await asyncio.to_thread(action)
-        await real_sleep(0)
-
-    with (
-        patch.object(watchers.asyncio, "sleep", _sleep),
-        patch.object(time, "time", lambda: clock["now"]),
-    ):
-        with pytest.raises(asyncio.CancelledError):
-            asyncio.run(watchers.session_accounts_watch_loop(app, interval=0))
-    return registry.broadcast.await_args_list
+    """Run the session loop with the shared driver (tests/_watcher_driver.py)."""
+    return drive(watchers.session_accounts_watch_loop, db, actions, idle_cycles,
+                 quiet_first_cycle=quiet_first_cycle)
 
 
 def _sessions_changed(calls):
@@ -358,7 +327,8 @@ def test_close_dead_sessions_reaches_the_page_as_one_broadcast(db):
 def test_a_repeated_error_logs_one_warning_until_a_cycle_succeeds(
     db, monkeypatch, caplog
 ):
-    """Each error type warns once, then logs at DEBUG until a cycle succeeds."""
+    """Each error type warns once with its type only, then logs at DEBUG
+    until a cycle succeeds. The text of the error never reaches the log."""
     _session(db, "sess-old")
     real = db.get_active_session_states
     # Call 1 is the seed. Calls 1-3 and 5 fail with one type, call 4 with
@@ -383,16 +353,17 @@ def test_a_repeated_error_logs_one_warning_until_a_cycle_succeeds(
         if r.name == watchers.logger.name and r.levelno == logging.WARNING
     ]
     assert warnings == [
-        "Session watcher error: boom",
-        "Session watcher error: boom",
-        "Session watcher error: boom",
+        "Session watcher error: RuntimeError",
+        "Session watcher error: ValueError",
+        "Session watcher error: RuntimeError",
     ]
     repeated = [
         r for r in caplog.records
         if r.name == watchers.logger.name and r.levelno == logging.DEBUG
-        and "repeated" in r.getMessage()
+        and r.getMessage() == "Session watcher error: RuntimeError"
     ]
     assert len(repeated) == 3
+    assert "boom" not in caplog.text
     # The seed failed, so the read that seeds sends once; the write sends once.
     assert len(_sessions_changed(calls)) == 2
 

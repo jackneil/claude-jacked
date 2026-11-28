@@ -137,7 +137,18 @@ SWAP_DECISION_DIGEST_SQL = (
 AccountSnapshot = tuple[tuple[Any, str, str], ...]
 
 
-def _hash(value: Any) -> str:
+def stable_hash(value: Any) -> str:
+    """The SHA-256 of the sorted, compact JSON form of a value.
+
+    The digests of the accounts watcher and ``session_diff`` use it, so the
+    two compare rows the same way. A value with no JSON form (a datetime)
+    goes in as its text.
+
+    >>> stable_hash({"b": 1, "a": [None]}) == stable_hash({"a": [None], "b": 1})
+    True
+    >>> len(stable_hash([]))
+    64
+    """
     payload = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -173,7 +184,7 @@ def accounts_snapshot(rows: Iterable[dict]) -> AccountSnapshot:
     snapshot = []
     for row in rows:
         other, usage = _split(row)
-        snapshot.append((row.get("id"), _hash(other), _hash(usage)))
+        snapshot.append((row.get("id"), stable_hash(other), stable_hash(usage)))
     return tuple(snapshot)
 
 

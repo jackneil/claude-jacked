@@ -54,11 +54,10 @@ True
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 
+from jacked.api.dashboard_digest import stable_hash
 from jacked.web.database import MIN_SESSION_STALENESS_MINUTES
 
 # Columns that change on each heartbeat or observation. The module
@@ -69,9 +68,7 @@ Snapshot = dict[str, tuple[str, str | None]]
 
 
 def _row_hash(row: Mapping) -> str:
-    kept = {k: v for k, v in row.items() if k not in EVENT_TIME_COLUMNS}
-    text = json.dumps(kept, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return stable_hash({k: v for k, v in row.items() if k not in EVENT_TIME_COLUMNS})
 
 
 def snapshot(rows: Iterable[Mapping]) -> Snapshot:
