@@ -772,7 +772,8 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
   - The one change that the history allows is the restore of a cut test. The old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
   - This check reads only git, so it gives one result in each clone that holds the commits of the branch.
   - A shallow clone does not hold those commits. Then `ledger verify` gives one line with the fix: `git fetch --unshallow`, or `fetch-depth: 0` in `actions/checkout`.
-- The ledger, its baseline evidence and its proof patches must hold no home path, host name or login of this machine.
+- The ledger, its baseline evidence and its proof patches must hold no home path or host name of the machine that runs `ledger verify`.
+  - `ids` and `ledger baseline` write the ledger and the evidence, so they also refuse the login of the machine in a path.
 - `ledger verify` reads the ledger, the baseline evidence and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.
 
 `jacked tests collect --runner NAME -- LISTCMD...` runs the list command of a runner on a clean tree. It stores the test IDs of the listing as an ID collection. The collection holds the tree, the folder and the SHA-256 of the command. `collect` prints the collection ID as its last line. A listing with an error line stores nothing, and the line names the line number, never the text.

@@ -14,7 +14,7 @@ import json
 
 import pytest
 
-from jacked.testdiet import baseline, baseline_file, ledger, privacy
+from jacked.testdiet import baseline, baseline_file, ledger, ledger_rows, privacy
 from jacked.testdiet.ledger_model import Check
 from jacked.testdiet.privacy import Machine
 from tests._testdiet import git, make_case
@@ -31,8 +31,10 @@ from tests.unit.test_testdiet_collect import (
 from tests.unit.test_testdiet_ledger import (
     BASE_TESTS,
     FAKE_MACHINE,
+    KEEPER,
     NO_EVIDENCE,
     RUN_FOLDER,
+    SUBJECT,
     World,
     _write_ledger,
     commit_all,
@@ -379,16 +381,43 @@ def test_ids_of_a_ledger_that_needs_no_evidence_keeps_its_pass_line(world):
     assert result.stderr.splitlines() == ["jacked tests: batch 1 checked; commit the ledger before the next collect."]
 
 
-def test_a_test_path_with_the_login_of_the_verifying_machine_as_a_folder_is_a_hit(world, monkeypatch):
-    # The check of every run file reads the private values of the machine that runs verify. A hosted runner logs
-    # in as "runner", so a test in a folder "runner" is a hit there, in the evidence (which holds each test of the
-    # baseline) as in a row of the ledger. This pins the rule as it is; the lead rules on a change of it.
+GITHUB = Machine(host="fv-az1234-56", login="runner", home="/home/runner")
+RUNNER_TEST = "tests/runner/test_a.py::test_x"
+
+
+def _runner_world(world: World) -> dict:
+    """A ready ledger whose evidence, row and proof patch each name a test in a folder "runner"."""
     run_id = record(world, "20261126T110000",
                     tests=[*(make_case(test_id, file, 1.0, state) for test_id, file, state in BASE_TESTS),
-                           make_case("tests/runner/test_a.py::test_x", "tests/runner/test_a.py", 1.0)])
-    value = make_ledger(world, [covered_row(world)], baseline_run=run_id)
+                           make_case(RUNNER_TEST, "tests/runner/test_a.py", 1.0)])
+    row = prove(world, make_row("R001", SUBJECT, keeper=KEEPER, detects=f"the same as {RUNNER_TEST}"),
+                subject="failed", keeper="failed", patch=b"--- a/tests/runner/test_a.py\n+++ b/tests/runner/test_a.py\n")
+    value = make_ledger(world, [row], baseline_run=run_id)
     assert ledger.verify_ledger(value, world.place) == []
-    monkeypatch.setattr(privacy, "machine_values", lambda: Machine(host="fv-az1234-56", login="runner",
-                                                                   home="/home/runner"))
+    return value
+
+
+def test_a_test_path_with_the_login_of_a_hosted_runner_passes_verify_on_that_runner(world, monkeypatch):
+    # The lead's ruling: at verify, each run file (the ledger, the evidence, a proof patch) gets only the home-path and
+    # host-name check of the machine that runs verify. The full check runs where the file is written. A GitHub-hosted
+    # runner logs in as "runner", so a test in a folder "runner" is not a private value there.
+    value = _runner_world(world)
+    monkeypatch.setattr(privacy, "machine_values", lambda: GITHUB)
+    assert ledger.verify_ledger(value, world.place) == []
+
+
+def test_verify_on_a_hosted_runner_still_refuses_its_home_path(world, monkeypatch):
+    value = _runner_world(world)
+    monkeypatch.setattr(privacy, "machine_values", lambda: GITHUB)
+    value["rows"][0]["detects"] = "see /home/runner/work/notes"
     problems = ledger.verify_ledger(value, world.place)
-    assert texts(problems, None) == ["the baseline evidence holds a private value of this machine"]
+    assert "the field detects holds a private value of this machine" in texts(problems, "R001")
+
+
+def test_ids_runs_the_full_check_so_the_login_in_a_path_is_refused_where_the_ledger_is_written(world, monkeypatch):
+    monkeypatch.setattr(privacy, "machine_values", lambda: GITHUB)
+    row = make_row("R001", SUBJECT, mark="retain", kind=None, detects=f"the same as {RUNNER_TEST}")
+    check = Check(ledger=make_ledger(None, [row]), place=world.place, writes=True)
+    ledger_rows.check_static(check, world.top)
+    assert "the field detects holds a private value of this machine" in [p.text for p in check.problems]
+    assert ledger_rows.static_problems(make_ledger(None, [row]), world.top) == []

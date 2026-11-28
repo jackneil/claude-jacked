@@ -44,7 +44,7 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
 
     It never raises: a check that cannot run is a problem too.
     """
-    check = Check(ledger=ledger, place=place)
+    check = Check(ledger=ledger, place=place, writes=True)  # ids writes the ledger: the full privacy check
     found: list[Problem] = []
     base = _Baseline(place, ledger, sides.runs)
     try:

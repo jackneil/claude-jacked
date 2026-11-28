@@ -135,7 +135,8 @@ def patch_problem(ledger_dir: Path, key, proof: Mapping, head: tuple[Path, str] 
         data = committed
     if hashlib.sha256(data).hexdigest() != proof.get("patch_sha"):
         return "the proof patch file does not match patch_sha"
-    if privacy.private_hits(data.decode("utf-8", "replace"), privacy.machine_values(), allowed=LEDGER_WORDS):
+    # verify reads it, so the home path and the host name of this machine (privacy.verify_values).
+    if privacy.private_hits(data.decode("utf-8", "replace"), privacy.verify_values(), allowed=LEDGER_WORDS):
         return "the proof patch file holds a private value of this machine"
     return None
 

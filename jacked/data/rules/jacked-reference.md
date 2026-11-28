@@ -251,7 +251,9 @@ jacked tests ids --before REF --after REF --ledger PATH --batch N
     - Two trees of the chain of batches can differ only in the files of the run: `ledger.json`, `report.html`, `baseline.json` and `proofs/<key>.patch`. Each other path is a problem, also a path in the run folder.
     - The tree of HEAD must be the after tree of the last batch, modulo the same run files. So a commit after the last `ids` that changes a test or any other file is a problem. Check such a change in a batch of its own. The line of the problem names the two trees.
     - A ledger with no batch entry ties HEAD to `base_tree` in the same way. So a ledger cannot pass because it has no entry.
-  - A value of the ledger or of a patch that holds the home path, the host name or the login of this machine is a problem. The line names the field, never the value.
+  - A value of the ledger, of a patch or of the baseline evidence that holds the home path or the host name of this machine is a problem. The line names the field, never the value.
+    - `ledger verify` looks for the home path and the host name only, because it can run on another machine. A hosted CI runner logs in as `runner`, so a test folder named `runner` is not a problem there.
+    - `ids` and `ledger baseline` write the ledger and the evidence, so they look for the login of the machine too. The SHA-256 in the ledger finds a later edit of a file.
 - `jacked tests ledger baseline PATH` writes the baseline evidence of the ledger at `PATH`. That is the file `baseline.json` of its run folder, and its SHA-256 in the ledger field `baseline_sha`.
   - The evidence holds what the baseline checks read: the run, its runner, folder, commit, tree and command, each case of the run, and each other recorded run of the base tree. It has no size limit.
   - `ids` writes the evidence at its first batch when a row needs the baseline. Run `ledger baseline` for a ledger with no batch, for example when each cut is `proposed`. Run it again after a change of `baseline_run`.

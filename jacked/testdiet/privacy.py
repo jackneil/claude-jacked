@@ -98,6 +98,19 @@ def redact(text: str, machine: Machine, *, allowed: frozenset[str] = frozenset()
     return text
 
 
+def verify_values() -> Machine:
+    """The private values that ``ledger verify`` looks for in a run file: the home path and the host name.
+
+    The full check (the login too) runs where a file is written, on the
+    machine that records it (``machine_values``). verify can run on another
+    machine, and a hosted CI runner logs in as "runner", so a test folder
+    named "runner" is not a hit there. The SHA-256 in the ledger finds a
+    later edit of a file.
+    """
+    found = machine_values()
+    return Machine(host=found.host, login="", home=found.home)
+
+
 def machine_values() -> Machine:
     """Return the private values of this machine: the host, the login and the home. Never print them.
 

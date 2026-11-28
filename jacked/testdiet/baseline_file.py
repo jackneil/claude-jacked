@@ -77,9 +77,15 @@ def evidence_bytes(value: Mapping) -> bytes:
     return (json.dumps(value, indent=1, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
 
 
-def private_line(data: bytes) -> str | None:
-    """The line for evidence that holds a private value of this machine, else None."""
-    if privacy.private_hits(data.decode("utf-8", "replace"), privacy.machine_values(), allowed=_WORDS):
+def private_line(data: bytes, *, writes: bool = False) -> str | None:
+    """The line for evidence that holds a private value of this machine, else None.
+
+    ``writes`` is True for the writer, which looks for each private value of
+    the machine that records the run. verify looks for the home path and the
+    host name only (``privacy.verify_values``).
+    """
+    machine = privacy.machine_values() if writes else privacy.verify_values()
+    if privacy.private_hits(data.decode("utf-8", "replace"), machine, allowed=_WORDS):
         return "the baseline evidence holds a private value of this machine"
     return None
 

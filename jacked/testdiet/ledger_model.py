@@ -129,6 +129,7 @@ class Check:
     final_tree: str | None = None
     baseline: object | None = None
     runs: list | None = None
+    writes: bool = False  # True in ids, which writes the ledger: the full privacy check runs (privacy.verify_values)
 
     def add(self, row: str | None, text: str) -> None:
         self.problems.append(Problem(row, text))

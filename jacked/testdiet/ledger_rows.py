@@ -270,8 +270,12 @@ def _failing_sets(check: Check) -> None:
 
 
 def _privacy(check: Check, rows: list) -> None:
-    """A value of the ledger that holds a private value of this machine: the field name, never the value."""
-    machine = privacy.machine_values()
+    """A value of the ledger that holds a private value of this machine: the field name, never the value.
+
+    ``ids`` writes the ledger, so it looks for each private value; verify
+    looks for the home path and the host name only (``privacy.verify_values``).
+    """
+    machine = privacy.machine_values() if check.writes else privacy.verify_values()
     for name in sorted((n for n in check.ledger if n != "rows"), key=str):
         if private_fields(name, machine) or private_fields(check.ledger[name], machine):
             check.add(None, f"the field {_field_name(name)} holds a private value of this machine")

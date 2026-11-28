@@ -132,7 +132,7 @@ def write_evidence(store_path: Path, runs: Sequence[RunMeta] | None, place: tupl
     if found is None:
         return f"{reason}, so the baseline evidence cannot be written"
     data = baseline_file.evidence_bytes(baseline_file.to_evidence(found, value))
-    line = baseline_file.private_line(data)
+    line = baseline_file.private_line(data, writes=True)
     if line is not None:
         return line
     try:
