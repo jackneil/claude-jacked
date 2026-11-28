@@ -472,7 +472,10 @@ def test_the_cli_call_has_the_flags_of_every_tailscale_call(monkeypatch):
         text=True,
         timeout=serve_forward.CLI_TIMEOUT_SECONDS,
         creationflags=tailscale_cli.NO_WINDOW,
+        env=mock.ANY,
     )
+    # Compare one key only: a failed compare of the whole env would print every variable.
+    assert run.call_args.kwargs["env"].get("TAILSCALE_BE_CLI") == "1"
 
 
 def test_the_service_port_is_the_bound_port_else_jacked_port(monkeypatch):
@@ -499,6 +502,7 @@ def test_the_public_helpers_read_the_service_port(tailscale_serve_config):
         "unreadable_store": False,
         "cli_not_found": False,
         "cli_signs": [],
+        "cli_unchecked": [],
         "cli_folders": [],
         "cli_fix": None,
     }
@@ -562,7 +566,11 @@ def test_no_cli_anywhere_gives_none(monkeypatch):
 @pytest.mark.parametrize(
     ("platform", "program_files", "expected"),
     [
-        ("darwin", None, ["/Applications/Tailscale.app/Contents/MacOS/Tailscale"]),
+        (
+            "darwin",
+            None,
+            ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/home/owner/Applications/Tailscale.app/Contents/MacOS/Tailscale"],
+        ),
         ("win32", r"D:\Apps", [r"D:\Apps\Tailscale\tailscale.exe", r"C:\Program Files\Tailscale\tailscale.exe"]),
         ("win32", None, [r"C:\Program Files\Tailscale\tailscale.exe"]),
         ("linux", None, list(tailscale_cli._LINUX_CLI_PATHS)),
@@ -571,6 +579,7 @@ def test_no_cli_anywhere_gives_none(monkeypatch):
 def test_the_installer_folders_of_each_platform(monkeypatch, platform, program_files, expected):
     # Patch the module under test only: tailscale_cli.sys, not the process-wide sys.
     monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setenv("HOME", "/home/owner")
     if program_files:
         monkeypatch.setenv("ProgramFiles", program_files)
     else:

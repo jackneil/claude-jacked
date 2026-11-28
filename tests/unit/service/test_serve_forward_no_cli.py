@@ -11,6 +11,7 @@ import logging
 import pytest
 
 from jacked.service import serve_fix, serve_forward, tailscale_cli
+from jacked.service.tailscale_cli import Sign
 from jacked.service.serve_forward import FORWARDED, NOT_FORWARDED, UNKNOWN, SeenStore
 
 from tests.unit.service.serve_fakes import (  # noqa: F401 - shared fakes
@@ -40,10 +41,13 @@ def store(tmp_path):
 # --- evidence that no tailscaled runs (S-F3, L-F2) ------------------------------
 
 
-def _signs(monkeypatch, *found):
-    """The tailscaled evidence (installer path, LocalAPI socket, app bundle, service)."""
-    from jacked.service import tailscale_cli
+SOCKET = Sign("LocalAPI socket", "/run/tailscale/tailscaled.sock")
+BINARY = Sign("tailscaled binary", "/usr/sbin/tailscaled")
+UNCHECKED = Sign("LocalAPI socket", "/run/tailscale/tailscaled.sock", "PermissionError")
 
+
+def _signs(monkeypatch, *found):
+    """The tailscaled evidence (``tailscale_cli.Sign``: an installer path, a socket, a state folder, ...)."""
     monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: found)
 
 
@@ -93,7 +97,7 @@ def test_a_check_with_another_answer_between_two_misses_starts_again(store):
 def test_no_cli_with_a_sign_of_tailscaled_keeps_a_stored_forward(store, tmp_path, monkeypatch, caplog):
     """L-F2: the CLI exists but this process does not find it (a service
     PATH without /snap/bin, a refused installer path). That is no answer."""
-    _signs(monkeypatch, "LocalAPI socket")
+    _signs(monkeypatch, SOCKET)
     caplog.set_level(logging.INFO, logger=LOGGER)
     _probe(_answer(TOP_LEVEL_TCP), _Clock(), store).state(PORT)
     clock = _Clock()
@@ -103,14 +107,15 @@ def test_no_cli_with_a_sign_of_tailscaled_keeps_a_stored_forward(store, tmp_path
     assert _stored(tmp_path).exists()
     warned = [r for r in caplog.records if r.levelno == logging.WARNING and "found no tailscale CLI" in r.getMessage()]
     assert len(warned) == 1
-    assert "LocalAPI socket" in warned[0].getMessage()
+    assert "it found these Tailscale files: LocalAPI socket /run/tailscale/tailscaled.sock." in warned[0].getMessage()
+    assert "Tailscale is on this machine" not in warned[0].getMessage()  # R4-b: a file is not an install
     # R3-b: the log and the card use the same folders and the same fix text.
     assert ", ".join(tailscale_cli.cli_folders()) in warned[0].getMessage()
     assert tailscale_cli.cli_fix() in warned[0].getMessage()
 
 
 def test_no_cli_with_a_sign_and_no_forward_seen_is_unknown(monkeypatch):
-    _signs(monkeypatch, "app bundle")
+    _signs(monkeypatch, Sign("app bundle", "/Applications/Tailscale.app"))
     clock = _Clock()
 
     assert _reads(_probe(_no_cli, clock), clock, 2) == [UNKNOWN, UNKNOWN]
@@ -136,15 +141,17 @@ def _kept_by(monkeypatch, store, run):
 
 
 def test_the_card_fix_of_no_cli_found_names_the_signs_the_folders_and_the_fix(store, monkeypatch):
-    _signs(monkeypatch, "tailscaled binary /usr/sbin/tailscaled")
+    _signs(monkeypatch, BINARY, UNCHECKED)
 
     fix = _kept_by(monkeypatch, store, _no_cli)
 
     assert fix["kept"] is True and fix["cli_not_found"] is True
-    assert fix["kept_reason"] == "jacked found no tailscale CLI, but Tailscale is on this machine"
+    assert fix["kept_reason"] == "jacked found no tailscale CLI, and it cannot prove that Tailscale is not on this machine"
+    # R4-b: the signs that jacked found, apart from the paths that it could not check.
     assert fix["cli_signs"] == ["tailscaled binary /usr/sbin/tailscaled"]
+    assert fix["cli_unchecked"] == ["LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)"]
     assert fix["cli_folders"] == tailscale_cli.cli_folders()
-    assert fix["cli_fix"] == tailscale_cli.cli_fix()
+    assert fix["cli_fix"] == tailscale_cli.cli_fix(fix["cli_folders"])
     assert fix["off"] == [f"tailscale serve --tcp={PORT} off"]
 
 
@@ -153,4 +160,65 @@ def test_another_kept_cause_has_no_cli_fix(store, monkeypatch, run):
     fix = _kept_by(monkeypatch, store, run)
 
     assert fix["kept"] is True and fix["cli_not_found"] is False
-    assert fix["cli_signs"] == [] and fix["cli_folders"] == [] and fix["cli_fix"] is None
+    assert fix["cli_signs"] == [] and fix["cli_unchecked"] == [] and fix["cli_folders"] == [] and fix["cli_fix"] is None
+
+
+# --- R4-h (SIGNS-1): the signs of the check, kept on the probe -------------------
+
+
+def test_the_log_and_the_card_name_the_signs_that_decided_the_check(store, monkeypatch, caplog):
+    """A socket that is gone by the time of the GET: the WARNING and the card
+    still name the sign that decided the state, and the GET does no scan."""
+    reads = []
+
+    def signs():
+        reads.append(1)
+        return (SOCKET,) if len(reads) == 1 else ()
+
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", signs)
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+
+    fix = _kept_by(monkeypatch, store, _no_cli)
+
+    warned = [r.getMessage() for r in caplog.records if "found no tailscale CLI" in r.getMessage()]
+    assert len(warned) == 1 and "LocalAPI socket /run/tailscale/tailscaled.sock" in warned[0]
+    assert fix["cli_signs"] == ["LocalAPI socket /run/tailscale/tailscaled.sock"]
+    assert len(reads) == 1, "the WARNING or the card scanned again"
+
+    def no_scan():
+        raise AssertionError("a GET must not scan the file system")
+
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", no_scan)
+    assert serve_fix.raw_tcp_forward_fix()["cli_signs"] == ["LocalAPI socket /run/tailscale/tailscaled.sock"]
+
+
+def test_a_path_that_jacked_could_not_check_is_not_named_as_found(store, monkeypatch, caplog):
+    _signs(monkeypatch, UNCHECKED)
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+
+    fix = _kept_by(monkeypatch, store, _no_cli)
+
+    (warned,) = [r.getMessage() for r in caplog.records if "found no tailscale CLI" in r.getMessage()]
+    assert "it could not check these paths: LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)." in warned
+    assert "found these Tailscale files" not in warned
+    assert fix["cli_signs"] == [] and fix["cli_unchecked"] == [str(UNCHECKED)]
+
+
+def test_a_viewer_that_did_not_come_through_this_machine_gets_no_paths(store, monkeypatch):
+    """The GET is readable from the tailnet. The paths of this machine go only
+    to a browser that came in through this machine (the owner's)."""
+    from fastapi.testclient import TestClient
+
+    from jacked.api.main import app
+
+    _signs(monkeypatch, BINARY, UNCHECKED)
+    _kept_by(monkeypatch, store, _no_cli)
+
+    direct = TestClient(app, client=("100.64.47.72", 50000)).get("/api/settings/remote-access").json()
+    relayed = TestClient(app, client=("127.0.0.1", 50000)).get("/api/settings/remote-access").json()
+
+    assert relayed["raw_tcp_forward_relayed"] is True
+    assert relayed["raw_tcp_forward_fix"]["cli_signs"] == [str(BINARY)]
+    assert direct["raw_tcp_forward_relayed"] is False
+    hidden = {key: direct["raw_tcp_forward_fix"][key] for key in ("cli_signs", "cli_unchecked", "cli_folders")}
+    assert hidden == {"cli_signs": [], "cli_unchecked": [], "cli_folders": []}

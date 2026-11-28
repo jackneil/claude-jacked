@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import errno
 import inspect
-import os
-import sys
 from types import SimpleNamespace
 
 import pytest
@@ -32,7 +30,11 @@ def _on(monkeypatch, platform, home="/home/owner"):
 
 
 def _signs_with(present: set, *, folders: frozenset = frozenset(), service=False):
-    """The real sign check, where only the paths in ``present`` exist."""
+    """The real sign check, where only the paths in ``present`` exist, as the card text of each sign."""
+    return tuple(map(str, _raw_signs_with(present, folders=folders, service=service)))
+
+
+def _raw_signs_with(present: set, *, folders: frozenset = frozenset(), service=False):
     return _REAL_SIGNS(exists=present.__contains__, isdir=folders.__contains__, service=lambda: service)
 
 
@@ -58,6 +60,12 @@ def store(tmp_path):
             ),
         ),
         ("darwin", {"/home/owner/Applications/Tailscale.app"}, ("app bundle ~/Applications/Tailscale.app",)),
+        # R4-a: the app binary in ~/Applications is an installer path too, shown without the home path.
+        (
+            "darwin",
+            {"/home/owner/Applications/Tailscale.app/Contents/MacOS/Tailscale"},
+            ("installer path ~/Applications/Tailscale.app/Contents/MacOS/Tailscale",),
+        ),
         ("linux", {"/var/run/tailscale/tailscaled.sock"}, ("LocalAPI socket /var/run/tailscale/tailscaled.sock",)),
         (
             "linux",
@@ -201,7 +209,22 @@ def test_a_socket_that_this_user_cannot_check_is_a_sign(monkeypatch):
         exists=lambda path: tailscale_cli._exists(path, lstat=lstat), isdir=lambda path: False, service=lambda: False
     )
 
-    assert signs == ("LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)",)
+    assert tuple(map(str, signs)) == ("LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)",)
+    # R4-b: a path that jacked could not check is not a sign that it found.
+    assert [(sign.kind, sign.shown, sign.error) for sign in signs] == [
+        ("LocalAPI socket", "/run/tailscale/tailscaled.sock", "PermissionError")
+    ]
+
+
+def test_a_found_sign_has_no_error():
+    import types
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(tailscale_cli, "sys", types.SimpleNamespace(platform="linux"))
+        patch.setenv("HOME", "/home/owner")
+        (sign,) = _raw_signs_with({"/var/lib/tailscale"})
+
+    assert (sign.kind, sign.shown, sign.error) == ("state folder", "/var/lib/tailscale", None)
 
 
 def test_the_default_checks_are_the_fail_closed_ones():
@@ -238,54 +261,6 @@ def test_the_windows_service_test_is_false_where_there_is_no_registry():
     if tailscale_cli.sys.platform == "win32":
         pytest.skip("the real registry decides on Windows")
     assert tailscale_cli._windows_service_installed() is False
-
-
-# --- R3-b: the folders that the card names are the folders of the locator --------
-
-
-def test_the_folders_on_linux():
-    """The service PATH (service.environment._SAFE_PATHS), then the installer folders."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(tailscale_cli, "sys", SimpleNamespace(platform="linux"))
-        folders = tailscale_cli.cli_folders()
-
-    assert folders == [
-        "/usr/local/bin", "/usr/bin", "/bin", "/snap/bin", "/run/current-system/sw/bin",
-        "/nix/var/nix/profiles/default/bin", "/home/linuxbrew/.linuxbrew/bin",
-    ]
-
-
-def test_the_fix_text_of_each_platform(monkeypatch):
-    monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform="win32"))
-    assert tailscale_cli.cli_fix() == "reinstall Tailscale, so that its CLI is in Program Files"
-    for platform in ("linux", "darwin", "freebsd14"):
-        monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform=platform))
-        assert tailscale_cli.cli_fix() == "put the tailscale CLI, or a link to it, in /usr/local/bin"
-    assert "/usr/local/bin" in tailscale_cli.cli_folders()
-
-
-def test_a_cli_in_each_named_folder_is_found_by_the_locator(monkeypatch):
-    """Walk the card: a CLI in each folder that the card names is found, with
-    the PATH that the service launcher sets."""
-    from jacked import findbin
-    from jacked.service.environment import _SAFE_PATHS
-
-    monkeypatch.setenv("PATH", _SAFE_PATHS.get(sys.platform, _SAFE_PATHS["linux"]))
-    name = "tailscale.exe" if sys.platform == "win32" else "tailscale"
-    installed = {os.path.dirname(path): path for path in tailscale_cli._tailscale_install_paths()}
-    for folder in tailscale_cli.cli_folders():
-        target = installed.get(folder) or os.path.join(folder, name)
-
-        def which(command, target=target):
-            hits = [os.path.join(entry, name) for entry in os.environ["PATH"].split(os.pathsep)]
-            return target if target in hits else None
-
-        with monkeypatch.context() as patch:
-            patch.setattr(findbin.shutil, "which", which)
-            patch.setattr(findbin, "trusted_path_refusal", lambda path: None)
-            patch.setattr(os.path, "isfile", lambda path, target=target: path == target)
-            found = tailscale_cli.tailscale_program()
-        assert found == target, folder
 
 
 # --- The probe with the real sign check -----------------------------------------

@@ -162,6 +162,8 @@ class ServeForwardProbe:
         self._cli_warned = False
         self._loaded = False
         self._saved: dict | object | None = None
+        # (signs, folders) of the last check with no CLI found and a sign (R4-h).
+        self._cli_evidence: tuple[tuple, tuple] = ((), ())
         self._note: str | None = None
         self._watch_stop: threading.Event | None = None
         self._logged: dict[int, str] = {}
@@ -205,8 +207,8 @@ class ServeForwardProbe:
         try:
             port = self._port()
             self._load(port)
-            answer, cause = self._read(port)
-            self._apply(port, answer, cause)
+            answer, cause, signs = self._read(port)
+            self._apply(port, answer, cause, signs)
         except Exception as exc:  # noqa: BLE001 - a check must never stay "running"
             logger.warning("A tailscale serve check failed (%s). The answer stays as it is.", type(exc).__name__)
         finally:
@@ -214,16 +216,21 @@ class ServeForwardProbe:
                 self._checked_at = self._clock()
                 self._checking = False
 
-    def _read(self, port: int) -> tuple[ServeAnswer | None, str | None]:
+    def _read(self, port: int) -> tuple[ServeAnswer | None, str | None, list]:
+        signs: list = []
         try:
             local = dataclasses.replace(self._local(), port=port)
-            return serve_config.read_serve_config(self._run or _run_cli, local)
+            return (*serve_config.read_serve_config(self._run or _run_cli, local, seen_signs=signs), signs)
         except Exception as exc:  # noqa: BLE001 - a CLI step that raises is no answer
-            return None, type(exc).__name__
+            return None, type(exc).__name__, signs
 
-    def _apply(self, port: int, answer: ServeAnswer | None, cause: str | None) -> None:
+    def _apply(self, port: int, answer: ServeAnswer | None, cause: str | None, signs=()) -> None:
+        from jacked.service.tailscale_cli import cli_folders
+
         wanted, save, new_note = None, False, False
         with self._lock:
+            # The log and the card name what this check read, with no later scan (R4-h).
+            self._cli_evidence = (tuple(signs), tuple(cli_folders())) if cause == CLI_NOT_FOUND else ((), ())
             previous = self._answer
             seen = previous is not None and port in previous.ports
             answer, cause = self._hold(seen, answer, cause)
@@ -277,23 +284,35 @@ class ServeForwardProbe:
         return answer, cause
 
     def _warn_cli_not_found(self, cause: str | None) -> None:
-        """One WARNING for each stretch of checks with no CLI found and a sign of Tailscale."""
+        """One WARNING for each stretch of checks with no CLI found and a sign of Tailscale.
+
+        It names the signs that jacked found apart from the paths that it
+        could not check (ruling R4-b), from the check itself (R4-h).
+        """
         if cause != CLI_NOT_FOUND:
             self._cli_warned = False
             return
         if self._cli_warned:
             return
         self._cli_warned = True
-        from jacked.service import tailscale_cli
+        from jacked.service.tailscale_cli import cli_fix
 
+        found, unchecked, folders = self.cli_evidence()
+        clauses = [f"it found these Tailscale files: {', '.join(map(str, found))}."] if found else []
+        clauses += [f"it could not check these paths: {', '.join(map(str, unchecked))}."] if unchecked else []
         logger.warning(
-            "jacked found no tailscale CLI, but Tailscale is on this machine (%s). jacked cannot "
-            "read the tailscale serve config, so it cannot see a raw TCP forward. The jacked service "
-            "looks for the CLI in these folders: %s. To fix this, %s.",
-            ", ".join(tailscale_cli.tailscaled_signs()) or "a sign that is gone now",
-            ", ".join(tailscale_cli.cli_folders()),
-            tailscale_cli.cli_fix(),
+            "jacked found no tailscale CLI, and %s jacked cannot read the tailscale serve config, so it cannot "
+            "see a raw TCP forward. jacked looks for the CLI in these folders: %s. To fix this, %s.",
+            " Also, ".join(clauses),
+            ", ".join(folders),
+            cli_fix(list(folders)),
         )
+
+    def cli_evidence(self) -> tuple[tuple, tuple, tuple]:
+        """The signs that the last no-CLI check found, the paths that it could not check, and its folders."""
+        with self._lock:
+            signs, folders = self._cli_evidence
+        return tuple(s for s in signs if not s.error), tuple(s for s in signs if s.error), folders
 
     def _claim(self, *, only_when_old: bool) -> bool:
         """Mark a check as running, unless one runs (or the answer is new).

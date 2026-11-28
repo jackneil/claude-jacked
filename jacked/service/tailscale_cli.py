@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 from collections.abc import Callable
+from typing import NamedTuple
 
 from jacked.winproc import NO_WINDOW
 
@@ -102,6 +103,43 @@ _STAYING_SIGNS = {
     ),
 }
 _SERVICE_KEY = r"SYSTEM\CurrentControlSet\Services\Tailscale"
+# The app binary as the card names it (with no app folder).
+_MAC_APP_BINARY = "Tailscale.app/Contents/MacOS/Tailscale"
+
+
+class Sign(NamedTuple):
+    """A sign of Tailscale: its kind, its path as the card shows it, and the
+    error type name when jacked could not check the path (ruling R4-b)."""
+
+    kind: str
+    shown: str
+    error: str | None = None
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.shown}" + (f" ({self.error})" if self.error else "")
+
+
+def _home() -> str:
+    """The home folder of this user, or "" when it is not an absolute path."""
+    windows = sys.platform == "win32"
+    home = os.environ.get("USERPROFILE" if windows else "HOME") or ""
+    return home.rstrip("\\/") if (ntpath if windows else posixpath).isabs(home) else ""
+
+
+def _shown(path: str) -> str:
+    """``path`` as the card and the log show it: a path in the home folder starts with "~".
+
+    >>> _shown("/usr/bin")
+    '/usr/bin'
+    """
+    home = _home()
+    if not home:
+        return path
+    windows = sys.platform == "win32"
+    left, right = (path.lower(), home.lower()) if windows else (path, home)
+    if left == right or left.startswith(right + ("\\" if windows else "/")):
+        return "~" + path[len(home):]
+    return path
 
 
 def _tailscale_install_paths() -> list[str]:
@@ -115,7 +153,9 @@ def _tailscale_install_paths() -> list[str]:
     snap, NixOS, Nix and Linuxbrew put the CLI outside that PATH.
     """
     if sys.platform == "darwin":
-        return ["/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
+        # ~/Applications is a sign too (ruling R4-a), so it is a searched path.
+        home = _home()
+        return ["/Applications/" + _MAC_APP_BINARY] + ([posixpath.join(home, "Applications", _MAC_APP_BINARY)] if home else [])
     if sys.platform == "win32":
         roots = [os.environ.get("ProgramFiles"), r"C:\Program Files"]
         return [ntpath.join(root, "Tailscale", "tailscale.exe") for root in roots if root]
@@ -123,31 +163,52 @@ def _tailscale_install_paths() -> list[str]:
 
 
 def cli_folders() -> list[str]:
-    """The folders where the jacked service looks for the tailscale CLI, in order.
+    """The folders where THIS process looks for the tailscale CLI, in the order of :func:`tailscale_program`.
 
-    These are the folders of the service PATH (``service.environment._SAFE_PATHS``)
-    and the installer folders (:func:`_tailscale_install_paths`). The card and
-    the log name them. The home folders of ``jacked.findbin.find_bin`` are
-    not named, because they hold a home path.
+    These are the folders of the live PATH (the service PATH is
+    ``service.environment._SAFE_PATHS``; ``jacked webux`` has the PATH of its
+    shell), then the installer folders (:func:`_tailscale_install_paths`), as
+    :func:`_shown` shows them (ruling R4-f). The card and the log name them.
+    The home folders of ``jacked.findbin.find_bin`` come last and are not named.
     """
-    from jacked.service.environment import _SAFE_PATHS
-
     windows = sys.platform == "win32"
-    service_path = _SAFE_PATHS.get(sys.platform, _SAFE_PATHS["linux"])
-    folders = service_path.split(";" if windows else ":")
+    folders = [entry for entry in os.environ.get("PATH", os.defpath).split(os.pathsep) if entry]
     folders += [(ntpath if windows else posixpath).dirname(path) for path in _tailscale_install_paths()]
-    return list(dict.fromkeys(folders))
+    return list(dict.fromkeys(_shown(folder) for folder in folders))
 
 
-def cli_fix() -> str:
+def cli_fix(folders: list[str] | None = None) -> str:
     """How to make the tailscale CLI findable, in the words of the card and the log.
 
-    >>> "tailscale CLI" in cli_fix()
+    The text names only a folder in ``folders`` (by default :func:`cli_folders`):
+    /usr/local/bin when this process searches it, else the first absolute
+    folder that it searches (ruling R4-a). On macOS a link to the app binary
+    does not work (tailscale/tailscale#11510), so the fix is the CLI
+    integration of the app (Tailscale CLI docs, macOS tab: it puts a launcher
+    in /usr/local/bin) or a shell script.
+
+    >>> "tailscale" in cli_fix()
     True
     """
     if sys.platform == "win32":
         return "reinstall Tailscale, so that its CLI is in Program Files"
-    return "put the tailscale CLI, or a link to it, in /usr/local/bin"
+    folders = cli_folders() if folders is None else folders
+    target = "/usr/local/bin" if "/usr/local/bin" in folders else next(
+        (folder for folder in folders if folder.startswith("/")), "/usr/local/bin"
+    )
+    if sys.platform != "darwin":
+        return f"put the tailscale CLI, or a link to it, in {target}"
+    script = (
+        f"put a shell script named tailscale in {target} that runs the app binary {_MAC_APP_BINARY}. "
+        "Do not use a link to the app binary, because it does not work"
+    )
+    if target != "/usr/local/bin":
+        return script
+    return (
+        "install the CLI from the Tailscale app: open Settings, find CLI integration, select Show me how, "
+        "then select Install Now. This puts a tailscale launcher in /usr/local/bin. If the app has no "
+        f"Install Now button, {script}"
+    )
 
 
 def tailscale_program() -> str | None:
@@ -199,6 +260,10 @@ def run_tailscale(args: list[str], timeout: float) -> subprocess.CompletedProces
         text=True,
         timeout=timeout,
         creationflags=NO_WINDOW,  # hidden console on Windows, no-op on POSIX
+        # The macOS app binary is also the CLI. With no terminal variables (a
+        # service), it can start as the app; this makes it a CLI (Tailscale
+        # CLI docs, macOS tab). Other tailscale CLIs ignore it.
+        env={**os.environ, "TAILSCALE_BE_CLI": "1"},
     )
 
 
@@ -279,8 +344,8 @@ def tailscaled_signs(
     exists: Callable[[str], bool | str] = _exists,
     isdir: Callable[[str], bool | str] = _is_folder,
     service: Callable[[], bool | str] = _windows_service_installed,
-) -> tuple[str, ...]:
-    """The signs that Tailscale is on this machine, each as "<kind> <path>".
+) -> tuple[Sign, ...]:
+    """The signs that Tailscale is on this machine (:class:`Sign`, shown as "<kind> <path>").
 
     ``serve_config`` asks this when no CLI is found. A CLI that this process
     does not find is not evidence that nothing relays (ruling F3 of Task 7b
@@ -288,17 +353,17 @@ def tailscaled_signs(
     the trust check refuses), the macOS app bundle, the LocalAPI socket of
     tailscaled, the signs that stay while tailscaled is stopped (ruling R3-a),
     and on Windows the install folder and the service. A check that fails
-    with an error other than "not found" is a sign, and the error type name
-    follows its path. The paths are fixed, with no home path in them, so the
-    card can show them. The keyword arguments are for tests.
+    with an error other than "not found" is a sign too, and its ``error``
+    holds the error type name: jacked could not check that path (ruling
+    R4-b). The shown paths have no home path in them, so the card can show
+    them. The keyword arguments are for tests.
     """
     signs = []
 
     def note(kind: str, path: str, shown: str | None = None, found: bool | str | None = None) -> None:
         found = exists(path) if found is None else found
         if found:
-            reason = f" ({found})" if isinstance(found, str) else ""
-            signs.append(f"{kind} {shown or path}{reason}")
+            signs.append(Sign(kind, shown or _shown(path), found if isinstance(found, str) else None))
 
     install_paths = _tailscale_install_paths()
     for path in install_paths:

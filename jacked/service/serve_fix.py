@@ -21,7 +21,7 @@ _CAUSE_TEXT = {
     NO_DAEMON: "Tailscale is not running",
     STORE_UNREADABLE: "the saved state could not be read",
     NO_CLI: "jacked found no tailscale CLI",
-    CLI_NOT_FOUND: "jacked found no tailscale CLI, but Tailscale is on this machine",
+    CLI_NOT_FOUND: "jacked found no tailscale CLI, and it cannot prove that Tailscale is not on this machine",
 }
 
 
@@ -47,10 +47,12 @@ def raw_tcp_forward_fix() -> dict | None:
     jacked cannot see how Tailscale resolves it, so it counts the forward.
     ``unreadable_store`` says that the kept forward came from a saved state
     that jacked could not read (``serve_store``). ``cli_not_found`` says that
-    the reason is "no CLI found, but Tailscale is on this machine". Then
-    ``cli_signs`` names the signs, ``cli_folders`` the folders where the
-    service looks for the CLI, and ``cli_fix`` how to make it findable. The
-    card and the log take them from ``tailscale_cli``, so they cannot drift.
+    the reason is "no CLI found, and a sign of Tailscale". Then
+    ``cli_signs`` names the signs that jacked found, ``cli_unchecked`` the
+    paths that it could not check (ruling R4-b), ``cli_folders`` the folders
+    where this process looks for the CLI, and ``cli_fix`` how to make it
+    findable. They come from the check (``ServeForwardProbe.cli_evidence``),
+    so the card names what decided the state and a GET does no scan (R4-h).
     """
     port = serve_forward.service_port()
     if serve_forward.PROBE.state(port) != serve_forward.FORWARDED:
@@ -58,6 +60,7 @@ def raw_tcp_forward_fix() -> dict | None:
     fix = serve_forward.PROBE.fix_for(port)
     keeping, cause = serve_forward.PROBE.kept()
     cli_not_found = keeping and cause == CLI_NOT_FOUND
+    found, unchecked, folders = serve_forward.PROBE.cli_evidence() if cli_not_found else ((), (), ())
     return {
         "unreadable_store": serve_forward.PROBE.unreadable_store(),
         "off": list(fix["off"]),
@@ -68,7 +71,8 @@ def raw_tcp_forward_fix() -> dict | None:
         "kept_reason": describe_cause(cause) if keeping else None,
         "daemon_down": keeping and cause == NO_DAEMON,
         "cli_not_found": cli_not_found,
-        "cli_signs": list(tailscale_cli.tailscaled_signs()) if cli_not_found else [],
-        "cli_folders": tailscale_cli.cli_folders() if cli_not_found else [],
-        "cli_fix": tailscale_cli.cli_fix() if cli_not_found else None,
+        "cli_signs": [str(sign) for sign in found],
+        "cli_unchecked": [str(sign) for sign in unchecked],
+        "cli_folders": list(folders),
+        "cli_fix": tailscale_cli.cli_fix(list(folders)) if cli_not_found else None,
     }

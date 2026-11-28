@@ -252,9 +252,15 @@ def test_no_cli_with_a_sign_of_tailscale_is_no_answer(monkeypatch):
     from jacked.service import tailscale_cli
     from jacked.service.serve_config import CLI_NOT_FOUND
 
-    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: ("installer path",))
+    sign = tailscale_cli.Sign("installer path", "/snap/bin/tailscale")
+    monkeypatch.setattr(tailscale_cli, "tailscaled_signs", lambda: (sign,))
+    seen = []
 
-    assert read_serve_config(_run(raises=FileNotFoundError(2, "No such file", "tailscale"))) == (None, CLI_NOT_FOUND)
+    assert read_serve_config(_run(raises=FileNotFoundError(2, "No such file", "tailscale")), seen_signs=seen) == (
+        None,
+        CLI_NOT_FOUND,
+    )
+    assert seen == [sign]  # R4-h: the signs that decided the answer go back to the probe
 
 
 @pytest.mark.parametrize(

@@ -366,19 +366,26 @@ def _daemon_not_running(stderr: str | None) -> bool:
     return _DAEMON_DOWN in text and not any(sign in text for sign in _DAEMON_UP)
 
 
-def read_serve_config(run: Callable, local: LocalAddresses = LocalAddresses()) -> tuple[ServeAnswer | None, str | None]:
+def read_serve_config(
+    run: Callable, local: LocalAddresses = LocalAddresses(), *, seen_signs: list | None = None
+) -> tuple[ServeAnswer | None, str | None]:
     """``(answer, None)``, or ``(None, cause)`` when the check has no answer.
 
     The cause is values-free: an exception type name, the exit code, or
     "not a JSON object". The CLI's own text is not kept, because it can hold
-    host names.
+    host names. When no CLI is found, the signs of Tailscale that decided the
+    answer go into ``seen_signs`` (ruling R4-h), so the log and the card name
+    those signs and no later scan.
     """
     try:
         result = run(SERVE_STATUS_ARGS, CLI_TIMEOUT_SECONDS)
     except FileNotFoundError:
         from jacked.service import tailscale_cli
 
-        if tailscale_cli.tailscaled_signs():
+        signs = tailscale_cli.tailscaled_signs()
+        if seen_signs is not None:
+            seen_signs.extend(signs)
+        if signs:
             return None, CLI_NOT_FOUND
         return ServeAnswer(note=NO_CLI), None
     except (OSError, subprocess.SubprocessError) as exc:
