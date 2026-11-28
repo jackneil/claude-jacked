@@ -1,7 +1,7 @@
 """The scanners of the loss report for the languages with braces: TypeScript, JavaScript, Go and Rust.
 
 ``jacked.testdiet.loss_scan`` says what each scanner counts. One pass over
-a file (``_Index``) finds where each bracket closes, the comments and
+a file (``braces.BraceIndex``) finds where each bracket closes, the comments and
 strings, and the damage (a string that does not close, a bracket with no
 partner). A body that holds damage is not read.
 """
@@ -12,197 +12,8 @@ import bisect
 import functools
 import re
 
+from jacked.testdiet.braces import PAIRS, BraceIndex, skip_quoted
 from jacked.testdiet.model import BODY_NOT_READ, COMPUTED_CASES, Declaration, code_print
-
-# A scanner for the languages with braces --------------------------------
-
-def _skip_quoted(text: str, i: int, quote: str, multiline: bool) -> int:
-    """Return the index after the string that starts at ``text[i]``, or -1 when it does not close."""
-    j = i + 1
-    while j < len(text):
-        if text[j] == "\\":
-            j += 2
-            continue
-        if text[j] == quote:
-            return j + 1
-        if text[j] == "\n" and not multiline:
-            return -1
-        j += 1
-    return -1
-
-
-_CHAR = re.compile(r"'(?:\\.[^'\n]{0,9}|[^'\\\n])'")
-_PAIRS = {"(": ")", "[": "]", "{": "}"}
-# A "/" after one of these characters (or after one of these words) is in
-# expression position, so it starts a regex literal. "<" and "}" are left out,
-# so a JSX close tag ("</div>", "{y} />") is never read as a regex.
-_REGEX_AFTER = set("(,=:[!&|?;{+-*%~^>")
-_REGEX_WORDS = {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void",
-                "throw", "instanceof", "yield", "await"}
-
-
-def _regex_start(text: str, j: int) -> bool:
-    """Return True when the "/" at ``text[j]`` is in expression position (it starts a regex literal)."""
-    k = j - 1
-    while k >= 0 and text[k] in " \t\r\n":
-        k -= 1
-    if k < 0 or text[k] in _REGEX_AFTER:
-        return True
-    end = k + 1
-    while k >= 0 and (text[k].isalnum() or text[k] in "_$"):
-        k -= 1
-    return text[k + 1:end] in _REGEX_WORDS
-
-
-def _skip_regex(text: str, j: int, dead: set[tuple[int, bool]]) -> int:
-    """Return the index after the regex literal at ``text[j]``, or -1 when it does not close on its line.
-
-    A "/" inside a class (``[...]``) or after a backslash does not end it.
-    A literal that does not close on its line is a division, not a regex.
-    ``dead`` holds each scan state (position, in a class) that an earlier
-    scan of the file found to end with no close. The scan from a state
-    depends only on that state, so a scan that reaches one stops. Each
-    state is added one time, so all the scans of a file read each
-    character a bounded number of times.
-    """
-    i, in_class = j + 1, False
-    seen: list[tuple[int, bool]] = []
-    while i < len(text):
-        if (i, in_class) in dead:
-            break
-        seen.append((i, in_class))
-        ch = text[i]
-        if ch == "\n":
-            break
-        if ch == "\\":
-            i += 2
-            continue
-        if ch == "[":
-            in_class = True
-        elif ch == "]":
-            in_class = False
-        elif ch == "/" and not in_class:
-            i += 1
-            while i < len(text) and text[i].isalpha():
-                i += 1
-            return i
-        i += 1
-    dead.update(seen)
-    return -1
-
-
-class _Index:
-    """One pass over a file: where each bracket closes, the comments and strings, and the damage.
-
-    Damage is a string that does not close (it ends at the line end) or a
-    bracket that has no partner. A body that holds damage is not read.
-    ``script`` is True for JavaScript and TypeScript: a ``/`` can start a
-    regex literal, and a one-line quote that does not close on its line is
-    text, not a string. JS and TS strings cannot span lines, and JSX text
-    holds apostrophes (``<p>Don't panic</p>``). Only a block comment or a
-    template string that does not close is damage there.
-    """
-
-    def __init__(self, text: str, quotes: str, multiline: str, chars: bool, script: bool = False) -> None:
-        self.closes: dict[int, int] = {}
-        self.spans: dict[int, int] = {}
-        #: The start of each comment or string that does not close.
-        self.unclosed: list[int] = []
-        self._damage: list[int] = []
-        self._stack: list[tuple[str, int]] = []
-        self._script = script
-        # Linear scans: for a one-line script quote, the line end before which no quote of that
-        # kind closes (a later start on that line ends the same way); for a regex, the dead states.
-        self._no_close: dict[str, int] = {}
-        dead: set[tuple[int, bool]] = set()
-        j, size = 0, len(text)
-        while j < size:
-            ch = text[j]
-            char = _CHAR.match(text, j) if chars and ch == "'" else None
-            end: int | None
-            if char:
-                end = char.end()
-            elif ch in quotes:
-                end = self._quote_end(text, j, ch in multiline)
-            elif text.startswith("//", j):
-                newline = text.find("\n", j)
-                end = size if newline < 0 else newline
-            elif text.startswith("/*", j):
-                close = text.find("*/", j + 2)
-                if close < 0:
-                    self._damage.append(j)
-                    self.unclosed.append(j)
-                end = size if close < 0 else close + 2
-            elif script and ch == "/" and _regex_start(text, j) and (end := _skip_regex(text, j, dead)) > 0:
-                pass
-            else:
-                self._bracket(ch, j)
-                end = None
-            if end is None:
-                j += 1
-                continue
-            self.spans[j] = end
-            j = end
-        self._starts = sorted(self.spans)
-        self._damage = sorted(self._damage)
-
-    def _quote_end(self, text: str, j: int, multiline: bool) -> int | None:
-        """The end of the string at ``text[j]``, or None when a script quote is text (go on at ``j + 1``).
-
-        A string that does not close is damage, and it ends at the line end.
-        """
-        ch = text[j]
-        one_line_script = self._script and not multiline
-        # An earlier quote of this kind failed, and every later one fails the same way (it reads the
-        # same escapes): before the line end for a one-line quote, before the file end for a multi-line one.
-        known = j < self._no_close.get(ch, -1)
-        if known and one_line_script:
-            return None  # text
-        end = -1 if known else _skip_quoted(text, j, ch, multiline)
-        if end >= 0:
-            return end
-        newline = text.find("\n", j)
-        line_end = len(text) if newline < 0 else newline
-        if one_line_script:
-            self._no_close[ch] = line_end
-            return None  # JSX text, not a string
-        if multiline:
-            self._no_close[ch] = len(text)
-        self._damage.append(j)
-        self.unclosed.append(j)
-        return line_end
-
-    def _bracket(self, ch: str, j: int) -> None:
-        """Pair a bracket at ``text[j]``. A close with no open, or an open that a close skips, is damage."""
-        if ch in _PAIRS:
-            self._stack.append((_PAIRS[ch], j))
-        elif ch in ")]}":
-            if any(want == ch for want, _ in self._stack):
-                while self._stack[-1][0] != ch:
-                    self._damage.append(self._stack.pop()[1])
-                self.closes[self._stack.pop()[1]] = j + 1
-            else:
-                self._damage.append(j)
-
-    def damage_reason(self, text: str) -> str | None:
-        """The file-level reason when a comment or a string does not close, else None."""
-        if not self.unclosed:
-            return None
-        return f"a comment or a string does not close at line {text.count(chr(10), 0, self.unclosed[0]) + 1}"
-
-    def in_code(self, pos: int) -> bool:
-        """Return True when ``pos`` is not in a comment or a string."""
-        k = bisect.bisect_right(self._starts, pos) - 1
-        return k < 0 or pos >= self.spans[self._starts[k]]
-
-    def body(self, start: int) -> int:
-        """Return the index after the bracket that closes the one at ``start``, or -1 when it is not read."""
-        end = self.closes.get(start, -1)
-        k = bisect.bisect_left(self._damage, start)
-        if end < 0 or (k < len(self._damage) and self._damage[k] < end):
-            return -1
-        return end
-
 
 def _count(pattern: re.Pattern[str], text: str, start: int, end: int) -> int | None:
     return None if end < 0 else len(pattern.findall(text, start, end))
@@ -227,7 +38,7 @@ def _ws(text: str, i: int) -> int:
     return i
 
 
-def _elements(text: str, index: _Index, start: int, close: int) -> int:
+def _elements(text: str, index: BraceIndex, start: int, close: int) -> int:
     """The number of top-level elements between the bracket at ``start`` and the index ``close``."""
     rows, content, j = 0, False, start + 1
     while j < close - 1:
@@ -235,7 +46,7 @@ def _elements(text: str, index: _Index, start: int, close: int) -> int:
             content = content or text[j] in "'\"`"
             j = index.spans[j]
             continue
-        if text[j] in _PAIRS:
+        if text[j] in PAIRS:
             content, j = True, index.closes.get(j, close - 1)
             continue
         if text[j] == ",":
@@ -246,7 +57,7 @@ def _elements(text: str, index: _Index, start: int, close: int) -> int:
     return rows + (1 if content else 0)
 
 
-def _array_rows(text: str, index: _Index, start: int, end: int) -> int | None:
+def _array_rows(text: str, index: BraceIndex, start: int, end: int) -> int | None:
     """The number of elements of the literal array that fills the call ``text[start:end]``, else None."""
     k = _ws(text, start + 1)
     close = index.closes.get(k, -1) if k < len(text) and text[k] == "[" else -1
@@ -259,7 +70,7 @@ _GO_FOR = re.compile(r"\bfor\b")
 _RUST_IGNORE = re.compile(r"#\[\s*ignore\b")
 
 
-def _print(text: str, index: _Index, start: int, end: int) -> str | None:
+def _print(text: str, index: BraceIndex, start: int, end: int) -> str | None:
     """The ``code_print`` of ``text[start:end]`` with the strings and comments of ``index``, or None."""
     if not 0 <= start < end:
         return None
@@ -273,7 +84,7 @@ def _print(text: str, index: _Index, start: int, end: int) -> str | None:
 
 
 def script(text: str) -> tuple[list[Declaration], str | None]:
-    index = _Index(text, _JS_QUOTES, "`", chars=False, script=True)
+    index = BraceIndex(text, _JS_QUOTES, "`", chars=False, script=True)
     found: list[Declaration] = []
     for head in _JS_HEAD.finditer(text):
         mods = re.findall(r"[A-Za-z]+", head["mods"])
@@ -285,7 +96,7 @@ def script(text: str) -> tuple[list[Declaration], str | None]:
                 close = index.closes.get(i, -1)
                 cases = None if close < 0 else _array_rows(text, index, i, close)
             elif text.startswith("`", i):
-                close = _skip_quoted(text, i, "`", True)
+                close = skip_quoted(text, i, "`", True)
                 rows = [line for line in text[i + 1:close - 1].splitlines() if line.strip()]
                 cases = max(len(rows) - 1, 0)
             else:
@@ -298,7 +109,7 @@ def script(text: str) -> tuple[list[Declaration], str | None]:
         start = _ws(text, i + 1)
         if start >= len(text) or text[start] not in _JS_QUOTES:
             continue
-        name_end = _skip_quoted(text, start, text[start], text[start] == "`")
+        name_end = skip_quoted(text, start, text[start], text[start] == "`")
         if name_end < 0:
             continue
         end = index.body(i)
@@ -326,7 +137,7 @@ def _go_patterns(receiver: str) -> tuple[re.Pattern[str], re.Pattern[str], re.Pa
             re.compile(rf"(?<![\w.]){name}\.Run\("))
 
 
-def _go_literal(text: str, index: _Index, start: int, limit: int) -> tuple[int, int] | None:
+def _go_literal(text: str, index: BraceIndex, start: int, limit: int) -> tuple[int, int] | None:
     """Find the slice literal whose type starts at ``start`` (after ``[]``): (open brace, close), else None.
 
     A struct type (``[]struct{...}{...}``) is skipped to the brace of the values.
@@ -339,7 +150,7 @@ def _go_literal(text: str, index: _Index, start: int, limit: int) -> tuple[int, 
     return None if close < 0 else (open_, close)
 
 
-def _go_table(text: str, index: _Index, brace: int, loop: int, name: str) -> int | None:
+def _go_table(text: str, index: BraceIndex, brace: int, loop: int, name: str) -> int | None:
     """The elements of the slice literal ``name`` that the function assigns before the loop, else None.
 
     A name that is assigned again between its literal and the loop gives None.
@@ -360,7 +171,7 @@ def _go_table(text: str, index: _Index, brace: int, loop: int, name: str) -> int
 _GO_FUNC = re.compile(r"func\b")
 
 
-def _go_body_brace(text: str, index: _Index, start: int, end: int) -> int:
+def _go_body_brace(text: str, index: BraceIndex, start: int, end: int) -> int:
     """Return the body brace of the for header that starts at ``start``, or -1 when there is none.
 
     The body brace is the first ``{`` at paren and bracket depth 0 that comes
@@ -398,7 +209,7 @@ def _go_body_brace(text: str, index: _Index, start: int, end: int) -> int:
     return -1
 
 
-def _go_loops(text: str, index: _Index, brace: int, end: int) -> list[tuple[int, int, int]]:
+def _go_loops(text: str, index: BraceIndex, brace: int, end: int) -> list[tuple[int, int, int]]:
     """Each for loop of a body as (head end, body brace, body close).
 
     A loop with no body brace has the body brace -1, and it holds all the
@@ -414,7 +225,7 @@ def _go_loops(text: str, index: _Index, brace: int, end: int) -> list[tuple[int,
     return loops
 
 
-def _range_rows(text: str, index: _Index, brace: int, head: int, open_: int) -> int | None:
+def _range_rows(text: str, index: BraceIndex, brace: int, head: int, open_: int) -> int | None:
     if open_ < 0:
         return None
     target = re.search(r"\brange\s+", text[head:open_])
@@ -428,7 +239,7 @@ def _range_rows(text: str, index: _Index, brace: int, head: int, open_: int) -> 
     return None if name is None else _go_table(text, index, brace, head, name.group(1))
 
 
-def _go_cases(text: str, index: _Index, brace: int, end: int, runs: re.Pattern[str]) -> int | None:
+def _go_cases(text: str, index: BraceIndex, brace: int, end: int, runs: re.Pattern[str]) -> int | None:
     """Each t.Run outside a loop counts 1. In a range loop over a slice literal, its rows."""
     loops = _go_loops(text, index, brace, end)
     total: int | None = 0
@@ -446,7 +257,7 @@ def _go_cases(text: str, index: _Index, brace: int, end: int, runs: re.Pattern[s
 
 
 def go(text: str) -> tuple[list[Declaration], str | None]:
-    index = _Index(text, "\"`", "`", chars=True)
+    index = BraceIndex(text, "\"`", "`", chars=True)
     found: list[Declaration] = []
     for head in _GO_HEAD.finditer(text):
         if head["name"] == "TestMain" or not index.in_code(head.start()):
@@ -464,7 +275,7 @@ def go(text: str) -> tuple[list[Declaration], str | None]:
 
 
 def rust(text: str) -> tuple[list[Declaration], str | None]:
-    index = _Index(text, "\"", "\"", chars=True)
+    index = BraceIndex(text, "\"", "\"", chars=True)
     found: list[Declaration] = []
     for head in _RUST_TEST.finditer(text):
         j = index.closes.get(head.start() + 1, -1)

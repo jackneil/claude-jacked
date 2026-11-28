@@ -18,7 +18,7 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import loss, loss_braces, loss_scan
+from jacked.testdiet import braces, loss, loss_braces, loss_scan
 from tests._testdiet import git, hermetic_git, make_repo, skip_or_fail_in_ci
 
 CALC = b"""\
@@ -754,7 +754,7 @@ def test_a_go_function_literal_in_a_for_header_is_not_the_loop_body():
             '\t\tt.Run("n", func(t *testing.T) { _ = n })\n\t}\n}\n')
     found = by_name("calc_test.go", body)["TestFuncRange"]
     assert (found.cases, found.unread) == (None, (loss_scan.COMPUTED_CASES,))
-    index = loss_braces._Index(body, "\"`", "`", chars=True)
+    index = braces.BraceIndex(body, "\"`", "`", chars=True)
     brace = body.index("{", body.index("TestFuncRange"))
     (loop,) = loss_braces._go_loops(body, index, brace, index.body(brace))
     assert loop[1] == body.index("{\n\t\tt.Run")
@@ -967,7 +967,7 @@ def test_the_brace_scan_reads_each_character_a_bounded_number_of_times(language,
     quotes, multiline, chars, script = language
     text = _CountingText('test("a", () => {\n' + line + "\n});\n")
     _CountingText.reads = 0
-    loss_braces._Index(text, quotes, multiline, chars=chars, script=script)
+    braces.BraceIndex(text, quotes, multiline, chars=chars, script=script)
     assert _CountingText.reads < 20 * len(text), _CountingText.reads
 
 
