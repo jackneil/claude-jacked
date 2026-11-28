@@ -120,7 +120,7 @@ CASES = {
         [*BASE, A], [*BASE, A], 1, set()),
     # Ruling 52: the delete row of batch 1 cut one test of two with the ID A. It does not explain the removal of the
     # second one in batch 2: batch 2 needs its own row.
-    "R52-a-cut-row-explains-only-its-own-batch": (
+    "T15-a-cut-row-explains-only-its-own-batch": (
         lambda: [applied("R001", A, kind="shape", keeper=None)], BASE, _without(BASE, A), 2,
         {(None, f"the test {A} is gone after batch 2, and no applied delete, consolidate or rename row of batch 2 "
                 "names it")}),
