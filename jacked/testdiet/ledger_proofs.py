@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 
 from jacked.testdiet import privacy, tree, treefiles, treelookup
@@ -89,7 +89,8 @@ def check_proofs(check: Check) -> None:
         if proof.get("row_digest") != row_digest(row):
             check.add(label, "the proof belongs to an older form of the row (row_digest). Run the proof again.")
         head = None if check.folder is None else (Path(check.place.top), check.folder)
-        problem = patch_problem(check.place.ledger_dir, row["key"], proof, head)
+        problem = patch_problem(check.place.ledger_dir, row["key"], proof, head,
+                                machine=privacy.check_values(check.full_privacy))
         if problem is not None:
             check.add(label, problem)
         _commits(check, label, row)
@@ -99,11 +100,13 @@ def check_proofs(check: Check) -> None:
         _blobs(check, label, row, needed)
 
 
-def patch_problem(ledger_dir: Path, key, proof: Mapping, head: tuple[Path, str] | None = None) -> str | None:
+def patch_problem(ledger_dir: Path, key, proof: Mapping, head: tuple[Path, str] | None = None, *,
+                  machine: privacy.Machine | None = None) -> str | None:
     """None when the patch of ``proof`` is the regular file ``proofs/<key>.patch`` of ``ledger_dir`` with its SHA-256.
 
     Each part below ``ledger_dir`` must not be a link. The text of the
-    patch must hold no private value of this machine. ``head`` is the top
+    patch must hold no value of ``machine`` (with None, the home path and
+    the host name of this machine, ``privacy.verify_values``). ``head`` is the top
     and the run folder of a ledger in the work tree (R5-6): the patch that
     counts is then the blob of HEAD, and a work-tree copy that is not that
     blob gives one line. A report ledger (outside the work tree) has none.
@@ -136,8 +139,8 @@ def patch_problem(ledger_dir: Path, key, proof: Mapping, head: tuple[Path, str] 
         data = committed
     if hashlib.sha256(data).hexdigest() != proof.get("patch_sha"):
         return "the proof patch file does not match patch_sha"
-    # verify reads it, so the home path and the host name of this machine (privacy.verify_values).
-    if privacy.private_hits(data.decode("utf-8", "replace"), privacy.verify_values(), allowed=LEDGER_WORDS):
+    found = privacy.verify_values() if machine is None else machine
+    if privacy.private_hits(data.decode("utf-8", "replace"), found, allowed=LEDGER_WORDS):
         return "the proof patch file holds a private value of this machine"
     return None
 
@@ -189,28 +192,31 @@ def _chain_commit(check: Check, label: str, row: Mapping, names: tuple[str, str]
                          f"tree of batch {batch} outside the run files")
 
 
-def counted_patch_problems(ledger_dir: Path, rows: Sequence[tuple[str, Mapping]]) -> list[Problem]:
-    """``ids``: the full privacy check on the proof patch of each row in ``rows``, on the machine that records them.
+def patch_privacy_problems(ledger_dir: Path, machine: privacy.Machine) -> list[Problem]:
+    """One problem for each file of the folder ``proofs`` of ``ledger_dir`` that holds a value of ``machine``.
 
-    It looks for each private value of this machine (the login too), as the
-    writer of the evidence does. verify then checks a patch for the home
-    path and the host name only (``patch_problem``). A patch that is not
-    there, or that is not a regular file, is left to verify.
+    ``ids`` and ``ledger baseline`` call it with each private value of this
+    machine (the login too), on the machine that records the run. Each
+    file counts: the patch of a proposed row, of a row of a later batch, and
+    a file that no row names. The label is the key of ``proofs/<key>.patch``,
+    else no row. A file that is not a regular file is left to verify.
     """
+    try:
+        names = sorted(os.listdir(Path(ledger_dir) / "proofs"))
+    except OSError:
+        return []
     problems = []
-    machine = privacy.machine_values()
-    for label, row in rows:
-        proof, key = row.get("proof"), row.get("key")
-        if not (isinstance(proof, Mapping) and isinstance(key, str) and KEY_RE.fullmatch(key)):
-            continue
+    for name in names:
         try:
-            fd = open_no_link(Path(ledger_dir), ("proofs", f"{key}.patch"))
+            fd = open_no_link(Path(ledger_dir), ("proofs", name))
         except (OSError, LinkError):
             continue
         with os.fdopen(fd, "rb") as handle:
             data = handle.read()
         if privacy.private_hits(data.decode("utf-8", "replace"), machine, allowed=LEDGER_WORDS):
-            problems.append(Problem(label, "the proof patch file holds a private value of this machine"))
+            key = name[:-len(".patch")] if name.endswith(".patch") else ""
+            problems.append(Problem(key if KEY_RE.fullmatch(key) else None,
+                                    "the proof patch file holds a private value of this machine"))
     return problems
 
 

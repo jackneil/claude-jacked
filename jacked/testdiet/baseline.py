@@ -136,7 +136,7 @@ def write_evidence(store_path: Path, runs: Sequence[RunMeta] | None, place: tupl
     sha = hashlib.sha256(data).hexdigest()
     if when_changed and value.get("baseline_sha") == sha and baseline_file.head_bytes(*place) == data:
         return False, None
-    line = baseline_file.private_line(data, writes=True)
+    line = baseline_file.private_line(data, full=True)
     if line is not None:
         return False, line
     try:

@@ -17,9 +17,10 @@ The rules:
   form, with the before tree of batch N as the tree of its batch.
 - The deletion rules (``jacked.testdiet.deletions``): a run never deletes
   production code.
-- The privacy of each proof patch of a counted row
-  (``ledger_proofs.counted_patch_problems``): the full check, the login
-  too, on the machine that records the run.
+- The privacy of each row of the ledger and of each proof patch
+  (``ledger_rows.privacy_problems``, ``ledger_proofs.patch_privacy_problems``):
+  the full check, the login too, on the machine that records the run. The
+  counted-row rule never filters a privacy problem.
 - The rename gate of a protected test (``jacked.testdiet.renamegate``): a
   rename of a protected test that changes more than its name (its body, or
   the cases that the runs show) needs the approval of a cut.
@@ -31,7 +32,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from jacked.testdiet import baseline, deadtarget, ledger_proofs, ledger_rows, renamegate, store
+from jacked.testdiet import baseline, deadtarget, ledger_proofs, ledger_rows, privacy, renamegate, store
 from jacked.testdiet.deletions import deleted_problems
 from jacked.testdiet.idrules import counted_rows, id_problems
 from jacked.testdiet.idset import Sides
@@ -47,14 +48,14 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
 
     It never raises: a check that cannot run is a problem too.
     """
-    check = Check(ledger=ledger, place=place, writes=True)  # ids writes the ledger: the full privacy check
+    check = Check(ledger=ledger, place=place, full_privacy=True)  # ids writes the ledger: the full privacy check
     found: list[Problem] = []
     base = _Baseline(place, ledger, sides.runs)
     try:
         ledger_rows.check_static(check, Path(place.top))
         found += _static_problems(check, batch)
-        # The full privacy check of the proof patches, on the machine that records them (verify checks less).
-        found += ledger_proofs.counted_patch_problems(Path(place.ledger_dir), counted_rows(check.rows, batch))
+        # The full privacy check of every proof patch, on the machine that records them.
+        found += ledger_proofs.patch_privacy_problems(Path(place.ledger_dir), privacy.machine_values())
         found += _unread_rows(ledger, check.rows) + _baseline_coverage(sides, batch, base)
         dead = _dead_target_problems(sides, check, batch, base)
         found += id_problems(sides, check.rows, batch)
@@ -130,10 +131,12 @@ def _static_problems(check: Check, batch: int) -> list[Problem]:
     does not wait for the last ``ledger verify``. No static rule needs a
     thing that is made after ``ids``: each reads only the row or the ledger,
     so a batch fixes it before its after commit. The rows of a later batch
-    and the proposed rows are left to ``ledger verify``.
+    and the proposed rows are left to ``ledger verify``, except for a privacy
+    problem (``check.private``): ``ids`` writes the ledger, so each row counts.
     """
     counted = {label for label, _ in counted_rows(check.rows, batch)}
-    return [problem for problem in check.problems if problem.row is None or problem.row in counted]
+    return [problem for problem in check.problems
+            if problem.row is None or problem.row in counted or problem in check.private]
 
 
 def _unread_rows(ledger: Mapping, valid: Sequence[tuple[str, Mapping]]) -> list[Problem]:

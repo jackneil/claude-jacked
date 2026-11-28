@@ -26,6 +26,7 @@ from jacked.testdiet import (
     baseline,
     batch_history,
     deadtarget,
+    history,
     ledger_proofs,
     ledger_rows,
     privacy,
@@ -182,7 +183,7 @@ def verify_ledger(ledger, place: LedgerPlace, *, folder: str | None | object = _
     """
     if not isinstance(ledger, Mapping):
         return [Problem(None, "the ledger is not a JSON object")]
-    check = Check(ledger=ledger, place=place)
+    check = Check(ledger=ledger, place=place, full_privacy=records_here(place, ledger))
     try:
         ledger_rows.check_static(check, Path(place.top))
         _chain(check, folder)
@@ -194,6 +195,24 @@ def verify_ledger(ledger, place: LedgerPlace, *, folder: str | None | object = _
         logger.debug("verify_ledger: a check stopped", exc_info=True)
         check.add(None, f"a check of the ledger stopped ({error_text(exc)}), so the ledger is not ready")
     return check.problems
+
+
+def records_here(place: LedgerPlace, ledger: Mapping) -> bool:
+    """True when the history store of this machine holds the baseline run of ``ledger``: the recording machine.
+
+    verify then runs the full privacy check (the login too), as ``ids``
+    does. It reads only the names in the store, to choose the check; the
+    history and evidence checks never read the store. A store that cannot be
+    read gives True (fail closed: the stricter check).
+    """
+    run_id = ledger.get("baseline_run")
+    if not history.is_run_id(run_id):
+        return False
+    try:
+        return run_id in history.run_ids(Path(place.store))
+    except OSError:
+        logger.debug("records_here: the store cannot be read", exc_info=True)
+        return True
 
 
 def _chain(check: Check, folder: str | None | object) -> None:

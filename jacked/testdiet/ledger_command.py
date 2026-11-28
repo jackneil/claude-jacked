@@ -20,7 +20,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from jacked.testdiet import baseline, tree, treefiles
+from jacked.testdiet import baseline, ledger_proofs, ledger_rows, privacy, tree, treefiles
 from jacked.testdiet.ledger import (
     load_ledger,
     parse_ledger,
@@ -132,6 +132,13 @@ def baseline_command(path: Path) -> int:
     if opened is None:
         return 1
     value, place, folder = opened
+    # It writes the evidence and the ledger, so first the full privacy check of the ledger and each proof patch.
+    machine = privacy.machine_values()
+    private = (ledger_rows.privacy_problems(value, machine)
+               + ledger_proofs.patch_privacy_problems(Path(place.ledger_dir), machine))
+    if private:
+        print_problems(private)
+        return 1
     _, line = baseline.write_evidence(Path(place.store), None, (Path(place.top), folder), value)
     if line is None:
         try:

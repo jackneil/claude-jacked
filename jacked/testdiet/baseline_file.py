@@ -78,14 +78,14 @@ def evidence_bytes(value: Mapping) -> bytes:
     return (json.dumps(value, indent=1, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
 
 
-def private_line(data: bytes, *, writes: bool = False) -> str | None:
+def private_line(data: bytes, *, full: bool = False) -> str | None:
     """The line for evidence that holds a private value of this machine, else None.
 
-    ``writes`` is True for the writer, which looks for each private value of
-    the machine that records the run. verify looks for the home path and the
-    host name only (``privacy.verify_values``).
+    ``full`` is True for the writer and for verify on the recording machine:
+    each private value of this machine. Else the home path and the host name
+    only (``privacy.check_values``).
     """
-    machine = privacy.machine_values() if writes else privacy.verify_values()
+    machine = privacy.check_values(full)
     if privacy.private_hits(data.decode("utf-8", "replace"), machine, allowed=_WORDS):
         return "the baseline evidence holds a private value of this machine"
     return None
@@ -137,7 +137,8 @@ def head_evidence(check: Check) -> tuple[dict | None, str]:
         return None, f"the ledger has no baseline_sha, the SHA-256 of the baseline evidence: {_WRITE}"
     if hashlib.sha256(data).hexdigest() != ledger.get("baseline_sha"):
         return None, f"the SHA-256 of {one_line(rel)} is not the baseline_sha of the ledger: {_WRITE}"
-    return _fields(value, ledger) if private_line(data) is None else (None, private_line(data))
+    line = private_line(data, full=check.full_privacy)
+    return _fields(value, ledger) if line is None else (None, line)
 
 
 def _work_tree_line(ledger_dir: Path, committed: Mapping, rel: str) -> str | None:

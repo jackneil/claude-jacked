@@ -397,15 +397,6 @@ def _runner_world(world: World) -> dict:
     return value
 
 
-def test_a_test_path_with_the_login_of_a_hosted_runner_passes_verify_on_that_runner(world, monkeypatch):
-    # The lead's ruling: at verify, each run file (the ledger, the evidence, a proof patch) gets only the home-path and
-    # host-name check of the machine that runs verify. The full check runs where the file is written. A GitHub-hosted
-    # runner logs in as "runner", so a test in a folder "runner" is not a private value there.
-    value = _runner_world(world)
-    monkeypatch.setattr(privacy, "machine_values", lambda: GITHUB)
-    assert ledger.verify_ledger(value, world.place) == []
-
-
 def test_verify_on_a_hosted_runner_still_refuses_its_home_path(world, monkeypatch):
     value = _runner_world(world)
     monkeypatch.setattr(privacy, "machine_values", lambda: GITHUB)
@@ -417,7 +408,7 @@ def test_verify_on_a_hosted_runner_still_refuses_its_home_path(world, monkeypatc
 def test_ids_runs_the_full_check_so_the_login_in_a_path_is_refused_where_the_ledger_is_written(world, monkeypatch):
     monkeypatch.setattr(privacy, "machine_values", lambda: GITHUB)
     row = make_row("R001", SUBJECT, mark="retain", kind=None, detects=f"the same as {RUNNER_TEST}")
-    check = Check(ledger=make_ledger(None, [row]), place=world.place, writes=True)
+    check = Check(ledger=make_ledger(None, [row]), place=world.place, full_privacy=True)
     ledger_rows.check_static(check, world.top)
     assert "the field detects holds a private value of this machine" in [p.text for p in check.problems]
     assert ledger_rows.static_problems(make_ledger(None, [row]), world.top) == []

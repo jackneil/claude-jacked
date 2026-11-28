@@ -79,7 +79,7 @@ def check_static(check: Check, top: Path) -> None:
     _heirs(check)
     _areas(check, top)
     _failing_sets(check)
-    _privacy(check, rows)
+    _privacy(check)
 
 
 def _ledger_fields(check: Check) -> None:
@@ -295,23 +295,37 @@ def _failing_sets(check: Check) -> None:
             check.add(None, "the base of a failing set is not passed or failed")
 
 
-def _privacy(check: Check, rows: list) -> None:
-    """A value of the ledger that holds a private value of this machine: the field name, never the value.
+def _privacy(check: Check) -> None:
+    """The privacy problems of the ledger and of each row (``privacy_problems``), also in ``check.private``.
 
-    ``ids`` writes the ledger, so it looks for each private value; verify
-    looks for the home path and the host name only (``privacy.verify_values``).
+    ``check.full_privacy`` looks for each private value of this machine
+    (``ids``, and verify on the recording machine); else the home path and
+    the host name only (``privacy.check_values``).
     """
-    machine = privacy.machine_values() if check.writes else privacy.verify_values()
-    for name in sorted((n for n in check.ledger if n != "rows"), key=str):
-        if private_fields(name, machine) or private_fields(check.ledger[name], machine):
-            check.add(None, f"the field {_field_name(name)} holds a private value of this machine")
-    for index, row in enumerate(rows):
+    found = privacy_problems(check.ledger, privacy.check_values(check.full_privacy))
+    check.private += found
+    check.problems += found
+
+
+def privacy_problems(ledger: Mapping, machine: privacy.Machine) -> list[Problem]:
+    """One problem for each field of ``ledger`` and of each of its rows that holds a value of ``machine``.
+
+    Each row counts: a proposed row, a row of a later batch and a row that
+    is not valid. The line names the field, never the value.
+    """
+    problems = []
+    for name in sorted((n for n in ledger if n != "rows"), key=str):
+        if private_fields(name, machine) or private_fields(ledger[name], machine):
+            problems.append(Problem(None, f"the field {_field_name(name)} holds a private value of this machine"))
+    rows = ledger.get("rows")
+    for index, row in enumerate(rows if isinstance(rows, list) else []):
         if not isinstance(row, Mapping):
             continue
         label = row.get("key") if isinstance(row.get("key"), str) else f"row {index + 1}"
         for name in sorted(row, key=str):
             if private_fields(name, machine) or private_fields(row[name], machine):
-                check.add(label, f"the field {_field_name(name)} holds a private value of this machine")
+                problems.append(Problem(label, f"the field {_field_name(name)} holds a private value of this machine"))
+    return problems
 
 
 def _field_name(name) -> str:
