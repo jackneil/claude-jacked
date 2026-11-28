@@ -106,12 +106,24 @@ _SERVICE_KEY = r"SYSTEM\CurrentControlSet\Services\Tailscale"
 # The app binary as the card names it (with no app folder).
 _MAC_APP_BINARY = "Tailscale.app/Contents/MacOS/Tailscale"
 _WINDOWS_CLI = r"C:\Program Files\Tailscale\tailscale.exe"
+# What the card and the log show in place of a path that is not a constant of
+# the code (round 4, addition 1).
+IN_HOME = "in your home folder"
+IN_PROGRAM_FILES = "in the folder that ProgramFiles names"
+IN_XDG_DATA_HOME = "in the folder that XDG_DATA_HOME names"
 
 
 class Sign(NamedTuple):
-    """A sign of Tailscale: its kind, its path as the log shows it, the error
-    type name when jacked could not check the path (ruling R4-b), and whether
-    that shown path is a constant of the code (round 4, addition 1)."""
+    """A sign of Tailscale, as the card and the log show it (``str``).
+
+    ``shown`` is the path when the path is a constant of the code
+    (``fixed``). A path that comes from the home folder or from the
+    environment is not shown: ``shown`` is then a constant phrase, such as
+    :data:`IN_HOME`. Under a raw TCP forward jacked cannot tell a local viewer
+    from a relayed tailnet device, and both the card and the server log reach
+    that device (round 4, addition 1). ``error`` is the error type name when
+    jacked could not check the path (ruling R4-b).
+    """
 
     kind: str
     shown: str
@@ -121,38 +133,12 @@ class Sign(NamedTuple):
     def __str__(self) -> str:
         return f"{self.kind} {self.shown}" + (f" ({self.error})" if self.error else "")
 
-    def card(self) -> str:
-        """The sign as the card shows it: with its path only when the path is a constant.
-
-        Under a raw TCP forward, the card can go to a tailnet device, so a path
-        from the environment stays in the log (round 4, addition 1).
-        """
-        if self.fixed:
-            return str(self)
-        return f"{self.kind} (the jacked log shows its path)" + (f" ({self.error})" if self.error else "")
-
 
 def _home() -> str:
     """The home folder of this user, or "" when it is not an absolute path."""
     windows = sys.platform == "win32"
     home = os.environ.get("USERPROFILE" if windows else "HOME") or ""
     return home.rstrip("\\/") if (ntpath if windows else posixpath).isabs(home) else ""
-
-
-def _shown(path: str) -> str:
-    """``path`` as the card and the log show it: a path in the home folder starts with "~".
-
-    >>> _shown("/usr/bin")
-    '/usr/bin'
-    """
-    home = _home()
-    if not home:
-        return path
-    windows = sys.platform == "win32"
-    left, right = (path.lower(), home.lower()) if windows else (path, home)
-    if left == right or left.startswith(right + ("\\" if windows else "/")):
-        return "~" + path[len(home):]
-    return path
 
 
 def _tailscale_install_paths() -> list[str]:
@@ -175,50 +161,39 @@ def _tailscale_install_paths() -> list[str]:
     return list(_LINUX_CLI_PATHS)
 
 
-def _card_install_paths() -> tuple[str, ...]:
-    """The installer paths of :func:`_tailscale_install_paths` as constants of
-    the code, as :func:`_shown` shows them. No value comes from the environment."""
+def _constant_install_paths() -> tuple[str, ...]:
+    """The installer paths of :func:`_tailscale_install_paths` that are constants of the code.
+
+    The app in the Applications folder of the home folder (macOS) and the
+    CLI in the ProgramFiles folder (Windows) come from the environment, so
+    they are not here.
+    """
     if sys.platform == "darwin":
-        return ("/Applications/" + _MAC_APP_BINARY, "~/Applications/" + _MAC_APP_BINARY)
+        return ("/Applications/" + _MAC_APP_BINARY,)
     if sys.platform == "win32":
         return (_WINDOWS_CLI,)
     return _LINUX_CLI_PATHS
 
 
-def card_cli_folders() -> list[str]:
-    """The folders that the card names: the PATH of the jacked service, then the installer folders.
+def cli_folders() -> list[str]:
+    """The folders that the card and the log name: the service PATH, then the installer folders.
 
     Each one is a constant of the code (``service.environment._SAFE_PATHS``
-    and :func:`_card_install_paths`). Under a raw TCP forward, jacked cannot
-    tell a local viewer from a relayed tailnet device, so the card never names
-    the live PATH of this process or a value from the environment (round 4,
-    addition 1). The log names the live folders (:func:`cli_folders`). Under
-    the service PATH, the two lists are the same.
+    and :func:`_constant_install_paths`), and the jacked service searches
+    each one (:func:`tailscale_program`). Under a raw TCP forward, jacked
+    cannot tell a local viewer from a relayed tailnet device, and the card
+    and the server log both reach that device. So no text names the live PATH
+    of this process or a folder from the environment (round 4, addition 1).
 
-    >>> "/Applications/Tailscale.app/Contents/MacOS" in card_cli_folders() or sys.platform != "darwin"
+    >>> "/usr/local/bin" in cli_folders() or sys.platform == "win32"
     True
     """
     from jacked.service.environment import _SAFE_PATHS
 
     windows = sys.platform == "win32"
     folders = _SAFE_PATHS.get(sys.platform, _SAFE_PATHS["linux"]).split(";" if windows else ":")
-    folders += [(ntpath if windows else posixpath).dirname(path) for path in _card_install_paths()]
+    folders += [(ntpath if windows else posixpath).dirname(path) for path in _constant_install_paths()]
     return list(dict.fromkeys(folders))
-
-
-def cli_folders() -> list[str]:
-    """The folders where THIS process looks for the tailscale CLI, in the order of :func:`tailscale_program`.
-
-    These are the folders of the live PATH (the service PATH is
-    ``service.environment._SAFE_PATHS``; ``jacked webux`` has the PATH of its
-    shell), then the installer folders (:func:`_tailscale_install_paths`), as
-    :func:`_shown` shows them (ruling R4-f). The card and the log name them.
-    The home folders of ``jacked.findbin.find_bin`` come last and are not named.
-    """
-    windows = sys.platform == "win32"
-    folders = [entry for entry in os.environ.get("PATH", os.defpath).split(os.pathsep) if entry]
-    folders += [(ntpath if windows else posixpath).dirname(path) for path in _tailscale_install_paths()]
-    return list(dict.fromkeys(_shown(folder) for folder in folders))
 
 
 def _protected(folder: str) -> bool:
@@ -237,8 +212,7 @@ def _fix_folder(folders: list[str]) -> str | None:
     first searched PATH folder that can take a file. Never an installer folder."""
     windows = sys.platform == "win32"
     dirname = (ntpath if windows else posixpath).dirname
-    installed = {_shown(dirname(path)) for path in _tailscale_install_paths()}
-    installed |= {dirname(path) for path in _card_install_paths()}
+    installed = {dirname(path) for path in (*_tailscale_install_paths(), *_constant_install_paths())}
     usable = [
         folder for folder in folders
         if folder not in installed and folder.startswith(("/", "~/"))
@@ -252,7 +226,7 @@ def cli_fix(folders: list[str] | None = None) -> str:
 
     The text names only a PATH folder in ``folders`` (by default
     :func:`cli_folders`) that can take a file (:func:`_fix_folder`), so each
-    folder that it names is one that this process searches (ruling R4-a). On
+    folder that it names is one that the jacked service searches (ruling R4-a). On
     macOS a link to the app binary does not work (tailscale/tailscale#11510),
     so the fix is the CLI integration of the app (Tailscale CLI docs, macOS
     tab: it puts a launcher in /usr/local/bin) or a shell script.
@@ -392,22 +366,23 @@ def _windows_service_installed(registry=None) -> bool | str:
 
 
 def _user_signs() -> list[tuple[str, str, str]]:
-    """Signs in the home folder of this user: (kind, path, the path that the card shows).
+    """Signs in the home folder of this user: (kind, path, the phrase that the card and the log show).
 
-    The shown path has no home path in it. A tailscaled that is not root
-    keeps its state in $XDG_DATA_HOME/tailscale, else
-    $HOME/.local/share/tailscale (tailscale paths/paths_unix.go, stateFileUnix).
+    No text shows these paths, because they come from the home folder or the
+    environment (round 4, addition 1). A tailscaled that is not root keeps its
+    state in $XDG_DATA_HOME/tailscale, else $HOME/.local/share/tailscale
+    (tailscale paths/paths_unix.go, stateFileUnix).
     """
     signs = []
     home = os.environ.get("HOME") or ""
     # POSIX paths only: this never runs on Windows, and the tests run it for each platform.
     if sys.platform == "darwin" and posixpath.isabs(home):
-        signs.append(("app bundle", posixpath.join(home, "Applications", "Tailscale.app"), "~/Applications/Tailscale.app"))
+        signs.append(("app bundle", posixpath.join(home, "Applications", "Tailscale.app"), IN_HOME))
     data = os.environ.get("XDG_DATA_HOME") or ""
     if posixpath.isabs(data):
-        signs.append(("state folder", posixpath.join(data, "tailscale"), "$XDG_DATA_HOME/tailscale"))
+        signs.append(("state folder", posixpath.join(data, "tailscale"), IN_XDG_DATA_HOME))
     elif posixpath.isabs(home):
-        signs.append(("state folder", posixpath.join(home, ".local", "share", "tailscale"), "~/.local/share/tailscale"))
+        signs.append(("state folder", posixpath.join(home, ".local", "share", "tailscale"), IN_HOME))
     return signs
 
 
@@ -427,36 +402,36 @@ def tailscaled_signs(
     and on Windows the install folder and the service. A check that fails
     with an error other than "not found" is a sign too, and its ``error``
     holds the error type name: jacked could not check that path (ruling
-    R4-b). The shown paths have no home path in them, so the card can show
-    them. The keyword arguments are for tests.
+    R4-b). A sign shows its path only when the path is a constant of the code;
+    else it shows a constant phrase (:class:`Sign`, round 4, addition 1). The
+    keyword arguments are for tests.
     """
     signs = []
 
-    def note(kind: str, path: str, shown: str | None = None, found: bool | str | None = None, constants=None) -> None:
+    def note(kind: str, path: str, phrase: str | None = None, found: bool | str | None = None) -> None:
         found = exists(path) if found is None else found
         if found:
-            shown = shown or _shown(path)
-            fixed = constants is None or shown in constants
-            signs.append(Sign(kind, shown, found if isinstance(found, str) else None, fixed))
+            signs.append(Sign(kind, phrase or path, found if isinstance(found, str) else None, phrase is None))
 
-    # An installer path can come from the environment (ProgramFiles on
-    # Windows). Only one that is a constant of the code is "fixed".
+    # An installer path can come from the home folder (macOS) or from
+    # ProgramFiles (Windows). Only a constant of the code shows its path.
     install_paths = _tailscale_install_paths()
-    constant_paths = set(_card_install_paths())
+    constant_paths = set(_constant_install_paths())
+    other = IN_PROGRAM_FILES if sys.platform == "win32" else IN_HOME
     for path in install_paths:
-        note("installer path", path, constants=constant_paths)
+        note("installer path", path, None if path in constant_paths else other)
     if sys.platform == "darwin":
         note("app bundle", "/Applications/Tailscale.app")
     if sys.platform == "win32":
         constant_folders = {ntpath.dirname(path) for path in constant_paths}
         for folder in dict.fromkeys(ntpath.dirname(path) for path in install_paths):
-            note("install folder", folder, found=isdir(folder), constants=constant_folders)
+            note("install folder", folder, None if folder in constant_folders else IN_PROGRAM_FILES, isdir(folder))
         note("Windows service", "Tailscale", found=service())
         return tuple(signs)
     for path in _DAEMON_SOCKETS.get(sys.platform, _DAEMON_SOCKETS["unix"]):
         note("LocalAPI socket", path)
     for kind, path in _STAYING_SIGNS.get(sys.platform, _STAYING_SIGNS["unix"]):
         note(kind, path)
-    for kind, path, shown in _user_signs():
-        note(kind, path, shown)
+    for kind, path, phrase in _user_signs():
+        note(kind, path, phrase)
     return tuple(signs)

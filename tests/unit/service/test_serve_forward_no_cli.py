@@ -110,8 +110,8 @@ def test_no_cli_with_a_sign_of_tailscaled_keeps_a_stored_forward(store, tmp_path
     assert len(warned) == 1
     assert "it found these Tailscale files: LocalAPI socket /run/tailscale/tailscaled.sock." in warned[0].getMessage()
     assert "Tailscale is on this machine" not in warned[0].getMessage()  # R4-b: a file is not an install
-    # R3-b and R4-f: the log names the folders that this process searched, and
-    # the fix for them. The card names constants only (round 4, addition 1).
+    # R3-b: the log and the card name the same folders and the same fix, and
+    # both hold constants only (round 4, addition 1: the log reaches the tailnet too).
     assert ", ".join(tailscale_cli.cli_folders()) in warned[0].getMessage()
     assert tailscale_cli.cli_fix() in warned[0].getMessage()
 
@@ -152,7 +152,7 @@ def test_the_card_fix_of_no_cli_found_names_the_signs_the_folders_and_the_fix(st
     # R4-b: the signs that jacked found, apart from the paths that it could not check.
     assert fix["cli_signs"] == ["tailscaled binary /usr/sbin/tailscaled"]
     assert fix["cli_unchecked"] == ["LocalAPI socket /run/tailscale/tailscaled.sock (PermissionError)"]
-    assert fix["cli_folders"] == tailscale_cli.card_cli_folders()  # constants (round 4, addition 1)
+    assert fix["cli_folders"] == tailscale_cli.cli_folders()  # constants (round 4, addition 1)
     assert fix["cli_fix"] == tailscale_cli.cli_fix(fix["cli_folders"])
     assert fix["off"] == [f"tailscale serve --tcp={PORT} off"]
 
@@ -230,28 +230,28 @@ def test_a_viewer_that_did_not_come_through_this_machine_gets_no_paths(store, mo
 # --- Round 4, addition 1: the card gets constants of the code only --------------
 
 
-def test_the_card_never_names_the_live_path_or_an_environment_value(store, monkeypatch, caplog):
-    """Under a raw TCP forward, the GET of a relayed browser can come from a
-    tailnet device. So the card names only constants of the code. The local
-    log keeps the folders that this process searched."""
+def test_the_card_and_the_log_never_name_the_live_path_or_an_environment_value(store, monkeypatch, caplog):
+    """Under a raw TCP forward, a relayed tailnet device reads both the GET and
+    the server log as 127.0.0.1. So both name constants of the code only."""
     import json
 
     from fastapi.testclient import TestClient
 
     from jacked.api.main import app
 
-    monkeypatch.setenv("PATH", os.pathsep.join(["/opt/private/bin", os.path.join(os.environ["HOME"], ".grok", "bin")]))
-    _signs(monkeypatch, Sign("installer path", r"D:\Apps\Tailscale\tailscale.exe", fixed=False), BINARY)
+    home = os.environ["HOME"]
+    monkeypatch.setenv("PATH", os.pathsep.join(["/opt/private/bin", os.path.join(home, ".grok", "bin")]))
+    _signs(monkeypatch, Sign("installer path", tailscale_cli.IN_PROGRAM_FILES, fixed=False), BINARY)
     caplog.set_level(logging.WARNING, logger=LOGGER)
 
     fix = _kept_by(monkeypatch, store, _no_cli)
     relayed = TestClient(app, client=("127.0.0.1", 50000)).get("/api/settings/remote-access").json()
-
-    shown = json.dumps([fix, relayed["raw_tcp_forward_fix"]])
-    for value in ("/opt/private/bin", ".grok", os.environ["HOME"], r"D:\\Apps"):
-        assert value not in shown, value
-    assert fix["cli_folders"] == tailscale_cli.card_cli_folders()
-    assert fix["cli_fix"] == tailscale_cli.cli_fix(tailscale_cli.card_cli_folders())
-    assert fix["cli_signs"] == ["installer path (the jacked log shows its path)", str(BINARY)]
     (warned,) = [r.getMessage() for r in caplog.records if "found no tailscale CLI" in r.getMessage()]
-    assert "/opt/private/bin" in warned and "~/.grok/bin" in warned  # the log keeps the live folders
+
+    shown = json.dumps([fix, relayed["raw_tcp_forward_fix"]]) + warned
+    for value in ("/opt/private/bin", ".grok", home, "~/"):
+        assert value not in shown, value
+    assert fix["cli_folders"] == tailscale_cli.cli_folders()
+    assert fix["cli_fix"] == tailscale_cli.cli_fix()
+    assert fix["cli_signs"] == ["installer path in the folder that ProgramFiles names", str(BINARY)]
+    assert ", ".join(tailscale_cli.cli_folders()) in warned

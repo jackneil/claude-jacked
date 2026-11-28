@@ -68,7 +68,7 @@ def test_no_cli_found_names_the_folders_and_how_to_make_the_cli_findable(tmp_pat
     # Round 4, addition 1: the card names the constant folders of the jacked service.
     assert ("The jacked service looks for the tailscale CLI in these folders: "
             f"{_code('/usr/local/bin')}, {_code('/usr/bin')}, {_code('/bin')}, {_code('/snap/bin')}. "
-            "When you start jacked from a terminal, it can look in other folders. The jacked log names them.") in html
+            "When you start jacked from a terminal, it also looks in the folders of the PATH of that terminal.") in html
     assert ("To fix this, put the tailscale CLI, or a link to it, in /usr/local/bin. "
             "jacked then reads the config at the next check.") in html
     assert f"To turn off the forward, run {_code(OFF)}." in html

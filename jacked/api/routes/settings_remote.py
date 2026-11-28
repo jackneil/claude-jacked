@@ -121,7 +121,8 @@ def _fix_for_viewer(fix: dict | None, relayed: bool) -> dict | None:
     browser can read the GET, and it never sees the forward note, so it gets
     no sign paths, no folders and no CLI fix (ruling R4-h). The fields that a
     relayed browser gets hold constants of the code only (``serve_fix``), so a
-    relayed device never gets the live PATH of this process (round 4, addition 1).
+    relayed device never gets the live PATH or a home path of this machine
+    (round 4, addition 1).
     """
     if fix is None or relayed:
         return fix

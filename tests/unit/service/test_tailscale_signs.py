@@ -59,12 +59,13 @@ def store(tmp_path):
                 "app bundle /Applications/Tailscale.app",
             ),
         ),
-        ("darwin", {"/home/owner/Applications/Tailscale.app"}, ("app bundle ~/Applications/Tailscale.app",)),
+        # Round 4, addition 1: a path in the home folder shows a constant phrase, no path.
+        ("darwin", {"/home/owner/Applications/Tailscale.app"}, ("app bundle in your home folder",)),
         # R4-a: the app binary in ~/Applications is an installer path too, shown without the home path.
         (
             "darwin",
             {"/home/owner/Applications/Tailscale.app/Contents/MacOS/Tailscale"},
-            ("installer path ~/Applications/Tailscale.app/Contents/MacOS/Tailscale",),
+            ("installer path in your home folder",),
         ),
         ("linux", {"/var/run/tailscale/tailscaled.sock"}, ("LocalAPI socket /var/run/tailscale/tailscaled.sock",)),
         (
@@ -129,16 +130,17 @@ def test_a_sign_that_stays_while_tailscaled_is_stopped(monkeypatch, platform, pa
 @pytest.mark.parametrize("platform", ["linux", "darwin", "freebsd14"])
 def test_the_state_folder_of_a_tailscaled_that_is_not_root(monkeypatch, platform):
     """tailscale paths_unix.go, stateFileUnix: $XDG_DATA_HOME/tailscale, else
-    $HOME/.local/share/tailscale. The sign shows the folder without the home path.
-    POSIX literals: the check uses POSIX paths on every host, also on Windows CI."""
+    $HOME/.local/share/tailscale. The sign shows a constant phrase, no path
+    (round 4, addition 1). POSIX literals: the check uses POSIX paths on every
+    host, also on Windows CI."""
     _on(monkeypatch, platform, home="/home/owner")
 
-    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder ~/.local/share/tailscale",)
+    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder in your home folder",)
     monkeypatch.setenv("XDG_DATA_HOME", "/home/owner/data")
-    assert _signs_with({"/home/owner/data/tailscale"}) == ("state folder $XDG_DATA_HOME/tailscale",)
+    assert _signs_with({"/home/owner/data/tailscale"}) == ("state folder in the folder that XDG_DATA_HOME names",)
     # A relative value names no fixed folder, so the HOME form still counts (fail closed).
     monkeypatch.setenv("XDG_DATA_HOME", "relative/data")
-    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder ~/.local/share/tailscale",)
+    assert _signs_with({"/home/owner/.local/share/tailscale"}) == ("state folder in your home folder",)
 
 
 @pytest.mark.parametrize(
@@ -343,28 +345,41 @@ def test_on_windows_an_installer_path_from_program_files_is_not_a_constant(monke
 
     signs = _raw_signs_with(present, folders=frozenset({r"D:\Apps\Tailscale"}))
 
-    assert [(sign.kind, sign.fixed) for sign in signs] == [
-        ("installer path", False),
-        ("installer path", True),
-        ("install folder", False),
-    ]
-    assert [sign.card() for sign in signs][:2] == [
-        "installer path (the jacked log shows its path)",
+    assert [str(sign) for sign in signs] == [
+        "installer path in the folder that ProgramFiles names",
         r"installer path C:\Program Files\Tailscale\tailscale.exe",
+        "install folder in the folder that ProgramFiles names",
     ]
+    assert [sign.fixed for sign in signs] == [False, True, False]
+
+
+_PHRASES = {tailscale_cli.IN_HOME, tailscale_cli.IN_PROGRAM_FILES, tailscale_cli.IN_XDG_DATA_HOME}
 
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
-def test_every_other_sign_path_is_a_constant(monkeypatch, platform):
-    """The sockets, the staying signs and the home signs show constant text:
-    the home signs show "~/..." or "$XDG_DATA_HOME/...", never the home value."""
+@pytest.mark.parametrize(
+    ("home", "xdg"),
+    [("/home/owner", None), ("/home/owner", "/home/owner/data"), ("/home/linuxbrew", None)],
+)
+def test_no_sign_shows_a_path_built_from_the_home_folder_or_the_environment(monkeypatch, platform, home, xdg):
+    """Every sign present: each one shows a constant path or a constant phrase.
+    A constant path is shown as it is: /home/linuxbrew/... never becomes "~/...",
+    also when HOME is /home/linuxbrew."""
     from types import SimpleNamespace
 
     monkeypatch.setattr(tailscale_cli, "sys", SimpleNamespace(platform=platform))
-    monkeypatch.setenv("HOME", "/home/owner")
-    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setenv("HOME", home)
+    if xdg:
+        monkeypatch.setenv("XDG_DATA_HOME", xdg)
+    else:
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
 
     signs = _REAL_SIGNS(exists=lambda path: True, isdir=lambda path: True, service=lambda: True)
+    shown = [str(sign) for sign in signs] + tailscale_cli.cli_folders() + [tailscale_cli.cli_fix()]
 
-    assert signs and all(sign.fixed for sign in signs)
-    assert not [sign for sign in signs if "/home/owner" in sign.card()]
+    assert signs
+    assert not [text for text in shown if "~" in text or "$" in text], shown
+    if home == "/home/owner":
+        assert not [text for text in shown if "/home/owner" in text], shown
+    assert all(sign.shown in _PHRASES for sign in signs if not sign.fixed)
+    assert all(sign.shown.startswith("/") for sign in signs if sign.fixed)

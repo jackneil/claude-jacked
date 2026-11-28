@@ -163,8 +163,8 @@ class ServeForwardProbe:
         self._cli_warned = False
         self._loaded = False
         self._saved: dict | object | None = None
-        # (signs, folders) of the last check with no CLI found and a sign (R4-h).
-        self._cli_evidence: tuple[tuple, tuple] = ((), ())
+        # The signs of the last check with no CLI found and a sign (R4-h).
+        self._cli_evidence: tuple = ()
         self._note: str | None = None
         self._watch_stop: threading.Event | None = None
         self._logged: dict[int, str] = {}
@@ -226,12 +226,10 @@ class ServeForwardProbe:
             return None, type(exc).__name__, signs
 
     def _apply(self, port: int, answer: ServeAnswer | None, cause: str | None, signs=()) -> None:
-        from jacked.service.tailscale_cli import cli_folders
-
         wanted, save, new_note = None, False, False
         with self._lock:
             # The log and the card name what this check read, with no later scan (R4-h).
-            self._cli_evidence = (tuple(signs), tuple(cli_folders())) if cause == CLI_NOT_FOUND else ((), ())
+            self._cli_evidence = tuple(signs) if cause == CLI_NOT_FOUND else ()
             previous = self._answer
             seen = previous is not None and port in previous.ports
             answer, cause = self._hold(seen, answer, cause)
@@ -288,7 +286,10 @@ class ServeForwardProbe:
         """One WARNING for each stretch of checks with no CLI found and a sign of Tailscale.
 
         It names the signs that jacked found apart from the paths that it
-        could not check (ruling R4-b), from the check itself (R4-h).
+        could not check (ruling R4-b), from the check itself (R4-h). It holds
+        constants of the code only, as the card does: ``GET /api/logs/server``
+        returns the log, and under a raw TCP forward a relayed tailnet device
+        reads it as 127.0.0.1 (round 4, addition 1).
         """
         if cause != CLI_NOT_FOUND:
             self._cli_warned = False
@@ -296,24 +297,25 @@ class ServeForwardProbe:
         if self._cli_warned:
             return
         self._cli_warned = True
-        from jacked.service.tailscale_cli import cli_fix
+        from jacked.service.tailscale_cli import cli_fix, cli_folders
 
-        found, unchecked, folders = self.cli_evidence()
+        found, unchecked = self.cli_evidence()
+        folders = cli_folders()
         clauses = [f"it found these Tailscale files: {', '.join(map(str, found))}."] if found else []
         clauses += [f"it could not check these paths: {', '.join(map(str, unchecked))}."] if unchecked else []
         logger.warning(
             "jacked found no tailscale CLI, and %s jacked cannot read the tailscale serve config, so it cannot "
-            "see a raw TCP forward. jacked looks for the CLI in these folders: %s. To fix this, %s.",
+            "see a raw TCP forward. The jacked service looks for the CLI in these folders: %s. To fix this, %s.",
             " Also, ".join(clauses),
             ", ".join(folders),
-            cli_fix(list(folders)),
+            cli_fix(folders),
         )
 
-    def cli_evidence(self) -> tuple[tuple, tuple, tuple]:
-        """The signs that the last no-CLI check found, the paths that it could not check, and its folders."""
+    def cli_evidence(self) -> tuple[tuple, tuple]:
+        """The signs that the last no-CLI check found, and the paths that it could not check."""
         with self._lock:
-            signs, folders = self._cli_evidence
-        return tuple(s for s in signs if not s.error), tuple(s for s in signs if s.error), folders
+            signs = self._cli_evidence
+        return tuple(s for s in signs if not s.error), tuple(s for s in signs if s.error)
 
     def _claim(self, *, only_when_old: bool) -> bool:
         """Mark a check as running, unless one runs (or the answer is new).
