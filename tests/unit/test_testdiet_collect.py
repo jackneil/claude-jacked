@@ -1024,6 +1024,9 @@ _REAL_CONFIGS = {
     # An empty [tool.pytest.ini_options] beside [tool.pytest] is not "both" for pytest.
     "pyproject.toml-native-empty-ini": (b"[tool.pytest]\npython_files = [\"check_*.py\", \"tests.py\"]\n\n"
                                         b"[tool.pytest.ini_options]\n"),
+    # R4-6: a pattern with "/" matches the absolute path in pytest (fnmatch_ex), so it can name the folder of the
+    # checkout above the top ("repo", the folder of the sample repository).
+    "pytest.ini-checkout-folder": b"[pytest]\npython_files = repo/proj/suite/check_*.py tests.py\n",
     "none": None,
 }
 

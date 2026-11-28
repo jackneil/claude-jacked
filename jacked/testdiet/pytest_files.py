@@ -36,10 +36,12 @@ from __future__ import annotations
 
 import fnmatch
 import functools
+import os
 import shlex
+import sys
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 
 from jacked.testdiet import pytest_ini, tree
 
@@ -82,6 +84,8 @@ class FileRule:
     #: The config file (a path from the top), or a text for the default.
     source: str
     doctest_globs: tuple[str, ...] = DEFAULT_DOCTEST_GLOBS
+    #: The absolute path of the top of the work tree: a pattern with a "/" matches the absolute path, as in pytest.
+    top: str = "/"
 
     def is_test_file(self, path: str) -> bool:
         """True when a pattern names ``path`` (a path from the top of the work tree).
@@ -91,7 +95,7 @@ class FileRule:
         >>> FileRule(("tests/check_*.py",), "x").is_test_file("app/tests/check_a.py")
         True
         """
-        return _matches(self.patterns, path)
+        return _matches(self.patterns, path, self.top)
 
     def names(self, path: str) -> bool:
         """True when the rule names ``path`` as a test file: ``python_files`` for ``.py``, the doctest globs else.
@@ -100,7 +104,7 @@ class FileRule:
         >>> rule.names("docs/test_guide.txt"), rule.names("README.md"), rule.names("src/calc.py")
         (True, False, False)
         """
-        return self.is_test_file(path) if path.endswith(".py") else _matches(self.doctest_globs, path)
+        return self.is_test_file(path) if path.endswith(".py") else _matches(self.doctest_globs, path, self.top)
 
     def shown(self, path: str = "x.py") -> str:
         """The patterns for ``path`` and their source, for a line: ``test_*.py *_test.py of the pytest default``."""
@@ -108,13 +112,32 @@ class FileRule:
         return f"{' '.join(patterns) or 'no pattern'} of {self.source}"
 
 
-def _matches(patterns: tuple[str, ...], path: str) -> bool:
-    """pytest's ``fnmatch_ex``: a pattern with no ``/`` matches the file name, one with a ``/`` the path end."""
-    name = PurePosixPath(path).name
+def _matches(patterns: tuple[str, ...], path: str, top: str = "/") -> bool:
+    """pytest's ``fnmatch_ex`` (``_pytest/pathlib.py:419-452`` of the pinned pytest 9.0.3) on ``top/path``.
+
+    A pattern with no path separator matches the file name. A pattern with
+    one matches the whole path, which pytest gives as an absolute path, so a
+    relative pattern gets ``*`` and a separator in front of it. On Windows,
+    a pattern with ``/`` and no ``\\`` gets ``\\`` in place of ``/``.
+    ``top`` is the absolute top of the work tree, so a pattern can name a
+    folder above it, as in pytest (R4-6).
+
+    >>> _matches(("repo/tests/check_*.py",), "tests/check_a.py", "/home/u/repo")
+    True
+    >>> _matches(("repo/tests/check_*.py",), "tests/check_a.py", "/home/u/other")
+    False
+    """
+    file = PurePath(top) / PurePosixPath(path)
     for pattern in patterns:
-        if "/" not in pattern and fnmatch.fnmatch(name, pattern):
-            return True
-        if "/" in pattern and fnmatch.fnmatch(f"/{path}", f"*/{pattern}"):
+        if sys.platform.startswith("win") and os.sep not in pattern and "/" in pattern:
+            pattern = pattern.replace("/", os.sep)
+        if os.sep not in pattern:
+            name = file.name
+        else:
+            name = str(file)
+            if file.is_absolute() and not os.path.isabs(pattern):
+                pattern = f"*{os.sep}{pattern}"
+        if fnmatch.fnmatch(name, pattern):
             return True
     return False
 
@@ -125,7 +148,7 @@ def file_rule(top: Path, tree_hash: str, folder: str) -> FileRule:
         found = folder_config(top, tree_hash, directory)
         if found is not None:
             return found[1]
-    return FileRule(DEFAULT_PATTERNS, "the pytest default")
+    return FileRule(DEFAULT_PATTERNS, "the pytest default", top=str(Path(top)))
 
 
 def path_rules(top: Path, tree_hash: str, folder: str, path: str) -> list[FileRule]:
@@ -169,11 +192,11 @@ def _folder_config(top: str, tree_hash: str, directory: str) -> tuple[str, FileR
             if found is not None:
                 values, mode = found
                 globs = DEFAULT_DOCTEST_GLOBS + _doctest_globs(values.get("addopts"), mode)
-                return path, FileRule(_patterns(values.get("python_files"), mode), path, globs)
+                return path, FileRule(_patterns(values.get("python_files"), mode), path, globs, top)
         except (_Unreadable, TypeError, AttributeError, ValueError):
             # A config that pytest refuses, or a value of a type that no rule here expects: fail closed
             # to the default, never "a check of the batch stopped" (R3-6).
-            return path, FileRule(DEFAULT_PATTERNS, f"the pytest default, because {path} cannot be read")
+            return path, FileRule(DEFAULT_PATTERNS, f"the pytest default, because {path} cannot be read", top=top)
     return None
 
 
