@@ -313,6 +313,13 @@ def _check_refs(request: IdsRequest, led: _Ledger) -> tuple[list[Problem], Sides
             found[flag] = id_set(led.place.store, ref, runs)
         except RefError as exc:
             problems.append(Problem(None, f"{flag} {one_line(ref)}: {exc}"))
+            continue
+        side = found[flag]
+        if side.states is not None and side.runner == "pytest":
+            # Ruling 51: a pytest run ref gets the rootdir check of collect, with the same line.
+            line = pytest_rootdir.run_problem(Path(led.place.top), side.tree.tree, side.folder, list(side.ids))
+            if line is not None:
+                problems.append(Problem(None, f"{flag} {one_line(ref)}: {line}"))
     if len(found) < 2 or problems:
         return problems, None
     sides = Sides(before=found["--before"], after=found["--after"], runs=runs)

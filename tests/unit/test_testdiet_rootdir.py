@@ -24,11 +24,14 @@ from tests.unit.test_testdiet_ledger import commit_all
 TEST = b"def test_one():\n    pass\n"
 BARE = b'[project]\nname = "sample"\n'
 TAIL = "; collect stores nothing and never guesses an ID across two rootdirs."
+#: Ruling 51: the consequence of the same line for a run.
+RUN_TAIL = "; jacked tests ids does not accept this run as a ref and never guesses an ID across two rootdirs."
+CLASS_TEST = TEST + b"\n\nclass TestGroup:\n    def test_two(self):\n        pass\n"
 
 
-def _shift(home: str, folder: str, name: str, why: str) -> str:
+def _shift(home: str, folder: str, name: str, why: str, tail: str = TAIL) -> str:
     return (f"the pytest IDs name their files from {home}, not from the gate folder {folder} (such as {name}): {why}, "
-            f"so run the gate from {home}{TAIL}")
+            f"so run the gate from {home}{tail}")
 
 
 def _from(config: str) -> str:
@@ -225,3 +228,60 @@ def test_a_listing_with_no_file_part_gives_no_line(scratch):
 
     top, tree_hash = _tree_of(scratch, {"tests/pyproject.toml": BARE, "tests/test_a.py": TEST})
     assert pytest_rootdir.listing_problem(top, tree_hash, ".", set()) is None
+
+
+# --------------------------------------------------------------------------- ruling 51: run refs
+
+#: name: (the files of the tree, the pytest arguments, the line of run or None)
+RUNS = {
+    "shifted": ({"tests/pytest.ini": b"[pytest]\n", "tests/test_a.py": CLASS_TEST}, ["tests"],
+                _shift("tests", ".", "test_a.py", _from("tests/pytest.ini"), RUN_TAIL)),
+    "ambiguous": ({"test_a.py": TEST, "tests/test_a.py": CLASS_TEST, "tests/pyproject.toml": BARE}, ["tests"],
+                  "the pytest IDs are ambiguous: each file resolves from the gate folder . (or the top) and from "
+                  "tests (such as test_a.py), and pytest can take tests as its rootdir (tests/pyproject.toml); "
+                  "jacked tests ids does not accept this run as a ref and never guesses an ID across two rootdirs. "
+                  "Run the gate from tests, or give it a selection that names a file outside tests."),
+    "one-rootdir": ({"tests/test_a.py": CLASS_TEST}, ["tests"], None),
+}
+
+LEDGER = ('{{"version": 1, "scope": "full", "base_tree": "{tree}", "gate_command_sha": null, "baseline_run": null, '
+          '"id_command_sha": null, "coverage": null, "areas": {{}}, "failing_sets": [], "batches": {{}}, "rows": []}}\n')
+
+
+def _run_gate(scratch, monkeypatch, files: dict, args: list[str]):
+    """Commit ``files`` and a ledger, then run a real pytest gate through jacked tests run --kind full."""
+    top, tree_hash = _tree_of(scratch, files)
+    (top / "docs" / "test-diet" / "r1").mkdir(parents=True)
+    (top / "docs" / "test-diet" / "r1" / "ledger.json").write_text(LEDGER.format(tree=tree_hash), encoding="utf-8")
+    commit_all(top, "the ledger")
+    monkeypatch.chdir(top)
+    argv = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", *args,
+            "--junitxml={junit}"]
+    result = CliRunner().invoke(main, ["tests", "run", "--kind", "full", "--runner", "pytest", "--", *argv],
+                                catch_exceptions=False)
+    return top, result
+
+
+@pytest.mark.parametrize("name", sorted(RUNS))
+def test_a_full_pytest_run_gets_the_rootdir_check_and_is_still_recorded(scratch, monkeypatch, name):
+    # Ruling 51: the run keeps the gate result and its record (seen and the history read it), and prints the line.
+    files, args, line = RUNS[name]
+    _, result = _run_gate(scratch, monkeypatch, files, args)
+    assert result.exit_code == 0, result.stderr
+    lines = result.stderr.splitlines()
+    assert any(text.startswith("jacked tests: recorded ") for text in lines), result.stderr
+    found = [text for text in lines if "rootdir" in text]
+    assert found == ([] if line is None else [f"jacked tests: {line}"]), result.stderr
+
+
+@pytest.mark.parametrize("name", ["shifted", "ambiguous"])
+def test_ids_refuses_a_pytest_run_ref_with_the_line_of_the_rootdir_check(scratch, monkeypatch, name):
+    files, args, line = RUNS[name]
+    _, result = _run_gate(scratch, monkeypatch, files, args)
+    run_id = next(text.split()[3].rstrip(",") for text in result.stderr.splitlines()
+                  if text.startswith("jacked tests: recorded "))
+    ids = CliRunner().invoke(main, ["tests", "ids", "--before", run_id, "--after", run_id, "--ledger",
+                                    "docs/test-diet/r1/ledger.json", "--batch", "1"], catch_exceptions=False)
+    assert ids.exit_code == 1, ids.stderr
+    for flag in ("--before", "--after"):
+        assert f"jacked tests: {flag} {run_id}: {line}" in ids.stderr.splitlines(), ids.stderr

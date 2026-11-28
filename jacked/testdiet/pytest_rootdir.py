@@ -34,10 +34,16 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath
 
 from jacked.testdiet import ids, pytest_files, treefiles, treelookup
+from jacked.testdiet.ledger_model import file_of
 from jacked.testdiet.model import one_line
 
 #: The files that make a folder a rootdir of pytest with no config: findpaths.py:200 and 319 (pytest 9.0.3).
 MARKER_FILES = ("pyproject.toml", "setup.py")
+#: The consequence in the line of collect, and in the line of a run (ruling 51).
+COLLECT = "collect stores nothing"
+RUN_REF = "jacked tests ids does not accept this run as a ref"
+#: The place of the consequence in a line. one_line escapes a NUL, so no value of the tree can hold it.
+_WHAT = "\0what\0"
 
 
 def id_files(test_ids: Iterable[str]) -> set[str]:
@@ -61,6 +67,59 @@ def listing_problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]
     ``files`` are the file parts of the IDs (``id_files``). ``folder`` is
     from the top. The tree ``tree_hash`` is the tree of the listing.
     """
+    line = _problem(top, tree_hash, folder, files)
+    return None if line is None else line.replace(_WHAT, COLLECT)
+
+
+def run_problem(top: Path, tree_hash: str, folder: str, test_ids: Iterable[str]) -> str | None:
+    """Ruling 51: the one line of a pytest run whose JUnit IDs show a rootdir shift or an ambiguous listing, or None.
+
+    A pytest JUnit report names a test by its dotted class name, and
+    ``ids.normalize`` turns a class name into a file from the gate folder
+    or from the top. When pytest named the class from another rootdir, no
+    file is found, and the ID keeps the class name. So the file that pytest
+    named is found again here: the longest dotted prefix that is a ``.py``
+    file below another folder of the tree. A class name that names no such
+    file (a doctest text file, ``--pyargs``) stays as it is. Then the check
+    of ``listing_problem`` runs on the files.
+    """
+    entries = treefiles.tree_entries(top, tree_hash)
+    line = _problem(top, tree_hash, folder, _run_files(entries, test_ids))
+    return None if line is None else line.replace(_WHAT, RUN_REF)
+
+
+def _run_files(entries: Mapping, test_ids: Iterable[str]) -> set[str]:
+    """The file of each pytest run ID, as pytest named it.
+
+    >>> sorted(_run_files({"tests/test_a.py": None, "b/test_c.py": None},
+    ...                   ["test_a::test_x", "test_a.TestG::test_y", "b/test_c.py::test_z", "README.md::README.md"]))
+    ['b/test_c.py', 'test_a.py']
+    """
+    by_name: dict[str, list[str]] = {}
+    for path in entries:
+        by_name.setdefault(path.rsplit("/", 1)[-1], []).append(path)
+    files = set()
+    for test_id in test_ids:
+        found = file_of("pytest", test_id)
+        if found is None and ids.FILE_SEPARATORS["pytest"] in test_id:
+            found = _named_below(test_id.split(ids.FILE_SEPARATORS["pytest"], 1)[0], by_name)
+        if found is not None:
+            files.add(found)
+    return files
+
+
+def _named_below(dotted: str, by_name: Mapping[str, list[str]]) -> str | None:
+    """The longest dotted prefix of ``dotted`` that is a ``.py`` file below a folder (not at the top), or None."""
+    parts = dotted.split(".")
+    for end in range(len(parts), 0, -1):
+        rel = "/".join(parts[:end]) + ".py"
+        if any(path.endswith(f"/{rel}") for path in by_name.get(f"{parts[end - 1]}.py", ())):
+            return rel
+    return None
+
+
+def _problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]) -> str | None:
+    """The line of ``listing_problem``, with ``_WHAT`` in the place of its consequence."""
     names = sorted(files)
     if not names:
         return None
@@ -78,7 +137,7 @@ def listing_problem(top: Path, tree_hash: str, folder: str, files: Iterable[str]
         if marker is not None:
             return (f"the pytest IDs are ambiguous: each file resolves from the gate folder {one_line(folder)} "
                     f"(or the top) and from {one_line(home)} (such as {one_line(names[0])}), and pytest can take "
-                    f"{one_line(home)} as its rootdir ({one_line(marker)}); collect stores nothing and never "
+                    f"{one_line(home)} as its rootdir ({one_line(marker)}); {_WHAT} and never "
                     f"guesses an ID across two rootdirs. Run the gate from {one_line(home)}, or give it a selection "
                     f"that names a file outside {one_line(home)}.")
     return None
@@ -91,7 +150,7 @@ def _unresolved_line(tree_view: tuple[Path, str, Mapping], folder: str, name: st
     homes = sorted(path[:-len(suffix)] for path in entries if path.endswith(suffix))
     if not homes:
         return (f"the file {one_line(name)} of a pytest ID is not in the tree, from the gate folder "
-                f"{one_line(folder)} or from any other folder, so collect stores nothing: ids checks only a test "
+                f"{one_line(folder)} or from any other folder, so {_WHAT}: ids checks only a test "
                 "file that git tracks (a test file in a gitignored folder, for example, is not in the tree).")
     marked = [(home, _marker((top, tree_hash, entries), home)) for home in homes]
     home, marker = next(((home, marker) for home, marker in marked if marker is not None), marked[0])
@@ -99,8 +158,8 @@ def _unresolved_line(tree_view: tuple[Path, str, Mapping], folder: str, name: st
     why = (f"pytest took its rootdir from {one_line(marker)}" if marker is not None
            else "pytest took that folder as its rootdir (the options --rootdir and -c can do this)")
     return (f"the pytest IDs name their files from {one_line(home)}{others}, not from the gate folder "
-            f"{one_line(folder)} (such as {one_line(name)}): {why}, so run the gate from {one_line(home)}; collect "
-            "stores nothing and never guesses an ID across two rootdirs.")
+            f"{one_line(folder)} (such as {one_line(name)}): {why}, so run the gate from {one_line(home)}; {_WHAT} "
+            "and never guesses an ID across two rootdirs.")
 
 
 def _marker(tree_view: tuple[Path, str, Mapping], home: str) -> str | None:

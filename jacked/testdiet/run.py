@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from jacked.public_errors import os_error_reason
-from jacked.testdiet import history, machine, reports, run_tree, summary, tree
+from jacked.testdiet import history, machine, pytest_rootdir, reports, run_tree, summary, tree
 from jacked.testdiet.cleanup import remove_tree_quietly
 from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import SCHEMA, RunMeta, TreeId, emit
@@ -231,12 +231,30 @@ class _Run:
             if self.changed:
                 guard("list the changed paths", lambda: run_tree.print_changes(self.cwd, self.before, after, self.objects),
                       None)
+            self.rootdir_check()
             # No stop from here on: a signal between the tests file and the meta
             # file, or after write_run, would leave an orphan or a second record.
             self.signals.raise_ok = False
             guard("write the record", self.write, None, then=NOT_RECORDED)
         finally:
             self.signals.raise_ok = False
+
+    def rootdir_check(self) -> None:
+        """Ruling 51: a full pytest run on a clean tree gets the rootdir check of collect, with the same line.
+
+        The run is recorded as it is, because the gate result and its tree do
+        not change (``seen`` and the history read it). ``jacked tests ids``
+        refuses the run as a ref with the same line.
+        """
+        data, before = self.data, self.before
+        runner = self.opt.runner or (data.runner if data else None)
+        if self.opt.kind != "full" or runner != "pytest" or data is None or before is None or not before.clean:
+            return
+        test_ids = [case.id for case in data.tests]
+        line = guard("check the pytest rootdir",
+                     lambda: pytest_rootdir.run_problem(self.top, before.tree, self.folder or ".", test_ids), None)
+        if line is not None:
+            emit(line)
 
     def lookup(self) -> TreeLookup:
         """The lookup of the report read. A gate in a folder below the top gets the view of the recorded tree.
