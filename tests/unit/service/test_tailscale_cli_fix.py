@@ -117,6 +117,8 @@ def test_each_folder_that_the_fix_names_is_a_named_folder_that_the_service_searc
         named = [posixpath.dirname("/Applications/" + tailscale_cli._MAC_APP_BINARY) if path == "/Applications" else path
                  for path in named]
 
+        if not refused:
+            assert named, fix  # R6-7: the fix that is not a reinstall names a folder that jacked searches
         assert set(named) <= set(tailscale_cli.cli_folders()) & set(service_searched), (named, fix)
         assert "/opt/x/bin" not in fix and "/home/owner" not in fix and "~/" not in fix
 

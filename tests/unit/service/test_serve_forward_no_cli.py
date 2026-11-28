@@ -265,24 +265,34 @@ def test_a_refused_cli_names_its_category_and_a_reinstall_fix(store, monkeypatch
 # --- R5-g (F7): the card reads one snapshot of the probe -------------------------
 
 
-def test_the_card_never_mixes_two_checks(store, monkeypatch):
-    """A check that ends between two reads of the probe must not pair
-    cli_not_found of one check with the evidence of another."""
+class _SnapshotSpy:
+    """A probe that gives one real snapshot and counts the calls. Any other read raises (PR2-D)."""
+
+    def __init__(self, probe):
+        self.snapshots = 0
+        self._probe = probe
+
+    def snapshot(self, port):
+        self.snapshots += 1
+        return self._probe.snapshot(port)
+
+    def __getattr__(self, name):
+        raise AssertionError(f"the card read the probe outside its one snapshot: {name}")
+
+
+def test_the_card_reads_exactly_one_snapshot_and_nothing_else(store, monkeypatch):
+    """R5-g (F7) and R6-7: the card takes state, fix, cause and evidence from one
+    snapshot, so a check that ends between two reads cannot mix two checks. Each
+    other reader of the probe (kept, cli_evidence, fix_for, state, ...) raises."""
     _signs(monkeypatch, BINARY)
     _kept_by(monkeypatch, store, _no_cli)
-    probe = serve_forward.PROBE
-    real_kept = probe.kept
-
-    def kept_then_a_new_check():
-        answer = real_kept()
-        probe._apply(PORT, None, "TimeoutExpired")  # a check with another cause ends now
-        return answer
-
-    monkeypatch.setattr(probe, "kept", kept_then_a_new_check)
+    spy = _SnapshotSpy(serve_forward.PROBE)
+    monkeypatch.setattr(serve_forward, "PROBE", spy)
 
     fix = serve_fix.raw_tcp_forward_fix()
 
-    assert fix["cli_not_found"] is False or fix["cli_signs"] == [str(BINARY)], fix
+    assert spy.snapshots == 1
+    assert fix["cli_not_found"] is True and fix["cli_signs"] == [str(BINARY)]
 
 
 # --- Round 4, addition 1: the card gets constants of the code only --------------
