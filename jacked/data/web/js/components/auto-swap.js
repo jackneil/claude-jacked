@@ -311,22 +311,11 @@ function renderDecisionLogTable(entries) {
             ? escapeHtml(new Date(e.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))
             : '-';
 
-        const action = e.action || 'unknown';
-        let actionBadge = '';
-        if (action === 'swap') {
-            actionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-teal-900/50 text-teal-300">swap</span>';
-        } else if (action === 'manual_switch') {
-            actionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-900/50 text-blue-300">manual</span>';
-        } else {
-            actionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-700/50 text-slate-400">check</span>';
-        }
-
+        const actionBadge = decisionActionBadge(e.action);
         const reason = escapeHtml(e.reason || '-');
         const hasDetail = e.detail && typeof e.detail === 'object';
         const detailId = 'decision-detail-' + e.id;
-        const accountLabel = hasDetail && e.detail.active
-            ? escapeHtml(e.detail.active.label || e.detail.active.email || '-')
-            : '-';
+        const accountLabel = escapeHtml(decisionAccountLabel(e));
 
         let detailHtml = '';
         if (hasDetail) {

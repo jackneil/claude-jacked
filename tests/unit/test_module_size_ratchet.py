@@ -94,7 +94,7 @@ WEB_JS = PACKAGE / "data" / "web" / "js"
 SCRIPT_BASELINE: dict[str, int] = {
     "jacked/data/web/js/components/account-actions.js": 1307,
     "jacked/data/web/js/components/accounts.js": 656,
-    "jacked/data/web/js/components/auto-swap.js": 774,
+    "jacked/data/web/js/components/auto-swap.js": 763,
     "jacked/data/web/js/components/installations.js": 527,
     "jacked/data/web/js/components/oauth-flows.js": 677,
     "jacked/data/web/js/components/settings.js": 2794,
