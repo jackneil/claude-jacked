@@ -807,6 +807,12 @@ def test_a_deleted_test_file_that_only_the_baseline_names_holds_a_test(repo):
     assert has(problems, None, "batch 1 deletes tests/test_shape.py, a file that holds no test")
 
 
+def pytest_in_source(path: str, shown: str = "test_*.py *_test.py of the pytest default") -> str:
+    """The ruling-41 line of a deleted .py file of pytest tests that no python_files pattern names."""
+    return (f"batch 1 deletes {path}, a file of pytest tests that no python_files pattern names ({shown}): its tests "
+            "are in-source unit tests, so it holds production code, and a batch edits it and never deletes it")
+
+
 IN_SOURCE = ("a file whose tests are in-source unit tests: it holds production code, so a batch edits it and never "
              "deletes it")
 
@@ -869,8 +875,7 @@ def test_a_batch_that_deletes_a_module_whose_only_test_is_a_doctest_is_a_problem
     sides = Sides(id_set(repo.store, _collection(repo, first, [*BASE_IDS, doc], "pytest")),
                   id_set(repo.store, _collection(repo, after, BASE_IDS, "pytest")))
     row = applied("R001", doc, kind="the-past", keeper=None)
-    assert texts(reconcile(sides, make_ledger(repo, [row]), 1, repo.place)) == [
-        f"batch 1 deletes src/calc.py, {IN_SOURCE}"]
+    assert texts(reconcile(sides, make_ledger(repo, [row]), 1, repo.place)) == [pytest_in_source("src/calc.py")]
 
 
 @pytest.mark.parametrize("gone,problem", [("src/pkg/__init__.py", True), ("src/calc.py", True),
@@ -882,7 +887,47 @@ def test_a_batch_cannot_delete_a_production_file_that_holds_a_captured_pytest_te
     names = ("src/pkg/__init__.py", "src/calc.py", "tests/test_ok.py", "tests/test_mod.py")
     files = {name: (project / name).read_bytes() for name in names}
     found = texts(_deletion(repo, files, _shapes_cases(), gone, "pytest"))
-    assert found == ([f"batch 1 deletes {gone}, {IN_SOURCE}"] if problem else [])
+    assert found == ([pytest_in_source(gone)] if problem else [])
+
+
+@pytest.mark.parametrize("config,body,gone,shown", [
+    # pytest-django: the project names tests.py (pytest-django FAQ: python_files = tests.py test_*.py *_tests.py).
+    ("pytest.ini", b"[pytest]\npython_files = tests.py test_*.py *_tests.py\n", "app/tests.py", None),
+    ("pytest.ini", b"[pytest]\npython_files = check_*.py\n", "tests/check_a.py", None),
+    ("pytest.ini", b"[pytest]\npython_files = check_*.py\n", "tests/test_a.py", "check_*.py of pytest.ini"),
+    ("pytest.ini", b"[pytest]\npython_files = *.py\n", "tests/test_a.py", "no pattern of pytest.ini"),
+    ("pytest.ini", b"[pytest]\npython_files = *.py test_*.py\n", "tests/test_a.py", None),
+    ("pytest.ini", b"# no section: pytest still reads this file, with the default\n", "src/calc_check.py",
+     "test_*.py *_test.py of pytest.ini"),
+    ("pyproject.toml", b"[tool.pytest.ini_options]\npython_files = [\"check_*.py\"]\n", "tests/check_a.py", None),
+    ("pyproject.toml", b"[tool.pytest]\npython_files = [\"check_*.py\"]\n", "tests/check_a.py", None),
+    ("pyproject.toml", b"[project]\nname = \"x\"\n", "tests/check_a.py", "test_*.py *_test.py of the pytest default"),
+    ("pyproject.toml", b"[tool.pytest\n", "tests/check_a.py",
+     "test_*.py *_test.py of the pytest default, because pyproject.toml cannot be read"),
+    ("pytest.toml", b"[pytest]\npython_files = [\"check_*.py\"]\n", "tests/check_a.py", None),
+    ("tox.ini", b"[pytest]\npython_files = check_*.py\n", "tests/check_a.py", None),
+    ("setup.cfg", b"[tool:pytest]\npython_files = tests/check_*.py\n", "tests/check_a.py", None),
+    ("setup.cfg", b"[metadata]\nname = x\n", "tests/check_a.py", "test_*.py *_test.py of the pytest default"),
+])
+def test_the_pytest_test_files_come_from_the_python_files_of_the_project_config(repo, config, body, gone, shown):
+    # Ruling 41: a .py file of pytest tests that no python_files pattern names is production code.
+    files = {config: body, gone: b"def test_one():\n    pass\n", "tests/test_keep2.py": b"def test_k():\n    pass\n"}
+    cases = [make_case(f"{gone}::test_one", gone, 0.1), make_case("tests/test_keep2.py::test_k", "tests/test_keep2.py", 0.1)]
+    found = texts(_deletion(repo, files, cases, gone, "pytest"))
+    assert found == ([] if shown is None else [pytest_in_source(gone, shown)])
+
+
+def test_the_config_of_the_gate_folder_wins_over_the_config_above_it(repo):
+    from jacked.testdiet import pytest_files
+
+    files = {"pytest.ini": b"[pytest]\npython_files = top_*.py\n", "app/pytest.ini": b"[pytest]\npython_files = app_*.py\n"}
+    for path, data in files.items():
+        (repo.top / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo.top / path).write_bytes(data)
+    _, tree_hash = commit_all(repo.repo, "two configs")
+    assert pytest_files.file_rule(repo.top, tree_hash, "app").shown() == "app_*.py of app/pytest.ini"
+    assert pytest_files.file_rule(repo.top, tree_hash, ".").shown() == "top_*.py of pytest.ini"
+    assert pytest_files.file_rule(repo.top, tree_hash, "app/sub").shown() == "app_*.py of app/pytest.ini"
 
 
 def test_a_missing_baseline_of_a_dead_target_batch_gives_one_line(world):

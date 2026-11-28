@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from pathlib import Path, PurePosixPath
 
-from jacked.testdiet import baseline, ids, loss, tree
+from jacked.testdiet import baseline, ids, loss, pytest_files, tree
 from jacked.testdiet.idset import Sides, deleted_paths, side_paths
 from jacked.testdiet.ledger import run_folder
 from jacked.testdiet.ledger_model import Check, Problem, baseline_files, is_run_file
@@ -28,9 +28,11 @@ def deleted_problems(sides: Sides, check: Check, batch: int,
 
     A test file holds a test of the before side or of the baseline, and no
     in-source test (ruling 39): a file whose tests are in-source unit tests
-    (``ids.in_source``, or ``ids.VITEST_IN_SOURCE`` in its body) holds
-    production code. The baseline is read for each batch that deletes a
-    file: a nextest collection names no file, and the baseline does.
+    (``ids.in_source``, ``ids.VITEST_IN_SOURCE`` in its body, or a ``.py``
+    file of pytest tests that no ``python_files`` pattern of the project's
+    pytest config names, ``pytest_files``, ruling 41) holds production code.
+    The baseline is read for each batch that deletes a file: a nextest
+    collection names no file, and the baseline does.
     """
     top = Path(check.place.top)
     folder = run_folder(check.place)
@@ -41,19 +43,40 @@ def deleted_problems(sides: Sides, check: Check, batch: int,
     paths = side_paths(top, sides.before)  # one resolve of the before tree (R2-13)
     known = set(paths.values())
     source = {paths[name] for name in sides.before.source_files if name in paths}
+    of_pytest = set(paths.values()) if sides.before.runner == "pytest" else set()
     value = get_baseline()
     if value is not None:
         by_id = baseline_files(top, check.ledger["base_tree"], value)
         known |= set(by_id.values())
         source |= {path for test_id, path in by_id.items() if ids.in_source(value.meta.runner or "", test_id)}
+        of_pytest |= set(by_id.values()) if value.meta.runner == "pytest" else set()
     source |= _vitest_in_source(top, sides.before.tree.tree, [path for path in deleted if path in known])
     others = [path for path in deleted if path not in known]
     emptied = _emptied_folder_files(top, sides.after.tree.tree, [path for path in deleted if path in known], others)
     problems = [Problem(None, f"batch {batch} deletes {one_line(path)}, a file whose tests are in-source unit "
                               "tests: it holds production code, so a batch edits it and never deletes it")
                 for path in deleted if path in known and path in source]
+    problems += _pytest_in_source(top, sides, [path for path in deleted if path in of_pytest and path not in source],
+                                  batch)
     return problems + [Problem(None, f"batch {batch} deletes {one_line(path)}, a file that holds no test: a run "
                                      "never deletes production code") for path in others if path not in emptied]
+
+
+def _pytest_in_source(top: Path, sides: Sides, deleted: Sequence[str], batch: int) -> list[Problem]:
+    """Ruling 41: each deleted ``.py`` file of pytest tests that no ``python_files`` pattern names is production code.
+
+    The patterns come from the pytest config of the before tree, from the
+    gate folder up (``pytest_files.file_rule``). A file that is not ``.py``
+    (a ``--doctest-glob`` text file) is a test file.
+    """
+    files = [path for path in deleted if path.endswith(".py")]
+    if not files:
+        return []
+    rule = pytest_files.file_rule(top, sides.before.tree.tree, sides.before.folder)
+    return [Problem(None, f"batch {batch} deletes {one_line(path)}, a file of pytest tests that no python_files "
+                          f"pattern names ({one_line(rule.shown())}): its tests are in-source unit tests, so it holds "
+                          "production code, and a batch edits it and never deletes it")
+            for path in files if not rule.is_test_file(path)]
 
 
 def _vitest_in_source(top: Path, tree_hash: str, paths: Sequence[str]) -> set[str]:
