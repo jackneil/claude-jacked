@@ -69,9 +69,10 @@ def _pytest_in_source(check: Check, sides: Sides, deleted: Sequence[str], batch:
     gate folder up (``pytest_files.file_rule``). The amendment: a file is a
     test file only when the config of ``base_tree`` names it too, so a batch
     commit that widens ``python_files`` deletes nothing more. A file that is
-    not ``.py`` (a ``--doctest-glob`` text file) is a test file.
+    not ``.py`` is a test file only when a doctest glob names it (R3-4):
+    ``test*.txt``, or a ``--doctest-glob`` of the ``addopts`` of the config.
     """
-    files = [path for path in deleted if path.endswith(".py")]
+    files = list(deleted)
     if not files:
         return []
     top, folder, before = Path(check.place.top), sides.before.folder, sides.before.tree.tree
@@ -80,11 +81,12 @@ def _pytest_in_source(check: Check, sides: Sides, deleted: Sequence[str], batch:
         rules.append((pytest_files.file_rule(top, check.ledger["base_tree"], folder), ", in base_tree"))
     problems = []
     for path in files:
-        refused = next(((rule, where) for rule, where in rules if not rule.is_test_file(path)), None)
+        refused = next(((rule, where) for rule, where in rules if not rule.names(path)), None)
         if refused is not None:
-            shown = one_line(refused[0].shown() + refused[1])
+            shown = one_line(refused[0].shown(path) + refused[1])
+            what = "python_files pattern" if path.endswith(".py") else "doctest glob"
             problems.append(Problem(None, f"batch {batch} deletes {one_line(path)}, a file of pytest tests that no "
-                                          f"python_files pattern names ({shown}): its tests are in-source unit tests, "
+                                          f"{what} names ({shown}): its tests are in-source unit tests, "
                                           "so it holds production code, and a batch edits it and never deletes it"))
     return problems
 

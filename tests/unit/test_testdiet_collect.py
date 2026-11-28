@@ -1121,6 +1121,45 @@ def test_the_patterns_match_the_files_that_a_real_pytest_collects(repo, config):
     assert {name for name in names if rule.is_test_file(f"proj/{name}")} == collected
 
 
+def doctest_in_source(path: str, shown: str = "test*.txt of the pytest default") -> str:
+    return (f"batch 1 deletes {path}, a file of pytest tests that no doctest glob names ({shown}): its tests are "
+            "in-source unit tests, so it holds production code, and a batch edits it and never deletes it")
+
+
+@pytest.mark.parametrize("config,gone,shown", [
+    # R3-4: README.md::README.md (a --doctest-glob of the gate command, which a record cannot show) is in-source.
+    (None, "README.md", "test*.txt of the pytest default"),
+    ("[pytest]\naddopts = --doctest-glob='*.md'\n", "README.md", None),
+    (None, "docs/test_guide.txt", None),
+    ("[pytest]\naddopts = --doctest-glob=*.rst\n", "README.md", "test*.txt *.rst of pytest.ini"),
+])
+def test_a_doctest_text_file_is_a_test_file_only_when_a_doctest_glob_names_it(repo, config, gone, shown):
+    files = {gone: b">>> 1 + 1\n2\n", "tests/test_keep2.py": b"def test_k():\n    pass\n"}
+    if config is not None:
+        files["pytest.ini"] = config.encode()
+    cases = [make_case(f"{gone}::{gone.rsplit('/', 1)[-1]}", gone, 0.1),
+             make_case("tests/test_keep2.py::test_k", "tests/test_keep2.py", 0.1)]
+    found = texts(_deletion(repo, files, cases, gone, "pytest"))
+    assert found == ([] if shown is None else [doctest_in_source(gone, shown)])
+
+
+def test_the_doctest_glob_of_addopts_names_the_file_that_a_real_pytest_collects(repo):
+    # R3-4: a real pytest with --doctest-glob='*.md' in addopts gives README.md::README.md, and the rule names it.
+    project = repo.top / "proj"
+    project.mkdir()
+    (project / "README.md").write_bytes(b"A guide.\n\n>>> 1 + 1\n2\n")
+    (project / "notes.md").write_bytes(b"No doctest here.\n")
+    (project / "pytest.ini").write_bytes(b"[pytest]\naddopts = --doctest-glob='*.md'\n")
+    _, tree_hash = commit_all(repo.repo, "a project with a doctest in README.md")
+    proc = _real_collect(project)
+    assert "README.md::README.md" in proc.stdout.splitlines(), proc.stdout + proc.stderr
+    from jacked.testdiet import pytest_files
+
+    rule = pytest_files.file_rule(repo.top, tree_hash, "proj")
+    assert rule.names("proj/README.md") and not pytest_files.FileRule(pytest_files.DEFAULT_PATTERNS,
+                                                                          "d").names("proj/README.md")
+
+
 def test_the_config_of_the_gate_folder_wins_over_the_config_above_it(repo):
     from jacked.testdiet import pytest_files
 

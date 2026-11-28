@@ -46,6 +46,8 @@ from jacked.testdiet import pytest_ini, tree
 CONFIG_NAMES = ("pytest.toml", ".pytest.toml", "pytest.ini", ".pytest.ini", "pyproject.toml", "tox.ini", "setup.cfg")
 #: The ``python_files`` default of pytest.
 DEFAULT_PATTERNS = ("test_*.py", "*_test.py")
+#: The ``--doctest-glob`` default of pytest (``_pytest/doctest.py``: ``getoption("doctestglob") or ["test*.txt"]``).
+DEFAULT_DOCTEST_GLOBS = ("test*.txt",)
 #: Plainly production file names. A python_files pattern that matches one of them names production code,
 #: so it is dropped and fails closed. Each name is here for a reason:
 #: ``__init__.py`` (a package), ``conftest.py`` (pytest's own fixtures, never a test module),
@@ -65,11 +67,20 @@ class _Unreadable(ValueError):
 
 @dataclass(frozen=True)
 class FileRule:
-    """The patterns that name the pytest test files of a gate, and the source of the patterns."""
+    """The patterns that name the pytest test files of a gate, and the source of the patterns.
+
+    ``doctest_globs`` name the test files that are not ``.py``: doctest text
+    files (R3-4). They are the default ``test*.txt`` and each
+    ``--doctest-glob`` of the ``addopts`` of the config. A glob of the gate
+    command is not known (a record holds the SHA-256 of the command, never
+    its text), so a file that only such a glob names is in-source: it fails
+    closed.
+    """
 
     patterns: tuple[str, ...]
     #: The config file (a path from the top), or a text for the default.
     source: str
+    doctest_globs: tuple[str, ...] = DEFAULT_DOCTEST_GLOBS
 
     def is_test_file(self, path: str) -> bool:
         """True when a pattern names ``path`` (a path from the top of the work tree).
@@ -79,17 +90,32 @@ class FileRule:
         >>> FileRule(("tests/check_*.py",), "x").is_test_file("app/tests/check_a.py")
         True
         """
-        name = PurePosixPath(path).name
-        for pattern in self.patterns:
-            if "/" not in pattern and fnmatch.fnmatch(name, pattern):
-                return True
-            if "/" in pattern and fnmatch.fnmatch(f"/{path}", f"*/{pattern}"):
-                return True
-        return False
+        return _matches(self.patterns, path)
 
-    def shown(self) -> str:
-        """The patterns and their source, for a line: ``test_*.py *_test.py of the pytest default``."""
-        return f"{' '.join(self.patterns) or 'no pattern'} of {self.source}"
+    def names(self, path: str) -> bool:
+        """True when the rule names ``path`` as a test file: ``python_files`` for ``.py``, the doctest globs else.
+
+        >>> rule = FileRule(DEFAULT_PATTERNS, "default")
+        >>> rule.names("docs/test_guide.txt"), rule.names("README.md"), rule.names("src/calc.py")
+        (True, False, False)
+        """
+        return self.is_test_file(path) if path.endswith(".py") else _matches(self.doctest_globs, path)
+
+    def shown(self, path: str = "x.py") -> str:
+        """The patterns for ``path`` and their source, for a line: ``test_*.py *_test.py of the pytest default``."""
+        patterns = self.patterns if path.endswith(".py") else self.doctest_globs
+        return f"{' '.join(patterns) or 'no pattern'} of {self.source}"
+
+
+def _matches(patterns: tuple[str, ...], path: str) -> bool:
+    """pytest's ``fnmatch_ex``: a pattern with no ``/`` matches the file name, one with a ``/`` the path end."""
+    name = PurePosixPath(path).name
+    for pattern in patterns:
+        if "/" not in pattern and fnmatch.fnmatch(name, pattern):
+            return True
+        if "/" in pattern and fnmatch.fnmatch(f"/{path}", f"*/{pattern}"):
+            return True
+    return False
 
 
 def file_rule(top: Path, tree_hash: str, folder: str) -> FileRule:
@@ -104,7 +130,8 @@ def file_rule(top: Path, tree_hash: str, folder: str) -> FileRule:
                 found = _config(name, data)
                 if found is not None:
                     values, mode = found
-                    return FileRule(_patterns(values.get("python_files"), mode), path)
+                    globs = DEFAULT_DOCTEST_GLOBS + _doctest_globs(values.get("addopts"), mode)
+                    return FileRule(_patterns(values.get("python_files"), mode), path, globs)
             except (_Unreadable, TypeError, AttributeError, ValueError):
                 # A config that pytest refuses, or a value of a type that no rule here expects: fail closed
                 # to the default, never "a check of the batch stopped" (R3-6).
@@ -212,6 +239,29 @@ def _patterns(value, mode: str) -> tuple[str, ...]:
     else:
         raise _Unreadable(f"python_files is not a list of texts in {mode.upper()} mode")
     return tuple(item for item in items if not names_production(item))
+
+
+def _doctest_globs(value, mode: str) -> tuple[str, ...]:
+    """Each ``--doctest-glob`` of an ``addopts`` value ("args" type, as ``_patterns`` reads it).
+
+    >>> _doctest_globs("-q --doctest-glob='*.md' --doctest-glob *.rst", "ini")
+    ('*.md', '*.rst')
+    """
+    if value is None:
+        return ()
+    if isinstance(value, str) and mode == "ini":
+        items = shlex.split(value)
+    elif isinstance(value, list) and all(isinstance(item, str) for item in value):
+        items = value
+    else:
+        raise _Unreadable(f"addopts is not a list of texts in {mode.upper()} mode")
+    globs = []
+    for index, item in enumerate(items):
+        if item.startswith("--doctest-glob="):
+            globs.append(item.split("=", 1)[1])
+        elif item == "--doctest-glob" and index + 1 < len(items):
+            globs.append(items[index + 1])
+    return tuple(globs)
 
 
 def names_production(pattern: str) -> bool:
