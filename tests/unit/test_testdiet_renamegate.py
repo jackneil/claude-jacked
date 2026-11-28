@@ -367,11 +367,16 @@ MARK_FORMS = {
     "import-alias": (b"\n", b"from marks import pytestmark\n\n\n"),
     "with-block": (b"import pytest\n\n\n", b"import pytest\n\nwith ctx():\n    pytestmark = pytest.mark.skip\n\n\n"),
     "globals-key": (b"import pytest\n\n\n", b"import pytest\n\nglobals()['pytestmark'] = pytest.mark.skip\n\n\n"),
+    # The fourth security review (of 8b9f64c4): a name that no mention rule can see. So the context is the whole head
+    # of the module and of each class (each statement but a def), and any change of it needs the approval.
+    "star-import": (b"\n", b"from marks import *\n\n\n"),
+    "built-name": (b"import pytest\n\n\n", b"import pytest\n\nexec('pytest' + 'mark = pytest.mark.skip')\n\n\n"),
+    "new-import": (b"\n", b"import os\n\nLIMIT = 3\n\n\n"),
 }
 
 
 @pytest.mark.parametrize("form", sorted(MARK_FORMS))
-def test_each_statement_that_names_pytestmark_is_a_part_of_the_context(tmp_path, monkeypatch, form):
+def test_each_change_of_the_head_of_the_module_is_a_part_of_the_context(tmp_path, monkeypatch, form):
     head_before, head_after = MARK_FORMS[form]
     found = _context_lines(tmp_path, monkeypatch,
                            (head_before + _TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
@@ -381,11 +386,22 @@ def test_each_statement_that_names_pytestmark_is_a_part_of_the_context(tmp_path,
         f"body of the new test is not the body of the old test apart from its name: {APPROVAL}"], found
 
 
-def test_a_module_statement_that_does_not_name_pytestmark_is_not_a_part_of_the_context(tmp_path, monkeypatch):
-    # A new import or constant beside the test is no context, so the rename still passes with no approval.
+def test_another_def_of_the_module_is_not_a_part_of_the_context(tmp_path, monkeypatch):
+    # The defs are left out of the head: a new helper or test beside the renamed test is no context, so it passes.
     found = _context_lines(tmp_path, monkeypatch,
                            (_TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
-                           (b"import os\n\nLIMIT = 3\n\n\n" + _TEST_BODY.replace(b"{name}", b"sign_in"),
+                           (b"def helper():\n    return 3\n\n\nclass TestOther:\n    LIMIT = 2\n\n\n"
+                            + _TEST_BODY.replace(b"{name}", b"sign_in"), "tests/test_auth.py::test_sign_in"))
+    assert found == []
+
+
+def test_a_test_inside_a_module_if_keeps_its_context_when_only_its_name_changes(tmp_path, monkeypatch):
+    # The head of an if holds its condition and its statements that are not defs, not the test inside it.
+    head = b"import sys\n\nif sys.version_info >= (3, 11):\n    LIMIT = 1\n\n"
+    found = _context_lines(tmp_path, monkeypatch,
+                           (head + b"    def test_login():\n        assert check('a') is True\n",
+                            "tests/test_auth.py::test_login"),
+                           (head + b"    def test_sign_in():\n        assert check('a') is True\n",
                             "tests/test_auth.py::test_sign_in"))
     assert found == []
 

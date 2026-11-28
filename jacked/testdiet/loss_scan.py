@@ -145,7 +145,7 @@ def _python(text: str) -> tuple[list[Declaration], str | None]:
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return _python_lines(text), NOT_PARSED
     found: list[Declaration] = []
-    _python_body(module.body, _Scope("", _pytestmark_skips(module.body), 1, _marks(module.body)), found)
+    _python_body(module.body, _Scope("", _pytestmark_skips(module.body), 1, _head(module.body)), found)
     return found, None
 
 
@@ -154,8 +154,8 @@ class _Scope:
     """The scope of a Python test: its name prefix, its inherited skip mark and cases, and its context.
 
     ``context`` is the AST dump of each class decorator, class base and
-    statement that names ``pytestmark`` around the test (``_marks``), with no
-    class name. It goes into
+    head (``_head``: each statement that is not a def) around the test, with
+    no class name. It goes into
     ``Declaration.item``, so a move of a test into another marked scope is
     not the same test (the rename gate).
     """
@@ -166,30 +166,26 @@ class _Scope:
     context: str
 
 
-def _marks(body: list[ast.stmt]) -> str:
-    """The AST dump of each statement of ``body`` that names ``pytestmark`` in any form, the whole statement.
+def _head(body: list[ast.stmt]) -> str:
+    """The AST dump of the head of a module or a class: each statement of ``body`` that is not a def.
 
-    The rule is a mention, not a list of the forms of an assignment: a name,
-    an attribute, an import alias or a string ``pytestmark`` anywhere in the
-    statement (a tuple target, a ``with`` or ``if`` block with its condition,
-    ``globals()["pytestmark"]``). A class or a function is left out: the scope
-    of a class reads its own body, and a function body is not a scope mark.
+    A function and a class are left out (a class reads its own head when the
+    scan goes into it). An ``if`` gives its condition and the head of each
+    branch, so a test inside it is not a part of its own context. Each other
+    statement goes in whole: an import, an assignment, a call, a ``with``
+    block. A rule that reads only some forms (an assignment to
+    ``pytestmark``) misses a star import or a built name, so the head is the
+    whole of it, and any change of it is a change of the context.
     """
     found = []
     for node in body:
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and _names_pytestmark(node):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(node, ast.If):
+            found.append(f"if({ast.dump(node.test)})[{_head(node.body)}]else[{_head(node.orelse)}]")
+        else:
             found.append(ast.dump(node))
     return "".join(found)
-
-
-def _names_pytestmark(node: ast.AST) -> bool:
-    for sub in ast.walk(node):
-        if ((isinstance(sub, ast.Name) and sub.id == "pytestmark")
-                or (isinstance(sub, ast.Attribute) and sub.attr == "pytestmark")
-                or (isinstance(sub, ast.alias) and "pytestmark" in (sub.name.rsplit(".", 1)[-1], sub.asname))
-                or (isinstance(sub, ast.Constant) and sub.value == "pytestmark")):
-            return True
-    return False
 
 
 def _python_body(body: list[ast.stmt], scope: _Scope, found: list[Declaration]) -> None:
@@ -202,7 +198,7 @@ def _python_body(body: list[ast.stmt], scope: _Scope, found: list[Declaration]) 
             heads = "".join(ast.dump(part) for part in (*node.decorator_list, *node.bases, *node.keywords))
             _python_body(node.body, _Scope(f"{scope.prefix}{node.name}::", marked,
                                            _times(scope.cases, _param_cases(node)),
-                                           f"{scope.context}|{heads}|{_marks(node.body)}"), found)
+                                           f"{scope.context}|{heads}|{_head(node.body)}"), found)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
             inner = [sub for stmt in node.body for sub in ast.walk(stmt)]
             asserts = sum(1 for sub in inner if isinstance(sub, ast.Assert)
