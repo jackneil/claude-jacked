@@ -44,7 +44,7 @@ HOST, STAMP = "gate.example", "2026-11-28T12:00:00.000000+00:00"
 
 @dataclass(frozen=True)
 class Step:
-    """One run of a scenario: write ``files`` (relative to the top folder), then run pytest with ``args``.
+    """One run of a scenario: write ``files`` and delete ``remove`` (relative to the top), then run pytest with ``args``.
 
     ``{junit}`` in ``args`` is the path of the JUnit file. ``out`` is the output that the capture keeps:
     "junit" (that file) or "stdout" (the console output). ``folder`` is the folder of the run, relative to the top.
@@ -54,12 +54,13 @@ class Step:
     args: tuple[str, ...] = ()
     out: str = "junit"
     folder: str = "."
+    remove: tuple[str, ...] = ()
 
 
 def scenario_sha(steps: Sequence[Step]) -> str:
     """The SHA-256 of the steps of a scenario: each file, each argument, the output and the folder."""
-    form = [[sorted((name, data.hex()) for name, data in step.files.items()), list(step.args), step.out, step.folder]
-            for step in steps]
+    form = [[sorted((name, data.hex()) for name, data in step.files.items()), list(step.args), step.out, step.folder,
+             *([sorted(step.remove)] if step.remove else [])] for step in steps]
     return hashlib.sha256(json.dumps(form, sort_keys=True).encode("utf-8")).hexdigest()
 
 
@@ -75,6 +76,8 @@ def run_steps(steps: Sequence[Step], top: Path) -> list[tuple[bytes, int]]:
         for name, data in step.files.items():
             (top / name).parent.mkdir(parents=True, exist_ok=True)
             (top / name).write_bytes(data)
+        for name in step.remove:
+            (top / name).unlink()
         junit = top.parent / f"junit-{index}.xml"
         argv = [sys.executable, "-m", "pytest", *(arg.replace("{junit}", str(junit)) for arg in step.args)]
         proc = subprocess.run(argv, cwd=top / step.folder, env=env, capture_output=True, stdin=subprocess.DEVNULL,

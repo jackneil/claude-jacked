@@ -1,0 +1,5 @@
+README.md::README.md
+test_guide.txt::test_guide.txt
+tests/test_keep.py::test_keep
+
+3 tests collected in 0.01s

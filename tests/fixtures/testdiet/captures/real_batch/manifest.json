@@ -1,0 +1,135 @@
+{
+ "date": "2026-11-28",
+ "pytest": "9.0.3",
+ "python": "3.12.12",
+ "scenarios": {
+  "collect-addopts-glob-names-it": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "collect-addopts-glob-names-it.0.xml",
+    "collect-addopts-glob-names-it.1.txt",
+    "collect-addopts-glob-names-it.2.txt"
+   ],
+   "sha256": "d89bcede6f6feea6905f9382011283e10ea4cb5d42f3a37e865a2fe7deb83380"
+  },
+  "collect-addopts-glob-replaces-the-default": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "collect-addopts-glob-replaces-the-default.0.xml",
+    "collect-addopts-glob-replaces-the-default.1.txt",
+    "collect-addopts-glob-replaces-the-default.2.txt"
+   ],
+   "sha256": "d83752cd6356d9e082cefbaffb51e66bb00c90f703c7439fb7b5a315f00ee89a"
+  },
+  "collect-default-glob-in-a-dotted-folder": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "collect-default-glob-in-a-dotted-folder.0.xml",
+    "collect-default-glob-in-a-dotted-folder.1.txt",
+    "collect-default-glob-in-a-dotted-folder.2.txt"
+   ],
+   "sha256": "620240bc1fd05b65c50b8f38f1b4b945900c6ea286c2b9c139c203916c4f72be"
+  },
+  "collect-only-the-gate-glob-names-it": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "collect-only-the-gate-glob-names-it.0.xml",
+    "collect-only-the-gate-glob-names-it.1.txt",
+    "collect-only-the-gate-glob-names-it.2.txt"
+   ],
+   "sha256": "7228434922ce24591df23b18983a93178a27bbe14d37a3948b0c49f5439c2e9e"
+  },
+  "config-unreadable": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "config-unreadable.0.xml",
+    "config-unreadable.1.xml",
+    "config-unreadable.2.xml"
+   ],
+   "sha256": "48bbf3ccdb897af57220895fb9acc45e136ad8f33f545cf87cd64b9f38adfd41"
+  },
+  "run-addopts-glob-names-it": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "run-addopts-glob-names-it.0.xml",
+    "run-addopts-glob-names-it.1.xml",
+    "run-addopts-glob-names-it.2.xml"
+   ],
+   "sha256": "3450fac31f7a7f68f36f400430ab1bdcd812119afe8186c4ed57d25b04ffac9a"
+  },
+  "run-addopts-glob-replaces-the-default": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "run-addopts-glob-replaces-the-default.0.xml",
+    "run-addopts-glob-replaces-the-default.1.xml",
+    "run-addopts-glob-replaces-the-default.2.xml"
+   ],
+   "sha256": "a0dac800379945129af3b252a88ee145e526601049cfdec86e8eacfb9905ded9"
+  },
+  "run-default-glob-in-a-dotted-folder": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "run-default-glob-in-a-dotted-folder.0.xml",
+    "run-default-glob-in-a-dotted-folder.1.xml",
+    "run-default-glob-in-a-dotted-folder.2.xml"
+   ],
+   "sha256": "733bea10db10f94498aad409d28c94ea6b4f54bc392ae2a52b1c5a36e9ab4d0a"
+  },
+  "run-only-the-gate-glob-names-it": {
+   "exit": [
+    0,
+    0,
+    0
+   ],
+   "outputs": [
+    "run-only-the-gate-glob-names-it.0.xml",
+    "run-only-the-gate-glob-names-it.1.xml",
+    "run-only-the-gate-glob-names-it.2.xml"
+   ],
+   "sha256": "abebe5e3d83d946cd367817d10a10565628ccea96fc57cae43eac4082c98848b"
+  },
+  "shifted-unreadable": {
+   "exit": [
+    0
+   ],
+   "outputs": [
+    "shifted-unreadable.0.xml"
+   ],
+   "sha256": "7647aff6d20766fe1b01f2caf286daf06178bdf60fbc58231a25c209622f479e"
+  }
+ },
+ "script": "tests/fixtures/testdiet/capture_runs.py",
+ "system": "Darwin arm64"
+}
