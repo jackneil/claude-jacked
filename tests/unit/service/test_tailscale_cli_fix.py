@@ -327,3 +327,33 @@ def test_the_cli_runs_as_a_cli_with_no_terminal(monkeypatch):
     env = run.call_args.kwargs["env"]  # compare single keys only: never print the whole env
     assert env.get("TAILSCALE_BE_CLI") == "1"
     assert env.get("PATH") == "/usr/bin"
+
+
+# --- PR2-F (R6-8): the README paragraph of the lock --------------------------------
+
+_INSTRUCTION_CHAIN = re.compile(r"(,|\band|\bthen)\s+(select|find|open|type|put|write|make|use)\b", re.I)
+
+
+def _readme_lock_paragraph() -> str:
+    readme = Path(__file__).resolve().parents[3] / "README.md"
+    (paragraph,) = [line for line in readme.read_text(encoding="utf-8").splitlines()
+                    if line.startswith("**The raw TCP forward lock.**")]
+    return paragraph
+
+
+def test_the_readme_lock_paragraph_has_one_instruction_per_sentence():
+    """ASD-STE100, as the darwin fix test: no sentence chains a second instruction.
+    A sentence may start with "Then": only a chain after the first word counts."""
+    sentences = [s for s in re.split(r"(?<=[.:])\s+", _readme_lock_paragraph()) if s]
+
+    assert len(sentences) >= 20
+    for sentence in sentences:
+        assert not _INSTRUCTION_CHAIN.search(sentence.split(" ", 1)[-1]), sentence
+
+
+def test_the_readme_names_each_label_of_the_app_as_the_card_does():
+    paragraph = _readme_lock_paragraph()
+
+    for label in tailscale_cli.MAC_CLI_LABELS.values():
+        assert f'"{label}"' in paragraph, label
+    assert '"Settings…" in the Tailscale menu' in paragraph
