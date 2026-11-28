@@ -18,7 +18,8 @@ The rules:
 - The deletion rules (``jacked.testdiet.deletions``): a run never deletes
   production code.
 - The rename gate of a protected test (``jacked.testdiet.renamegate``): a
-  rename of a protected test with another body needs the approval of a cut.
+  rename of a protected test that changes more than its name (its body, or
+  the cases that the runs show) needs the approval of a cut.
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ def reconcile(sides: Sides, ledger: Mapping, batch: int, place: LedgerPlace) -> 
         dead = _dead_target_problems(sides, check, batch, base)
         found += id_problems(sides, check.rows, batch)
         found += dead + deleted_problems(sides, check, batch, base.get)
-        found += renamegate.rename_problems(Path(place.top), sides, check.rows, batch)
+        found += renamegate.rename_problems(place, ledger, sides, check.rows, batch)
     except Exception as exc:  # noqa: BLE001 -- a check that cannot run fails the batch, never a traceback
         logger.debug("reconcile: a check stopped", exc_info=True)
         found.append(Problem(None, f"a check of the batch stopped ({error_text(exc)}), so batch {batch} "

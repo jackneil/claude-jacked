@@ -787,8 +787,10 @@ jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-tri
 `jacked tests ids --before REF --after REF --ledger PATH --batch N` checks one batch of a /test-diet run. Each REF is a collection ID or a run ID. A run ref must be a run of the kind full (`jacked tests run --kind full`), of a known runner. When the batch passes, `ids` writes its entry into the ledger.
 
 - Each test that the batch removed or added must match an applied row of that batch, and a proposed row keeps its test. A rename keeps the count of its tests, and only a `consolidate` row merges tests.
-- A rename of a protected test needs the approval of a cut, unless the new test has the body of the old test apart from its name.
-  - `ids` refuses such a row when the bodies differ, or when it cannot read both bodies. Give the row the status `proposed`, and keep the test.
+- A rename of a protected test needs the approval of a cut, unless the new test is the old test apart from its name.
+  - The body must be the same, with the marks of the test itself. The runs of the batch must show the same cases for the old ID and the new ID, with the same state for each case.
+  - A ref that is a collection shows no states, so `ids` reads the newest full gate run of that tree. With no such run, run the gate on that tree with `jacked tests run --kind full`.
+  - `ids` refuses such a row when the body or the cases differ, or when it cannot read them. Give the row the status `proposed`, and keep the test.
 - A batch never deletes production code. Each file that it deletes must hold a test. The exceptions are the `__init__.py` and the `conftest.py` of a test folder that the batch removes.
   - A file whose tests are in-source unit tests is production code, so a batch never deletes it. Examples are a Rust unit-test module and a vitest in-source file.
   - A `.py` file of pytest tests that no `python_files` pattern names is in-source too. It is a test file only when each pytest config from the gate folder down to its folder names it.

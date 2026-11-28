@@ -60,7 +60,6 @@ import ast
 import copy
 import re
 import warnings
-from dataclasses import dataclass, replace
 
 from jacked.testdiet import loss_braces
 # Declaration and the reasons live in model, so loss_braces needs no import of this module.
@@ -145,95 +144,30 @@ def _python(text: str) -> tuple[list[Declaration], str | None]:
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return _python_lines(text), NOT_PARSED
     found: list[Declaration] = []
-    _python_body(module.body, _Scope("", _pytestmark_skips(module.body), 1, _head(module.body)), found)
+    _python_body(module.body, "", _pytestmark_skips(module.body), 1, found)
     return found, None
 
 
-@dataclass(frozen=True)
-class _Scope:
-    """The scope of a Python test: its name prefix, its inherited skip mark and cases, and its context.
-
-    ``context`` is the head of the module and of each class around the test
-    (``_head``: all but the test functions, with no class name), and the
-    branch of each ``if`` that holds the test. It goes into
-    ``Declaration.item``, so a move of a test into another marked scope is
-    not the same test (the rename gate).
-    """
-
-    prefix: str
-    skipped: bool
-    cases: int | None
-    context: str
-
-
-def _head(body: list[ast.stmt]) -> str:
-    """The AST dump of a module or a class apart from its test functions: the context of each test in it.
-
-    Each statement goes in whole (an import, an assignment, a ``with`` block,
-    a helper or a fixture def, a helper class), except a test function
-    (``test*``): it gives only the parts that run at import time
-    (``_import_time``), and its body is the item of that test. A class gives its
-    decorators, bases and keywords and its own head, so a test method of a
-    class is left out the same way. An ``if`` gives its condition and the head
-    of each branch. So the print of a test changes when any part of its file
-    changes, other than a test function. The fixtures of a ``conftest.py`` and
-    of a plugin are in other files, and are not a part of it.
-    """
-    found = []
-    for node in body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
-            found.append(_import_time(node))
-            continue
-        if isinstance(node, ast.ClassDef):
-            heads = "".join(ast.dump(part) for part in (*node.decorator_list, *node.bases, *node.keywords))
-            inner = _head(node.body)
-            if heads or inner:  # a class of test functions alone adds nothing outside its own tests
-                found.append(f"class({heads})[{inner}]")
-        elif isinstance(node, ast.If):
-            found.append(f"if({ast.dump(node.test)})[{_head(node.body)}]else[{_head(node.orelse)}]")
-        else:
-            found.append(ast.dump(node))
-    return "".join(found)
-
-
-def _import_time(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
-    """The parts of a test function that run at import time: its decorators, defaults and annotations.
-
-    Its body runs only when the test runs, so it is left out. A plain test
-    (no decorator, no default, no annotation) gives nothing.
-    """
-    args = node.args
-    parts = [*node.decorator_list, *args.defaults, *(d for d in args.kw_defaults if d is not None),
-             *(a.annotation for a in (*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg)
-               if a is not None and a.annotation is not None),
-             *([node.returns] if node.returns is not None else [])]
-    return "".join(ast.dump(part) for part in parts)
-
-
-def _python_body(body: list[ast.stmt], scope: _Scope, found: list[Declaration]) -> None:
+def _python_body(body: list[ast.stmt], prefix: str, skipped: bool, cases: int | None,
+                 found: list[Declaration]) -> None:
     for node in body:
         if isinstance(node, ast.If):
-            # The branch that holds a test is a part of its context: a move into a branch decides when it exists.
-            for side, branch in (("body", node.body), ("orelse", node.orelse)):
-                _python_body(branch, replace(scope, context=f"{scope.context}|if({ast.dump(node.test)}):{side}"),
-                             found)
+            for branch in (node.body, node.orelse):
+                _python_body(branch, prefix, skipped, cases, found)
         elif isinstance(node, ast.ClassDef):
-            marked = scope.skipped or _decorated_skip(node) or _pytestmark_skips(node.body)
-            heads = "".join(ast.dump(part) for part in (*node.decorator_list, *node.bases, *node.keywords))
-            _python_body(node.body, _Scope(f"{scope.prefix}{node.name}::", marked,
-                                           _times(scope.cases, _param_cases(node)),
-                                           f"{scope.context}|{heads}|{_head(node.body)}"), found)
+            marked = skipped or _decorated_skip(node) or _pytestmark_skips(node.body)
+            _python_body(node.body, f"{prefix}{node.name}::", marked, _times(cases, _param_cases(node)),
+                         found)
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
             inner = [sub for stmt in node.body for sub in ast.walk(stmt)]
             asserts = sum(1 for sub in inner if isinstance(sub, ast.Assert)
                           or (isinstance(sub, ast.Call) and _callee(sub.func).startswith("assert")))
             in_body = any(isinstance(sub, ast.Call) and _is_skip_call(sub.func) for sub in inner)
-            number = _times(scope.cases, _param_cases(node))
-            found.append(Declaration(scope.prefix + node.name, asserts,
-                                     scope.skipped or _decorated_skip(node) or in_body,
+            number = _times(cases, _param_cases(node))
+            found.append(Declaration(prefix + node.name, asserts, skipped or _decorated_skip(node) or in_body,
                                      number, () if number is not None else (COMPUTED_CASES,),
                                      body_print("".join(ast.dump(stmt) for stmt in node.body)),
-                                     body_print(f"{scope.context}|{ast.dump(_nameless(node))}")))
+                                     body_print(ast.dump(_nameless(node)))))
 
 
 def _nameless(node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:

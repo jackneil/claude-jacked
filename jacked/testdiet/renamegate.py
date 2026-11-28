@@ -1,64 +1,66 @@
-"""The rename gate of a protected test: a rename with another body needs the approval of a cut (ruling 54).
+"""The rename gate of a protected test: a rename that changes more than the name needs the approval of a cut.
 
 A row that is not a cut row and that renames a protected test (its test is
 protected, and ``renamed_to`` names a new ID) needs the approval of a cut of
-that test, unless the body of the new test is the body of the old test
-apart from its name. The approval of a cut is the status ``proposed``: the
-pull request proposes the change, and the run does not make it.
+that test (ruling 54), unless the new test is the old test apart from its
+name. The approval of a cut is the status ``proposed``: the pull request
+proposes the change, and the run does not make it. The gate has two parts.
 
-``item_print`` gives the print of one test item with its name removed, read
-from a git tree with the scanners of the loss report (``loss_scan``):
+1. The body. ``item_print`` gives the print of one test item with its name
+   removed, read from a git tree with the scanners of the loss report
+   (``loss_scan``). Its own marks are a part of it:
 
-- pytest: the AST of the function, with its decorators and its arguments,
-  and its context: the whole file apart from its test functions (imports,
-  ``pytestmark``, constants, helpers, fixtures, the decorators and bases of
-  each class), and the branch of each ``if`` that holds the test.
-- vitest, jest and Playwright: the call from ``test`` or ``it`` to the end of
-  its callback, with ``.skip`` and an ``.each`` table, and with no title.
-- Go: the function from ``func`` to its last brace, with no name.
-- nextest: the function with its attributes, with no name.
+   - pytest: the AST of the function, with its decorators and its arguments.
+   - vitest, jest and Playwright: the call from ``test`` or ``it`` to the end
+     of its callback, with ``.skip`` and an ``.each`` table, and with no title.
+   - Go: the function from ``func`` to its last brace, with no name.
+   - nextest: the function with its attributes, with no name.
 
-The print also holds the skip state and the case count that the scanner
-reads from the context of the test (a skip mark of its class, a module
-``pytestmark``, the cases of a class parametrize). So the same function in a
-skipped or otherwise marked class is not the same test. A rename of the
-class alone keeps the context, and so does a change of another test
-function. The limit: the fixtures of a ``conftest.py`` or of a plugin (other
-files), and an enclosing ``describe`` of a script test, are not a part of
-the print.
+   The print is None when the tool cannot read the item: the tree does not
+   hold its file, the file does not parse or holds a comment or a string
+   that does not close, the file declares no test or more than one test with
+   that name, or the ID names a Go subtest. A print that is None needs the
+   approval (fail closed).
 
-The print is None when the tool cannot read the item: the tree does not hold
-its file, the file does not parse or holds a comment or a string that does
-not close, the file declares no test or more than one test with that name,
-or the ID names a Go subtest. A row with a print that is None needs the
-approval (fail closed).
+2. The context, by what the runs show (``renamefacts``): the old ID and the
+   new ID must have the same cases, with the same state for each. A mark of
+   a class or a module, a fixture, a ``describe.skip`` or a runner filter
+   shows as a case that is skipped or not run. The limit: an ``xfail`` mark
+   of an enclosing class over a test that passes. pytest records the case as
+   passed, so the runs show no difference.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from jacked.testdiet import ids, loss_scan, treefiles
+from jacked.testdiet import ids, loss_scan, renamefacts, store, treefiles
 from jacked.testdiet.idset import IdSet, Sides
-from jacked.testdiet.ledger_model import Problem, file_of, protected_renames, resolve_files
+from jacked.testdiet.ledger_model import LedgerPlace, Problem, file_of, protected_renames, resolve_files
 from jacked.testdiet.model import one_line
 from jacked.testdiet.treelookup import GitTreeLookup
 
 #: The runners whose ID starts with the file of the test.
 _FILE_IDS = tuple(ids.FILE_SEPARATORS)
-_APPROVAL = ("a rename of a protected test with another body needs the approval of a cut, so give the row the "
-             "status proposed and keep the test as it is")
+_APPROVAL = ("a rename of a protected test that changes more than its name needs the approval of a cut, so give "
+             "the row the status proposed and keep the test as it is")
 
 
-def rename_problems(top: Path, sides: Sides, rows: Sequence[tuple[str, Mapping]], batch: int) -> list[Problem]:
-    """One problem for each new ID of a protected rename row of batch ``batch`` whose body is not the old body.
+def rename_problems(place: LedgerPlace, ledger: Mapping, sides: Sides, rows: Sequence[tuple[str, Mapping]],
+                    batch: int) -> list[Problem]:
+    """One problem for each new ID of a protected rename row of batch ``batch`` that is not the old test.
 
     ``rows`` are the valid rows (``Check.rows``). A row counts when it is
     applied in batch ``batch``, is not a cut row, has ``protected``, and
-    names a new ID in ``renamed_to``.
+    names a new ID in ``renamed_to``. The body comes first, then the cases
+    that the runs show (``renamefacts``). The store is read only when a
+    side is a collection and a body is the same.
     """
     problems: list[Problem] = []
+    facts: renamefacts.Facts | None = None
+    top = Path(place.top)
     for label, row in rows:
         news = protected_renames(row)
         if row["status"] != "applied" or row.get("batch") != batch or not news:
@@ -66,14 +68,33 @@ def rename_problems(top: Path, sides: Sides, rows: Sequence[tuple[str, Mapping]]
         old = item_print(top, sides.before, row["id"])
         for new in news:
             now = item_print(top, sides.after, new)
-            pair = f"the row renames the protected test {one_line(row['id'])} to {one_line(new)}"
             if old is None or now is None:
-                problems.append(Problem(label, f"{pair}, and the tool cannot read both bodies, so it cannot show "
-                                               f"that the body is the same: {_APPROVAL}"))
+                why = "the tool cannot read both bodies, so it cannot show that the body is the same"
             elif old != now:
-                problems.append(Problem(label, f"{pair}, and the body of the new test is not the body of the old "
-                                               f"test apart from its name: {_APPROVAL}"))
+                why = "the body of the new test is not the body of the old test apart from its name"
+            else:
+                if facts is None:
+                    runs = sides.runs if sides.runs is not None else store.read_runs(Path(place.store))
+                    facts = renamefacts.Facts(Path(place.store), runs, ledger.get("gate_command_sha"))
+                why = _case_difference(facts, sides, row["id"], new)
+            if why is not None:
+                problems.append(Problem(label, f"the row renames the protected test {one_line(row['id'])} to "
+                                               f"{one_line(new)}, and {why}: {_APPROVAL}"))
     return problems
+
+
+def _case_difference(facts: renamefacts.Facts, sides: Sides, old: str, new: str) -> str | None:
+    """None when the runs show the same cases for ``old`` and ``new``, else the reason of the gate line."""
+    for side, name in ((sides.before, "before"), (sides.after, "after")):
+        _, why = facts.of(side, name)
+        if why:
+            return why
+    then = facts.of(sides.before, "before")[0].get(old) or Counter()
+    now = facts.of(sides.after, "after")[0].get(new) or Counter()
+    if then and then == now:
+        return None
+    return (f"the runs of the batch show other cases: {renamefacts.describe(then)} for the old test and "
+            f"{renamefacts.describe(now)} for the new test")
 
 
 def item_print(top: Path, side: IdSet, test_id: str) -> str | None:
@@ -89,11 +110,9 @@ def item_print(top: Path, side: IdSet, test_id: str) -> str | None:
     found, reason = loss_scan.scan_file(path, text)
     name = _name_of(side.runner, test_id)
     hits = [item for item in found if item.name == name]
-    if reason is not None or name is None or len(hits) != 1 or hits[0].item is None or hits[0].skipped is None:
+    if reason is not None or name is None or len(hits) != 1:
         return None
-    found = hits[0]
-    # The context of the item counts too: a skip mark of its class or module, and the cases of a class parametrize.
-    return f"{found.item}:{found.skipped}:{found.cases}"
+    return hits[0].item
 
 
 def _path_of(top: Path, side: IdSet, test_id: str) -> str | None:

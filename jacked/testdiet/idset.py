@@ -33,7 +33,9 @@ class IdSet:
     ``runner`` is the runner of the list command or of the run.
     ``source_files`` holds the files of the in-source tests of the side
     (``ids.in_source``), as the runner names them: production files that a
-    batch never deletes (ruling 39).
+    batch never deletes (ruling 39). ``cases`` holds the count of the cases
+    of each ID of a run in each state (the facts of the rename gate,
+    ``renamefacts``), and is None for a collection.
     """
 
     ids: Counter[str]
@@ -44,6 +46,7 @@ class IdSet:
     folder: str = "."
     runner: str = "unknown"
     source_files: frozenset[str] = frozenset()
+    cases: Mapping[str, Counter[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -129,18 +132,21 @@ def id_set(store_path: Path, ref: str, runs: Sequence[RunMeta] | None = None) ->
                        "--message-format json), from batch 1 on")
     states: dict[str, tuple[str, ...]] = {}
     counts: Counter[str] = Counter()
+    cases: dict[str, Counter[str]] = {}
     files: set[str] = set()
     source: set[str] = set()
     for case in data.tests:
         states[case.id] = (*states.get(case.id, ()), case.state)
         counts[case.id] += case.count
+        cases.setdefault(case.id, Counter())[case.state] += case.count
         named = {case.file, file_of(runner, case.id)} - {None}
         files |= named
         if ids.in_source(runner, case.id):
             source |= named
     return IdSet(ids=counts, tree=meta.tree, command_sha=meta.command_sha,
                  states={test_id: baseline.state_of(found_states) for test_id, found_states in states.items()},
-                 files=frozenset(files), folder=meta.folder or ".", runner=runner, source_files=frozenset(source))
+                 files=frozenset(files), folder=meta.folder or ".", runner=runner, source_files=frozenset(source),
+                 cases=cases)
 
 
 def _listed(_path: str) -> bool:

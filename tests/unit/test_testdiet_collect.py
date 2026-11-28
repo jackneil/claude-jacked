@@ -573,8 +573,8 @@ def test_a_rename_onto_a_test_that_already_exists_is_a_problem(world, protected)
     # Ruling 54: the protected form is also a rename onto another body (test_adds_again), so it needs the approval.
     row = applied("R001", SUBJECT, mark="retain", kind=None, renamed_to=[KEEPER], protected=protected)
     gate = (f"the row renames the protected test {SUBJECT} to {KEEPER}, and the body of the new test is not the body "
-            "of the old test apart from its name: a rename of a protected test with another body needs the approval "
-            "of a cut, so give the row the status proposed and keep the test as it is")
+            "of the old test apart from its name: a rename of a protected test that changes more than its name needs "
+            "the approval of a cut, so give the row the status proposed and keep the test as it is")
     expected = [_onto_line(SUBJECT, KEEPER)] + ([gate] if protected else [])
     assert texts(check(world, BASE_IDS, BASE_IDS - {SUBJECT}, [row]), "R001") == expected
 

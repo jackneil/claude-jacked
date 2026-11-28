@@ -1,22 +1,26 @@
 """The rename gate of a protected test (ruling 54): one truth table, each runner, through the real ID check.
 
 A row that is not a cut row and that renames a protected test needs the
-approval of a cut (the status proposed), unless the body of the new test is
-the body of the old test apart from its name. Each case makes a real git
-repository with the before and the after tree of a batch, the two sides of
-the batch with the ID shapes of the captured reports of each runner
-(tests/fixtures/testdiet), and runs ``reconcile``, the ID check of
-``jacked tests ids``.
+approval of a cut (the status proposed), unless the new test is the old test
+apart from its name: the same body (the function or the callback with its
+name removed), and the same cases in the runs of the batch (the count of the
+cases and the state of each one). Each case makes a real git repository with
+the before and the after tree of a batch, the two sides of the batch with the
+ID shapes of the captured reports of each runner (tests/fixtures/testdiet),
+and runs ``reconcile``, the ID check of ``jacked tests ids``. The context of a
+test (marks, fixtures, describe blocks) is pinned through real runs in
+tests/unit/test_testdiet_rename_facts.py.
 """
 
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from jacked.testdiet import ledger_rows, loss_scan, privacy, tree
+from jacked.testdiet import baseline, ledger_rows, loss_scan, privacy, renamegate, tree
 from jacked.testdiet.idset import IdSet, Sides
 from jacked.testdiet.ledger_model import LedgerPlace, file_of
 from jacked.testdiet.model import TreeId
@@ -36,8 +40,28 @@ from tests.unit.test_testdiet_collect import (
 )
 from tests.unit.test_testdiet_ledger import FAKE_MACHINE, make_ledger, make_row, make_world, prove
 
-APPROVAL = ("a rename of a protected test with another body needs the approval of a cut, so give the row the status "
-            "proposed and keep the test as it is")
+APPROVAL = ("a rename of a protected test that changes more than its name needs the approval of a cut, so give the "
+            "row the status proposed and keep the test as it is")
+BODY = "the body of the new test is not the body of the old test apart from its name"
+UNREADABLE = "the tool cannot read both bodies, so it cannot show that the body is the same"
+#: A side whose ref is a collection with no gate run of its tree (the reason names the tree, so the test makes it).
+COLLECTIONS = "collections"
+
+
+def missing_run(side: str, tree_hash: str) -> str:
+    """The reason of the gate line for a side whose ref is a collection with no gate run of its tree."""
+    return (f"the ref of the {side} side is a collection, which shows no test states, and the newest full gate run of "
+            f"its tree {tree_hash[:12]} with the gate command of the ledger is missing or did not pass: run the gate on "
+            "that tree with jacked tests run --kind full, then run ids again")
+
+
+def other_cases(then: str, now: str) -> str:
+    """The reason of the gate line for runs that show other cases, for example ``1 case (1 passed)``."""
+    return f"the runs of the batch show other cases: {then} for the old test and {now} for the new test"
+
+
+def gate_line(old: str, new: str, why: str) -> str:
+    return f"the row renames the protected test {old} to {new}, and {why}: {APPROVAL}"
 
 
 @pytest.fixture(autouse=True)
@@ -115,13 +139,36 @@ def _after(runner: str, case: str) -> bytes:
     return sources[key]
 
 
-NEEDS = "needs approval"
 PASSES = "passes"
-#: (runner, case, protected, expected). Each NEEDS row is new: with no rename gate it passed with no line.
-TABLE = [(runner, case, protected, expected)
-         for runner in RUNNERS
-         for case, protected, expected in (("same", True, PASSES), ("other", True, NEEDS),
-                                           ("unreadable", True, NEEDS), ("other", False, PASSES))]
+PASSED = Counter({"passed": 1})
+#: How the two sides show the cases of the test: (before, after, the reason of the gate line). A side of None is a
+#: collection, which has no states. "same" is a run whose new test has the cases of the old test.
+FACTS = {
+    "same": (PASSED, PASSED, None),
+    "skipped": (PASSED, Counter({"skipped": 1}), other_cases("1 case (1 passed)", "1 case (1 skipped)")),
+    "two-cases": (PASSED, Counter({"passed": 2}), other_cases("1 case (1 passed)", "2 cases (2 passed)")),
+    "collections": (None, None, COLLECTIONS),
+}
+#: The refs of each runner: nextest has collections only (its JUnit omits #[ignore] tests), jest and go have runs
+#: only (their listings omit skipped tests), and pytest, vitest and Playwright have both.
+REFS = {runner: "collections" if runner == "nextest" else "same" for runner in RUNNERS}
+
+
+def _table() -> list[tuple[str, str, bool, str, str | None]]:
+    """(runner, source case, protected, facts, the reason of the gate line or None). Each reason is a new line."""
+    rows = []
+    for runner in RUNNERS:
+        refs = REFS[runner]
+        rows += [(runner, "same", True, refs, FACTS[refs][2]), (runner, "other", True, refs, BODY),
+                 (runner, "unreadable", True, refs, UNREADABLE), (runner, "other", False, refs, None)]
+        if refs == "same":
+            rows += [(runner, "same", True, facts, FACTS[facts][2]) for facts in ("skipped", "two-cases")]
+        if runner in ("pytest", "vitest", "playwright"):
+            rows.append((runner, "same", True, "collections", COLLECTIONS))
+    return rows
+
+
+TABLE = _table()
 
 
 def _repo(tmp_path, monkeypatch, runner: str, after: bytes):
@@ -141,14 +188,18 @@ def _repo(tmp_path, monkeypatch, runner: str, after: bytes):
     return tree.work_tree_top(top), trees
 
 
-def _side(runner: str, test_id: str, commit: str, tree_hash: str) -> IdSet:
+def _side(runner: str, test_id: str, commit: str, tree_hash: str, cases: Counter | None = PASSED) -> IdSet:
+    """One side with the test ``test_id``: a run whose cases of it are ``cases``, or a collection when it is None."""
     files = frozenset({file_of(runner, test_id)} - {None})
-    return IdSet(ids=Counter([test_id]), tree=TreeId(commit=commit, tree=tree_hash, clean=True),
-                 command_sha="f0" * 32, states=None, files=files, folder=".", runner=runner)
+    count = 1 if cases is None else sum(cases.values())
+    states = None if cases is None else {test_id: baseline.state_of(tuple(sorted(cases.elements())))}
+    return IdSet(ids=Counter({test_id: count}), tree=TreeId(commit=commit, tree=tree_hash, clean=True),
+                 command_sha="f0" * 32, states=states, files=files, folder=".", runner=runner,
+                 cases=None if cases is None else {test_id: cases})
 
 
-@pytest.mark.parametrize("runner,case,protected,expected", TABLE)
-def test_the_rename_gate_of_a_protected_test(tmp_path, monkeypatch, runner, case, protected, expected):
+@pytest.mark.parametrize("runner,case,protected,facts,why", TABLE)
+def test_the_rename_gate_of_a_protected_test(tmp_path, monkeypatch, runner, case, protected, facts, why):
     path, _, old, new, _ = RUNNERS[runner]
     if runner == "go" and case == "unreadable":
         # A Go subtest: the ID names one case of a function, so the tool cannot read its body alone.
@@ -159,17 +210,60 @@ def test_the_rename_gate_of_a_protected_test(tmp_path, monkeypatch, runner, case
     top, (c1, t1, c2, t2) = _repo(tmp_path, monkeypatch, runner, after)
     row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2, renamed_to=[new],
                    protected="security and access control" if protected else None)
-    sides = Sides(before=_side(runner, old, c1, t1), after=_side(runner, new, c2, t2), runs=())
+    then, now, _ = FACTS[facts]
+    sides = Sides(before=_side(runner, old, c1, t1, then), after=_side(runner, new, c2, t2, now), runs=())
     store = tree.store_dir(top)
     place = LedgerPlace(store=store, ledger_dir=top / "docs" / "test-diet" / "run", top=top)
     found = [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
-    if expected == PASSES:
+    if why == COLLECTIONS:
+        why = missing_run("before", t1)
+    if why is None:
         assert found == [], found
     else:
-        why = ("the tool cannot read both bodies, so it cannot show that the body is the same"
-               if case == "unreadable" else "the body of the new test is not the body of the old test apart from its "
-                                            "name")
-        assert found == [("R001", f"the row renames the protected test {old} to {new}, and {why}: {APPROVAL}")], found
+        # Two cases of one ID are also a count that the rename accounting reads; only the gate line is pinned here.
+        assert [line for line in found if "renames the protected test" in line[1]] == [
+            ("R001", gate_line(old, new, why))], found
+
+
+def test_a_test_that_a_run_does_not_show_never_has_the_cases_of_the_old_test(tmp_path, monkeypatch):
+    # Absent is never equal to absent: an old test that the before run does not show, or a new test that the after
+    # run does not show, needs the approval.
+    top, (c1, t1, c2, t2) = _repo(tmp_path, monkeypatch, "pytest", PY["same"])
+    old, new = RUNNERS["pytest"][2], RUNNERS["pytest"][3]
+    row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2, renamed_to=[new],
+                   protected=PROTECTED)
+    for then, now, why in ((PASSED, None, other_cases("1 case (1 passed)", "no case")),
+                           (None, None, other_cases("no case", "no case"))):
+        before = _side("pytest", old, c1, t1)
+        after = _side("pytest", new, c2, t2)
+        sides = Sides(before=replace(before, cases={} if then is None else before.cases),
+                      after=replace(after, cases={} if now is None else after.cases), runs=())
+        place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+        found = renamegate.rename_problems(place, make_ledger(None, [row]), sides, [("R001", row)], 2)
+        assert [(p.row, p.text) for p in found] == [("R001", gate_line(old, new, why))], found
+
+
+#: A mark on the renamed test itself (its own decorator) is a part of its print, so it is a body change.
+OWN_MARKS = {
+    "xfail": b"import pytest\n\n\n@pytest.mark.xfail\ndef test_sign_in():\n    assert check('a') is True\n",
+    "skip": b"import pytest\n\n\n@pytest.mark.skip\ndef test_sign_in():\n    assert check('a') is True\n",
+    "parametrize": (b"import pytest\n\n\n@pytest.mark.parametrize('n', [1])\ndef test_sign_in(n):\n"
+                    b"    assert check('a') is True\n"),
+}
+
+
+@pytest.mark.parametrize("mark", sorted(OWN_MARKS))
+def test_a_mark_on_the_renamed_test_itself_is_a_change_of_its_body(tmp_path, monkeypatch, mark):
+    top, (c1, t1, c2, t2) = _repo(tmp_path, monkeypatch, "pytest", OWN_MARKS[mark])
+    old, new = RUNNERS["pytest"][2], RUNNERS["pytest"][3]
+    if mark == "parametrize":
+        new += "[1]"
+    row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2, renamed_to=[new],
+                   protected=PROTECTED)
+    sides = Sides(before=_side("pytest", old, c1, t1), after=_side("pytest", new, c2, t2), runs=())
+    place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
+    found = [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
+    assert found == [("R001", gate_line(old, new, BODY))], found
 
 
 # --------------------------------------------------------------------------- the approval: the status proposed
@@ -250,7 +344,7 @@ def _minus(world, body: bytes):
 
 @pytest.mark.parametrize("mark", ["retain", "speed", "fix", "tier"])
 def test_the_remedy_of_the_gate_is_a_proposed_row_and_a_kept_test(run_world, mark):
-    # ids refuses a protected rename with another body. The remedy that its line gives (the status proposed, the test
+    # ids refuses a protected rename that changes more than its name. The remedy that its line gives (the status proposed, the test
     # kept) then passes ids, and ledger verify reads the ledger as ready, for each mark that is not a cut.
     world = run_world
     new = "tests/test_calc.py::test_minus"
@@ -280,163 +374,7 @@ def test_the_remedy_of_the_gate_is_a_proposed_row_and_a_kept_test(run_world, mar
     assert verify.stderr.splitlines() == ["jacked tests: the ledger is ready: 1 row."], verify.stderr
 
 
-# --------------------------------------------------------------------------- the context of the test item
-
-#: (the source after the rename). The function is the same; its context skips it or changes its cases.
-CONTEXT = {
-    "class-skip": (b"import pytest\n\n\n@pytest.mark.skip\nclass TestAuth:\n    def test_sign_in(self):\n"
-                   b"        assert check('a') is True\n", "tests/test_auth.py::TestAuth::test_sign_in"),
-    "module-pytestmark": (b"import pytest\n\npytestmark = pytest.mark.skip\n\n\n"
-                          b"def test_sign_in():\n    assert check('a') is True\n", "tests/test_auth.py::test_sign_in"),
-    "class-cases": (b"import pytest\n\n\n@pytest.mark.parametrize('n', [1])\nclass TestAuth:\n"
-                    b"    def test_sign_in(self):\n        assert check('a') is True\n",
-                    "tests/test_auth.py::TestAuth::test_sign_in[1]"),
-    # The second security review of 0d445c05: marks that are not skips, and pytestmark forms that the skip rule does
-    # not read. Each change of the context of the test needs the approval.
-    "class-xfail": (b"import pytest\n\n\n@pytest.mark.xfail\nclass TestAuth:\n    def test_sign_in(self):\n"
-                    b"        assert check('a') is True\n", "tests/test_auth.py::TestAuth::test_sign_in"),
-    "class-base": (b"class TestAuth(Base):\n    def test_sign_in(self):\n        assert check('a') is True\n",
-                   "tests/test_auth.py::TestAuth::test_sign_in"),
-    "module-pytestmark-added": (b"import pytest\n\npytestmark = []\npytestmark += [pytest.mark.usefixtures('db')]\n\n\n"
-                                b"def test_sign_in():\n    assert check('a') is True\n",
-                                "tests/test_auth.py::test_sign_in"),
-    "class-pytestmark": (b"import pytest\n\n\nclass TestAuth:\n    pytestmark = [pytest.mark.usefixtures('db')]\n\n"
-                         b"    def test_sign_in(self):\n        assert check('a') is True\n",
-                         "tests/test_auth.py::TestAuth::test_sign_in"),
-}
-#: The source before the rename: the same function in a class with no mark and two cases.
-CONTEXT_OLD = {
-    "class-skip": (b"class TestAuth:\n    def test_login(self):\n        assert check('a') is True\n",
-                   "tests/test_auth.py::TestAuth::test_login"),
-    "module-pytestmark": (PY_OLD, "tests/test_auth.py::test_login"),
-    "class-cases": (b"import pytest\n\n\n@pytest.mark.parametrize('n', [1, 2])\nclass TestAuth:\n"
-                    b"    def test_login(self):\n        assert check('a') is True\n",
-                    "tests/test_auth.py::TestAuth::test_login[1]"),
-}
-for _name in ("class-xfail", "class-base", "class-pytestmark"):
-    CONTEXT_OLD[_name] = CONTEXT_OLD["class-skip"]
-CONTEXT_OLD["module-pytestmark-added"] = CONTEXT_OLD["module-pytestmark"]
-
-
-def test_a_rename_of_the_class_alone_keeps_the_same_context(tmp_path, monkeypatch):
-    # The class name is not a part of the context: a rename of the class with its marks and bases kept passes.
-    before = b"import pytest\n\n\n@pytest.mark.xfail\nclass TestA(Base):\n    def test_x(self):\n        assert 1\n"
-    after = before.replace(b"TestA", b"TestB")
-    assert _context_lines(tmp_path, monkeypatch, (before, "tests/test_auth.py::TestA::test_x"),
-                          (after, "tests/test_auth.py::TestB::test_x")) == []
-
-
-@pytest.mark.parametrize("case", sorted(CONTEXT))
-def test_a_same_function_whose_context_skips_it_or_changes_its_cases_needs_approval(tmp_path, monkeypatch, case):
-    # The security review of 5a8066cb: the function AST alone misses a class skip mark, a module pytestmark and the
-    # cases of a class parametrize. The gate compares the effective skip state and case count of the scanner too.
-    (before, old), (after, new) = CONTEXT_OLD[case], CONTEXT[case]
-    found = _context_lines(tmp_path, monkeypatch, (before, old), (after, new))
-    assert found == [("R001", f"the row renames the protected test {old} to {new}, and the body of the new test is "
-                              f"not the body of the old test apart from its name: {APPROVAL}")], found
-
-
-def _context_lines(tmp_path, monkeypatch, then: tuple[bytes, str], now: tuple[bytes, str]):
-    """The lines of the ID check for a protected rename of the test ``then`` (source, ID) to ``now``."""
-    (before, old), (after, new) = then, now
-    hermetic_git(tmp_path, monkeypatch)
-    top = make_repo(tmp_path / "repo")
-    commits = []
-    for data in (before, after):
-        (top / "tests").mkdir(exist_ok=True)
-        (top / "tests" / "test_auth.py").write_bytes(data)
-        git(top, "add", "-A")
-        git(top, "commit", "-q", "-m", "a side")
-        commits.append((git(top, "rev-parse", "HEAD"), git(top, "rev-parse", "HEAD^{tree}")))
-    top = tree.work_tree_top(top)
-    row = make_row("R001", old, mark="retain", kind=None, status="applied", batch=2, renamed_to=[new],
-                   protected=PROTECTED)
-    sides = Sides(before=_side("pytest", old, *commits[0]), after=_side("pytest", new, *commits[1]), runs=())
-    place = LedgerPlace(store=tree.store_dir(top), ledger_dir=top / "docs" / "test-diet" / "run", top=top)
-    return [(p.row, p.text) for p in reconcile(sides, make_ledger(None, [row]), 2, place)]
-
-
-
-_TEST_BODY = b"def test_{name}():\n    assert check('a') is True\n"
-#: name: (the module head before the rename, the module head after it). The function is the same on both sides.
-MARK_FORMS = {
-    # The third security review of 7ed4acd9: each form that the assignment rule did not read.
-    "if-condition": (b"import pytest\n\nif A:\n    pytestmark = pytest.mark.skip\n\n\n",
-                     b"import pytest\n\nif not A:\n    pytestmark = pytest.mark.skip\n\n\n"),
-    "tuple-target": (b"import pytest\n\n\n", b"import pytest\n\n(pytestmark, _) = (pytest.mark.skip, 0)\n\n\n"),
-    "import-alias": (b"\n", b"from marks import pytestmark\n\n\n"),
-    "with-block": (b"import pytest\n\n\n", b"import pytest\n\nwith ctx():\n    pytestmark = pytest.mark.skip\n\n\n"),
-    "globals-key": (b"import pytest\n\n\n", b"import pytest\n\nglobals()['pytestmark'] = pytest.mark.skip\n\n\n"),
-    # The fourth security review (of 8b9f64c4): a name that no mention rule can see. So the context is the whole head
-    # of the module and of each class (each statement but a def), and any change of it needs the approval.
-    "star-import": (b"\n", b"from marks import *\n\n\n"),
-    "built-name": (b"import pytest\n\n\n", b"import pytest\n\nexec('pytest' + 'mark = pytest.mark.skip')\n\n\n"),
-    "new-import": (b"\n", b"import os\n\nLIMIT = 3\n\n\n"),
-}
-
-
-@pytest.mark.parametrize("form", sorted(MARK_FORMS))
-def test_each_change_of_the_head_of_the_module_is_a_part_of_the_context(tmp_path, monkeypatch, form):
-    head_before, head_after = MARK_FORMS[form]
-    found = _context_lines(tmp_path, monkeypatch,
-                           (head_before + _TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
-                           (head_after + _TEST_BODY.replace(b"{name}", b"sign_in"), "tests/test_auth.py::test_sign_in"))
-    assert [text for _, text in found] == [
-        "the row renames the protected test tests/test_auth.py::test_login to tests/test_auth.py::test_sign_in, and the "
-        f"body of the new test is not the body of the old test apart from its name: {APPROVAL}"], found
-
-
-def test_another_test_of_the_module_is_not_a_part_of_the_context(tmp_path, monkeypatch):
-    # The context is the whole file apart from its test functions: a new test beside the renamed test is no context.
-    found = _context_lines(tmp_path, monkeypatch,
-                           (_TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
-                           (b"def test_other():\n    assert 2\n\n\nclass TestOther:\n    def test_more(self):\n"
-                            b"        assert 3\n\n\n" + _TEST_BODY.replace(b"{name}", b"sign_in"),
-                            "tests/test_auth.py::test_sign_in"))
-    assert found == []
-
-
-#: The fifth security review (of 991c9a7e): a def that is not a test runs at import time or wraps each test (a
-#: fixture), and a branch of an if decides when a test exists. Each one is a part of the context.
-OUTSIDE_TESTS = {
-    "autouse-fixture": (b"import pytest\n\n\n",
-                        b"import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _off():\n    pytest.skip('off')\n\n\n"),
-    "helper-def": (b"\n", b"def helper():\n    return 3\n\n\n"),
-    "helper-class": (b"\n", b"class Helper:\n    LIMIT = 2\n\n\n"),
-    # The sixth security review (of 920d7715): the decorators and default values of another test function run at
-    # import time, so they are a part of the context. Only the body of a test function is left out.
-    "test-decorator": (b"\n", b"@patch_everything()\ndef test_other():\n    assert 2\n\n\n"),
-    "test-default": (b"\n", b"def test_other(n=setup_db()):\n    assert n\n\n\n"),
-}
-
-
-@pytest.mark.parametrize("form", sorted(OUTSIDE_TESTS))
-def test_each_def_that_is_not_a_test_is_a_part_of_the_context(tmp_path, monkeypatch, form):
-    head_before, head_after = OUTSIDE_TESTS[form]
-    found = _context_lines(tmp_path, monkeypatch,
-                           (head_before + _TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
-                           (head_after + _TEST_BODY.replace(b"{name}", b"sign_in"), "tests/test_auth.py::test_sign_in"))
-    assert len(found) == 1 and "is not the body of the old test apart from its name" in found[0][1], found
-
-
-def test_a_move_of_a_test_into_a_branch_of_an_if_is_a_change_of_its_context(tmp_path, monkeypatch):
-    head = b"import sys\n\nif sys.version_info >= (3, 11):\n    LIMIT = 1\n"
-    found = _context_lines(tmp_path, monkeypatch,
-                           (head + b"\n\n" + _TEST_BODY.replace(b"{name}", b"login"), "tests/test_auth.py::test_login"),
-                           (head + b"    def test_sign_in():\n        assert check('a') is True\n",
-                            "tests/test_auth.py::test_sign_in"))
-    assert len(found) == 1 and "is not the body of the old test apart from its name" in found[0][1], found
-
-
-def test_a_test_inside_a_module_if_keeps_its_context_when_only_its_name_changes(tmp_path, monkeypatch):
-    # The head of an if holds its condition and its statements that are not defs, not the test inside it.
-    head = b"import sys\n\nif sys.version_info >= (3, 11):\n    LIMIT = 1\n\n"
-    found = _context_lines(tmp_path, monkeypatch,
-                           (head + b"    def test_login():\n        assert check('a') is True\n",
-                            "tests/test_auth.py::test_login"),
-                           (head + b"    def test_sign_in():\n        assert check('a') is True\n",
-                            "tests/test_auth.py::test_sign_in"))
-    assert found == []
+# --------------------------------------------------------------------------- a late protected flag
 
 
 def test_a_row_that_becomes_protected_after_its_ids_fails_verify_and_a_new_ids_gates_it(run_world):
