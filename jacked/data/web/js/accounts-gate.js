@@ -174,9 +174,7 @@ async function onAccountsTimeBoundary(readSessions) {
 function drawAccountsView(opts) {
     const force = !!(opts && opts.force);
     const content = document.getElementById('content');
-    if (typeof resetTimeBoundaries === 'function') resetTimeBoundaries();
-    const markup = renderAccounts(window.jackedState.accounts);
-    _accountsGate.boundaries = typeof takeTimeBoundaries === 'function' ? takeTimeBoundaries() : null;
+    const markup = _renderAccountsMarkup();
     const key = accountsCompareKey(markup);
 
     if (!force && _accountsGate.markup === key && _patchTimeValues(content, markup)) {
@@ -242,9 +240,6 @@ function drawAccountsView(opts) {
         }
     }
 
-    // The 24h swap counter belongs to the swap log: fill it from state.
-    if (typeof updateSwapCounter === 'function') updateSwapCounter();
-
     // Restore expanded details
     expandedDetails.forEach(id => {
         const details = document.querySelector(`.account-details[data-details-id="${id}"]`);
@@ -283,9 +278,23 @@ function drawAccountsView(opts) {
     return 'write';
 }
 
-/** After each write and each skip: fill the time values, set the timer. */
+/**
+ * The markup of the accounts view, and the time boundaries that its render
+ * notes. The 24h swap counter is not in the markup (swap-log.js fills it),
+ * but its next change is a boundary too.
+ */
+function _renderAccountsMarkup() {
+    if (typeof resetTimeBoundaries === 'function') resetTimeBoundaries();
+    const markup = renderAccounts(window.jackedState.accounts);
+    if (typeof noteSwapCounterBoundary === 'function') noteSwapCounterBoundary();
+    _accountsGate.boundaries = typeof takeTimeBoundaries === 'function' ? takeTimeBoundaries() : null;
+    return markup;
+}
+
+/** After each write and each skip: fill the time values and the swap counter, set the timer. */
 function _afterAccountsDraw(content) {
     if (typeof formatTimeElements === 'function') formatTimeElements(content);
+    if (typeof updateSwapCounter === 'function') updateSwapCounter();
     // The tick that keeps the time values current (account-actions.js).
     if (typeof _startCheckCountdown === 'function') _startCheckCountdown();
     armAccountsBoundaryTimer();
@@ -349,9 +358,7 @@ function syncAccountsGateAfterPatch(snapshot, ids, withDetails) {
     } finally {
         window.jackedState.accounts = real;
     }
-    if (typeof resetTimeBoundaries === 'function') resetTimeBoundaries();
-    const fullKey = accountsCompareKey(renderAccounts(real));
-    _accountsGate.boundaries = typeof takeTimeBoundaries === 'function' ? takeTimeBoundaries() : null;
+    const fullKey = accountsCompareKey(_renderAccountsMarkup());
     if (drawnKey === fullKey) _accountsGate.markup = fullKey;
     armAccountsBoundaryTimer();
 }

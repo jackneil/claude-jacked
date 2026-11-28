@@ -12,11 +12,14 @@
 async function loadSwapLog() {
     try {
         const data = await api.get('/api/settings/swap-log?limit=20');
-        // Legacy shape: bare array. Current shape: {swaps, swaps_last_24h}.
+        // Legacy shape: bare array. Current shape: {swaps, swaps_last_24h,
+        // swaps_last_24h_times}; an older server sends no times.
         if (Array.isArray(data)) return data;
         const swaps = Array.isArray(data && data.swaps) ? data.swaps : [];
         if (data && typeof data.swaps_last_24h === 'number') {
             window.jackedState.swapsLast24h = data.swaps_last_24h;
+            const times = Array.isArray(data.swaps_last_24h_times) ? data.swaps_last_24h_times : null;
+            window.jackedState.swapTimes24h = times && times.map((t) => isoToMs(t)).filter(Number.isFinite);
             updateSwapCounter();
         }
         return swaps;
@@ -26,11 +29,34 @@ async function loadSwapLog() {
     }
 }
 
+// The trailing window of the counter, as on the server (swap_times_last_24h:
+// timestamp >= now - 24 hours).
+const SWAP_COUNTER_WINDOW_MS = 24 * 3600 * 1000;
+
+/** The swap count at nowMs: the times still in the window, else the server count. */
+function _swapCountAt(nowMs) {
+    const times = window.jackedState.swapTimes24h;
+    if (!Array.isArray(times)) return window.jackedState.swapsLast24h;
+    return times.filter((t) => t + SWAP_COUNTER_WINDOW_MS >= nowMs).length;
+}
+
+/**
+ * Note the time at which the oldest swap in the window leaves it: the
+ * boundary timer (accounts-gate.js) then fills the counter again.
+ */
+function noteSwapCounterBoundary() {
+    const times = window.jackedState.swapTimes24h;
+    if (!Array.isArray(times) || typeof noteTimeBoundary !== 'function') return;
+    for (const t of times) noteTimeBoundary(t + SWAP_COUNTER_WINDOW_MS + 1);
+}
+
+/** Fill the 24h swap counter. It writes only when the text changes. */
 function updateSwapCounter() {
     const el = document.getElementById('auto-swap-24h-counter');
     if (!el) return;
-    const n = window.jackedState.swapsLast24h;
-    el.textContent = n == null ? '' : `${n} swaps / 24h`;
+    const n = _swapCountAt(Date.now());
+    const text = n == null ? '' : `${n} swaps / 24h`;
+    if (el.textContent !== text) el.textContent = text;
 }
 
 // ---------------------------------------------------------------------------
@@ -68,5 +94,8 @@ function reloadSwapLog() {
         const w = document.createElement('div');
         w.innerHTML = renderSwapLogTable(entries);
         el.appendChild(w);
+        // New swap times: add the time that the oldest leaves the window.
+        noteSwapCounterBoundary();
+        if (typeof onAccountsViewPatched === 'function') onAccountsViewPatched(el);
     });
 }

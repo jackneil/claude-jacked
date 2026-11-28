@@ -198,6 +198,9 @@ let accountRows = [];
 let sessionRows = [];
 let swapSettings = { auto_swap_enabled: true };
 let swapsLast24hCount = 0;
+// The time of each committed swap in the trailing 24 h (ISO), or null for
+// a server that sends only the count.
+let swapTimes = null;
 let decisionRows = [];
 const fetches = [];
 // A test can hold the accounts read open: set holdAccounts to a promise.
@@ -210,7 +213,10 @@ global.fetch = async (path) => {
     else if (path.startsWith('/api/auth/session-states')) body = { sessions: sessionRows, desired_global: null };
     else if (path.startsWith('/api/auth/active-credential')) body = { account_id: 1, allow_credential_activation: true };
     else if (path.startsWith('/api/settings/swap-settings')) body = swapSettings;
-    else if (path.startsWith('/api/settings/swap-log')) body = { swaps: [], swaps_last_24h: swapsLast24hCount };
+    else if (path.startsWith('/api/settings/swap-log')) {
+        body = { swaps: [], swaps_last_24h: swapTimes ? swapTimes.length : swapsLast24hCount };
+        if (swapTimes) body.swaps_last_24h_times = swapTimes;
+    }
     else if (path.startsWith('/api/settings/decision-log')) {
         // As the server does: the default view asks for swaps and manual
         // switches only, and "show all checks" asks for each entry.

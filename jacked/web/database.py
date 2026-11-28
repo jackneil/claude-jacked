@@ -3868,23 +3868,22 @@ class Database:
                 (status, swap_id),
             )
 
-    def swaps_last_24h(self, committed_only: bool = True) -> int:
-        """Count swap events in the trailing 24 hours.
+    def swap_times_last_24h(self, committed_only: bool = True) -> list[str]:
+        """The time of each swap event in the trailing 24 hours, oldest first.
 
-        >>> db = Database(":memory:")
-        >>> db.swaps_last_24h()
-        0
+        >>> Database(":memory:").swap_times_last_24h()
+        []
         """
         # Cutoff uses the same strftime format as the column DEFAULT so the
         # lexicographic comparison is exact (datetime('now') lacks 'T'/'Z').
         query = (
-            "SELECT COUNT(*) FROM swap_log "
+            "SELECT timestamp FROM swap_log "
             "WHERE timestamp >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-24 hours')"
         )
         if committed_only:
             query += " AND status = 'committed'"
         with self._reader() as conn:
-            return conn.execute(query).fetchone()[0]
+            return [row[0] for row in conn.execute(query + " ORDER BY timestamp")]
 
     def list_swaps(self, limit=50):
         """List recent swap events with account emails and org info."""
