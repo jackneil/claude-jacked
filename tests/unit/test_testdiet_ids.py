@@ -317,6 +317,15 @@ def _View(paths, folder):
     return view
 
 
+def test_the_playwright_separator_has_one_copy():
+    # R3-10, R3-14 (the R2-20 class): the listing parser reads FILE_SEPARATORS, so no module spells the separator.
+    import jacked.testdiet.listing as listing_module
+    from jacked.testdiet.ids import FILE_SEPARATORS
+
+    assert re.escape(FILE_SEPARATORS["playwright"]) in listing_module._PLAYWRIGHT_LOCATION.pattern
+    assert "\u203a" not in Path(listing_module.__file__).read_text(encoding="utf-8")
+
+
 # --------------------------------------------------------------------------- R2-19: a folder name with a dot
 
 

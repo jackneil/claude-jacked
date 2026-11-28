@@ -26,8 +26,10 @@ class ListingFormError(ValueError):
     """A listing that is not in the form that collect reads (ruling 42). The message is one line, no listing text."""
 
 
-#: A line of ``playwright test --list``: the file, the line and the column, then the titles.
-_PLAYWRIGHT_LOCATION = re.compile(r"^(?P<file>.+?):[0-9]+:[0-9]+(?P<rest> › .*)$")
+#: A line of ``playwright test --list``: the file, the line and the column, then the titles. The separator is
+#: ``FILE_SEPARATORS["playwright"]``, the one copy (R3-10, R3-14).
+_PLAYWRIGHT_LOCATION = re.compile(r"^(?P<file>.+?):[0-9]+:[0-9]+(?P<rest>"
+                                  + re.escape(FILE_SEPARATORS["playwright"]) + r".*)$")
 
 
 def _listing_error(runner: str, line: str) -> bool:

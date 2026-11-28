@@ -42,7 +42,6 @@ see ``DOCS`` below.
 from __future__ import annotations
 
 import datetime
-from dataclasses import dataclass
 import getpass
 import hashlib
 import json
@@ -56,6 +55,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
