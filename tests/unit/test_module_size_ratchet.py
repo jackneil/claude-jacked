@@ -92,7 +92,6 @@ WEB_JS = PACKAGE / "data" / "web" / "js"
 # count on master, or the real count where it is lower. The same rules apply
 # as for BASELINE.
 SCRIPT_BASELINE: dict[str, int] = {
-    "jacked/data/web/js/app.js": 503,
     "jacked/data/web/js/components/account-actions.js": 1307,
     "jacked/data/web/js/components/accounts.js": 660,
     "jacked/data/web/js/components/auto-swap.js": 774,

@@ -20,6 +20,7 @@ PAGES = ["index.html", "panel.html"]
 # before DOMContentLoaded).
 SPLITS = {
     "/js/accounts-gate.js": ("/js/app.js", ()),
+    "/js/components/sidebar.js": ("/js/app.js", ()),
     "/js/account-push.js": ("/js/websocket.js", ()),
     "/js/usage-card-patch.js": ("/js/websocket.js", ()),
     "/js/components/usage-windows.js": ("/js/components/usage.js", ("/js/components/panel.js",)),
