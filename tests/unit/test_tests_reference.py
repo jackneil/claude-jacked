@@ -324,3 +324,41 @@ def test_a_machine_with_no_sh_fails_the_gate_line_test_on_ci(tmp_path, monkeypat
     monkeypatch.setenv("CI", "false")
     with pytest.raises(pytest.skip.Exception):
         _gate_env(tmp_path, {})
+
+
+#: An internal number of the plan or of a review round: a ruling, a fix-round label, a spec or quality item.
+_INTERNAL_RE = re.compile(r"\b[Rr]ulings?\b|\bR\d+-\d+\b|\b(?:spec|quality) [A-Z]\d+\b")
+
+
+def _user_strings(path: Path) -> list[tuple[int, str]]:
+    """Each string of ``path`` that a user can read: every string that is not a docstring, and the docstring of a
+    click command or group (its ``--help`` text)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    docstrings: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        body = getattr(node, "body", None)
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and body:
+            first = body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                docstrings[id(first.value)] = node
+    found = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+            continue
+        owner = docstrings.get(id(node))
+        is_help = isinstance(owner, ast.FunctionDef) and any(
+            isinstance(d, ast.Call) and getattr(d.func, "attr", "") in ("command", "group") for d in owner.decorator_list)
+        if owner is None or is_help:
+            found.append((node.lineno, node.value))
+    return found
+
+
+def test_no_user_text_names_an_internal_ruling_or_review_label():
+    # R4-6: a user line, the shipped help and the shipped reference name no ruling number or review label: a user
+    # has no copy of the plan, so "ruling 4" means nothing. The docstrings and comments of the code can keep them.
+    found = [f"{path.name}:{line}: {_INTERNAL_RE.search(text).group(0)}"
+             for path in sorted((REPO / "jacked" / "testdiet").glob("*.py"))
+             for line, text in _user_strings(path) if _INTERNAL_RE.search(text)]
+    for name in sorted(DOCS):
+        found += [f"{name}: {match.group(0)}" for match in _INTERNAL_RE.finditer(_section(name))]
+    assert found == []

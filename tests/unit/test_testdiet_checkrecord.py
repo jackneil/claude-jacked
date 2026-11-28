@@ -23,7 +23,7 @@ OTHER_CLONE = ("the history store of this clone holds no check record of the run
                "ids keeps the check record of each batch in the clone where it ran, so run ledger verify and each "
                "later ids in that clone")
 GONE = ("batch {n}: its applied rows are not the rows that ids checked (1 change, such as the row R001 is gone): the "
-        "rows of a checked batch are history, and only the restore of ruling 4 can change one")
+        "rows of a checked batch are history, and only the restore of a cut test can change one")
 
 
 def _ledger(**row) -> dict:

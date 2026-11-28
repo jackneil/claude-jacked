@@ -1951,7 +1951,7 @@ def test_ledger_verify_refuses_a_row_that_changes_after_the_last_ids(repo, here,
     commit_all(repo.repo, "a row changes after the last ids")
     verify = [p.text for p in ledger.verify_ledger(read_ledger(repo), repo.place) if p.row is None]
     assert f"{HISTORY_LINE} (1 change, such as {such}): the rows of a checked batch are history, and only the " \
-           "restore of ruling 4 can change one" in verify, verify
+           "restore of a cut test can change one" in verify, verify
 
 
 def test_ledger_verify_refuses_a_forged_last_entry_that_hides_a_later_commit(repo, here):

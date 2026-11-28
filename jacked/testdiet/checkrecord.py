@@ -209,7 +209,7 @@ def history_problems(ledger: Mapping, entries: Mapping[int, Mapping], record_pla
             problems.append(Problem(None, f"batch {number}: its applied rows are not the rows that ids checked "
                                           f"({len(first)} {'change' if len(first) == 1 else 'changes'}, such as "
                                           f"{first[0]}): the rows of a checked batch are history, and only the "
-                                          "restore of ruling 4 can change one"))
+                                          "restore of a cut test can change one"))
     return problems
 
 
