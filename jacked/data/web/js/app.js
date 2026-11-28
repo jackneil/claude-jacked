@@ -120,9 +120,8 @@ function updateNavHighlight(route) {
 /**
  * Draw a route into #content. The accounts route goes through the gate of
  * drawAccountsView(): a call with the same markup does no DOM work.
- * opts.force: rebuild the accounts view even when its markup is the same.
  */
-async function renderRoute(route, opts) {
+async function renderRoute(route) {
     const content = document.getElementById('content');
     const routeChanged = window.jackedState.activeRoute !== route;
 
@@ -146,7 +145,7 @@ async function renderRoute(route, opts) {
     switch (route) {
         case 'accounts':
             if (typeof renderAccounts === 'function') {
-                drawAccountsView(opts);
+                drawAccountsView();
                 // Auto-validate stale accounts (it validates only accounts
                 // whose last check is older than one hour).
                 autoValidateStaleAccounts();
@@ -283,9 +282,9 @@ async function loadAllData() {
     ]);
 }
 
-async function refreshAndRender(opts) {
+async function refreshAndRender() {
     await loadAllData();
-    renderRoute(getRoute(), opts);
+    renderRoute(getRoute());
 }
 
 // ---------------------------------------------------------------------------

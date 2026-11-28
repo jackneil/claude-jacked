@@ -164,20 +164,19 @@ async function onAccountsTimeBoundary(readSessions) {
 
 /**
  * Draw the accounts view through the gate. With the same compared markup
- * as the last write and no opts.force, it does no DOM write: it patches the
- * time values in place. Otherwise it writes #content and keeps the
- * expanded accounts, the repo groups, the lookup text, the OAuth banner,
- * the open account menu and the drawn swap and decision logs.
- * @param {{force?: boolean}} [opts]
+ * as the last write, it does no DOM write: it patches the time values in
+ * place. Otherwise it writes #content and keeps the expanded accounts, the
+ * repo groups, the lookup text, the OAuth banner, the open account menu and
+ * the drawn swap and decision logs. No caller needs a rebuild with the same
+ * markup; a time patch that fails rebuilds.
  * @returns {'write'|'skip'}
  */
-function drawAccountsView(opts) {
-    const force = !!(opts && opts.force);
+function drawAccountsView() {
     const content = document.getElementById('content');
     const markup = _renderAccountsMarkup();
     const key = accountsCompareKey(markup);
 
-    if (!force && _accountsGate.markup === key && _patchTimeValues(content, markup)) {
+    if (_accountsGate.markup === key && _patchTimeValues(content, markup)) {
         _afterAccountsDraw(content);
         return 'skip';
     }
@@ -366,12 +365,11 @@ function syncAccountsGateAfterPatch(snapshot, ids, withDetails) {
 /**
  * Re-render the accounts view through the gate (drawAccountsView). A call
  * on another route does nothing.
- * @param {{force?: boolean}} [opts]
  */
-function rerenderAccountsView(opts) {
+function rerenderAccountsView() {
     if (window.jackedState.activeRoute !== 'accounts') return;
     if (typeof renderAccounts !== 'function') return;
-    drawAccountsView(opts);
+    drawAccountsView();
 }
 
 // The boundary timer does not run while the page is hidden. When the page

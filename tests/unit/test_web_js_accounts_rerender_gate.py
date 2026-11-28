@@ -59,6 +59,21 @@ out({ viaRefresh, writes, fetched: take().includes('/api/auth/accounts?include_i
     assert result == {"viaRefresh": 0, "writes": 0, "fetched": True}
 
 
+def test_the_gate_has_no_force_path(tmp_path):
+    """No caller needs a rebuild with the same markup (plan Task 4 inventory),
+    so no option of the render functions can skip the gate."""
+    result = _run(tmp_path, _SETUP + r"""
+const draws = [drawAccountsView({ force: true })];
+rerenderAccountsView({ force: true });
+await refreshAndRender({ force: true });
+await renderRoute('accounts', { force: true });
+await advance(10);
+out({ draws, writes, arity: [drawAccountsView.length, rerenderAccountsView.length,
+                            refreshAndRender.length, renderRoute.length] });
+""")
+    assert result == {"draws": ["skip"], "writes": 0, "arity": [0, 0, 0, 1]}
+
+
 def test_a_rerender_with_a_changed_account_writes_the_dom_once(tmp_path):
     result = _run(tmp_path, _SETUP + r"""
 accountRows = [account({ display_name: 'Work' })];
