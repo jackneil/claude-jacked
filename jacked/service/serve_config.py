@@ -69,51 +69,82 @@ _DAEMON_UP = ("appears to be running as", "permission denied", "access is denied
 # the Windows codes (WSAEADDRNOTAVAIL, WSAEAFNOSUPPORT). Every other error
 # fails closed (ruling F2 of Task 7b fix round 2).
 _NOT_OWN_ERRNOS = frozenset({errno.EADDRNOTAVAIL, errno.EAFNOSUPPORT, 10049, 10047})
-# (address, error name) -> (time of the last line, folded count): one bind
-# error line per address and error per interval (ruling R4-g). The address
-# stays in memory only: the line is values-free.
-_bind_warnings: dict[tuple[str, str], tuple[float, int]] = {}
+# (address, error name) -> (time of the last line, folded count, stretch
+# ended): one bind error line per address and error per interval (rulings R4-g
+# and R5-d). The address stays in memory only: each line is values-free.
+_bind_warnings: dict[tuple[str, str], tuple[float, int, bool]] = {}
 _bind_lock = threading.Lock()
 _clock = time.monotonic
 
 
-def _forget_bind_errors(address: str) -> None:
-    """A good bind or a foreign answer for ``address`` ends its stretch of errors."""
-    with _bind_lock:
-        for key in [key for key in _bind_warnings if key[0] == address]:
+def _flush_ended(now: float, interval: float) -> list[tuple[int, str, bool]]:
+    """Drop each key whose interval ended, and give (count, error name, ended) of each folded count.
+
+    Call it with the lock held. No folded count is lost: each one goes into
+    the first line that the interval allows.
+    """
+    counts = []
+    for key, (at, count, ended) in list(_bind_warnings.items()):
+        if now - at >= interval:
             del _bind_warnings[key]
+            if count:
+                counts.append((count, key[1], ended))
+    return counts
+
+
+def _log_folded(counts: list[tuple[int, str, bool]]) -> None:
+    for count, name, ended in counts:
+        end = "before a bind of that address worked" if ended else "since the last line"
+        logger.warning("%d more bind tests failed (%s) %s.", count, name, end)
+
+
+def _end_bind_errors(address: str) -> None:
+    """A good bind or a foreign answer for ``address`` ends its stretches of errors.
+
+    Ruling R5-d: the interval clock of each key stays, so an error that
+    flaps writes at most one line per interval. The folded count of the
+    stretch goes into the first line after the interval.
+    """
+    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS as interval
+
+    with _bind_lock:
+        for key, (at, count, _) in list(_bind_warnings.items()):
+            if key[0] == address:
+                _bind_warnings[key] = (at, count, True)
+        counts = _flush_ended(_clock(), interval)
+    _log_folded(counts)
 
 
 def _warn_bind_error(address: str, name: str) -> None:
     """One values-free WARNING per address and error name per interval, with the folded count.
 
     The interval is ``mutation_gate.DENIAL_LOG_INTERVAL_SECONDS``, the fold of
-    the denial lines. A window that has ended is dropped when a line is
-    written, and a count that it folded is written then.
+    the denial lines. An error inside the interval of its key is folded. A
+    key whose interval ended is dropped at the next bind test of any
+    address, and its folded count is written then.
     """
     from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS as interval
 
-    ended = []
     with _bind_lock:
         now = _clock()
-        last_at, folded = _bind_warnings.get((address, name), (None, 0))
-        if last_at is not None and now - last_at < interval:
-            _bind_warnings[(address, name)] = (last_at, folded + 1)
-            return
-        for key, (at, count) in list(_bind_warnings.items()):
-            if key != (address, name) and now - at >= interval:
-                del _bind_warnings[key]
-                ended.append((key[1], count))
-        _bind_warnings[(address, name)] = (now, 0)
-    for other, count in ended:
-        if count:
-            logger.warning("%d more bind tests failed (%s) after the last line.", count, other)
-    suffix = f" ({folded} more in the last {int(interval)} s)" if folded else ""
-    logger.warning(
-        "Could not test whether a client address is on this machine (%s). jacked counts it as this machine.%s",
-        name,
-        suffix,
-    )
+        key = (address, name)
+        at, folded, _ = _bind_warnings.get(key, (None, 0, False))
+        if at is not None and now - at < interval:
+            _bind_warnings[key] = (at, folded + 1, False)
+            line = None
+        else:
+            _bind_warnings.pop(key, None)
+            line = f" ({folded} more since the last line)" if folded else ""
+        counts = _flush_ended(now, interval)
+        if line is not None:
+            _bind_warnings[key] = (now, 0, False)
+    _log_folded(counts)
+    if line is not None:
+        logger.warning(
+            "Could not test whether a client address is on this machine (%s). jacked counts it as this machine.%s",
+            name,
+            line,
+        )
 
 
 def _address(ip: str):
@@ -149,11 +180,11 @@ def can_bind(ip: str) -> bool:
             sock.bind((str(address), 0))
     except OSError as exc:
         if exc.errno in _NOT_OWN_ERRNOS:
-            _forget_bind_errors(str(address))
+            _end_bind_errors(str(address))
             return False
         _warn_bind_error(str(address), errno.errorcode.get(exc.errno or 0, type(exc).__name__))
         return True
-    _forget_bind_errors(str(address))
+    _end_bind_errors(str(address))
     return True
 
 

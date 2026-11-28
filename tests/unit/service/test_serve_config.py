@@ -317,34 +317,129 @@ def test_a_good_read_carries_the_ports():
 # --- R3-e (N6): one bind-error line for each stretch of errors ------------------
 
 
+def _fixed_clock(monkeypatch):
+    from jacked.service import serve_config
+
+    now = [1000.0]
+    monkeypatch.setattr(serve_config, "_clock", lambda: now[0])
+    return now
+
+
 def test_a_bind_error_that_comes_back_after_a_good_bind_is_logged_again(monkeypatch, caplog):
-    """EMFILE at 10:00, a good bind, then EMFILE at 15:00: two WARNINGs."""
+    """EMFILE, a good bind, then EMFILE after the interval: two WARNINGs (R3-e, R5-d)."""
     import errno
     import logging
 
+    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS
     from jacked.service import serve_config
 
+    now = _fixed_clock(monkeypatch)
     caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
-    for bind_error in (OSError(errno.EMFILE, "test"), OSError(errno.EMFILE, "test"), None, OSError(errno.EMFILE, "test")):
+    for bind_error in (OSError(errno.EMFILE, "test"), None):
         _patch_sockets(monkeypatch, _Socket(bind_error=bind_error))
         assert serve_config.can_bind("100.64.0.9") is True
+    now[0] += DENIAL_LOG_INTERVAL_SECONDS
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(errno.EMFILE, "test")))
+    assert serve_config.can_bind("100.64.0.9") is True
 
     lines = [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_config"]
-    assert len(lines) == 2 and all("(EMFILE)" in line for line in lines)
+    assert len(lines) == 2 and all("(EMFILE)" in line and "more" not in line for line in lines)
 
 
 def test_a_foreign_address_ends_a_stretch_of_bind_errors_too(monkeypatch, caplog):
+    """EMFILE, EADDRNOTAVAIL (the address is not on this machine), then EMFILE
+    after the interval: the stretch ended, and the next error has its own line."""
     import errno
     import logging
 
+    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS
     from jacked.service import serve_config
 
+    now = _fixed_clock(monkeypatch)
     caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
-    for bind_error in (OSError(errno.EMFILE, "test"), OSError(errno.EADDRNOTAVAIL, "test"), OSError(errno.EMFILE, "test")):
+    for bind_error in (OSError(errno.EMFILE, "test"), OSError(errno.EADDRNOTAVAIL, "test")):
         _patch_sockets(monkeypatch, _Socket(bind_error=bind_error))
         serve_config.can_bind("100.64.0.9")
+    now[0] += DENIAL_LOG_INTERVAL_SECONDS
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(errno.EMFILE, "test")))
+    serve_config.can_bind("100.64.0.9")
 
     assert len([r for r in caplog.records if r.name == "jacked.service.serve_config"]) == 2
+
+
+# --- R5-d (F4, L-6, BIND-FOLD-RESIDUAL): a good bind keeps the interval clock ---
+
+
+def test_a_flapping_error_writes_one_line_per_interval(monkeypatch, caplog):
+    """L-6: EMFILE and a good bind of the same address, 100 times in one interval."""
+    import errno
+    import logging
+
+    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS
+    from jacked.service import serve_config
+
+    now = _fixed_clock(monkeypatch)
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    for _ in range(100):
+        for bind_error in (OSError(errno.EMFILE, "test"), None):
+            _patch_sockets(monkeypatch, _Socket(bind_error=bind_error))
+            serve_config.can_bind("100.64.0.9")
+        now[0] += 0.1
+    assert len(_bind_lines(caplog)) == 1
+
+    now[0] += DENIAL_LOG_INTERVAL_SECONDS
+    _patch_sockets(monkeypatch, _Socket())
+    serve_config.can_bind("100.64.0.9")
+
+    lines = _bind_lines(caplog)
+    assert lines[1:] == ["99 more bind tests failed (EMFILE) before a bind of that address worked."]
+
+
+def test_the_folded_count_of_a_stretch_that_a_good_bind_ends_is_written(monkeypatch, caplog):
+    """F4: 5 EMFILE, a good bind, then a bind test after the interval: the 4 are
+    written, and the next EMFILE gets a fresh line with no count."""
+    import errno
+    import logging
+
+    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS
+    from jacked.service import serve_config
+
+    now = _fixed_clock(monkeypatch)
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(errno.EMFILE, "test")))
+    for _ in range(5):
+        serve_config.can_bind("100.64.0.9")
+    _patch_sockets(monkeypatch, _Socket())
+    serve_config.can_bind("100.64.0.9")
+    assert len(_bind_lines(caplog)) == 1
+
+    now[0] += DENIAL_LOG_INTERVAL_SECONDS
+    serve_config.can_bind("100.64.0.9")
+    _patch_sockets(monkeypatch, _Socket(bind_error=OSError(errno.EMFILE, "test")))
+    serve_config.can_bind("100.64.0.9")
+
+    lines = _bind_lines(caplog)
+    assert lines[1] == "4 more bind tests failed (EMFILE) before a bind of that address worked."
+    assert len(lines) == 3 and "more" not in lines[2]
+
+
+def test_a_count_of_another_address_is_written_when_its_interval_ends(monkeypatch, caplog):
+    import errno
+    import logging
+
+    from jacked.api.mutation_gate import DENIAL_LOG_INTERVAL_SECONDS
+    from jacked.service import serve_config
+
+    now = _fixed_clock(monkeypatch)
+    caplog.set_level(logging.WARNING, logger="jacked.service.serve_config")
+    _patch_sockets(monkeypatch, _ByAddress({"fe80::1": OSError(errno.EINVAL, "test")}))
+    for _ in range(3):
+        serve_config.can_bind("fe80::1")
+    now[0] += DENIAL_LOG_INTERVAL_SECONDS
+    serve_config.can_bind("100.64.0.9")
+
+    assert _bind_lines(caplog)[1:] == ["2 more bind tests failed (EINVAL) since the last line."]
+    assert serve_config._bind_warnings == {}
 
 
 def test_each_test_starts_with_no_bind_error_logged():
@@ -414,7 +509,7 @@ def test_one_bind_error_line_per_interval_with_the_folded_count(monkeypatch, cap
 
     lines = _bind_lines(caplog)
     assert len(lines) == 2
-    assert f"(99 more in the last {int(DENIAL_LOG_INTERVAL_SECONDS)} s)" in lines[1]
+    assert "(99 more since the last line)" in lines[1]  # R5-d: no window that can be old
     assert "100.64" not in " ".join(lines)
 
 
