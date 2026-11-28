@@ -26,6 +26,7 @@ SPLITS = {
     "/js/components/account-status.js": ("/js/components/accounts.js", ()),
     "/js/components/auto-swap-pause.js": ("/js/components/auto-swap.js", ()),
     "/js/components/decision-detail.js": ("/js/components/auto-swap.js", ()),
+    "/js/components/swap-log.js": ("/js/components/auto-swap.js", ()),
     "/js/components/installations-lessons.js": ("/js/components/installations.js", ()),
 }
 

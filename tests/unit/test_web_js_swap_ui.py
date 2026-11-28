@@ -139,10 +139,10 @@ const SRC = fs.readFileSync(TARGET, 'utf8');
 if (TARGET.endsWith('websocket.js')) {
     eval(SRC + '\n;global.__jackedWS = jackedWS;');
 } else {
-    // auto-swap.js with its split scripts (the pause block and the decision
-    // detail row), as on the page.
+    // auto-swap.js with its split scripts (the pause block, the decision
+    // detail row and the swap log), as on the page.
     const split = (name) => fs.readFileSync(TARGET.replace(/auto-swap\.js$/, name), 'utf8');
-    eval(TARGET.endsWith('auto-swap.js') ? [SRC, split('auto-swap-pause.js'), split('decision-detail.js')].join('\n;\n') : SRC);
+    eval(TARGET.endsWith('auto-swap.js') ? [SRC, split('auto-swap-pause.js'), split('decision-detail.js'), split('swap-log.js')].join('\n;\n') : SRC);
 }
 """
 

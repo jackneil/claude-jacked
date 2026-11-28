@@ -261,41 +261,6 @@ async function refreshAndRender(opts) {
     renderRoute(getRoute(), opts);
 }
 
-/**
- * Read the swap log and the decision log again into their containers. The
- * socket's open handler calls this: the page can have missed their events
- * while the socket was closed. A rebuild of the accounts view keeps the
- * drawn logs; it does not read them again.
- */
-function reloadAccountsLogs() {
-    if (window.jackedState.activeRoute !== 'accounts') return Promise.resolve();
-    const jobs = [];
-    if (document.getElementById('swap-history-container')) jobs.push(reloadSwapLog());
-    if (document.getElementById('decision-log-container') && typeof renderDecisionLog === 'function') {
-        jobs.push(renderDecisionLog('decision-log-container'));
-    }
-    return Promise.all(jobs);
-}
-
-/**
- * Fetch the swap history and draw it into its container. Only the
- * container changes: the rest of the accounts view stays as it is.
- * renderSwapLogTable escapes all user data.
- */
-function reloadSwapLog() {
-    if (typeof loadSwapLog !== 'function' || typeof renderSwapLogTable !== 'function') {
-        return Promise.resolve();
-    }
-    return loadSwapLog().then(entries => {
-        const el = document.getElementById('swap-history-container');
-        if (!el) return;
-        el.textContent = '';
-        const w = document.createElement('div');
-        w.innerHTML = renderSwapLogTable(entries);
-        el.appendChild(w);
-    });
-}
-
 // ---------------------------------------------------------------------------
 // Auto-validation for stale accounts
 // ---------------------------------------------------------------------------

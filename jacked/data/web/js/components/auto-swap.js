@@ -17,30 +17,6 @@ async function loadAutoSwapSettings() {
     }
 }
 
-async function loadSwapLog() {
-    try {
-        const data = await api.get('/api/settings/swap-log?limit=20');
-        // Legacy shape: bare array. Current shape: {swaps, swaps_last_24h}.
-        if (Array.isArray(data)) return data;
-        const swaps = Array.isArray(data && data.swaps) ? data.swaps : [];
-        if (data && typeof data.swaps_last_24h === 'number') {
-            window.jackedState.swapsLast24h = data.swaps_last_24h;
-            updateSwapCounter();
-        }
-        return swaps;
-    } catch (e) {
-        console.error('Failed to load swap log:', e);
-        return [];
-    }
-}
-
-function updateSwapCounter() {
-    const el = document.getElementById('auto-swap-24h-counter');
-    if (!el) return;
-    const n = window.jackedState.swapsLast24h;
-    el.textContent = n == null ? '' : `${n} swaps / 24h`;
-}
-
 async function loadDecisionLog(showAll) {
     try {
         const params = showAll ? '?limit=200' : '?limit=100&action=swap&action=manual_switch';
