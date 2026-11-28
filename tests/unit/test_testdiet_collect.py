@@ -1646,7 +1646,8 @@ def test_ids_accepts_a_before_that_differs_from_the_expected_only_in_the_run_fol
     after = apply_batch(repo, 1, drop_shape(repo))
     result = check_ids(before, after, ledger_file(repo))
     assert result.exit_code == 0, result.stderr
-    assert result.stderr.splitlines() == ["jacked tests: batch 1 checked; commit the ledger before the next collect."]
+    assert result.stderr.splitlines() == ["jacked tests: batch 1 checked; commit the ledger and its baseline evidence "
+                                          "docs/test-diet/2026-11-27-trim/baseline.json before the next collect."]
     value = read_ledger(repo)
     assert value["batches"] == {"1": {"before": store.read_collection(repo.store, before).tree.tree,
                                       "after": store.read_collection(repo.store, after).tree.tree,

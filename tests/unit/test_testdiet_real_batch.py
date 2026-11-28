@@ -28,7 +28,9 @@ from tests.unit.test_testdiet_ledger import commit_all, make_row
 KEEP = b"def test_keep():\n    pass\n"
 DOCTEST = b">>> 1 + 1\n2\n"
 LEDGER = "docs/test-diet/r1/ledger.json"
-CHECKED = "jacked tests: batch 1 checked; commit the ledger before the next collect."
+#: The row is a cut, so ids writes the baseline evidence and its pass line names it.
+CHECKED = ("jacked tests: batch 1 checked; commit the ledger and its baseline evidence docs/test-diet/r1/baseline.json "
+           "before the next collect.")
 
 
 def _in_source(path: str, shown: str) -> str:

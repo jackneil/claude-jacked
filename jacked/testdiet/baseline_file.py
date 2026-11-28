@@ -49,6 +49,8 @@ EVIDENCE_SCHEMA = 1
 #: The fields of the evidence, and the fields of each other run in it. ``ledger verify`` refuses any other field.
 EVIDENCE_FIELDS = ("schema", "run", "runner", "folder", "commit", "tree", "command_sha", "tests", "runs")
 OTHER_RUN_FIELDS = ("id", "tests")
+#: The words that the evidence uses on purpose: a host name that is one of them is not a hit in it.
+_WORDS = LEDGER_WORDS | frozenset(EVIDENCE_FIELDS) | frozenset(OTHER_RUN_FIELDS)
 #: What a line about the evidence in git tells the user to do.
 _COMMIT = "ledger verify reads the committed evidence, so commit it with the ledger, then run ledger verify"
 #: What a line about evidence that is missing or is not the evidence of the ledger tells the user to do.
@@ -77,7 +79,7 @@ def evidence_bytes(value: Mapping) -> bytes:
 
 def private_line(data: bytes) -> str | None:
     """The line for evidence that holds a private value of this machine, else None."""
-    if privacy.private_hits(data.decode("utf-8", "replace"), privacy.machine_values(), allowed=LEDGER_WORDS):
+    if privacy.private_hits(data.decode("utf-8", "replace"), privacy.machine_values(), allowed=_WORDS):
         return "the baseline evidence holds a private value of this machine"
     return None
 
@@ -108,7 +110,9 @@ def head_evidence(check: Check) -> tuple[dict | None, str]:
     rel = EVIDENCE_NAME if folder == "." else f"{folder}/{EVIDENCE_NAME}"
     data = treefiles.blob_at(top, "HEAD", rel)
     if data is None:
-        return None, f"HEAD holds no {one_line(rel)}, the baseline evidence: {_WRITE}"
+        # A file of the work tree that is not committed needs the commit; with no file, the writer runs first.
+        here = (Path(check.place.ledger_dir) / EVIDENCE_NAME).is_file()
+        return None, f"HEAD holds no {one_line(rel)}, the baseline evidence: {_COMMIT if here else _WRITE}"
     try:
         value = parse_object(data, "the baseline evidence")
         line = _work_tree_line(Path(check.place.ledger_dir), value, rel)

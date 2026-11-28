@@ -16,6 +16,7 @@ import pytest
 
 from jacked.testdiet import baseline, baseline_file, ledger, privacy
 from jacked.testdiet.ledger_model import Check
+from jacked.testdiet.privacy import Machine
 from tests._testdiet import git, make_case
 from tests.unit.test_testdiet_clone_verify import clone, ready_run, verify_in
 from tests.unit.test_testdiet_collect import (
@@ -319,3 +320,75 @@ def test_ids_refuses_a_batch_whose_ledger_needs_evidence_that_it_cannot_write(wo
     value = read_ledger(world)
     assert not (world.ledger_dir / "baseline.json").exists() and value["batches"] == {}
     assert value.get("baseline_sha") is None
+
+
+# --------------------------------------------------------------------------- the machine of the check
+
+
+@pytest.mark.parametrize("word", [*baseline_file.EVIDENCE_FIELDS, *baseline_file.OTHER_RUN_FIELDS])
+def test_a_host_name_that_is_a_field_of_the_evidence_is_not_a_private_value(world, monkeypatch, word):
+    # A machine named "runner" or "tree" (a self-hosted CI box) must not refuse the keys of the evidence.
+    monkeypatch.setattr(privacy, "machine_values", lambda: Machine(host=f"{word}.example", login="zed9",
+                                                                   home="/home/zed9"))
+    value = make_ledger(world, [covered_row(world)])
+    assert (world.ledger_dir / "baseline.json").is_file()
+    assert ledger.verify_ledger(value, world.place) == []
+
+
+def test_the_evidence_of_another_machine_passes_verify_on_a_hosted_ci_runner(world, monkeypatch):
+    # Written here, verified on a GitHub-hosted runner: its login is "runner" and its home is /home/runner.
+    value = ready(world)
+    monkeypatch.setattr(privacy, "machine_values", lambda: Machine(host="fv-az1234-56", login="runner",
+                                                                   home="/home/runner"))
+    assert ledger.verify_ledger(value, world.place) == []
+
+
+# --------------------------------------------------------------------------- the commit of the evidence
+
+
+def test_ids_names_the_evidence_in_its_pass_line_and_verify_names_a_file_that_is_not_committed(world):
+    row = prove(world, make_row("R001", "tests/test_shape.py::test_shape_one", kind="shape", batch=1),
+                subject="passed")
+    before = start(world, [row])
+    after = apply_batch(world, 1, lambda: git(world.repo, "rm", "-q", "tests/test_shape.py"))
+    result = check_ids(before, after, ledger_file(world))
+    assert result.exit_code == 0, result.stderr
+    assert result.stderr.splitlines() == ["jacked tests: batch 1 checked; commit the ledger and its baseline evidence "
+                                          f"{REL} before the next collect."]
+    # The user commits the ledger alone, by its path.
+    git(world.top, "commit", "-q", "-m", "the ledger of batch 1", "--", f"{RUN_FOLDER}/ledger.json")
+    first = invoke("ledger", "verify", str(ledger_file(world)))
+    assert first.exit_code == 1
+    assert first.stderr.splitlines() == [f"jacked tests: HEAD holds no {REL}, the baseline evidence: {COMMIT}",
+                                         "jacked tests: R001: a delete row needs a baseline that proves the base tree"]
+    git(world.top, "add", "--", REL)
+    git(world.top, "commit", "-q", "-m", "the baseline evidence", "--", REL)
+    assert invoke("ledger", "verify", str(ledger_file(world))).stderr.splitlines() == [
+        "jacked tests: the ledger is ready: 1 row."]
+
+
+def test_ids_of_a_ledger_that_needs_no_evidence_keeps_its_pass_line(world):
+    rows = [make_row("R001", SUBTRACTS, mark="retain", kind=None, batch=1,
+                     renamed_to=["tests/test_calc.py::test_minus"])]
+    before = start(world, rows)
+
+    def rename():
+        path = world.top / "tests" / "test_calc.py"
+        path.write_bytes(path.read_bytes().replace(b"def test_subtracts():", b"def test_minus():"))
+    result = check_ids(before, apply_batch(world, 1, rename), ledger_file(world))
+    assert result.stderr.splitlines() == ["jacked tests: batch 1 checked; commit the ledger before the next collect."]
+
+
+def test_a_test_path_with_the_login_of_the_verifying_machine_as_a_folder_is_a_hit(world, monkeypatch):
+    # The check of every run file reads the private values of the machine that runs verify. A hosted runner logs
+    # in as "runner", so a test in a folder "runner" is a hit there, in the evidence (which holds each test of the
+    # baseline) as in a row of the ledger. This pins the rule as it is; the lead rules on a change of it.
+    run_id = record(world, "20261126T110000",
+                    tests=[*(make_case(test_id, file, 1.0, state) for test_id, file, state in BASE_TESTS),
+                           make_case("tests/runner/test_a.py::test_x", "tests/runner/test_a.py", 1.0)])
+    value = make_ledger(world, [covered_row(world)], baseline_run=run_id)
+    assert ledger.verify_ledger(value, world.place) == []
+    monkeypatch.setattr(privacy, "machine_values", lambda: Machine(host="fv-az1234-56", login="runner",
+                                                                   home="/home/runner"))
+    problems = ledger.verify_ledger(value, world.place)
+    assert texts(problems, None) == ["the baseline evidence holds a private value of this machine"]

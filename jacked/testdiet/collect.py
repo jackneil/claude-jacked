@@ -271,7 +271,8 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
     if problems:
         print_problems(problems)
         return 1
-    if baseline.needs_evidence(value):
+    wrote = baseline.needs_evidence(value)
+    if wrote:
         # The first ids of a ledger whose rows need the baseline writes its evidence, so verify needs no store.
         line = baseline.write_evidence(Path(place.store), sides.runs, (top, folder), value)
         if line is not None:
@@ -288,7 +289,8 @@ def ids_command(before: str, after: str, ledger_path: Path, batch: int) -> int:
     except (LedgerError, OSError) as exc:
         print_problems([Problem(None, f"the ledger cannot be written: {error_text(exc)}")])
         return 1
-    emit(f"batch {batch} checked; commit the ledger before the next collect.")
+    files = f"the ledger and its baseline evidence {folder}/baseline.json" if wrote else "the ledger"
+    emit(f"batch {batch} checked; commit {files} before the next collect.")
     return 0
 
 
