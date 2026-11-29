@@ -69,7 +69,7 @@ The other marks change these fields (each other field is as above):
 
 ## Statuses
 
-- `planned`: written, not in a batch yet. `"batch": null`. Each row of a report-scope ledger is `planned`.
+- `planned`: written, not in a batch yet. `"batch": null`. No row of a report-scope ledger is `applied`: a candidate there is `planned`, or `proposed` when its test is protected. `jacked tests report` refuses a protected cut that is `planned`. The proof of a proposed row comes in a batch scope, not in the report scope.
 - `applied`: in a batch. `"batch"` is its number, and the batch has an entry after `ids`.
 - `proposed`: only a delete or a consolidate row that the run does not apply, or a row that renames a protected test. It has no batch, and it needs the full evidence and the proof of its kind. Its test stays in the tree. A delete or a consolidate row with a `"protected"` class must be proposed.
 
