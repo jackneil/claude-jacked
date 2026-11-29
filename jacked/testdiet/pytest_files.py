@@ -142,7 +142,9 @@ def _matches(patterns: tuple[str, ...], path: str, top: str = "/") -> bool:
             name = file.name
         else:
             name = str(file)
-            if file.is_absolute() and not os.path.isabs(pattern):
+            # pytest gives an absolute path. A top with a root and no drive
+            # ("/home/u/repo" on Windows) counts as absolute too.
+            if file.anchor and not os.path.isabs(pattern):
                 pattern = f"*{os.sep}{pattern}"
         if fnmatch.fnmatch(name, pattern):
             return True

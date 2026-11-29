@@ -41,6 +41,10 @@ def _read_tree_file(path: Path) -> bytes | None:
 
 
 def _is_file_in_root(root: Path, rel: str, *, folder: bool = False) -> bool:
+    if os.name == "nt" and any(part.endswith((".", " ")) for part in rel.split("/")):
+        # Windows drops a dot or a space at the end of a name, so "tests./a.py"
+        # opens "tests/a.py". The tree cannot hold such a name there.
+        return False
     path = root / rel
     if not (path.is_dir() if folder else path.is_file()):
         return False
