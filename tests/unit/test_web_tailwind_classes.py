@@ -55,7 +55,7 @@ def _house_classes():
 def _html_class_tokens(page):
     """Class tokens of a page: its static class attributes and its inline scripts."""
     text = _read(page)
-    static = re.sub(r"<script\b[^>]*>.*?</script>", "", text, flags=re.S | re.I)
+    static = re.sub(r"<script\b[^>]*>.*?</script\b[^>]*>", "", text, flags=re.S | re.I)
     tokens = []
     for value in re.findall(r"""\bclass=(?:"([^"]*)"|'([^']*)')""", static):
         tokens += (value[0] or value[1]).split()
