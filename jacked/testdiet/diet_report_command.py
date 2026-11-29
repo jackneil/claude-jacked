@@ -30,7 +30,7 @@ import click
 
 from jacked.atomic_io import atomic_write_bytes
 from jacked.regular_file import open_regular_fd
-from jacked.testdiet import diet_numbers, history, privacy, store, tree, treefiles
+from jacked.testdiet import diet_numbers, history, privacy, record, store, tree, treefiles
 from jacked.testdiet.diet_report import GENERATOR, ReportInputs, render_report
 from jacked.testdiet.ledger import load_ledger, parse_batches, print_problems, run_folder
 from jacked.testdiet.ledger_model import (
@@ -155,6 +155,12 @@ def _inputs(ledger: dict, place: LedgerPlace, folder: str | None, after: str | N
     data = history.load_tests(place.store, base.id) if base is not None and base.tree is not None else None
     if data is None:
         raise _Refused("the report needs the baseline run and its test data, and the history of this clone has none")
+    # The same rule as the final gate (diet_numbers.final_gate_problem). A candidate ledger has no baseline.json,
+    # whose writer (baseline.py) would refuse such a run, so the report is the check.
+    why = record.ran_clean(base)
+    if why is not None:
+        raise _Refused(f"the baseline run {base.id} proves no tree: {why}. Remove the cause, run the gate again, and "
+                       "name the run that jacked tests seen returns.")
     _, final_tree, name = _final_tree(ledger)
     _check_coverage(ledger, place, folder, (final_tree, name))
     top = Path(place.top)

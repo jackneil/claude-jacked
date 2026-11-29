@@ -95,6 +95,26 @@ def test_the_report_of_a_candidate_ledger_in_the_git_folder_has_no_final_gate(wo
     assert "no final gate: this report compares no times" in page and "R001" in _section(page, "unproved")
 
 
+def test_the_report_refuses_a_baseline_run_that_proves_no_tree(world, tmp_path):
+    # Found by a walk of /test-diet report: a gate that wrote bytecode into the work tree gave a run whose run line
+    # said "verdict passed", and the report showed it as the baseline with no warning.
+    run = store_run(world.store, "20261128T090000", exit_code=0, tree=world.base_tree, commit=world.base_commit,
+                    command_sha=GATE, tree_changed=True,
+                    tests=[make_case("tests/test_calc.py::test_add", "tests/test_calc.py", 1.0)])
+    folder = tree.common_dir(world.top) / "jacked-test-diet" / "2026-11-28-report"
+    folder.mkdir(parents=True)
+    value = json.loads(world.ledger_path.read_bytes())
+    value.update(batches={}, baseline_run=run, rows=[])
+    (folder / "ledger.json").write_text(json.dumps(value), encoding="ascii")
+    out = folder / "report.html"
+    result = invoke("report", "--ledger", str(folder / "ledger.json"), "-o", str(out))
+    assert result.exit_code == 1
+    assert result.stderr.splitlines() == [f"jacked tests: the baseline run {run} proves no tree: the gate changed "
+                                          "the tree. Remove the cause, run the gate again, and name the run that "
+                                          "jacked tests seen returns."]
+    assert not out.exists()
+
+
 def test_the_report_is_refused_when_a_field_holds_the_home_path(world, tmp_path):
     value = json.loads(world.ledger_path.read_bytes())
     value["rows"][0]["detects"] = f"see {FAKE_MACHINE.home}/notes.txt"
