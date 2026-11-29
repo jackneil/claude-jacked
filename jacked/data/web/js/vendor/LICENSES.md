@@ -5,9 +5,10 @@ from a CDN. Each file is pinned by its SHA-256 in
 `tests/unit/test_web_vendor_scripts.py`. To update one, download the new
 version, verify it as described below, replace the file, and update the pin.
 
-- `tailwindcss-3.4.17.js`: the Tailwind CSS Play CDN build, from
-  `https://cdn.tailwindcss.com/3.4.17` (the version `cdn.tailwindcss.com`
-  served on 2026-10-29). It makes no network requests.
+- `css/tailwind.css` is not vendored code: `scripts/build_css.sh` generates
+  it with the standalone Tailwind CSS CLI 3.4.17, which the script pins by
+  SHA-256. The file holds Tailwind's base styles and utilities, so the
+  Tailwind CSS license below applies to it.
 - `sweetalert2-11.26.25.all.min.js`: `dist/sweetalert2.all.min.js` from the
   npm tarball of sweetalert2 11.26.25, checked against the registry's
   `dist.integrity` value.

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="3" failures="0" errors="0" time="0.001636417">
+    <testsuite name="src/duplicate.test.js" timestamp="2026-11-27T22:19:42.538Z" hostname="gate.example" tests="3" failures="0" errors="0" skipped="0" time="0.001636417">
+        <testcase classname="src/duplicate.test.js" name="group &gt; reads a number" time="0.000858708">
+        </testcase>
+        <testcase classname="src/duplicate.test.js" name="group &gt; reads a number" time="0.000085833">
+        </testcase>
+        <testcase classname="src/duplicate.test.js" name="passes" time="0.000076833">
+        </testcase>
+    </testsuite>
+</testsuites>

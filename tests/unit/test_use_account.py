@@ -1298,10 +1298,10 @@ def test_in_scope_remote_switch_still_refuses_a_foreign_origin(app, db):
 
 
 def _proxied_client(app, peer, forwarded_for):
-    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    from jacked.api.security import SocketPeerMiddleware
 
     return TestClient(
-        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        SocketPeerMiddleware(app),
         client=(peer, 1),
         headers={**_PAGE_SESSION_HEADERS, "X-Forwarded-For": forwarded_for},
     )

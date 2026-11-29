@@ -23,6 +23,7 @@ from tests.unit.test_web_js_swap_ui import _HARNESS
 
 WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
 ACCOUNTS_JS = WEB_JS / "components" / "accounts.js"
+SWITCH_HINT_JS = WEB_JS / "components" / "account-switch-hint.js"
 ACCOUNT_ACTIONS_JS = WEB_JS / "components" / "account-actions.js"
 REMOTE_ACCESS_JS = WEB_JS / "components" / "remote-access.js"
 
@@ -35,6 +36,14 @@ HINT_OFF = (
 HINT_OUTSIDE = (
     "This browser's address is outside the remote access scope. Widen the "
     "scope under Settings > Advanced on the host machine."
+)
+# Review M2: under a raw TCP forward, the owner on the host gets the fix,
+# never "turn on remote access" or "widen the scope".
+HINT_RAW_TCP_FORWARD = (
+    "Account switching is off while jacked counts a raw TCP forward to this "
+    "dashboard (tailscale serve in TCP mode, or tailscaled in userspace-networking "
+    "mode). Settings > Advanced shows the steps that remove the lock in this state. "
+    "Then, to keep remote access, use HTTP mode."
 )
 SETTINGS_LOCAL_ONLY = (
     "Remote access settings can only be changed from the machine running "
@@ -49,7 +58,14 @@ pytestmark = pytest.mark.skipif(
 
 
 def _run_js(tmp_path, snippet, js_file=ACCOUNTS_JS):
-    program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + snippet
+    # accounts.js draws each card status with account-status.js, each switch
+    # hint with account-switch-hint.js and the token clock of utils.js, as on
+    # the page. utils.js escapeHtml needs a DOM: the string stub of the
+    # harness replaces it after the eval.
+    also = [WEB_JS / "utils.js", ACCOUNTS_JS.with_name("account-status.js"), SWITCH_HINT_JS] if js_file == ACCOUNTS_JS else []
+    evals = "".join(f"eval(fs.readFileSync({json.dumps(str(p))}, 'utf8'));\n" for p in also)
+    evals += "escapeHtml = global.escapeHtml;\n" if also else ""
+    program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + evals + snippet
     script = tmp_path / "harness.js"
     script.write_text(program, encoding="utf-8")
     proc = subprocess.run(
@@ -62,7 +78,7 @@ def _run_js(tmp_path, snippet, js_file=ACCOUNTS_JS):
 
 
 @pytest.mark.parametrize(
-    "js_file", [ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, REMOTE_ACCESS_JS], ids=lambda p: p.name
+    "js_file", [ACCOUNTS_JS, SWITCH_HINT_JS, ACCOUNT_ACTIONS_JS, REMOTE_ACCESS_JS], ids=lambda p: p.name
 )
 def test_node_syntax_check(js_file):
     proc = subprocess.run(
@@ -193,7 +209,7 @@ def test_accounts_view_shows_one_hint_only_when_switching_is_denied(tmp_path):
 // Cards pull helpers from sibling component files; the hint does not depend
 // on any of them, so a flat stub keeps this focused on the hint itself.
 for (const fn of ['renderTokenPills', 'renderUsageBar', 'renderActiveSessions',
-                  'providerBadge', 'usageTextClass', 'timeAgoFromUnix',
+                  'providerBadge', 'usageTextClass',
                   '_usageUpdateCardDOM', 'renderUsageBlockBadge']) {
     global[fn] = () => '';
 }
@@ -280,11 +296,12 @@ def test_load_active_credential_stores_the_reason_too():
 
 
 def test_reason_specific_hints_are_defined_once_and_clean():
-    source = ACCOUNTS_JS.read_text(encoding="utf-8")
+    source = SWITCH_HINT_JS.read_text(encoding="utf-8")
 
     assert HINT_OFF in source
     assert HINT_OUTSIDE in source
-    for sentence in (HINT_OFF, HINT_OUTSIDE):
+    assert HINT_RAW_TCP_FORWARD in source
+    for sentence in (HINT_OFF, HINT_OUTSIDE, HINT_RAW_TCP_FORWARD):
         assert EM_DASH not in sentence
         # Declared once as a constant, then reused for title + hint.
         assert source.count(sentence) == 1
@@ -292,7 +309,12 @@ def test_reason_specific_hints_are_defined_once_and_clean():
 
 @pytest.mark.parametrize(
     "reason,expected",
-    [("remote_access_off", HINT_OFF), ("outside_scope", HINT_OUTSIDE), (None, HINT_OFF)],
+    [
+        ("remote_access_off", HINT_OFF),
+        ("outside_scope", HINT_OUTSIDE),
+        ("raw_tcp_forward", HINT_RAW_TCP_FORWARD),
+        (None, HINT_OFF),
+    ],
 )
 def test_render_action_buttons_title_follows_the_reason(tmp_path, reason, expected):
     result = _run_js(tmp_path, """
@@ -309,12 +331,16 @@ out({ html: renderActionButtons(acct) });
 
 @pytest.mark.parametrize(
     "reason,expected",
-    [("remote_access_off", HINT_OFF), ("outside_scope", HINT_OUTSIDE)],
+    [
+        ("remote_access_off", HINT_OFF),
+        ("outside_scope", HINT_OUTSIDE),
+        ("raw_tcp_forward", HINT_RAW_TCP_FORWARD),
+    ],
 )
 def test_accounts_view_hint_follows_the_reason(tmp_path, reason, expected):
     result = _run_js(tmp_path, """
 for (const fn of ['renderTokenPills', 'renderUsageBar', 'renderActiveSessions',
-                  'providerBadge', 'usageTextClass', 'timeAgoFromUnix',
+                  'providerBadge', 'usageTextClass',
                   '_usageUpdateCardDOM', 'renderUsageBlockBadge']) {
     global[fn] = () => '';
 }
@@ -343,8 +369,9 @@ def test_use_account_handler_checks_the_flag_and_the_attribute():
     assert "window.jackedState.credentialActivationAllowed === false" in handler
     assert "btn.disabled" in handler
     assert handler.index("return") < handler.index("activateAccountFromDashboard")
-    # There is no websocket event that carries a remote-access change, so the
-    # comment must not claim one.
+    # The remote_access_changed event carries no permission (the answer depends
+    # on each page's address), so the click guard reads the state that
+    # loadActiveCredential() stored and its comment must not claim an event.
     assert "websocket" not in handler.lower()
 
 

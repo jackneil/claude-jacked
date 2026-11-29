@@ -57,6 +57,19 @@ jobs:
         # The rule set is pinned in pyproject.toml ([tool.ruff.lint]).
         run: uv run --frozen ruff check .
 
+      - name: Rebuild the dashboard CSS with the pinned Tailwind CLI (Linux)
+        # The committed jacked/data/web/css/tailwind.css must be byte-equal to
+        # what the pinned CLI builds from the inputs. build_css.sh --fetch-cli
+        # downloads the v3.4.17 CLI and refuses it unless its SHA-256 equals
+        # the pin in the script. JACKED_REQUIRE_TAILWIND_REBUILD=1 makes the
+        # test fail instead of skip when the CLI is missing.
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          scripts/build_css.sh --fetch-cli "$RUNNER_TEMP/tailwindcss"
+          TAILWIND_CLI="$RUNNER_TEMP/tailwindcss" JACKED_REQUIRE_TAILWIND_REBUILD=1 \
+            uv run --frozen python -m pytest tests/unit/test_web_tailwind_build.py -k rebuild -rA
+
       - name: Fast temp folder and more test workers (Windows)
         # The Windows tests wait on disk and on process starts, not on CPU,
         # and TEMP (every tmp_path and test home) is on the slow C: drive.

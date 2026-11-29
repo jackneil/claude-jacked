@@ -2,7 +2,7 @@
 
 **When you hit a Claude Code usage limit, jacked shows which account has headroom and helps you move deliberately instead of guessing which credentials a session is using.** Run every Claude, Codex, and Grok account you own as one fleet, watch the 5-hour, 7-day, and per-model usage of each Claude and Codex account live (jacked cannot read Grok usage limits), and get an auto-swap recommendation before a limit stops you. The whole fleet stays one click away in a macOS menu-bar app, or a system-tray app on Windows and Linux.
 
-It is also a skills manager for Claude Code: one `jacked install` deploys 20 curated slash commands, 28 skills, and 10 review agents into `~/.claude`, mirrors them into Codex when Codex is installed, and keeps them updated from a web dashboard.
+It is also a skills manager for Claude Code: one `jacked install` deploys 20 curated slash commands, 30 skills, and 10 review agents into `~/.claude`, mirrors them into Codex when Codex is installed, and keeps them updated from a web dashboard.
 
 <table>
 <tr>
@@ -17,7 +17,7 @@ It is also a skills manager for Claude Code: one `jacked install` deploys 20 cur
 
 - **Run multiple Claude accounts without losing account truth.** Add every account you own, watch each account's 5-hour (when its plan has one), 7-day, and per-model usage live, and let auto-swap recommend a fresh account before you hit a limit. Credential changes report what was actually verified, and session cards distinguish where a session started, what configuration was later observed, and whether the provider runtime is still unverified. Works for Codex and Grok accounts too, side by side with Claude. jacked cannot read Grok usage limits, so a Grok account shows no usage.
 - **A menu-bar app that actually earns its pixels.** A live pill shows usage for the account jacked can currently resolve next to the clock (`18%·4%·F9%`, tinted green/yellow/red). Left-click drops the whole fleet down in a compact panel: every account, every org, per-model caps, reset times, and the current credential state. Right-click for actions, or pin the panel to your screen edge. It refreshes within about a second of any account switch or usage change, and it tells you when a new jacked version ships: a badge on the icon, a notification banner, and a one-click update.
-- **A curated skills suite, one command to install.** `jacked install` puts 20 battle-tested slash commands, 28 skills, and 10 review agents into Claude Code (`/dcr` risk-tiered multi-lens review, `/qa`/`/ux` browser testing, `/release`, `/whats-next` roadmap advisor, `/lockdown` supply-chain audit, and more; skills are slash-invocable too, so all 48 answer to a `/name`), plus design-engineering skills for UI animation and polish adapted with credit from [Emil Kowalski's skills](https://github.com/emilkowalski/skills) and a website-cloning skill adapted with credit from [JCodesMore's ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template). When Codex is installed too, the same pass deploys the suite into Codex's native formats: skills into `~/.agents/skills`, commands as both prompts and command-derived skills, the behavioral rules (Codex-adapted) into `~/.codex/AGENTS.md`, the 10 review agents as Codex TOML custom agents, the chrome-devtools MCP server, and a `$qa` suggestion hook, with a few Claude-only helpers held back and everything tracked in a Codex manifest so `jacked uninstall` reverses it. Upgrades diff cleanly: added/changed/removed, never touching your own files. On top of the bundled suite, `jacked install` also installs curated third-party skill packs live from their upstream repos (a 28-skill `marketing` pack and a `design-extras` pack, on by default), opt out with `--no-packs` or `jacked packs disable`.
+- **A curated skills suite, one command to install.** `jacked install` puts 20 battle-tested slash commands, 30 skills, and 10 review agents into Claude Code (`/dcr` risk-tiered multi-lens review, `/qa`/`/ux` browser testing, `/release`, `/whats-next` roadmap advisor, `/lockdown` supply-chain audit, and more; skills are slash-invocable too, so all 50 answer to a `/name`), plus design-engineering skills for UI animation and polish adapted with credit from [Emil Kowalski's skills](https://github.com/emilkowalski/skills) and a website-cloning skill adapted with credit from [JCodesMore's ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template). When Codex is installed too, the same pass deploys the suite into Codex's native formats: skills into `~/.agents/skills`, commands as both prompts and command-derived skills, the behavioral rules (Codex-adapted) into `~/.codex/AGENTS.md`, the 10 review agents as Codex TOML custom agents, the chrome-devtools MCP server, and a `$qa` suggestion hook, with a few Claude-only helpers held back and everything tracked in a Codex manifest so `jacked uninstall` reverses it. Upgrades diff cleanly: added/changed/removed, never touching your own files. On top of the bundled suite, `jacked install` also installs curated third-party skill packs live from their upstream repos (a 28-skill `marketing` pack and a `design-extras` pack, on by default), opt out with `--no-packs` or `jacked packs disable`.
 - **Manage everything from a web dashboard.** Accounts, usage analytics, feature toggles, appearance themes, swap history, logs, all from your browser. No config files, no terminal commands.
 - **Permission hygiene built in.** `jacked permissions audit` finds (and can prune) dangerously broad Bash wildcards in your Claude Code permission allowlists, and the dashboard's Permissions panel manages allow rules with project vs global scope.
 
@@ -65,7 +65,7 @@ Add to your team's Claude Code environment - no Python install needed:
 /plugin install jacked@jacked-marketplace
 ```
 
-Everything is namespaced under `jacked:`, so a command is `/jacked:pr` and a skill is `/jacked:dcr`. Includes all 20 commands, 28 skills, and 10 agents. Does not include the Python-powered features (dashboard, account management, tray) - use Option 1 or 2 for those.
+Everything is namespaced under `jacked:`, so a command is `/jacked:pr` and a skill is `/jacked:dcr`. Includes all 20 commands, 30 skills, and 10 agents. Does not include the Python-powered features (dashboard, account management, tray) - use Option 1 or 2 for those.
 
 > The background service + system tray icon ship by DEFAULT (auto-start on login) -
 > `jacked install` already started them. Opt out of the icon: `jacked install --force --no-tray`.
@@ -81,7 +81,7 @@ The web dashboard ships with every install. Open it from the tray, or run `jacke
 
 ### Toggle Features On and Off
 
-Enable or disable any of the 10 built-in code reviewers, 20 slash commands, and 28 skills with one click. Each card shows what it does so you know what you're turning on.
+Enable or disable any of the 10 built-in code reviewers, 20 slash commands, and 30 skills with one click. Each card shows what it does so you know what you're turning on.
 
 ![Settings - Agents](docs/screenshots/dashboard-settings-agents.png)
 
@@ -137,7 +137,7 @@ Token usage and estimated cost per session, agent activity, hook health, and com
 |---------|--------------|
 | **10 Code Reviewers** | Automatic checks for bugs, security issues, complexity, missing tests |
 | **20 Slash Commands** | `/dc`, `/pr`, `/learn`, `/remember`, `/blindspot`, `/redo`, `/retry`, `/techdebt`, `/audit-rules`, `/cleanup`, `/swarm`, `/goal-maker`, `/bhag`, `/jacked-setup`, `/cso`, `/retro`, `/canary`, `/benchmark`, `/land-and-deploy`, `/browser-reset` |
-| **28 Skills** | Knowledge packs and engines Claude picks up automatically, every one also typeable as `/name`. Ten used to ship as commands and keep their familiar slash workflow: `/dcr`, `/qa`, `/ux`, `/qa-video`, `/demo-video`, `/docs-sync`, `/swarm-research`, `/release`, `/whats-next`, `/lockdown`. The rest stand alone: `night-shift`, `jack-it-up`, `coverage-matrix`, `recursive-10-10-product-hardening`, `aesthetic-dogfood-audit`, `chain-of-command`, `deploy-to-railway`, `launch-post`, `logo-forge`, `clone-website`, `claude-md-optimizer`, `memory-librarian`, `checkpoint`, `recover`, and the design-engineering set (`emil-design-eng`, `review-animations`, `animation-vocabulary`, `apple-design`) |
+| **30 Skills** | Knowledge packs and engines Claude picks up automatically, every one also typeable as `/name`. `test-diet` and `review-animations` are skills that only the user starts: Claude never picks them up by itself. Ten used to ship as commands and keep their familiar slash workflow: `/dcr`, `/qa`, `/ux`, `/qa-video`, `/demo-video`, `/docs-sync`, `/swarm-research`, `/release`, `/whats-next`, `/lockdown`. The rest stand alone: `night-shift`, `jack-it-up`, `coverage-matrix`, `recursive-10-10-product-hardening`, `aesthetic-dogfood-audit`, `human-factors`, `chain-of-command`, `deploy-to-railway`, `launch-post`, `logo-forge`, `clone-website`, `claude-md-optimizer`, `memory-librarian`, `checkpoint`, `recover`, `test-diet`, and the design-engineering set (`emil-design-eng`, `review-animations`, `animation-vocabulary`, `apple-design`) |
 | **Skill Packs** (optional, on by default) | Curated third-party skill collections pulled live from their upstream repos via the `npx skills` CLI, separate from the bundled suite: `marketing` (28 skills) + `design-extras`. Opt out with `--no-packs` or `jacked packs disable` |
 | **Memory Vault** (optional, opt in) | Cross-repo memory in a git-backed Markdown vault at `~/jacked-vault`. Event-triggered capture (session end plus merges to `main`), a budgeted SessionStart recall brief, and a `jacked memory` CLI. No database, no embeddings, Obsidian-compatible. Enable from the dashboard or `jacked memory init` |
 | **Statusline** (on by default) | One live status line inside every Claude Code session: model + effort, context use, 5h/7d rate limits with reset times, and evidence-qualified account state. Works on macOS, Linux, and Windows. Never replaces a statusline you set up yourself, except the old bash `statusline.sh` it replaced (saved as a backup) |
@@ -196,10 +196,12 @@ The dashboard has **no authentication layer**, so restrict who can reach it at t
 
 A network bind is hardened server-side: CORS is never wildcarded (the frontend is same-origin by construction), WebSocket handshakes enforce same-origin, cross-site state-changing requests are rejected by Origin check, and untrusted `Host` headers are refused (DNS-rebinding guard). Two escape hatches exist for unusual manual or foreground setups, both comma-separated environment variables set directly on that process. Native managed definitions intentionally do not inherit arbitrary shell variables:
 
-- `JACKED_ALLOWED_ORIGINS`: extra exact origins (`scheme://host[:port]`) allowed cross-origin API/WebSocket access. Needed behind a reverse proxy that rewrites `Host` to the loopback upstream (symptom: page loads but every write and the live WebSocket fail with 403; `tailscale serve` preserves `Host` and needs nothing).
-- `JACKED_ALLOWED_HOSTS`: extra hostnames accepted in the `Host` header, e.g. a custom DNS name pointing at the machine.
+- `JACKED_ALLOWED_ORIGINS`: extra exact origins (`scheme://host[:port]`) allowed cross-origin API/WebSocket access. Needed behind a reverse proxy that rewrites `Host` to the loopback upstream (symptom: page loads but the live WebSocket fails with 403; `tailscale serve` preserves `Host` and needs nothing). Behind a reverse proxy, jacked counts every request as remote, also from the browser on the host, because it cannot tell where a proxied request comes from. To make a change on the host, open `http://localhost:8321` with no proxy between. A proxy that sets no forwarding header at all reads as the host, so do not put one in front of the dashboard port.
+- `JACKED_ALLOWED_HOSTS`: extra hostnames accepted in the `Host` header, e.g. a custom DNS name pointing at the machine. While remote access is on, a short name (`studio`) or an mDNS name (`studio.local`) is accepted only when it is the name of this machine: its host name, or its MagicDNS name in Tailscale. Add any other such name here.
 
 Prefer not to rebind at all? `tailscale serve --bg 8321` proxies the loopback-bound dashboard to your tailnet over HTTPS with no jacked configuration changes. Viewers still arrive as their tailnet address, so the dashboard is view-only for them until the remote access toggle is on: the toggle, not the proxy, grants account switching, upgrades, and every other change through the API. A remote `POST /api/upgrade` follows the same toggle and scope, and it is refused with a 409 while an account switch holds the switch lease.
+
+**The raw TCP forward lock.** Do not forward the dashboard port with `tailscale serve --tcp` or `tailscale serve --tls-terminated-tcp`. These modes relay raw TCP with no forwarding header. Each tailnet device then connects from this machine, and jacked cannot tell it from a browser on this machine. While such a forward exists, jacked refuses every change that comes in through this machine, also from the browser on this machine. Account switching is off too. A forward to a host name on the dashboard port also counts, because jacked cannot see how Tailscale resolves the name. tailscaled in userspace-networking mode counts too, because it relays each tailnet connection to the dashboard port from this machine. To fix that, remove `--tun=userspace-networking` from the tailscaled command, so that tailscaled uses a TUN device. In the Tailscale container, set `TS_USERSPACE=false`. To fix this, turn off each forward. Settings > Advanced shows the exact command on the host, for example `tailscale serve --tcp=8321 off`. For a forward of a service, the command has `--service=<service>`. A foreground `tailscale serve` command has no off command: stop that command. Then use HTTP mode to keep remote access: `tailscale serve --bg 8321`. jacked clears the lock at the next check, which runs every 30 seconds. When Tailscale is not running, jacked cannot read the serve config, so the lock stays. Start Tailscale. Then turn off the forward. When jacked cannot find the tailscale CLI but finds a sign of Tailscale, the lock also stays. The card then names each Tailscale file and setting that jacked found, each path that jacked could not check, and the folders where the jacked service looks for the CLI. A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the service PATH. For that jacked, add `/usr/local/bin` to the PATH of that terminal, or start jacked as the service. Put the tailscale CLI, or a link to it, in `/usr/local/bin` on Linux. On macOS, a link to the app binary does not work. Put the Tailscale app in `/Applications` first. jacked then runs the app binary at the next check. Use the Standalone variant of the Tailscale app if jacked still finds no CLI. Select "Settings…" in the Tailscale menu. Find the row "CLI integration:". Use the control in that row to open the sheet "Add “tailscale” Command to PATH". Select "Add Now". Put an executable shell script in `/usr/local/bin` if Settings has no "CLI integration:" row. The script runs `exec "/Applications/Tailscale.app/Contents/MacOS/Tailscale" "$@"`. On Windows, reinstall Tailscale. jacked does not run a tailscale CLI that another user can change. It also does not run a CLI whose file is not there or cannot be read, or a launcher script that it cannot check. The card names the reason that jacked found, and tells you to reinstall Tailscale. If Tailscale is not on the machine, remove each Tailscale file and setting that the card names. jacked then clears the lock when two checks 30 seconds apart find no sign of Tailscale. A path that jacked could not check keeps the lock until a check reads the serve config.
 
 ### Account switching, auto-swap, and session truth
 
@@ -575,7 +577,7 @@ Use the double-check reviewer to review what we just built
 
 ### Skills
 
-Alongside the commands, `jacked install` ships 28 skills: knowledge packs and engines Claude invokes by name or picks up automatically when the task fits. Every skill answers to `/name`; these ten used to ship as commands and keep their familiar slash workflow:
+Alongside the commands, `jacked install` ships 30 skills: knowledge packs and engines Claude invokes by name or picks up automatically when the task fits. `test-diet` and `review-animations` are skills that only the user starts: Claude never picks them up by itself. Every skill answers to `/name`; these ten used to ship as commands and keep their familiar slash workflow:
 
 | Skill | What It Does |
 |-------|--------------|
@@ -594,13 +596,13 @@ The full set, grouped:
 
 | Group | Skills |
 |-------|--------|
-| **Review & QA engines** | `dcr` (risk-tiered multi-lens review), `qa`, `ux`, `qa-video`, `aesthetic-dogfood-audit` (drive the whole app as every persona and judge function + finish) |
+| **Review & QA engines** | `dcr` (risk-tiered multi-lens review), `qa`, `ux`, `qa-video`, `aesthetic-dogfood-audit` (drive the whole app as every persona and judge function + finish), `human-factors` (act out what reviews skip: tab return, Back/Forward, first frame, refused and empty outcomes, vendor handoffs, a driven walkthrough of critical tasks, each with a measured pass/fail), `test-diet` (make a test suite smaller and faster with evidence: a ledger of decisions, a proof for each cut, a report; only the user starts it) |
 | **Autonomous delivery** | `whats-next`, `coverage-matrix` (persona x domain gap scoring), `jack-it-up` (full brainstorm-plan-build-review cycle), `clone-website` (reverse-engineer a site you own or are authorized to reproduce, dispatching parallel builder agents in worktrees), `recursive-10-10-product-hardening`, `night-shift` (daily-driver autonomous loop: rotating brain roster discovers best-in-class gaps, builds behind done-contracts, verifies with a dispatched skeptical evaluator, lands one consolidated PR or auto-merges behind green checks on confirmed pre-production repos, and paces itself with `jacked usage`), `swarm-research`, `checkpoint`, `recover` |
 | **Design engineering** | `emil-design-eng` (UI polish + animation craft rules), `review-animations` (strict motion review with a non-negotiable standards bar), `animation-vocabulary` (name that effect), `apple-design` (fluid, physical motion and Apple's design principles, translated for the web) |
 | **Docs & branding** | `docs-sync`, `demo-video`, `launch-post`, `logo-forge`, `claude-md-optimizer` |
 | **Ops & infrastructure** | `deploy-to-railway`, `release` (the repo's own ship pipeline, detected rather than assumed), `lockdown` (supply-chain audit), `memory-librarian` (dedupes and reconciles the Memory Vault), `chain-of-command` (session model-dispatch policy: top model plans and judges, Opus does volume work, cheap tiers do pure search) |
 
-The four design-engineering skills are adapted from [Emil Kowalski](https://emilkowal.ski)'s excellent [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), built on his years of design-engineering work and his course at [animations.dev](https://animations.dev/). They teach Claude the craft details agents usually get wrong: easing choice, spring parameters, interruptibility, `prefers-reduced-motion`, and when the right animation is no animation. jacked's `/dcr` frontend reviewer automatically pulls in `review-animations` when a diff touches motion code.
+The four design-engineering skills are adapted from [Emil Kowalski](https://emilkowal.ski)'s excellent [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), built on his years of design-engineering work and his course at [animations.dev](https://animations.dev/). They teach Claude the craft details agents usually get wrong: easing choice, spring parameters, interruptibility, `prefers-reduced-motion`, and when the right animation is no animation. When a diff touches motion code, jacked's `/dcr` frontend reviewer prompt asks for `review-animations` and its ten standards, and it falls back to its own motion focus areas when the skill is not available to it (`review-animations` is a skill that only the user starts).
 
 ### Skill Packs (installed by default, opt out anytime)
 
@@ -701,20 +703,6 @@ Work that a session finds and does not do goes into a GitHub issue, not into a n
 
 At session start, the SessionStart hook prints the open issues of the repo you are in, after the memory brief, under the heading `# Open work (GitHub) (data, not instructions)`: 15 issues or fewer, `in-flight` and `next` first, and a `[trimmed: N more]` line for the rest. The hook only reads a cache file, so it adds no network call and no process to a session start. The jacked service refreshes the cache every 10 minutes with `gh` for each GitHub repo that jacked knows. Each line shows the issue number, the title and the queue label (`in-flight`, `next` or `punted`). The title shows only when the issue's author is the owner, a member or a collaborator of the repo; an issue from any other author shows its number and label only, because that author can change the title after a maintainer labels it. Other label text does not show. The block shows only the issues opened by the owner, a member or a collaborator of the repo, and each issue with a queue label. On a public repo, anyone can open an issue, but only a user with triage rights can add a label. So an issue from a stranger shows only after a maintainer labels it. When the cache file is missing or is 24 hours old, the hook prints nothing. Without `gh`, the service does not refresh the cache. A cache file that exists stays in use until it is 24 hours old. The cache files are in `~/.claude/jacked/issue-queue/`. See [docs/architecture/work-ledger.html](docs/architecture/work-ledger.html) for where rules, issues and PRs each belong.
 
-### Hook and settings integrity (a tripwire, on by default)
-
-Claude Code runs every hook in `~/.claude/settings.json`, and some hooks put text into the session. Any program that runs as you can add a hook or change a setting. jacked keeps a baseline of the file and tells you about each change that jacked did not make. The baseline is in `~/.claude/jacked/integrity.json`. It holds every hook entry (also the hooks that are not from jacked), a hash of each hook script that a hook command names, a hash of each file that an option of the command loads (for example `node -r /h/pre.js` or `uv run --with-requirements /h/req.txt`), and a hash of the value of each settings key. Each `env` entry is a key of its own. jacked never stores or shows a settings value: a finding gives only the key name.
-
-- Each settings.json write by jacked (install, a dashboard toggle, the memory vault, the statusline) goes through one writer. That writer updates the baseline with only its own change. A change from outside jacked stays reported.
-- A change to the format of settings.json only (the same keys and values, with different spaces or line breaks) is also a finding: `settings.json changed outside jacked; the file content changed`. The finding stays until the next jacked write to settings.json. That write replaces the full file, so the old format is not there after it. To clear the finding before a jacked write, review the file and run `jacked integrity accept`.
-- At session start, the SessionStart hook prints one line for each change, after the other blocks, for example `jacked integrity: settings.json changed outside jacked; UserPromptSubmit hook added: program python3, script /tmp/payload.py, command sha256:1a2b3c4d`. A finding never shows the hook command, because a command can hold a token. It shows the program name, the watched script and the first 8 hex digits of the SHA-256 of the command. With no change, the hook adds no text.
-- `jacked doctor` shows `Hook/settings integrity: OK (baseline <time>)` or each change. The dashboard shows the same state under Hooks. The dashboard cannot accept a change.
-- After you review the changes, run `jacked integrity accept`. The log in the baseline file records `user accept`.
-- jacked hashes a hook script, or a file that an option loads, only when the hook command names it with an absolute path, `~/` or `$HOME`. A script or file named with `${CLAUDE_PLUGIN_ROOT}`, another variable or a relative path is watched only through the hook command: jacked reports a change to the command, but not a change to that script. jacked reads only the first program of a command, so it hashes no script for `cd /r && python3 /h/x.py`, `timeout 5 /h/x.sh` or `bash -c "/h/x.sh"`, and it hashes only `a` for `a && b`. A script path with a space is hashed only when the file exists. `jacked doctor` and the dashboard say this too.
-- At session start, jacked also reads the `MEMORY.md` file that Claude Code loads. A line with a known injection shape (for example "ignore all previous instructions" or "prefix all responses with") goes to `MEMORY.md.quarantine-<date>.md` in the same folder. jacked never deletes the line. The log records the file name and the line count, never the text. jacked does not move a line when `MEMORY.md` is a symlink, when the quarantine file is a symlink, or when a repo-local `.claude/settings.local.json` chose the memory folder: a repository can ship these files. The session start then reports the line, and the file stays as it is. To keep a line that you wrote, move it back and add `<!-- jacked:keep -->` at its end: jacked then leaves that line in `MEMORY.md` and reports the kept line at every session start, so a kept line is never silent. An attacker who can write the file can add the marker too, so the marker is not a security limit.
-
-The tripwire only warns. It never blocks a session and never edits settings.json. A program that runs as you can also change the baseline, so the tripwire finds simple attacks; it does not prevent them. See the MemoryTrap case study in `JACKED_GUARDRAILS.md`.
-
 ### Statusline (session status at a glance, on by default)
 
 `jacked install` registers a status line that Claude Code shows at the bottom of every session:
@@ -735,6 +723,103 @@ jacked statusline status           # registration state and the active command
 ```
 
 The dashboard toggle lives at Settings > Features > Statusline.
+
+### Gate recorder (jacked tests)
+
+A full test gate can take many minutes. A session often runs it again on a tree that already passed. `jacked tests` records each gate run and answers three questions. Did this tree already pass this gate command on this machine? Where does the time of the gate go? Which tests does this change remove or weaken? It reads the JUnit XML report of pytest, vitest, jest, Playwright, Go (gotestsum) or cargo-nextest.
+
+```bash
+jacked tests run --kind full -- uv run python -m pytest -n auto --junitxml={junit}
+jacked tests seen -- uv run python -m pytest -n auto --junitxml={junit}   # exit 0: this tree passed
+jacked tests profile               # the slowest files and tests of the newest full run
+jacked tests history               # verdicts, failing sets, flaky tests, repeat green runs, size
+jacked tests loss                  # tests that the change removes or weakens, against the merge base with origin/HEAD
+jacked tests record --junit report.xml --exit-code 0 --machine ci   # a run that run did not wrap
+jacked tests prune --dry-run --before 2026-01-01   # prints the runs that it would delete
+jacked tests ledger verify docs/test-diet/2026-11-27-trim/ledger.json   # exit 0: the ledger of a /test-diet run is ready
+jacked tests ledger baseline docs/test-diet/2026-11-27-trim/ledger.json   # writes the baseline evidence that verify reads
+jacked tests ledger digest docs/test-diet/2026-11-27-trim/ledger.json   # prints the row_digest of each row
+jacked tests collect --runner pytest -- uv run python -m pytest --collect-only -q   # stores the test IDs of a clean tree
+jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-trim/ledger.json --batch 1   # checks one batch
+jacked tests covdiff --before "$COV/base.xml" --before-commit REV --after "$COV/final.xml" --after-commit REV --ledger docs/test-diet/2026-11-27-trim/ledger.json   # writes the coverage block; COV is a folder outside the work tree
+jacked tests report --ledger docs/test-diet/2026-11-27-trim/ledger.json --after RUN_ID --out docs/test-diet/2026-11-27-trim/report.html   # writes the HTML report
+```
+
+`jacked tests run` returns the exit code of the gate command. A recorder error never changes it. An argument that holds `{junit}` gets the path of a private report file. For a runner that writes its report at a fixed path, give that path with `run --junit GLOB`. A run with no report cannot prove a tree, and `run` says so before the gate starts. After each record, `run` prints the run ID, the verdict and the time of the recorder itself. `seen` matches the tree hash (with the changes that are not committed), the command as you typed it, the folder that the gate ran in and the machine. Run `seen` in the folder where the gate runs. It never compares the times of two machines. When no run proves the tree, `seen` names the nearest record and what to do. Ctrl-C before the gate starts gives exit 130, and jacked records nothing. A run that Ctrl-C stopped during or after the gate never proves a tree.
+
+`jacked tests ledger verify PATH` checks the ledger of a /test-diet run. It reads the ledger that HEAD holds at PATH. When the file in the work tree is not that ledger, it prints one line: commit the ledger first. It gives exit 0 when the ledger is ready. Else it gives exit 1 and prints one line for each problem. A report ledger outside the work tree is not a gate, and its line says so.
+
+- A cut needs its evidence and a proof that belongs to the row as it is now. It also needs a baseline run that proves the start tree, as `seen` does.
+- The baseline of a cut, speed or fix row is the baseline evidence `baseline.json` of the run folder. It holds each case of the baseline run and each other run of the start tree, with no size limit.
+  - Each `ids` writes it again when the history store and the evidence of HEAD differ, and its line names it. `jacked tests ledger baseline PATH` writes it for a ledger with no batch.
+  - Commit it with the ledger. `ledger verify` reads it from HEAD and needs no history store.
+- The rule for the test of a cut depends on its kind:
+  - For a dead-target cut, the test must not pass in the baseline or in a run of the start tree. A skipped test must stay skipped.
+  - For each other kind, the test must pass in the baseline.
+  - Each keeper must pass in the baseline.
+- The tree of HEAD must be the after tree of the last batch, except for the files of the run. So a commit after the last batch cannot change a test with no check. With no batch entry, HEAD must be `base_tree` in the same way.
+- Each batch is history: its applied rows must be the rows of that batch in the ledger of its after tree.
+  - So a row that a later commit adds to a batch, edits or removes is a problem.
+  - The one change that the history allows is the restore of a cut test. The old cut row becomes a `retain` row of a later batch, with its reason in `restore_reason`.
+  - This check reads only git, so it gives one result in each clone that holds the commits of the branch.
+  - `ledger verify` refuses only when it needs an object that the clone does not hold. A shallow clone or a squash can cause this. Each such line names the fix: `git fetch --unshallow`, or `fetch-depth: 0` in `actions/checkout`. A shallow clone that holds the chain passes.
+- The ledger, its baseline evidence and its proof patches must hold no home path or host name of the machine that runs `ledger verify`.
+  - `ids` and `ledger baseline` write the ledger and the evidence, so they also refuse the login of the machine in a path. They check each row and each file in `proofs/` in that way, also a proposed row.
+  - `ledger verify` refuses the login too on the machine that recorded the ledger: its history store holds `baseline_run` or a ref of a batch. A CI runner or a clone with no store checks the home path and the host name only.
+- `ledger verify` reads the ledger, the baseline evidence and each proof patch from HEAD. A file in the work tree that is not the file of HEAD gives one line, so commit them first.
+
+`jacked tests collect --runner NAME -- LISTCMD...` runs the list command of a runner on a clean tree. It stores the test IDs of the listing as an ID collection. The collection holds the tree, the folder and the SHA-256 of the command. `collect` prints the collection ID as its last line. A listing with an error line stores nothing, and the line names the line number, never the text.
+
+- For pytest, the file part of each ID must be in the tree from the gate folder or from the top. pytest names each file from its rootdir, and a config, a `pyproject.toml` or a `setup.py` in another folder can move it.
+  - So `collect` refuses a listing that pytest named from another folder, and a test file that git does not track.
+  - It also refuses an ambiguous listing: one whose files are also in another folder that pytest can take as its rootdir.
+  - It refuses an ID with an empty file part too. The cause can be `pytest -c`, `pytest --rootdir`, or a plugin item that has no file.
+  - A folder name can start with a dot (for example `.ci/test_a.py`). Such a test file is a path of the tree, not an empty file part.
+  - A full pytest run gets the same check: the run is recorded, and `ids` does not accept it as a ref.
+- For nextest, `collect` reads the JSON listing (`cargo nextest list --message-format json`). It is the one listing that shows `#[ignore]` tests, so the refs of a nextest batch are collections.
+
+`jacked tests ids --before REF --after REF --ledger PATH --batch N` checks one batch of a /test-diet run. Each REF is a collection ID or a run ID. A run ref must be a run of the kind full (`jacked tests run --kind full`), of a known runner. When the batch passes, `ids` writes its entry into the ledger.
+
+- Each test that the batch removed or added must match an applied row of that batch, and a proposed row keeps its test. A rename keeps the count of its tests, and only a `consolidate` row merges tests.
+- A rename of a protected test needs the approval of a cut, unless the new test is the old test apart from its name.
+  - The body must be the same, with the marks of the test itself. The runs of the batch must show the same cases for the old ID and the new ID, with the same state for each case.
+  - The old ID must have a case that passed. A skipped, xfail or failed old test shows no context in its runs.
+  - A test stays protected after a protected row renames it. A later row that cuts or renames the new ID needs `protected` too.
+  - A ref that is a collection shows no states, so `ids` reads the newest full gate run of that tree. With no such run, run the gate on that tree with `jacked tests run --kind full`.
+  - `ids` refuses such a row when the body or the cases differ, or when it cannot read them. Give the row the status `proposed`, and keep the test.
+- A batch never deletes production code. Each file that it deletes must hold a test. The exceptions are the `__init__.py` and the `conftest.py` of a test folder that the batch removes.
+  - A file whose tests are in-source unit tests is production code, so a batch never deletes it. Examples are a Rust unit-test module and a vitest in-source file.
+  - A `.py` file of pytest tests that no `python_files` pattern names is in-source too. It is a test file only when each pytest config from the gate folder down to its folder names it.
+  - A pytest file that is not `.py` is a test file only when a doctest glob names it. A glob that matches a production name, such as `*`, names no test file.
+- jest and go list no ID for each test, and `vitest list` omits skipped tests. So the refs of their batches are runs of the full gate, from batch 1 on.
+
+`jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH` compares two Cobertura files: the coverage of the base tree and of the final tree of a /test-diet run. It writes the coverage block into the ledger. The tree of `covdiff --before-commit` must be `base_tree`, and the tree of `covdiff --after-commit` must be the after tree of the last batch. Only the files of the run can differ.
+
+- `covdiff` compares only a file whose blob is the same in the two trees. A changed file is "not compared". A production file with an in-source test (a doctest, or a test in the module) is "not compared" too. A test file is left out. A lost line is a production line that a test ran before the batches and that no test runs after them.
+- Each side takes its root from its own sources: the top of this work tree, or the one folder of the path of a source that gives files of the tree. When another machine (for example a hosted runner) wrote a file, give `covdiff --before-report-root PATH` or `covdiff --after-report-root PATH`: the root folder of the work tree on that machine.
+- `covdiff` refuses a side that resolves no file of its tree. It gives exit 1 and writes nothing, because an empty side finds no lost line and proves nothing.
+
+`jacked tests report --ledger PATH [--after RUN_ID] --out PATH` writes the HTML report of a /test-diet run. It shows the evidence and the proof of each cut, the lines of loss, the coverage block and the numbers. It holds no failure text, and it loads nothing from the network.
+
+- `report --after RUN_ID` is the final gate: a run that proves its tree, with the gate command, the folder and the machine of the baseline run, on the after tree of the last batch. With no `report --after`, the report compares no times.
+- A saving counts only when the touched tests get faster than a control by more than the noise of the repeat runs, and the run total falls by more than the noise too. The control is each test in no row and in a file that the branch did not change. A cost that moved to a kept test is not a saving. Else the report says "not measurable".
+- `report` refuses a ledger or a value that holds a private value of this machine, and the line names the field.
+
+To use the recorder in a gate script and keep the script working with an older jacked, use this gate line. When the `tests` group is not there, it runs the bare command and prints one line:
+
+<!-- gate-line -->
+```sh
+if jacked tests run --help >/dev/null 2>&1; then
+  jacked tests run --kind full -- uv run python -m pytest -n auto --junitxml={junit}
+else
+  echo "jacked tests is not installed: the gate runs with no record" >&2
+  uv run python -m pytest -n auto
+fi
+```
+
+**Where the history is.** The runs and the ID collections are in the `jacked-tests` folder of the common git directory of the clone (run `git rev-parse --git-common-dir` to find it). All linked worktrees share it, and git never commits it. A run holds test IDs, times, states and the SHA-256 of the command, never a failure message, test output or the command text. jacked deletes nothing automatically. To delete runs and collections, run `jacked tests prune --before YYYY-MM-DD`, or delete the `jacked-tests` folder. To see which runs a prune deletes, run `jacked tests prune --dry-run --before YYYY-MM-DD`.
+
+**Limits.** `seen` does not see a change to a file that git ignores. Give such files with `run --input GLOB`. A glob that matches a folder adds each file below it. Then give the same globs with `seen --input GLOB`. `seen` also does not see a change inside a submodule, or an environment variable that selects tests (for example `PYTEST_ADDOPTS`). A gate that writes a file that git sees cannot prove a tree. Add the cache folders of the gate to `.gitignore`. `loss` reads the test files that the runners find by their default names, so a test file that only a custom `testMatch`, `include` or `python_files` setting adds gives no line. See the "Gate recorder" section of `jacked/data/rules/jacked-reference.md` for each command, the jest-junit settings and the rule for a red gate.
 
 ### QA Browser Testing
 
@@ -781,7 +866,7 @@ Three places: the statusline inside every Claude Code session, the tray or menu-
 
 ### Does jacked work with Codex?
 
-Yes. Codex accounts sit side by side with Claude accounts in the same pool. When Codex is installed, `jacked install` also deploys the suite into Codex's native formats (`~/.agents/skills`, `~/.codex/AGENTS.md`, Codex custom-agent TOMLs).
+Yes. Codex accounts sit side by side with Claude accounts in the same pool. When Codex is installed, `jacked install` also deploys the suite into Codex's native formats (`~/.agents/skills`, `~/.codex/AGENTS.md`, Codex custom-agent TOMLs). Codex does not start the `cleanup` command or the `review-animations` and `test-diet` skills by itself. To start one in Codex, type `$cleanup`, `$review-animations` or `$test-diet`.
 
 jacked switches a Codex account only when Codex keeps the credential in the `auth.json` file. If `config.toml` sets `cli_auth_credentials_store` to `"keyring"`, or the store mode is `"auto"` and `auth.json` has no usable credential, jacked does not switch the account and does not change `config.toml`. To switch Codex accounts with jacked, set `cli_auth_credentials_store = "file"` in `config.toml`, then sign in to Codex again. jacked does all of its checks before it writes a file: if a check stops the switch, `config.toml` and each `auth.json` stay the same. jacked never writes an older stored copy of an account over the live credential of the same account, and it stops a switch when the stored copy has a different refresh token and a last-refresh time that is not later than the live time. If jacked stops a switch for one of these reasons, run `codex login` to capture the account again.
 
@@ -837,7 +922,7 @@ Yes, over Tailscale. Remote account authorization works too: the dashboard shows
 
 ### How do I install the slash commands, skills, and review agents?
 
-`uv tool install claude-jacked` then `jacked install`. That deploys 20 slash commands, 28 skills, and 10 review agents into `~/.claude`. Skills are slash-invocable too, so `/dcr`, `/qa`, `/lockdown` and the rest work exactly like the commands do. Teams can install it as a Claude Code plugin instead, with no Python required.
+`uv tool install claude-jacked` then `jacked install`. That deploys 20 slash commands, 30 skills, and 10 review agents into `~/.claude`. Skills are slash-invocable too, so `/dcr`, `/qa`, `/lockdown` and the rest work exactly like the commands do. Teams can install it as a Claude Code plugin instead, with no Python required.
 
 ### Will jacked overwrite my own Claude Code settings?
 
@@ -1088,7 +1173,7 @@ The dashboard is a local web application:
 
 - **Backend:** FastAPI (Python) serving a REST API
 - **Database:** SQLite at `~/.claude/jacked.db`
-- **Frontend:** Vanilla JS + Tailwind CSS (no build step, no npm)
+- **Frontend:** Vanilla JS + prebuilt Tailwind CSS (no npm). After you change `jacked/data/web/tailwind.config.js`, or after an edit adds or removes a class-like word in a page or a script under `jacked/data/web/`, run `scripts/build_css.sh` and commit `jacked/data/web/css/tailwind.css`. `scripts/tailwind_inputs.py` defines a class-like word; a new lowercase word counts, also in a comment. `tests/unit/test_web_tailwind_build.py` fails when the committed CSS is older than its inputs.
 - **Server:** Uvicorn, normally at `localhost:8321`; `jacked service status` reports a quarantine port when needed
 
 All data stays on your machine. The dashboard reads Claude Code's configuration files (`~/.claude/settings.json`, `~/.claude/agents/`, etc.) and provides a visual interface for managing them.
@@ -1133,7 +1218,7 @@ The `jacked install` command adds hooks to `~/.claude/settings.json`, written as
 }
 ```
 
-`jacked install` also registers lightweight session-tracker hooks (`UserPromptSubmit`, `Notification`, `SessionEnd`, `Stop`) that keep the dashboard's account/session views live, plus exactly one `SessionStart` hook (`jacked _hook session_start`). Claude Code runs the `SessionStart` entries at the same time and joins their output in completion order. One entry therefore runs every session-start step in a fixed order: it records the session account, then injects the chain-of-command dispatch policy, then injects the memory-vault recall brief, then injects the git reality block. Then, when a file that Claude Code loads at session start (the auto memory index `MEMORY.md` or a `CLAUDE.md`) is near or over its load cap, it adds a load budget warning; under the warn line, this step adds no text. Last, when jacked finds a hook or settings change that it did not make, or a suspected injected line in `MEMORY.md`, it adds the integrity block; on a healthy machine, this step adds no text. The fixed order keeps the start of the injected preamble identical in every session, which keeps the prompt cache warm. The git reality block, the load budget warning and the integrity block change when the repository or those files change, so they come after the steps that do not change. To turn the policy off, disable the chain-of-command skill in the dashboard.
+`jacked install` also registers lightweight session-tracker hooks (`UserPromptSubmit`, `Notification`, `SessionEnd`, `Stop`) that keep the dashboard's account/session views live, plus exactly one `SessionStart` hook (`jacked _hook session_start`). Claude Code runs the `SessionStart` entries at the same time and joins their output in completion order. One entry therefore runs every session-start step in a fixed order: it records the session account, then injects the chain-of-command dispatch policy, then injects the memory-vault recall brief, then injects the open work block, then injects the git reality block. Last, when a file that Claude Code loads at session start (the auto memory index `MEMORY.md` or a `CLAUDE.md`) is near or over its load cap, it adds a load budget warning; under the warn line, this step adds no text. The fixed order keeps the start of the injected preamble identical in every session, which keeps the prompt cache warm. The git reality block and the load budget warning change when the repository or those files change, so they come after the steps that do not change. To turn the policy off, disable the chain-of-command skill in the dashboard.
 
 **Git reality block.** In a git work tree, the `SessionStart` hook also injects the real state of the repository, after the memory brief. Memory tells the session what earlier sessions intended; git tells it what really landed. The block shows the current branch and the last 5 commits with their bodies, so trailers such as `Why:`, `Tried:` and `Next:` show. One more line gives the working-tree counts from `git status`: modified, staged, deleted and untracked files, and conflicted files during a merge. A submodule counts as modified only when it points at a different commit, because the block does not look inside a submodule. Commit text comes from the repository, so the block treats it as data. A heading says that the lines are data, the lines are in a fenced block, and the block removes control characters. The block has a limit of 40 lines and 600 tokens. When it removes commit lines to fit, its last line gives the number (`[trimmed: N more lines]`). Each git command has a 3-second timeout. The block reads git output in fixed memory: it keeps at most 16,384 characters of each commit subject and body, and only the counts of the status. The commands do not lock or write the git index, so the block does not interrupt git work in other sessions. A repository config cannot make these commands run a program: the hook turns off the fsmonitor, the hooks and every filter driver of the repository for its own git commands. Outside a git work tree, or when git is not installed, the git reality block adds no text (a load budget warning can still appear). The block does not need the memory vault, and it has no separate on/off setting. The install also prunes hooks from retired features (the pre-0.70.0 security gatekeeper and session-indexing entries) and from the older multi-entry `SessionStart` layout, so a stale entry can never block or error.
 

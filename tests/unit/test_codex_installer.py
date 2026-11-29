@@ -613,12 +613,16 @@ def test_engine_prompt_write_failure_keeps_existing_prompt(data_root, homes, mon
 _MIGRATED = frozenset({
     "dcr", "qa", "ux", "whats-next", "docs-sync",
     "lockdown", "demo-video", "qa-video", "swarm-research", "release",
+    # Born as a skill, not migrated from a command, but it carries the same
+    # repo-dispatch preamble + engine marker so /jacked-setup can generate a
+    # repo copy, and Codex gets a /prompts:human-factors twin.
+    "human-factors",
 })
 
 
 def test_real_migrated_skills_generate_parseable_prompts():
-    """Integration guard against the REAL data/skills: each of the 10 skills that
-    absorbed a command body yields a prompt whose frontmatter yaml.safe_load parses
+    """Integration guard against the REAL data/skills: each marker-carrying skill (the 10 that
+    absorbed a command body, plus human-factors) yields a prompt whose frontmatter yaml.safe_load parses
     with name == the skill name and a non-empty description, and whose body carries
     neither the marker nor the repo-dispatch preamble."""
     import jacked
@@ -644,7 +648,7 @@ def test_real_migrated_skills_generate_parseable_prompts():
 
 def test_real_engine_marker_set_matches_migrated_names():
     """The marker is the producer's rule: every marker-carrying real skill is one
-    of the 10 migrated names and vice versa, so a new marker (or a lost one) fails
+    of the _MIGRATED names and vice versa, so a new marker (or a lost one) fails
     here instead of silently changing what Codex gets. Each file must carry the
     marker exactly ONCE — a second one (say, inside a fenced example) would
     silently truncate the emitted engine at the wrong line."""
@@ -1878,11 +1882,11 @@ def test_failed_command_skill_write_restores_the_users_own_dir(data_root, homes,
     real = ins._write_solo_skill
     calls: list = []
 
-    def half_write(skill_dir, content):
+    def half_write(skill_dir, content, extras=None):
         # The write goes into the private staging dir for dcr, never into
         # ~/.agents/skills/dcr itself.
         if _staged_name(skill_dir) != "dcr":
-            return real(skill_dir, content)
+            return real(skill_dir, content, extras)
         calls.append(skill_dir)
         Path(skill_dir).mkdir(parents=True)
         (Path(skill_dir) / "SKILL.md").write_text(content[:10])

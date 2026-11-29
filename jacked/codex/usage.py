@@ -293,7 +293,7 @@ async def read_codex_rate_limits(
     Raises ``CodexUsageError`` on any failure.
     """
     home = home if home is not None else codex_home(env)
-    codex = codex_bin or find_bin("codex")
+    codex = codex_bin or await asyncio.to_thread(find_bin, "codex")
     if not codex:
         raise CodexUsageError("the `codex` CLI is not installed or not on PATH")
 
@@ -384,10 +384,10 @@ async def fetch_codex_usage(
     # overlap a swap (that would lose the rotation, #15502). Non-blocking — if a
     # swap holds the lock, skip this poll and keep the cached usage.
     from .credentials import extract_identity, read_auth_json
-    from .switching import _codex_swap_lock, find_codex_account_id
+    from .switching import _codex_swap_lock_off_loop, find_codex_account_id
 
     lock_base = home if home is not None else codex_home(env)
-    with _codex_swap_lock(lock_base, retries=1) as locked:
+    async with _codex_swap_lock_off_loop(lock_base, retries=1) as locked:
         if not locked:
             logger.debug("Codex usage poll skipped for %s — swap in progress", account_id)
             return {"_cached": True}
@@ -397,7 +397,7 @@ async def fetch_codex_usage(
         # wrong account must never be written (or clear columns) under this
         # account_id. No auth.json means an unswappable rig (tests, custom
         # home): nothing to re-verify, proceed.
-        auth = read_auth_json(lock_base, env)
+        auth = await asyncio.to_thread(read_auth_json, lock_base, env)
         if auth is not None:
             live_id = await asyncio.to_thread(
                 find_codex_account_id, db, extract_identity(auth)

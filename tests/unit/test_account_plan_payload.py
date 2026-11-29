@@ -371,16 +371,18 @@ class TestResolverFailure:
         request = MagicMock()
         request.app.state.db = db
         try:
-            accounts = asyncio.run(routes_auth.list_accounts(request))
+            response = asyncio.run(routes_auth.list_accounts(request))
         finally:
             db.close()
 
-        by_email = {a.email: a for a in accounts}
-        assert by_email["good@x.com"].plan.label == "Team"
-        assert by_email["good@x.com"].usage.five_hour == 5.0
-        assert by_email["bad@x.com"].plan is None
-        assert by_email["bad@x.com"].windows is None
-        assert by_email["bad@x.com"].usage.seven_day == 9.0
+        # The route sends JSON bytes that it encoded in a worker thread.
+        assert response.status_code == 200
+        by_email = {a["email"]: a for a in json.loads(response.body)}
+        assert by_email["good@x.com"]["plan"]["label"] == "Team"
+        assert by_email["good@x.com"]["usage"]["five_hour"] == 5.0
+        assert by_email["bad@x.com"]["plan"] is None
+        assert by_email["bad@x.com"]["windows"] is None
+        assert by_email["bad@x.com"]["usage"]["seven_day"] == 9.0
 
 
 # --------------------------------------------------------------------------- #

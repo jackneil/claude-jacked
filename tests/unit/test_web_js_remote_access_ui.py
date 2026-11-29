@@ -23,6 +23,8 @@ import pytest
 from tests.unit.test_web_js_swap_ui import WEB_JS, _run_js
 
 REMOTE_ACCESS_JS = WEB_JS / "components" / "remote-access.js"
+# The forward-lock card text. index.html loads it before remote-access.js.
+REMOTE_ACCESS_FORWARD_JS = WEB_JS / "components" / "remote-access-forward.js"
 WEBSOCKET_JS = WEB_JS / "websocket.js"
 HEADER_JS = WEB_JS / "components" / "header.js"
 
@@ -34,7 +36,13 @@ pytestmark = pytest.mark.skipif(
 
 
 def _run(tmp_path, snippet):
-    return _run_js(tmp_path, snippet, js_file=REMOTE_ACCESS_JS)
+    """Load the two card files in the order of index.html, then run ``snippet``."""
+    bundle = tmp_path / "remote-access-bundle.js"
+    bundle.write_text(
+        REMOTE_ACCESS_FORWARD_JS.read_text(encoding="utf-8") + "\n" + REMOTE_ACCESS_JS.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    return _run_js(tmp_path, snippet, js_file=bundle)
 
 
 # ---------------------------------------------------------------------------
@@ -42,11 +50,12 @@ def _run(tmp_path, snippet):
 # ---------------------------------------------------------------------------
 
 
-def test_node_syntax_check():
+@pytest.mark.parametrize("js_file", [REMOTE_ACCESS_JS, REMOTE_ACCESS_FORWARD_JS], ids=lambda p: p.name)
+def test_node_syntax_check(js_file):
     import subprocess
 
     proc = subprocess.run(
-        ["node", "--check", str(REMOTE_ACCESS_JS)],
+        ["node", "--check", str(js_file)],
         capture_output=True,
         text=True,
     )

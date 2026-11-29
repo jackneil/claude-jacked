@@ -117,7 +117,7 @@ def tier_for(
 def white_bar(account: dict, now: datetime | None = None) -> float | None:
     """Wall-clock elapsed fraction (0.0-1.0) of the account's weekly window.
 
-    Matches the UI's elapsed marker in jacked/data/web/js/components/usage.js
+    Matches the UI's elapsed marker in jacked/data/web/js/components/usage-windows.js
     (computeElapsedFraction, fed by the account's
     ``windows.seven_day.seconds``). Same formula: (now - (resets_at - W)) / W,
     where W is the account's weekly window length,

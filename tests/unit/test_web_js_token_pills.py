@@ -16,15 +16,27 @@ TOKEN_PILLS = (
     / "jacked" / "data" / "web" / "js" / "components" / "token-pills.js"
 )
 
+UTILS_JS = TOKEN_PILLS.parents[1] / "utils.js"
+
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 
+def sources_text(paths):
+    """The scripts in page order as one text: one eval, one scope, as on the page."""
+    return "\n;\n".join(p.read_text(encoding="utf-8") for p in paths)
+
+
 def _render(tmp_path, acct):
+    # utils.js loads before token-pills.js on the page, so the pills read the
+    # token clock (accountTokenClock). Its escapeHtml needs a DOM: the string
+    # stub replaces it after the eval.
+    sources = [UTILS_JS, TOKEN_PILLS]
     program = (
         "global.escapeHtml=(s)=>String(s==null?'':s)"
         ".replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')"
         ".replace(/\"/g,'&quot;');\n"
-        f"eval(require('fs').readFileSync({json.dumps(str(TOKEN_PILLS))},'utf8'));\n"
+        f"eval({json.dumps(sources_text(sources))});\n"
+        "escapeHtml = global.escapeHtml;\n"
         f"process.stdout.write('\\n'+JSON.stringify(renderTokenPills({json.dumps(acct)}))+'\\n');\n"
     )
     script = tmp_path / "h.js"

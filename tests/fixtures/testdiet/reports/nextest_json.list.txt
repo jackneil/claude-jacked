@@ -1,0 +1,55 @@
+{
+ "rust-suites": {
+  "sample": {
+   "testcases": {
+    "tests::fails": {
+     "filter-match": {
+      "status": "matches"
+     },
+     "ignored": false
+    },
+    "tests::group::in_nested_group": {
+     "filter-match": {
+      "status": "matches"
+     },
+     "ignored": false
+    },
+    "tests::passes": {
+     "filter-match": {
+      "status": "matches"
+     },
+     "ignored": false
+    },
+    "tests::skipped": {
+     "filter-match": {
+      "reason": "ignored",
+      "status": "mismatch"
+     },
+     "ignored": true
+    },
+    "tests::sleeps_half_a_second": {
+     "filter-match": {
+      "status": "matches"
+     },
+     "ignored": false
+    },
+    "tests::table": {
+     "filter-match": {
+      "status": "matches"
+     },
+     "ignored": false
+    }
+   }
+  },
+  "sample::integration": {
+   "testcases": {
+    "passes_in_an_integration_test": {
+     "filter-match": {
+      "status": "matches"
+     },
+     "ignored": false
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,8 @@
+#! /nix/store/9y2r1i8kk3rmlfrxmgsdbpgxyb7qb4sl-bash-5.2p37/bin/bash -e
+PATH=${PATH:+':'$PATH':'}
+PATH=${PATH/':''/nix/store/8f9g0h1j2k3l4m5n6p7q8r9s0t1v2w3x-lsof-4.99.4/bin'':'/':'}
+PATH='/nix/store/8f9g0h1j2k3l4m5n6p7q8r9s0t1v2w3x-lsof-4.99.4/bin'$PATH
+PATH=${PATH#':'}
+PATH=${PATH%':'}
+export PATH
+exec -a "$0" "/nix/store/1f2pzjbzx3g8y1lb0v9s1w0zm1x0m7q4-tailscale-1.90.6/bin/.tailscaled-wrapped"  "$@" 

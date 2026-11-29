@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="2" failures="0" errors="0" time="0.004793792">
+    <testsuite name="src/retry.test.js" timestamp="2026-11-27T22:21:10.448Z" hostname="gate.example" tests="2" failures="0" errors="0" skipped="0" time="0.004793792">
+        <testcase classname="src/retry.test.js" name="fails then passes" time="0.00402875">
+        </testcase>
+        <testcase classname="src/retry.test.js" name="passes" time="0.000065792">
+        </testcase>
+    </testsuite>
+</testsuites>

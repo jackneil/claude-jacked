@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from jacked.regular_file import FILE_ATTRIBUTE_REPARSE_POINT as _FILE_ATTRIBUTE_REPARSE_POINT
 from jacked.service.windows_security_models import WindowsApi, WindowsPathSecurity
 
 _FILE_ATTRIBUTE_DIRECTORY = 0x10
-_FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 _FILE_READ_ATTRIBUTES = 0x0080
 _READ_CONTROL = 0x00020000
 _FILE_SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004

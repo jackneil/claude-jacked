@@ -19,7 +19,6 @@ WEB = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web"
 VENDOR = WEB / "js" / "vendor"
 
 PINNED = {
-    "tailwindcss-3.4.17.js": "176e894661aa9cdc9a5cba6c720044cbbf7b8bd80d1c9a142a7c24b1b6c50d15",
     "sweetalert2-11.26.25.all.min.js": "4e86f0e22e4771b5b8aac24c613c661806a678b1afa284d03cf6ad03d3e21a0a",
     "chart.umd.min.js": "48444a82d4edcb5bec0f1965faacdde18d9c17db3063d042abada2f705c9f54a",
     "chartjs-chart-matrix.min.js": "88391c688cc3ed7942109ee3e6a47a2e50238eaa3b29850f29df762696562766",

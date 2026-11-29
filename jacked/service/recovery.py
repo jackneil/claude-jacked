@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from jacked.atomic_io import replace_with_retry
+from jacked.regular_file import is_reparse_point
 from jacked.service.instance_models import ServicePaths
 
 
@@ -16,7 +17,7 @@ def _unsafe_manifest(path: Path) -> bool:
     if (
         not stat.S_ISREG(status.st_mode)
         or status.st_nlink != 1
-        or bool(getattr(status, "st_file_attributes", 0) & 0x400)
+        or is_reparse_point(status)
     ):
         return True
     if os.name == "posix":

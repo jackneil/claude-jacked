@@ -1,0 +1,4 @@
+lib/d_test.py::test_4
+suite/test_c.py::test_3
+
+2 tests collected in 0.01s
