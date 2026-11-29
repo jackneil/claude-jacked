@@ -5,3 +5,7 @@ jacked/data/web/js/vendor/*.js -text
 # Shell scripts run under bash, which stops at a CR ("set: pipefail: invalid
 # option name"). Keep them LF on every checkout, Windows with autocrlf too.
 *.sh text eol=lf
+
+# The nixpkgs wrapper fixtures are the exact bytes that makeWrapper writes: never convert them.
+tests/unit/service/fixtures/nixpkgs-tailscaled-wrapper-linux -text
+tests/unit/service/fixtures/nixpkgs-tailscaled-wrapper-darwin -text

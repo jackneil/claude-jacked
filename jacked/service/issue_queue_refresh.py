@@ -58,6 +58,7 @@ import subprocess
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+from jacked.api.loop_switches import next_tick
 from jacked.atomic_io import atomic_write_text
 from jacked.data.hooks.issue_queue import STALE_AFTER, cache_path, kept_issue, repo_slug
 from jacked.findbin import find_bin
@@ -387,8 +388,7 @@ async def issue_queue_refresh_loop(app) -> None:
         "Started the issue queue refresh (every %ds, first pass after one interval)",
         REFRESH_INTERVAL_S,
     )
-    while True:
-        await asyncio.sleep(REFRESH_INTERVAL_S)
+    while await next_tick("issue_queue_refresh", REFRESH_INTERVAL_S):
         try:
             written = await refresh_pass(app)
             if written:

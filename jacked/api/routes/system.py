@@ -22,6 +22,7 @@ from jacked.api.project_paths import (
     outside_project_response,
 )
 from jacked.api.remote_access import REASON_OUTSIDE_SCOPE, REASON_REMOTE_ACCESS_OFF
+from jacked.api.routes.debug import router as debug_router
 from jacked.api.routes.settings_swap import SWAP_SETTING_KEYS
 from jacked.api.upgrade_steps import UpgradeStepError, _drain, _stop_child, _upgrade_run_cmd  # noqa: F401
 from jacked.findbin import find_bin
@@ -34,6 +35,8 @@ from jacked.web.database import SELECTED_ACCOUNT_KEYS, Database
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+# The /admin/debug routes, behind their loopback-only gate.
+router.include_router(debug_router)
 
 
 # --- Pydantic v2 response models ---
@@ -125,72 +128,6 @@ async def health_check(request: Request):
     """Health check. Returns DB connectivity status."""
     db = getattr(request.app.state, "db", None)
     return HealthResponse(status="ok", db=db is not None)
-
-
-@router.get("/admin/debug/identity-watcher")
-async def debug_identity_watcher(request: Request):
-    """Report the Claude config identity watcher and the identity coverage.
-
-    Diagnostic-only, values-free: account row ids, reasons, durations and
-    counts. It shows when the watcher cannot repair a config (owner not
-    proven, breaker tripped, CLAUDE_CONFIG_DIR set) and how many Claude
-    accounts still have no stored profile.
-    """
-    from jacked.api.session_observer import IDENTITY_WATCHER
-
-    db = getattr(request.app.state, "db", None)
-    coverage = None
-    if db is not None:
-        try:
-            coverage = await asyncio.to_thread(db.claude_identity_coverage)
-        except Exception as e:  # noqa: BLE001 - diagnostics must still answer
-            coverage = {"error": type(e).__name__}
-    return {"watcher": IDENTITY_WATCHER.status(), "coverage": coverage}
-
-
-@router.get("/admin/debug/tasks")
-async def debug_tasks(request: Request):
-    """Dump every asyncio task on the running event loop.
-
-    Diagnostic-only — returns each task's name, done state, and the
-    file:line of its current frame so a wedged task can be pinpointed
-    without attaching a debugger. The dashboard binds to 127.0.0.1, so
-    no auth is layered here.
-    """
-    import time as _time
-    out = []
-    for t in asyncio.all_tasks():
-        coro = t.get_coro()
-        frame = getattr(coro, "cr_frame", None)
-        location = None
-        if frame is not None:
-            location = (
-                f"{frame.f_code.co_filename}:{frame.f_lineno} "
-                f"in {frame.f_code.co_name}"
-            )
-        try:
-            cancelled = t.cancelled()
-        except Exception:
-            cancelled = None
-        out.append({
-            "name": t.get_name(),
-            "done": t.done(),
-            "cancelled": cancelled,
-            "coro_name": getattr(coro, "__qualname__", repr(coro)),
-            "location": location,
-        })
-
-    # Heartbeat snapshot for the active poll loop — pairs with the task
-    # list so the caller can correlate "is the task object alive" with
-    # "is the task body actually ticking".
-    last_tick = getattr(request.app.state, "active_poll_last_tick_at", None)
-    heartbeat = {
-        "active_poll_last_tick_at_monotonic": last_tick,
-        "active_poll_heartbeat_age_seconds": (
-            _time.monotonic() - last_tick if last_tick is not None else None
-        ),
-    }
-    return {"count": len(out), "tasks": out, "heartbeat": heartbeat}
 
 
 def _version_response(result: dict | None) -> "VersionResponse":

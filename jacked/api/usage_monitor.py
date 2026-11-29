@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from jacked.api import swap_recommendation
+from jacked.api import loop_switches, swap_recommendation
 from jacked.api.keeper_confirmation import (
     _KEEPER_CONFIRM_MIN_SECONDS as _KEEPER_CONFIRM_MIN_SECONDS,
     _PENDING_REASON_TEXT as _PENDING_REASON_TEXT,
@@ -1120,7 +1120,7 @@ async def active_account_poll_loop(app):
     _poll_tier: str = "unknown"
     _last_tick_at: float = 0.0
 
-    while True:
+    while await loop_switches.next_tick("active_account_poll"):
         try:
             # External heartbeat — consumed by active_poll_watchdog_loop.
             # MUST be the first statement of the iteration: every early-exit
@@ -2144,10 +2144,9 @@ async def active_poll_watchdog_loop(app):
     Never crashes — exceptions are caught and logged per tick so the
     watchdog itself doesn't become the dead loop it was built to detect.
     """
-    # Grace period: lifespan may still be wiring app.state. Skip first check.
-    await asyncio.sleep(_WATCHDOG_INTERVAL_SECONDS)
-
-    while True:
+    # Each check waits one interval first. The first wait is a grace period:
+    # lifespan may still be wiring app.state.
+    while await loop_switches.next_tick("active_poll_watchdog", _WATCHDOG_INTERVAL_SECONDS):
         try:
             now = time.monotonic()
             last_tick = getattr(app.state, "active_poll_last_tick_at", None)
@@ -2157,8 +2156,11 @@ async def active_poll_watchdog_loop(app):
             # Cooldown: if we just respawned, give the new task a full
             # cycle before considering another respawn.
             if last_respawn and (now - last_respawn) < _RESPAWN_COOLDOWN_SECONDS:
-                await asyncio.sleep(_WATCHDOG_INTERVAL_SECONDS)
                 continue
+            # A paused poll loop is not a dead one. Its heartbeat stays fresh,
+            # so the resumed loop gets a full stale window for its first tick.
+            if loop_switches.is_paused("active_account_poll"):
+                app.state.active_poll_last_tick_at = last_tick = now
 
             stale = last_tick is None or (now - last_tick) > _HEARTBEAT_STALE_SECONDS
             task_dead = task is not None and task.done()
@@ -2178,8 +2180,6 @@ async def active_poll_watchdog_loop(app):
             raise
         except Exception:
             logger.warning("active_poll_watchdog error", exc_info=True)
-
-        await asyncio.sleep(_WATCHDOG_INTERVAL_SECONDS)
 
 
 # -----------------------------------------------------------------------
@@ -2206,9 +2206,8 @@ async def all_accounts_refresh_loop(app):
     and sleep between accounts. Never crashes — errors are logged per
     account/tick.
     """
-    while True:
-        # Sleep first — at startup the active loop + login already populate caches.
-        await asyncio.sleep(_ALL_ACCOUNTS_REFRESH_INTERVAL)
+    # Sleep first — at startup the active loop + login already populate caches.
+    while await loop_switches.next_tick("all_accounts_refresh", _ALL_ACCOUNTS_REFRESH_INTERVAL):
         try:
             db = getattr(app.state, "db", None)
             if db is None:

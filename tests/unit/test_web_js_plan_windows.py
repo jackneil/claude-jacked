@@ -35,6 +35,7 @@ USAGE_JS = WEB_JS / "components" / "usage.js"
 USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 ACCOUNTS_JS = WEB_JS / "components" / "accounts.js"
 ACCOUNT_STATUS_JS = WEB_JS / "components" / "account-status.js"
+ACCOUNT_SWITCH_HINT_JS = WEB_JS / "components" / "account-switch-hint.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
 WEBSOCKET_JS = WEB_JS / "websocket.js"
 
@@ -119,9 +120,9 @@ _WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS, WEBSOCKET_JS, WEB_JS 
 
 def _run(tmp_path, files, snippet):
     # usage.js draws each bar with the window helpers of usage-windows.js, and
-    # accounts.js draws each card status with account-status.js, as on each page.
-    split = {USAGE_JS: USAGE_WINDOWS_JS, ACCOUNTS_JS: ACCOUNT_STATUS_JS}
-    files = [g for f in files for g in ((f, split[f]) if f in split else (f,))]
+    # accounts.js draws each card with account-status.js and account-switch-hint.js, as on each page.
+    split = {USAGE_JS: (USAGE_WINDOWS_JS,), ACCOUNTS_JS: (ACCOUNT_STATUS_JS, ACCOUNT_SWITCH_HINT_JS)}
+    files = [g for f in files for g in (f, *split.get(f, ()))]
     program = (
         _HARNESS.replace("__FILES__", json.dumps([str(f) for f in files]))
         + "\n" + snippet

@@ -14,6 +14,7 @@ import time
 from datetime import datetime
 
 from jacked.api.keeper.process import _keeper_process_account
+from jacked.api.loop_switches import next_tick
 from jacked.api.keeper.state import (
     _KEEPER_PING_PACING_SECONDS, _PREWAKE_DONE_KEY, _SWEEP_SLEEP_SLICE_SECONDS,
     _keeper_state_of, _note_keeper_skip, sweep_wake,
@@ -171,7 +172,7 @@ async def full_sweep_loop(app):
     _default_interval = 300
     iter_count = 0
 
-    while True:
+    while await next_tick("full_sweep"):
         iter_count += 1
         logger.info("Full-sweep heartbeat: iter=%d", iter_count)
         check_interval = _default_interval

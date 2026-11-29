@@ -32,7 +32,10 @@ ATTENTION_DOT = '<span class="account-menu-dot"'
 
 
 def _page_text():
-    paths = [ACCOUNTS_JS.parents[1] / "utils.js", ACCOUNTS_JS, ACCOUNTS_JS.with_name("account-status.js")]
+    paths = [
+        ACCOUNTS_JS.parents[1] / "utils.js", ACCOUNTS_JS,
+        ACCOUNTS_JS.with_name("account-status.js"), ACCOUNTS_JS.with_name("account-switch-hint.js"),
+    ]
     return "\n;\n".join(p.read_text(encoding="utf-8") for p in paths)
 
 
@@ -49,8 +52,9 @@ def _render_actions(tmp_path, acct):
         ".replace(/\"/g,'&quot;');\n"
         "global.TOKEN_EXPIRY_WARN_SECS=3600;\n"
         "global.window={jackedState:{activeCredentialAccountId:null}};\n"
-        # utils.js, accounts.js and account-status.js in page order, in one
-        # eval; utils.js escapeHtml needs a DOM, so the string stub stays.
+        # utils.js, accounts.js, account-status.js and account-switch-hint.js
+        # in page order, in one eval; utils.js escapeHtml needs a DOM, so the
+        # string stub stays.
         f"eval({json.dumps(_page_text())});\n"
         "escapeHtml = global.escapeHtml;\n"
         f"process.stdout.write('\\n'+JSON.stringify(renderActionButtons({json.dumps(acct)}))+'\\n');\n"
