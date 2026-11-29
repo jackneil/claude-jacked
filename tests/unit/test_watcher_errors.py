@@ -98,3 +98,45 @@ def test_the_threshold_is_about_thirty_seconds_of_the_default_cycle(which):
     loop = LOOPS[which][0]
     interval = inspect.signature(loop).parameters["interval"].default
     assert 20 <= interval * watchers.WATCH_WARN_AFTER_FAILURES <= 60
+
+
+def test_a_cancelled_watcher_waits_for_its_read_before_it_closes_the_connection(tmp_path):
+    """A thread cannot be stopped. Shutdown cancels the watcher and then closes
+    the database: a read that still ran used a closed connection, and sqlite3
+    crashed the process (Ubuntu CI, 2026-11-29). The cancel waits for the read."""
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    db = Database(str(tmp_path / "jacked.db"))
+    started, release, results = threading.Event(), threading.Event(), []
+
+    def read(conn):
+        started.set()
+        release.wait(10)
+        results.append(conn.execute("SELECT 1").fetchone()[0])  # fails on a closed connection
+        return {}
+
+    async def ticks():
+        return True
+
+    spec = watchers._WatchSpec(name="Test watcher", source="test", read=read, diff=lambda a, b: [],
+                               seed_events=(), tick=ticks)
+
+    async def main():
+        task = asyncio.create_task(watchers._watch_database(SimpleNamespace(state=SimpleNamespace()), db, spec))
+        await asyncio.to_thread(started.wait, 10)
+        task.cancel()
+        await asyncio.sleep(0.2)
+        waiting = not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return waiting
+
+    try:
+        assert asyncio.run(main()) is True
+        assert results == [1]
+    finally:
+        release.set()
+        db.close()
