@@ -32,12 +32,14 @@ from pathlib import Path
 # handlers import it from this module.
 from jacked.atomic_io import atomic_write_text
 from jacked.findbin import require_bin
+from jacked.git_env import clean_git_env
 from jacked.memory.sanitize import (  # noqa: F401 -- re-exported for callers
     _CONTROL_CHARS_RE,
     fence_safe,
     one_line,
     strip_control,
 )
+from jacked.memory.vault_readme import VAULT_README as _README
 
 # Cross-process advisory file locking: POSIX flock or Windows msvcrt. Either may
 # be unavailable (imported None); the lock helper then degrades to fail-open.
@@ -501,6 +503,7 @@ def _git_remote_url(repo: Path) -> str:
         proc = subprocess.run(
             [require_bin("git"), "-C", str(repo), "config", "--get", "remote.origin.url"],
             capture_output=True, text=True, timeout=_GIT_TIMEOUT, stdin=subprocess.DEVNULL,
+            env=clean_git_env(),
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -812,15 +815,49 @@ def ensure_group(vault: Path, group: str) -> Path:
 # Vault git ops (subprocess `git -C`)
 # --------------------------------------------------------------------------- #
 
-def _run_git(vault: Path, args: list[str], *, check: bool = True) -> subprocess.CompletedProcess:
+def _run_git(
+    vault: Path, args: list[str], *, check: bool = True, timeout: float = _GIT_TIMEOUT,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess:
+    """Run ``git -C <vault> <args>``; ``env`` adds variables to the environment.
+
+    The environment has no variable that selects a repository
+    (``jacked.git_env``). A git hook exports GIT_DIR, and a hook runs this
+    code (the post-merge capture), so an inherited GIT_DIR would point the
+    call at the repository of the hook.
+    """
     proc = subprocess.run(
         [require_bin("git"), "-C", str(vault), *args],
-        capture_output=True, text=True, timeout=_GIT_TIMEOUT, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+        env={**clean_git_env(), **(env or {})},
     )
     if check and proc.returncode != 0:
         tail = _CONTROL_CHARS_RE.sub("", ((proc.stderr or "") + (proc.stdout or "")).strip())
         raise RuntimeError(f"git {' '.join(args)} failed: {tail}")
     return proc
+
+
+def require_own_repo(vault: Path, *, timeout: float = _GIT_TIMEOUT) -> None:
+    """Raise RuntimeError when ``vault`` is not the top folder of its own git repository.
+
+    Run it before each git write (the commit, the sync pull). A vault folder
+    with no ``.git`` of its own inside another repository makes
+    ``git -C <vault>`` find that repository, and ``add -A`` then stages the
+    vault files there. The paths are compared as files (``os.path.samefile``),
+    so a symlink, letter case or slash direction does not change the result.
+    """
+    proc = _run_git(vault, ["rev-parse", "--show-toplevel"], check=False, timeout=timeout)
+    top = (proc.stdout or "").strip()
+    try:
+        same = proc.returncode == 0 and bool(top) and os.path.samefile(top, vault)
+    except OSError:
+        same = False
+    if not same:
+        found = one_line(top if proc.returncode == 0 else proc.stderr or "") or "no repository"
+        raise RuntimeError(
+            "The vault folder is not the top folder of its own git repository. "
+            f"jacked made no git change. Vault folder: {vault}. Git found: {found}."
+        )
 
 
 def _git_config_value(vault: Path, key: str) -> str:
@@ -836,6 +873,7 @@ def _commit(vault: Path, message: str) -> None:
     otherwise a jacked fallback identity is injected via ``-c`` so commits work
     in CI. A "nothing to commit" is treated as a no-op, not an error.
     """
+    require_own_repo(vault)
     _run_git(vault, ["add", "-A"])
     # Auto-maintenance OFF for vault commits: a background `git gc --auto`
     # spawned by an earlier commit can race the next commit's ref read during
@@ -869,55 +907,6 @@ def commit_all(vault: Path, message: str) -> None:
 # --------------------------------------------------------------------------- #
 # init
 # --------------------------------------------------------------------------- #
-
-_README = """# jacked memory vault
-
-This is jacked's cross-repo memory. It is a plain git repo full of markdown that
-agents read with normal file tools (grep + the per-group `index.md`). There is no
-database, no embeddings, and no server.
-
-## Layout
-
-```
-vault/
-  README.md                 this file
-  vault.json                repo -> group mapping (version 1)
-  groups/<group>/
-    index.md                one line per note, with a hook phrase
-    hot.md                  current progress slice (overwritten, not appended)
-    decision/*.md           typed atomic notes, one fact per file
-    convention/*.md  vision/*.md  reference/*.md  progress/*.md
-    episodic/<repo>/        session history (added by later milestones)
-  strategy/                 cross-group notes
-  archive/                  retired notes
-```
-
-## Notes
-
-Every note is one fact in its own file with validated frontmatter:
-
-```
----
-type: decision            # decision | convention | vision | reference | progress
-repos:
-  - github.com/owner/repo
-group: <group>
-created: 2026-07-18
-updated: 2026-07-18
-tags:
-  - candidate             # marks an unreviewed auto-capture
-superseded_by: <note>     # only on a superseded decision
----
-
-The fact, written in the vocabulary a future query would use.
-```
-
-## Finding things
-
-Start at the group's `hot.md`, then its `index.md`, then grep the note bodies.
-`jacked memory search <query>` does exactly this, in that order.
-"""
-
 
 def init_vault(vault: Path, roots: list[str], groups: "OrderedDict[str, list[str]] | dict") -> dict:
     """Create and commit a fresh vault. Assumes the caller already confirmed the

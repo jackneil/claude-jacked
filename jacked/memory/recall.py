@@ -32,7 +32,6 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from jacked.findbin import require_bin
 from jacked.memory import vault as vault_mod
 
 logger = logging.getLogger(__name__)
@@ -544,13 +543,15 @@ def _maybe_sync(vault: Path, home: Path, state: dict) -> None:
         logger.warning("memory recall: vault sync failed", exc_info=True)
 
 
+def _sync_git(vault: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+    """``git -C <vault> <args>`` within the sync timeout, through ``vault._run_git``: its
+    environment has no inherited variable that selects a repository. ``env`` adds variables."""
+    return vault_mod._run_git(vault, list(args), check=False, timeout=_SYNC_TIMEOUT, env=env)
+
+
 def _has_remote(vault: Path) -> bool:
     try:
-        proc = subprocess.run(
-            [require_bin("git"), "-C", str(vault), "remote", "get-url", "origin"],
-            capture_output=True, text=True, timeout=_SYNC_TIMEOUT,
-            stdin=subprocess.DEVNULL,
-        )
+        proc = _sync_git(vault, "remote", "get-url", "origin")
     except (OSError, subprocess.SubprocessError):
         return False
     return proc.returncode == 0 and bool((proc.stdout or "").strip())
@@ -561,11 +562,7 @@ def _is_dirty(vault: Path) -> bool:
     read; unreadable counts as dirty, so the pull never fights a concurrent write).
     GIT_OPTIONAL_LOCKS=0 keeps the status read off the index.lock a capture commit needs."""
     try:
-        proc = subprocess.run(
-            [require_bin("git"), "-C", str(vault), "status", "--porcelain"],
-            capture_output=True, text=True, timeout=_SYNC_TIMEOUT,
-            stdin=subprocess.DEVNULL, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
-        )
+        proc = _sync_git(vault, "status", "--porcelain", GIT_OPTIONAL_LOCKS="0")
     except (OSError, subprocess.SubprocessError):
         return True
     if proc.returncode != 0:
@@ -574,16 +571,14 @@ def _is_dirty(vault: Path) -> bool:
 
 
 def _pull_ff_only(vault: Path) -> tuple[bool, str | None]:
-    """``git pull --ff-only``. Returns (ok, one_line_error_or_None)."""
+    """``git pull --ff-only``, only into a vault that is the top folder of its own
+    repository (``vault.require_own_repo``). Returns (ok, one_line_error_or_None)."""
     try:
-        proc = subprocess.run(
-            [require_bin("git"), "-C", str(vault), "pull", "--ff-only"],
-            capture_output=True, text=True, timeout=_SYNC_TIMEOUT,
-            stdin=subprocess.DEVNULL,
-        )
+        vault_mod.require_own_repo(vault, timeout=_SYNC_TIMEOUT)
+        proc = _sync_git(vault, "pull", "--ff-only")
     except subprocess.TimeoutExpired:
         return False, "sync timed out"
-    except (OSError, subprocess.SubprocessError) as e:
+    except (OSError, subprocess.SubprocessError, RuntimeError) as e:
         return False, _one_line(str(e))
     if proc.returncode == 0:
         return True, None
