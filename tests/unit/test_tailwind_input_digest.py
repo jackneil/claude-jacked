@@ -49,17 +49,20 @@ function renderFooter() {
 
 
 def _tree(tmp_path, a_js=A_JS, b_js=B_JS):
+    # newline="": the bytes on disk are the bytes of the test on every system.
+    # Windows text mode would write CRLF, and a CRLF test would then add a
+    # second CR.
     root = tmp_path / "repo"
     web = root / "jacked" / "data" / "web"
     (web / "js" / "vendor").mkdir(parents=True)
     (root / "scripts").mkdir()
-    (root / "scripts" / "build_css.sh").write_text("#!/usr/bin/env bash\necho build\n")
-    (root / "scripts" / "tailwind_inputs.py").write_text("# inputs\n")
-    (web / "tailwind.config.js").write_text("module.exports = { darkMode: 'class' };\n")
-    (web / "index.html").write_text('<body class="bg-slate-900"><main id="content"></main></body>\n')
-    (web / "js" / "a.js").write_text(a_js)
-    (web / "js" / "b.js").write_text(b_js)
-    (web / "js" / "vendor" / "lib.js").write_text("var vendored = 'bg-lime-300';\n")
+    (root / "scripts" / "build_css.sh").write_text("#!/usr/bin/env bash\necho build\n", newline="")
+    (root / "scripts" / "tailwind_inputs.py").write_text("# inputs\n", newline="")
+    (web / "tailwind.config.js").write_text("module.exports = { darkMode: 'class' };\n", newline="")
+    (web / "index.html").write_text('<body class="bg-slate-900"><main id="content"></main></body>\n', newline="")
+    (web / "js" / "a.js").write_text(a_js, newline="")
+    (web / "js" / "b.js").write_text(b_js, newline="")
+    (web / "js" / "vendor" / "lib.js").write_text("var vendored = 'bg-lime-300';\n", newline="")
     return root
 
 
@@ -104,7 +107,7 @@ def test_crlf_line_endings_keep_the_digest(tmp_path):
 def test_a_vendored_script_is_not_an_input(tmp_path):
     root = _tree(tmp_path)
     before = _digest(root)
-    (root / "jacked" / "data" / "web" / "js" / "vendor" / "lib.js").write_text("var v = 'bg-fuchsia-950';\n")
+    (root / "jacked" / "data" / "web" / "js" / "vendor" / "lib.js").write_text("var v = 'bg-fuchsia-950';\n", newline="")
     assert _digest(root) == before
 
 
@@ -141,7 +144,7 @@ def test_an_edit_of_the_config_or_a_build_script_changes_the_digest(tmp_path, na
     root = _tree(tmp_path)
     before = _digest(root)
     path = root / "jacked" / "data" / "web" / name if name.endswith(".js") else root / "scripts" / name
-    path.write_text(path.read_text() + "// a comment\n")
+    path.write_bytes(path.read_bytes() + b"// a comment\n")
     assert _digest(root) != before
 
 
