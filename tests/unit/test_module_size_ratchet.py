@@ -54,7 +54,7 @@ BASELINE: dict[str, int] = {
     "jacked/api/identity_watcher.py": 799,
     "jacked/api/main.py": 730,
     "jacked/api/routes/auth.py": 2350,
-    "jacked/api/routes/features.py": 1464,
+    "jacked/api/routes/features.py": 1462,
     "jacked/api/routes/system.py": 1139,
     "jacked/api/usage_monitor.py": 2256,
     "jacked/cli.py": 9297,
@@ -97,7 +97,7 @@ SCRIPT_BASELINE: dict[str, int] = {
     "jacked/data/web/js/components/auto-swap.js": 763,
     "jacked/data/web/js/components/installations.js": 527,
     "jacked/data/web/js/components/oauth-flows.js": 677,
-    "jacked/data/web/js/components/settings.js": 2794,
+    "jacked/data/web/js/components/settings.js": 2751,
     "jacked/data/web/js/websocket.js": 688,
 }
 

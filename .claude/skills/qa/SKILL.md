@@ -23,7 +23,6 @@ Vanilla JS (no framework/bundler): emphasize:
 - Tailwind (prebuilt CSS): a class gets a rule only if it is a whole word in the source; a class added in JS needs `scripts/build_css.sh` and a committed `css/tailwind.css` (`tests/unit/test_web_tailwind_build.py` fails otherwise). Any new class-like word needs the same rebuild, also a new lowercase word in a comment (`scripts/tailwind_inputs.py` defines the words). Check responsive classes at 375 / 820 / 1366 px.
 - Dark theme: verify WCAG-AA contrast on pills/cards and catch any dark-on-dark text.
 - Multi-account panels (Claude and Codex providers): exercise 1 / few / many accounts, plus empty / loading / error states and the re-auth flow.
-- Settings > Features, Hooks section: the hook and settings integrity panel is read-only (OK line with baseline time, or a list of changes outside jacked; no accept button; the scope note about unwatched scripts renders).
 - Memory Vault settings panel: verify vault status + the unreadable-settings banner render correctly, and toggles persist.
 - Update pages (`update.html`, `update_bootstrap.html`) and the install summary: phases render and errors read clearly.
 

@@ -168,10 +168,6 @@ module.exports = {
         'border-red-900/40', // js/components/remote-access.js _remoteAccessScopePickerHTML(): all-interfaces row ternary
         'hover:border-red-700', // js/components/remote-access.js _remoteAccessScopePickerHTML(): all-interfaces row ternary
         'text-slate-600', // js/components/sessions.js renderSessionLookupResult(): age cls, used in js/utils.js
-        'border-slate-700/50', // js/components/settings.js _integrityPanel(): integrity tone
-        'bg-slate-900/50', // js/components/settings.js _integrityPanel(): integrity tone
-        'border-yellow-600/50', // js/components/settings.js _integrityPanel(): integrity tone
-        'bg-yellow-900/20', // js/components/settings.js _integrityPanel(): integrity tone
         'flex-shrink-0', // js/components/settings.js labelClasses: joined at js/components/settings.js
         'bg-blue-700', // js/components/settings.js renderList(): permission scope ternary
         'bg-slate-700', // js/components/settings.js renderList(): permission scope ternary
