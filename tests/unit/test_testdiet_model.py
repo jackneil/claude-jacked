@@ -171,7 +171,9 @@ def test_the_paths_that_go_to_the_os_follow_the_locale_and_the_shown_names_do_no
     from jacked.testdiet import tree
 
     _latin1_locale(monkeypatch)  # a POSIX locale: model._ON_WINDOWS is False, on Windows too
-    monkeypatch.setattr(tree, "git", lambda *args, **kwargs: (0, b"/r\xc3\xa9po\n"))
+    # One path for each value that a call asks for: the top call gives the common git directory too.
+    monkeypatch.setattr(tree, "git", lambda cwd, *args, **kwargs: (
+        0, b"/r\xc3\xa9po\n" * (2 if "--show-toplevel" in args else 1)))
     # A path is compared as a path: on Windows str(Path("/x")) is "\\x".
     assert tree.work_tree_top(tmp_path).as_posix() == _LATIN_REPO
     assert tree.common_dir(tmp_path).as_posix() == _LATIN_REPO

@@ -198,17 +198,25 @@ def is_run_file(path: str, folder: str | None) -> bool:
 def outside_paths(top: Path, folder: str | None, expected: str, actual: str) -> list[str]:
     """The paths that differ between the trees ``expected`` and ``actual``, except the run files of ``folder``.
 
-    A tree that git cannot find raises ``MissingObject``: ``git rev-parse``
-    of the tree ID gives no object (its exit code, never its text). Each
-    other git failure (``GitTimeout``, ``GitMissing``, a failed diff) goes
-    up as the ``TreeError`` that it is.
+    A tree that git cannot find raises ``MissingObject``: after a failed
+    diff, ``git rev-parse`` of a tree ID gives no object (its exit code,
+    never its text). A diff that passes found both trees, so it needs no
+    check before it. Each other git failure (``GitTimeout``, ``GitMissing``,
+    a failed diff of two trees that exist) goes up as the ``TreeError`` that
+    it is.
     """
-    for name in (expected, actual):
-        if not is_hex(name) or tree.rev(top, f"{name}^{{tree}}") is None:
-            raise MissingObject("a tree of the chain is not in the repository")
-    # changed_paths reads only the tree hash of a TreeId; a tree of the chain has no commit of its own here.
-    paths = tree.changed_paths(top, TreeId(commit=expected, tree=expected, clean=True),
-                               TreeId(commit=actual, tree=actual, clean=True))
+    if not (is_hex(expected) and is_hex(actual)):
+        raise MissingObject("a tree of the chain is not in the repository")
+    try:
+        # changed_paths reads only the tree hash of a TreeId; a tree of the chain has no commit of its own here.
+        paths = tree.changed_paths(top, TreeId(commit=expected, tree=expected, clean=True),
+                                   TreeId(commit=actual, tree=actual, clean=True))
+    except (tree.GitTimeout, tree.GitMissing):
+        raise
+    except tree.TreeError:
+        if any(tree.rev(top, f"{name}^{{tree}}") is None for name in (expected, actual)):
+            raise MissingObject("a tree of the chain is not in the repository") from None
+        raise
     return [p for p in paths if not is_run_file(p, folder)]
 
 

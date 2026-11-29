@@ -17,6 +17,7 @@ import contextvars
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
@@ -85,10 +86,52 @@ def git(cwd: Path, *args: str, env: Mapping[str, str] | None = None,
     return code, bytes(data)
 
 
+#: The git of macOS that runs ``xcrun`` before each git process: about twice the cost of the git that it runs.
+_MACOS_SHIM = "/usr/bin/git"
+#: The time that ``xcrun --find git`` can take. On a time-out the shim stays.
+_XCRUN_TIMEOUT_S = 5.0
+#: The git that the shim runs, found one time for each process (the shim itself when xcrun gives no answer).
+_DIRECT: dict[str, str] = {}
+
+
+def _on_macos() -> bool:
+    return sys.platform == "darwin"
+
+
+def git_program() -> str | None:
+    """The git program of each call: ``find_bin("git")``, or None when there is no git.
+
+    On macOS, ``/usr/bin/git`` is a shim that runs ``xcrun`` before the git of
+    the developer folder, at each call. ``xcrun --find git`` names that git
+    one time for each process, and each call then starts it directly. It is
+    the same program that the shim runs. When xcrun fails, times out, or
+    names no usable program, the shim stays.
+    """
+    found = find_bin("git")
+    if found != _MACOS_SHIM or not _on_macos():
+        return found
+    if found not in _DIRECT:
+        _DIRECT[found] = _xcrun_git() or found
+    return _DIRECT[found]
+
+
+def _xcrun_git() -> str | None:
+    """The git that ``xcrun --find git`` names, or None."""
+    try:
+        proc = subprocess.run(["/usr/bin/xcrun", "--find", "git"], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=_XCRUN_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    path = proc.stdout.strip()
+    if proc.returncode != 0 or not os.path.isabs(path) or path == _MACOS_SHIM or not os.access(path, os.X_OK):
+        return None
+    return path
+
+
 def git_buffer(cwd: Path, *args: str, env: Mapping[str, str] | None = None,
                stderr=None, stdin=None) -> tuple[int, bytearray]:
     """``git``, with the output as the one buffer that holds it: no copy, for a large output."""
-    binary = find_bin("git")
+    binary = git_program()
     if binary is None:
         raise GitMissing("git is not installed: no git program is on PATH")
     full_env = dict(os.environ)
@@ -213,3 +256,14 @@ def scoped(question: str, cwd: Path, read: Callable[[], Path]) -> Path:
     if key not in answers:
         answers[key] = read()
     return answers[key]
+
+
+def remember(question: str, cwd: Path, answer: Path) -> None:
+    """Keep ``answer`` as the answer of ``scoped(question, cwd, ...)`` in the scope of the command, when there is one.
+
+    A read that gets two answers from one git call (the top and the common git
+    directory) keeps the second one, so ``scoped`` asks git no second time.
+    """
+    answers = _SCOPE.get()
+    if answers is not None:
+        answers.setdefault((question, os.path.abspath(cwd)), answer)

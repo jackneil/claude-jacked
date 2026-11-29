@@ -411,9 +411,20 @@ def test_a_git_time_out_in_a_chain_proof_is_a_stopped_check(repo, monkeypatch):
 
 
 def test_outside_paths_tells_a_missing_tree_from_a_git_failure(repo, monkeypatch):
-    with pytest.raises(ledger.MissingObject):
-        ledger.outside_paths(repo.top, RUN_FOLDER, repo.base_tree, "ab" * 20)
+    # A missing tree on either side, or on both, is the same answer: the diff fails, then rev-parse finds no object.
+    for pair in ((repo.base_tree, "ab" * 20), ("ab" * 20, repo.base_tree), ("ab" * 20, "ab" * 20)):
+        with pytest.raises(ledger.MissingObject):
+            ledger.outside_paths(repo.top, RUN_FOLDER, *pair)
     assert not issubclass(tree.GitTimeout, ledger.MissingObject)
     monkeypatch.setattr(tree, "changed_paths", _time_out)
     with pytest.raises(tree.GitTimeout):
         ledger.outside_paths(repo.top, RUN_FOLDER, repo.base_tree, repo.base_tree)
+
+    def failed_diff(*args, **kwargs):
+        raise tree.TreeError("git diff-tree exited with 128")
+
+    # The diff runs first; a failed diff of two trees that exist is the git failure, not a missing tree.
+    monkeypatch.setattr(tree, "changed_paths", failed_diff)
+    with pytest.raises(tree.TreeError) as raised:
+        ledger.outside_paths(repo.top, RUN_FOLDER, repo.base_tree, repo.base_tree)
+    assert not isinstance(raised.value, ledger.MissingObject)

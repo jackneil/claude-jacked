@@ -161,23 +161,76 @@ def start_and_wait(argv: list[str], cwd: Path, signals: Signals, child: Child = 
     child gets the interrupt from the terminal too, and its exit code is the
     result. On POSIX, a SIGTERM or a SIGHUP of this process goes to the child
     (see ``Signals``), and the wait goes on.
+
+    In the main thread, an interrupt during the start is noted, not raised:
+    the child can send it before ``Popen`` returns. When the child then
+    exists, the interrupt counts as one during the wait. When the child
+    cannot start, ``KeyboardInterrupt`` goes up, as for an interrupt before
+    the start.
     """
     name = os.path.basename(argv[0]) if argv else ""
-    try:
-        proc = subprocess.Popen(program_argv(argv), cwd=cwd, stdin=child.stdin, stdout=child.stdout)
-    except (OSError, ValueError) as exc:
-        signals.child_done = True
-        emit(f"the {child.name} command {name!r} cannot start ({type(exc).__name__}). The exit code is 127.")
-        return EXIT_NOT_STARTED
-    signals.started(proc)
-    while True:
+    with _InterruptNote(signals, child) as note:
         try:
-            code = proc.wait()
-            break
-        except KeyboardInterrupt:
-            if not signals.interrupted:
-                emit(child.interrupt_line)
-            signals.interrupted = True
+            proc = subprocess.Popen(program_argv(argv), cwd=cwd, stdin=child.stdin, stdout=child.stdout)
+        except (OSError, ValueError) as exc:
+            signals.child_done = True
+            if note.early:
+                raise KeyboardInterrupt from None
+            emit(f"the {child.name} command {name!r} cannot start ({type(exc).__name__}). The exit code is 127.")
+            return EXIT_NOT_STARTED
+        signals.started(proc)
+        note.started()
+        while True:
+            try:
+                code = proc.wait()
+                break
+            except KeyboardInterrupt:
+                note.interrupt()
     signals.child_done = True
     signals.code = _SIGNAL_BASE - code if code < 0 else code
     return signals.code
+
+
+class _InterruptNote:
+    """The SIGINT handler of one ``start_and_wait``, in the main thread: it notes an interrupt and raises nothing.
+
+    It is set only where the handler is Python's default, so an interrupt
+    raises ``KeyboardInterrupt``. Elsewhere (another thread, a handler of the
+    caller, an ignored SIGINT) nothing changes, and a ``KeyboardInterrupt``
+    from the wait gets the same line.
+    """
+
+    def __init__(self, signals: Signals, child: Child) -> None:
+        self._signals = signals
+        self._child = child
+        self._old = None
+        self._running = False
+        #: True when an interrupt came before the child existed.
+        self.early = False
+
+    def __enter__(self) -> _InterruptNote:
+        if (threading.current_thread() is threading.main_thread()
+                and signal.getsignal(signal.SIGINT) is signal.default_int_handler):
+            self._old = signal.signal(signal.SIGINT, self._handle)
+        return self
+
+    def __exit__(self, *exc) -> None:
+        if self._old is not None:
+            signal.signal(signal.SIGINT, self._old)
+
+    def _handle(self, signum, frame) -> None:
+        if self._running:
+            self.interrupt()
+        else:
+            self.early = True
+
+    def started(self) -> None:
+        """The child exists: an interrupt that came during the start now counts."""
+        self._running = True
+        if self.early:
+            self.interrupt()
+
+    def interrupt(self) -> None:
+        if not self._signals.interrupted:
+            emit(self._child.interrupt_line)
+        self._signals.interrupted = True

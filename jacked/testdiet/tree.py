@@ -47,9 +47,11 @@ from jacked.testdiet.gitproc import (  # noqa: F401 -- the public names of tree,
     git,
     git_buffer,
     git_detail,
+    git_program,
     command_scope,
     output_lines,
     prefetch,
+    remember,
     rev,
     scoped,
 )
@@ -83,20 +85,27 @@ def work_tree_top(cwd: Path) -> Path:
     that another user owns raises ``GitRefused``. Each message holds the
     first error line of git. ``git`` raises ``GitMissing`` and ``GitTimeout``.
     The call runs with ``LC_ALL=C``, so the error text is not translated.
-    In a ``command_scope``, the answer of a folder is kept.
+    In a ``command_scope``, the answer of a folder is kept. The same git call
+    gives the common git directory, which the scope keeps for ``common_dir``.
     """
     return scoped("top", cwd, lambda: _work_tree_top(Path(cwd)))
 
 
 def _work_tree_top(cwd: Path) -> Path:
     with tempfile.TemporaryFile() as errors:
-        code, out = git(Path(cwd), "rev-parse", "--show-toplevel", env={"LC_ALL": "C"}, stderr=errors)
+        # --show-toplevel comes first: outside a work tree, git stops there with the same error as alone.
+        code, out = git(Path(cwd), "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
+                        env={"LC_ALL": "C"}, stderr=errors)
         errors.seek(0)
         # All of it: a trace (GIT_TRACE, GIT_TRACE2_PERF) can come before the refusal.
         text = errors.read().decode("utf-8", "replace")
     lines = output_lines(out, git_os_path)
-    if code == 0 and len(lines) == 1:
-        return Path(lines[0])
+    if code == 0 and len(lines) == 2:
+        top, common = Path(lines[0]), Path(lines[1])
+        for folder in (cwd, top):
+            remember("common", folder, common)
+        remember("top", top, top)
+        return top
     first = git_detail(text)
     if "safe.directory" in text:
         raise GitRefused(f"git refuses this repository because another user owns it ({first}). "
@@ -290,8 +299,6 @@ def _clear_hiding_bits(cwd: Path, env: Mapping[str, str], work: Path) -> bool:
     code, out = git(cwd, "ls-files", "-v", "-z", env=env)
     if code != 0:
         raise TreeError(f"git ls-files exited with {code}")
-    code, sparse = git(cwd, "config", "--type=bool", "--get", "core.sparseCheckout")
-    clear_skip = sparse.strip() != b"true"
     assumed, skipped = [], []
     for entry in out.split(b"\0"):
         if len(entry) < 3 or entry[1:2] != b" ":
@@ -299,8 +306,13 @@ def _clear_hiding_bits(cwd: Path, env: Mapping[str, str], work: Path) -> bool:
         tag, path = entry[:1], entry[2:]
         if tag.islower():
             assumed.append(path)
-        if clear_skip and tag in (b"S", b"s"):
+        if tag in (b"S", b"s"):
             skipped.append(path)
+    if skipped:
+        # The config decides only for a skip-worktree bit, so git reads it only when one is set.
+        code, sparse = git(cwd, "config", "--type=bool", "--get", "core.sparseCheckout")
+        if sparse.strip() == b"true":
+            skipped = []
     for option, paths in (("--no-assume-unchanged", assumed), ("--no-skip-worktree", skipped)):
         if paths:
             _update_index(cwd, env, work, option, paths)

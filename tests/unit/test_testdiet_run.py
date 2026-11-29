@@ -497,6 +497,52 @@ def test_an_interrupt_of_the_parent_waits_for_the_child(repo, monkeypatch, capsy
     assert _last(repo).interrupted is False
 
 
+@pytest.fixture
+def default_sigint():
+    """Python's own SIGINT handler (an interrupt raises KeyboardInterrupt), in the main thread, for one test."""
+    if threading.current_thread() is not threading.main_thread():
+        pytest.skip("a signal handler needs the main thread")
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    yield
+    signal.signal(signal.SIGINT, previous)
+
+
+@POSIX
+def test_an_interrupt_while_the_gate_starts_waits_for_the_gate(repo, monkeypatch, capsys, default_sigint):
+    # A Ctrl-C reaches the gate and the run at one time: the gate can exist before Popen returns. The run
+    # must not say that the gate did not run, and it must wait for the gate.
+    base = subprocess.Popen
+
+    class InterruptInStart(base):
+        def __init__(self, args, *rest, **options):
+            super().__init__(args, *rest, **options)
+            if args and args[0] == sys.executable:
+                os.kill(os.getpid(), signal.SIGINT)
+
+    monkeypatch.setattr(subprocess, "Popen", InterruptInStart)
+    assert run.run_gate(gate(3, "sleep", "0.2"), cwd=repo) == 3
+    assert _last(repo).interrupted is True
+    lines = [line for line in capsys.readouterr().err.splitlines() if "interrupt" in line]
+    assert len(lines) == 1 and "the user stopped the run" in lines[0]
+
+
+@POSIX
+def test_an_interrupt_while_a_gate_fails_to_start_is_an_interrupt_before_the_gate(repo, side, monkeypatch, capsys,
+                                                                                  default_sigint):
+    base = subprocess.Popen
+
+    class InterruptThenFail(base):
+        def __init__(self, args, *rest, **options):
+            if args and str(args[0]).startswith(str(side)):
+                os.kill(os.getpid(), signal.SIGINT)
+            super().__init__(args, *rest, **options)
+
+    monkeypatch.setattr(subprocess, "Popen", InterruptThenFail)
+    assert run.run_gate([str(side / "no-such-gate")], cwd=repo) == 130
+    lines = [line for line in capsys.readouterr().err.splitlines() if "interrupt" in line]
+    assert len(lines) == 1 and "before the gate started" in lines[0]
+
+
 def test_run_outside_a_git_repository_records_nothing_and_keeps_the_exit_code(hermetic_git, capsys):
     plain = hermetic_git / "plain"
     plain.mkdir()
