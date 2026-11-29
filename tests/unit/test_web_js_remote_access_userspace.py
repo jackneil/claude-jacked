@@ -29,7 +29,7 @@ def test_userspace_mode_names_the_mode_and_the_tun_fix(tmp_path):
 
     assert ("tailscaled runs in userspace-networking mode on this machine. It relays each tailnet "
             "connection to this dashboard from 127.0.0.1.") in html
-    assert f"To fix this, {TUN_FIX} on this machine." in html
+    assert f"To fix this on this machine, {TUN_FIX}." in html
     assert "Tailscale serve sends raw TCP" not in html
     assert HTTP_MODE in html
     assert EM_DASH not in _text(html)
@@ -38,7 +38,7 @@ def test_userspace_mode_names_the_mode_and_the_tun_fix(tmp_path):
 def test_userspace_mode_with_a_serve_forward_gives_both_steps(tmp_path):
     html = _note(tmp_path, userspace=True)
 
-    assert f"To fix this, {TUN_FIX} on this machine. Also run {_code(OFF)}." in html
+    assert f"To fix this on this machine, {TUN_FIX}. Also run {_code(OFF)}." in html
 
 
 def test_a_kept_userspace_answer_names_what_the_last_read_found(tmp_path):

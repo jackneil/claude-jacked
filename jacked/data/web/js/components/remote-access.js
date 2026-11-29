@@ -35,6 +35,10 @@ const _remoteAccessState = {
     // refuses every change that comes in through this machine, the host's
     // own browser too. A direct tailnet browser keeps its scope answer.
     rawTcpForwardFix: null,
+    // The 403 text for a viewer that can be on the host (a proxy on this
+    // machine, or a name that is not loopback), else null. It replaces the
+    // local-only note, which would tell that viewer to go to the host.
+    notDirectMessage: null,
 };
 
 // Shown in place of the controls when this browser may not change them.
@@ -165,10 +169,14 @@ function _remoteAccessScopePickerHTML(scope, editable) {
     // affordance, and mute them.
     const locked = editable === false;
     const lock = locked ? ' disabled aria-disabled="true"' : '';
-    const rowState = locked ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer';
+    // No opacity: the selected row keeps its border and the warning text
+    // keeps its contrast, so a locked viewer can still read both.
+    const rowState = locked ? 'cursor-not-allowed' : 'cursor-pointer transition active:scale-[0.99]';
+    const tsIdle = locked ? 'border-slate-700' : 'border-slate-700 hover:border-slate-600';
+    const allIdle = locked ? 'border-red-900/40' : 'border-red-900/40 hover:border-red-700';
     return `
         <div class="mt-4 space-y-2" role="radiogroup" aria-label="Remote access scope">
-            <label class="flex items-start gap-3 p-3 rounded-lg border ${rowState} transition active:scale-[0.99] ${tsActive ? 'border-blue-500 bg-blue-900/20' : 'border-slate-700 hover:border-slate-600'}">
+            <label class="flex items-start gap-3 p-3 rounded-lg border ${rowState} ${tsActive ? 'border-blue-500 bg-blue-900/20' : tsIdle}">
                 <input type="radio" name="remote-access-scope" value="tailscale" class="mt-0.5 accent-blue-500" ${tsActive ? 'checked' : ''}${lock}>
                 <span class="min-w-0 flex-1">
                     <span class="flex items-center gap-2">
@@ -178,7 +186,7 @@ function _remoteAccessScopePickerHTML(scope, editable) {
                     <span class="block text-xs text-slate-400 mt-0.5 text-pretty">Reachable only over your private tailnet (loopback plus your Tailscale IP). Not exposed to local Wi-Fi or the public internet.</span>
                 </span>
             </label>
-            <label class="flex items-start gap-3 p-3 rounded-lg border ${rowState} transition active:scale-[0.99] ${allActive ? 'border-red-500 bg-red-900/20' : 'border-red-900/40 hover:border-red-700'}">
+            <label class="flex items-start gap-3 p-3 rounded-lg border ${rowState} ${allActive ? 'border-red-500 bg-red-900/20' : allIdle}">
                 <input type="radio" name="remote-access-scope" value="all" class="mt-0.5 accent-red-500" ${allActive ? 'checked' : ''}${lock}>
                 <span class="min-w-0 flex-1">
                     <span class="flex items-center gap-2">
@@ -243,12 +251,13 @@ function renderRemoteAccessCardHTML(state) {
     const editable = state.editable !== false;
 
     const scopePicker = enabled ? _remoteAccessScopePickerHTML(scope, editable) : '';
-    const lockTitle = state.rawTcpForwardFix ? REMOTE_ACCESS_TCP_FORWARD_TITLE : REMOTE_ACCESS_LOCAL_ONLY_NOTE;
+    const localNote = state.notDirectMessage || REMOTE_ACCESS_LOCAL_ONLY_NOTE;
+    const lockTitle = state.rawTcpForwardFix ? REMOTE_ACCESS_TCP_FORWARD_TITLE : localNote;
     const lockNote = state.rawTcpForwardFix
         ? _remoteAccessTcpForwardHTML(state.rawTcpForwardFix)
         : editable
             ? ''
-            : `<p class="text-xs text-yellow-300 mt-2 text-pretty">${escapeHtml(REMOTE_ACCESS_LOCAL_ONLY_NOTE)}</p>`;
+            : `<p class="text-xs text-yellow-300 mt-2 text-pretty">${escapeHtml(localNote)}</p>`;
 
     return `
         <div class="flex items-start justify-between gap-3">
@@ -477,6 +486,7 @@ async function renderRemoteAccessCard(container) {
         // only. A direct tailnet browser can never change this setting, so it
         // gets the local-only note.
         _remoteAccessState.rawTcpForwardFix = (state && state.raw_tcp_forward && state.raw_tcp_forward_relayed === true && state.raw_tcp_forward_fix) || null;
+        _remoteAccessState.notDirectMessage = (state && typeof state.not_direct_message === 'string' && state.not_direct_message) || null;
         _remoteAccessState.loaded = true;
         container.innerHTML = renderRemoteAccessCardHTML(_remoteAccessState);
         _bindRemoteAccessEvents(container);

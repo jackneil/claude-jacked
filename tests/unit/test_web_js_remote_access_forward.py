@@ -39,14 +39,14 @@ REFUSED_FIX = ("reinstall Tailscale from a trusted source, with the package mana
 CLEAR = "Then jacked clears the lock when two checks, 30 seconds apart, find no tailscale CLI and no sign of Tailscale."
 TERMINAL = ("A jacked that you start from a terminal looks in the folders of the PATH of that terminal in place of the "
             "service PATH, and then in the installer folders. For that jacked, add "
-            '<code class="font-mono break-all">/usr/local/bin</code> to the PATH of that terminal, or start jacked as the service.')
+            '<code class="font-mono whitespace-nowrap">/usr/local/bin</code> to the PATH of that terminal, or start jacked as the service.')
 TAIL = "jacked keeps the lock until a check can read the serve config. Until then, it refuses"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 
 def _code(text):
-    return f'<code class="font-mono break-all">{text}</code>'
+    return f'<code class="font-mono whitespace-nowrap">{text}</code>'
 
 
 def _fix(**fields):
@@ -254,7 +254,7 @@ def test_the_toggle_title_is_true_in_every_state():
     source = FORWARD_JS.read_text(encoding="utf-8")
     title = re.search(r"const REMOTE_ACCESS_TCP_FORWARD_TITLE = '([^']*)';", source).group(1)
 
-    assert title == "jacked counts a raw TCP forward to this dashboard, so this setting is locked. The note below shows the fix."
+    assert title == "jacked cannot tell tailnet devices from this machine, so this setting is locked. The note below shows the cause and the fix."
 
 
 # --- Every state at once (L-4 test) ---------------------------------------------------

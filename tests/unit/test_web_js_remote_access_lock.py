@@ -85,16 +85,16 @@ class TestRawTcpForward:
         assert ("So it refuses every change that comes in through this machine, "
                 "also from the browser on this machine.") in html
         assert "refuses changes from every browser" not in html
-        assert "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>" in html
+        assert "<code class=\"font-mono whitespace-nowrap\">tailscale serve --tcp=8321 off</code>" in html
         assert "tailscale serve --tls-terminated-tcp=443 off" in html
         # L-F3: HTTP mode is a second step, never an alternative to the fix.
         assert ("Then, to keep remote access, use HTTP mode: "
-                "<code class=\"font-mono break-all\">tailscale serve --bg 8321</code>.") in html
+                "<code class=\"font-mono whitespace-nowrap\">tailscale serve --bg 8321</code>.") in html
         assert "or use HTTP mode" not in html
         # The owner is on the host: "open the dashboard on the host" is wrong here.
         assert "Open the dashboard on the host" not in html
-        assert ('title="jacked counts a raw TCP forward to this dashboard, so this setting is locked. '
-                'The note below shows the fix."') in html
+        assert ('title="jacked cannot tell tailnet devices from this machine, so this setting is locked. '
+                'The note below shows the cause and the fix."') in html
         assert 'disabled aria-disabled="true"' in html
         assert EM_DASH not in html
 
@@ -117,8 +117,8 @@ class TestRawTcpForward:
 
         assert "The last check found a raw TCP forward of tailscale serve to this dashboard." in html
         assert f"jacked could not read the tailscale serve config again ({reason}), so it keeps that answer." in html
-        assert ("To fix this, make sure that <code class=\"font-mono break-all\">tailscale serve status --json</code> "
-                "works on this machine. Then run <code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>.") in html
+        assert ("To fix this, make sure that <code class=\"font-mono whitespace-nowrap\">tailscale serve status --json</code> "
+                "works on this machine. Then run <code class=\"font-mono whitespace-nowrap\">tailscale serve --tcp=8321 off</code>.") in html
         assert "start Tailscale" not in html
         assert "sends raw TCP" not in html
         assert EM_DASH not in html
@@ -143,7 +143,7 @@ class TestRawTcpForward:
         # R4-c: jacked did not read the saved config of Tailscale, so the card does not name it.
         assert "saved config" not in html
         assert ("To fix this, start Tailscale on this machine. Then run "
-                "<code class=\"font-mono break-all\">tailscale serve --tcp=8321 off</code>. "
+                "<code class=\"font-mono whitespace-nowrap\">tailscale serve --tcp=8321 off</code>. "
                 "jacked clears the lock at the next check.") in html
         assert "sends raw TCP" not in html
         assert "could not read the tailscale serve config again" not in html
@@ -162,7 +162,7 @@ class TestRawTcpForward:
         assert ("jacked could not read its own saved record of a raw TCP forward of tailscale serve "
                 "to this dashboard, so it counts a forward. jacked keeps the lock until a check can read the "
                 "serve config. Until then, it refuses") in html
-        assert ("To fix this, make sure that <code class=\"font-mono break-all\">tailscale serve status --json</code> "
+        assert ("To fix this, make sure that <code class=\"font-mono whitespace-nowrap\">tailscale serve status --json</code> "
                 "works on this machine.") in html
         assert "The last check found" not in html
         assert "sends raw TCP" not in html
@@ -181,6 +181,32 @@ class TestRawTcpForward:
         assert "Open the dashboard on the host" in html
         assert "tailscale serve --tcp=8321 off" not in html
         assert "Turn off the raw TCP forward of tailscale serve to change this setting." not in html
+
+    def test_a_viewer_that_can_be_on_the_host_sees_the_direct_address(self, tmp_path):
+        """QA P1: a proxied viewer may already be on the host, so the card shows
+        the 403 text that names the direct address, as note and as tooltip."""
+        message = ("This request came through a proxy, or by a name that is not a loopback address, "
+                   "so jacked cannot tell where it comes from and counts it as remote. To make this "
+                   "change on the host, open http://localhost:8321 with no proxy between.")
+        html = self._render(tmp_path, {
+            "enabled": False, "scope": "tailscale", "editable": False, "effective": None,
+            "raw_tcp_forward": False, "raw_tcp_forward_relayed": False, "not_direct_message": message,
+        })["html"]
+
+        assert "Open the dashboard on the host" not in html
+        assert html.count("open http://localhost:8321 with no proxy between.") == 2
+
+    def test_a_locked_scope_picker_keeps_its_contrast(self, tmp_path):
+        """QA P3: opacity-60 drew the checked and the unchecked row alike and
+        dimmed the warning; a locked row now keeps its colors."""
+        html = self._render(tmp_path, {
+            "enabled": True, "scope": "tailscale", "editable": False, "effective": None,
+        })["html"]
+
+        assert 'name="remote-access-scope"' in html
+        assert "opacity-60 cursor-not-allowed" not in html.split('role="radiogroup"', 1)[1]
+        assert "border-blue-500" in html
+        assert "hover:border" not in html.split('role="radiogroup"', 1)[1]
 
     def test_a_forward_by_name_says_why_it_counts(self, tmp_path):
         """Ruling V2: jacked cannot see how Tailscale resolves the name. R4-d: a
@@ -216,8 +242,8 @@ class TestRawTcpForward:
                                     "http_mode": "tailscale serve --bg 8321"},
         })["html"]
 
-        assert ("To fix this, stop the <code class=\"font-mono break-all\">tailscale serve</code> "
-                "command that runs in the foreground on this machine.") in html
+        assert ("To fix this on this machine, stop the <code class=\"font-mono whitespace-nowrap\">tailscale serve</code> "
+                "command that runs in the foreground.") in html
         assert EM_DASH not in html
 
     def test_the_fix_commands_are_escaped(self, tmp_path):

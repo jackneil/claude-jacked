@@ -90,3 +90,21 @@ def test_the_switch_hint_of_not_direct_names_the_direct_address():
 def test_the_readme_says_that_a_proxied_request_is_remote():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "Behind a reverse proxy, jacked counts every request as remote" in readme
+
+
+def test_the_card_state_through_a_proxy_carries_the_refusal_text(db):  # noqa: F811
+    """QA P1: the card told a proxied viewer on the host to open the dashboard on the host.
+
+    GET /api/settings/remote-access now sends the 403 text of the same
+    viewer, and only to a viewer that can be on the host.
+    """
+    _remote_access(db, False)
+    proxied = TestClient(app, client=PEER, headers=CADDY)
+    state = proxied.get("/api/settings/remote-access").json()
+    refusal = proxied.put("/api/settings/remote-access", json={"enabled": True, "scope": "all"}).json()
+
+    assert state["editable"] is False
+    assert state["not_direct_message"] == refusal["error"]["message"]
+    assert TestClient(app, client=PEER).get("/api/settings/remote-access").json()["not_direct_message"] is None
+    tailnet = TestClient(app, client=("100.64.47.72", 1)).get("/api/settings/remote-access").json()
+    assert tailnet["editable"] is False and tailnet["not_direct_message"] is None

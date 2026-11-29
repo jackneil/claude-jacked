@@ -179,13 +179,27 @@ def get_remote_access(request: Request):
     forward exists and this request came in through this machine: only then
     is the forward fix for this viewer (a direct tailnet browser can never
     change the setting).
+
+    ``not_direct_message`` is the text of the 403 that a change from this
+    viewer gets when the viewer can be on the host: a proxy on this machine
+    or a name that is not loopback (``mutation_gate.not_direct``). The card
+    shows it in place of the local-only note. It is None for every other
+    viewer.
     """
+    from jacked.api.mutation_gate import not_direct
+    from jacked.api.remote_access import NOT_DIRECT_MESSAGE
+    from jacked.service.serve_forward import service_port
+
     # Every field of the fix is a constant of the code, so every viewer gets the
     # same fix (ruling R5-i of Task 7b fix round 5).
+    editable = _is_loopback_client(request)
+    relayed = _relayed(request)
+    near = not editable and not relayed and not_direct(request)
     return {
         **_read_state(_get_db(request)),
-        "editable": _is_loopback_client(request),
-        "raw_tcp_forward_relayed": _relayed(request),
+        "editable": editable,
+        "raw_tcp_forward_relayed": relayed,
+        "not_direct_message": NOT_DIRECT_MESSAGE.format(port=service_port()) if near else None,
     }
 
 

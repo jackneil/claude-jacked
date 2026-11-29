@@ -4,9 +4,10 @@
 // raw_tcp_forward_fix). No em-dashes: the text is user-facing.
 
 // The toggle tooltip while a raw TCP forward of tailscale serve goes to this
-// port, for a browser that came in through this machine. It is true in each
-// state: the note below names the fix for the state.
-const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'jacked counts a raw TCP forward to this dashboard, so this setting is locked. The note below shows the fix.';
+// port, or tailscaled runs in userspace-networking mode, for a browser that
+// came in through this machine. It is true in each state: the note below
+// names the cause and the fix for the state.
+const REMOTE_ACCESS_TCP_FORWARD_TITLE = 'jacked cannot tell tailnet devices from this machine, so this setting is locked. The note below shows the cause and the fix.';
 
 // Why jacked does not run a CLI that it found, for each category of the
 // refusal (rulings R5-b and PR2-A rule 6). The card names only the categories
@@ -72,7 +73,7 @@ function _remoteAccessTcpForwardLead(fix) {
 }
 
 function _remoteAccessCode(text) {
-    return `<code class="font-mono break-all">${escapeHtml(text)}</code>`;
+    return `<code class="font-mono whitespace-nowrap">${escapeHtml(text)}</code>`;
 }
 
 function _remoteAccessList(items) {
@@ -152,7 +153,7 @@ function _remoteAccessParagraph(html) {
 function _remoteAccessStepHTML(step) {
     const lines = Array.isArray(step && step.lines) ? step.lines : [];
     const block = lines.length
-        ? `<pre class="font-mono whitespace-pre-wrap break-all text-yellow-200"><code>${lines.map(escapeHtml).join('\n')}</code></pre>`
+        ? `<pre class="font-mono whitespace-pre-wrap break-words text-yellow-200 bg-slate-900/50 rounded px-3 py-2"><code>${lines.map(escapeHtml).join('\n')}</code></pre>`
         : '';
     return _remoteAccessParagraph(escapeHtml((step && step.text) || '')) + block;
 }
@@ -197,7 +198,7 @@ function _remoteAccessTcpForwardHTML(fix) {
     } else if (fix.kept) {
         fixText = ` To fix this, make sure that ${code('tailscale serve status --json')} works on this machine.${then}`;
     } else {
-        fixText = steps.length ? ` To fix this, ${steps[0]} on this machine.${steps.slice(1).map((step) => ` Also ${step}.`).join('')}` : '';
+        fixText = steps.length ? ` To fix this on this machine, ${steps[0]}.${steps.slice(1).map((step) => ` Also ${step}.`).join('')}` : '';
     }
     return `<div class="text-xs text-yellow-300 mt-2 text-pretty space-y-1">${lead}${p(`${fixText}${httpMode}`)}</div>`;
 }

@@ -555,7 +555,7 @@ function renderAccounts(accounts) {
     // One line, muted, only when this browser may not switch accounts — so the
     // greyed-out Use Account buttons below have a stated reason.
     const switchLockedHint = window.jackedState.credentialActivationAllowed === false
-        ? `<div id="credential-switch-hint" class="text-xs text-slate-500 mb-4">${credentialSwitchHint()}</div>`
+        ? `<div id="credential-switch-hint" class="text-xs text-slate-400 mb-4">${credentialSwitchHint()}</div>`
         : '';
 
     const sorted = [...visible].sort((a, b) => (a.priority || 0) - (b.priority || 0));
