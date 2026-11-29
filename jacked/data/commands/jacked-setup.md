@@ -22,7 +22,8 @@ Check `$ARGUMENTS` for a target:
 | `dcr` | Generate config for `/dcr` |
 | `docs-sync` | Generate config for `/docs-sync` |
 | `release` | Generate config for `/release` (detects the repo's shipping model — PyPI/npm/changesets/CalVer/Cargo/Go-tag/PR-to-main-deploy — and its real gate) |
-| `all` | Generate all six sequentially (qa and ux share one analysis pass) |
+| `human-factors` | Generate config for `/human-factors` (personas, critical tasks, seed command, recheck window, vendor handoffs, copy and intake rules) |
+| `all` | Generate all seven sequentially (qa and ux share one analysis pass) |
 | *(empty)* | Show the explanation below and ask which to generate |
 
 **If no argument provided**, show this:
@@ -37,13 +38,14 @@ Available targets:
   dcr         — Pre-configure lens selection, context paths, domain-specific checks
   docs-sync   — Pre-configure doc inventory, change-to-doc mapping, base branch
   release     — Detect how the repo ships (PyPI/npm/changesets/CalVer/Cargo/Go/PR-to-main) + its gate
-  all         — Generate all six
+  human-factors — Pre-configure personas, critical tasks, seed accounts, recheck window, vendor handoffs
+  all         — Generate all seven
 
 Usage: /jacked-setup <target>
 ```
 Then ask which target to generate.
 
-If the argument doesn't match any of the above, say: "Unknown target. Valid options: `whats-next`, `qa`, `ux`, `dcr`, `docs-sync`, `release`, `all`."
+If the argument doesn't match any of the above, say: "Unknown target. Valid options: `whats-next`, `qa`, `ux`, `dcr`, `docs-sync`, `release`, `human-factors`, `all`."
 
 ## Step 2: Common Repo Analysis
 
@@ -201,6 +203,57 @@ Also check which browser tools are available:
 
 > **Note:** This analysis also covers the `ux` target — `qa` and `ux` are always generated together since the qa skill routes to both. When both `qa` and `ux` are targets in the same run, execute this analysis once and reuse the results for both.
 
+### People-and-flow analysis (for `qa`, `ux` and `human-factors`)
+
+Run this once per invocation and reuse it for every one of the three targets. Each result fills a
+slot that the engines read (`## Personas`, `## Seed Accounts`, `## Recheck Window`,
+`## Copy & Intake Rules`; `human-factors` also gets `## Critical Tasks` and `## Vendor Handoffs`).
+Emit a slot only when you found evidence for it; never fill one with a guess.
+
+```bash
+# Seed / fixture commands that create test accounts on a LOCAL instance
+ls scripts/*seed* scripts/*fixture* apps/*/scripts/*seed* apps/*/scripts/*fixture* 2>/dev/null
+grep -nE '"(seed|db:seed|fixtures?|qa:seed)[^"]*"\s*:' package.json apps/*/package.json 2>/dev/null
+grep -rlE "manage.py (loaddata|seed)|factory_boy|faker" --include=*.py . 2>/dev/null | head -5
+```
+
+```bash
+# Personas: user roles in code and docs
+grep -rnoE "role[s]?\s*[:=]\s*\[?['\"][a-z_]+['\"]" --include=*.ts --include=*.tsx --include=*.py . 2>/dev/null | grep -v node_modules | head -10
+grep -niE "^#+ .*(persona|who (it|this) is for|users|audience)" README.md docs/*.md 2>/dev/null | head -10
+```
+
+```bash
+# Recheck window: code that re-validates on tab return, and its TTLs
+grep -rnE "visibilitychange|pageshow|\.persisted" --include=*.ts --include=*.tsx --include=*.js . 2>/dev/null | grep -v node_modules | head -10
+grep -rniE "(ttl|lifetime|expires?_?in|max_?age|receipt)[a-z_]*\s*[:=]\s*[0-9_]+" --include=*.ts --include=*.tsx --include=*.py . 2>/dev/null | grep -v node_modules | head -10
+```
+
+```bash
+# Vendor handoffs: redirects and popups to third parties
+grep -rnE "redirect_uri|/authorize|window\.open\(|location\.(assign|replace)\(|checkout\.stripe|oauth" --include=*.ts --include=*.tsx --include=*.js --include=*.py . 2>/dev/null | grep -v node_modules | head -15
+```
+
+```bash
+# Copy & intake rules already written down by the team
+grep -niE "copy|wording|disclaimer|warning|consent|form|dropdown|checkbox|intake|em-dash" CLAUDE.md AGENTS.md lessons.md docs/*.md 2>/dev/null | head -20
+```
+
+- **Personas:** name 2-5 real user types with what each knows and does not know. Pair each with
+  a seed account if the seed command creates one.
+- **Core value:** the one capability that makes the product worth using, in the team's own
+  words (README, landing copy, the user's statements), and its states (available once signed
+  in, not set up, in progress, working and current, needs attention). Quote the source.
+- **Critical tasks:** the tasks where a use error causes harm, lost work or a blocked user
+  (sign-in, payment, a data import, a consent decision, anything irreversible). Write each as
+  `task (the person's goal) | possible use error | harm | severity 1-4`. Confirm the list with
+  the user before writing it.
+- **Recheck window:** the shortest time after which the app re-checks a session, lease or owner
+  on return (for example a 30 s receipt). Quote the file:line it came from. Unknown → omit.
+- **Copy & intake rules:** quote each rule VERBATIM with its source (`CLAUDE.md:12`,
+  `lessons.md:40`). Never paraphrase, tighten or extend a rule here; an interpretation of
+  yours is a proposal for the user, not a rule.
+
 ### For `dcr`:
 
 ```bash
@@ -316,7 +369,7 @@ From the signals, record in the generated `## Repo Config`:
 ## Step 4: Check for Existing Local Files
 
 ```bash
-ls .claude/skills/whats-next/SKILL.md .claude/skills/qa/SKILL.md .claude/skills/ux/SKILL.md .claude/skills/dcr/SKILL.md .claude/skills/docs-sync/SKILL.md .claude/skills/release/SKILL.md 2>/dev/null
+ls .claude/skills/whats-next/SKILL.md .claude/skills/qa/SKILL.md .claude/skills/ux/SKILL.md .claude/skills/dcr/SKILL.md .claude/skills/docs-sync/SKILL.md .claude/skills/release/SKILL.md .claude/skills/human-factors/SKILL.md 2>/dev/null
 ls .claude/commands/whats-next.md .claude/commands/qa.md .claude/commands/ux.md .claude/commands/dcr.md .claude/commands/docs-sync.md .claude/commands/release.md 2>/dev/null
 ```
 
@@ -354,7 +407,7 @@ grep -q 'Generated by /jacked-setup' .claude/commands/<target>.md 2>/dev/null &&
 - If BOTH are current-format `STANDALONE` skills: ask conversationally: "Both `/qa` and `/ux` already exist. Replace with fresh versions?"
 - If yes → generate both; if no → skip both. Never generate one without the other.
 
-**For non-paired targets (`whats-next`, `dcr`, `docs-sync`, `release`):** if the skill **or** a legacy command file already exists:
+**For non-paired targets (`whats-next`, `dcr`, `docs-sync`, `release`, `human-factors`):** if the skill **or** a legacy command file already exists:
 - **If it is `OLD_FORMAT`, or a `JACKED_LEGACY` `.claude/commands/<target>.md` exists**: Warn — "⚠️ Your existing `/<target>` is the old format that depends on jacked being installed on every developer's machine. Regenerating makes it a single standalone skill." Ask: "Regenerate now?"
 - **If `STANDALONE`**: Ask conversationally: "A `/<target>` already exists. Replace with a fresh version?"
 - If yes → proceed; if no → skip that target, move to next (if doing `all`)
@@ -524,6 +577,20 @@ Start ALL of these before browser QA — a frontend pointed at a dead backend fa
 ## Credential Hints
 <variable names from env files, or "none found — ask user if login required">
 
+<!-- People-and-flow slots: emit each ONLY when the analysis found evidence for it. -->
+## Personas
+| Persona | Knows | Does not know | Device and setting | Seed account |
+|---------|-------|---------------|--------------------|--------------|
+
+## Seed Accounts
+<the command that creates test accounts on a LOCAL instance, with its flags AND its database target named explicitly (host, port and database) in the variable that seed reads: read the seed's source first (most ORMs read only `DATABASE_URL`; node-postgres lets a connection string beat `PG*`) and check it does not load a dotfile with override. E.g. `DATABASE_URL=postgres://127.0.0.1:55432/app_qa npm run db:seed`>
+
+## Recheck Window
+<e.g. "30 s (owner receipt lifetime, components/prep/owner-recheck.tsx:14)">
+
+## Copy & Intake Rules
+<each rule quoted VERBATIM with its source, e.g. `CLAUDE.md:12`: "..." — never paraphrased>
+
 ## Framework-Specific Checks
 <generated based on detected framework, e.g.:>
 - React: Verify key props on list items, check useEffect cleanup, test controlled inputs
@@ -571,6 +638,20 @@ Start ALL of these before browser QA — a frontend pointed at a dead backend fa
 ## Credential Hints
 <variable names from env files, or "none found — ask user if login required">
 
+<!-- People-and-flow slots: emit each ONLY when the analysis found evidence for it. -->
+## Personas
+| Persona | Knows | Does not know | Device and setting | Seed account |
+|---------|-------|---------------|--------------------|--------------|
+
+## Seed Accounts
+<the command that creates test accounts on a LOCAL instance, with its flags AND its database target named explicitly (host, port and database) in the variable that seed reads: read the seed's source first (most ORMs read only `DATABASE_URL`; node-postgres lets a connection string beat `PG*`) and check it does not load a dotfile with override. E.g. `DATABASE_URL=postgres://127.0.0.1:55432/app_qa npm run db:seed`>
+
+## Recheck Window
+<e.g. "30 s (owner receipt lifetime, components/prep/owner-recheck.tsx:14)">
+
+## Copy & Intake Rules
+<each rule quoted VERBATIM with its source, e.g. `CLAUDE.md:12`: "..." — never paraphrased>
+
 ## UX Focus Areas
 <emphasis based on stack — e.g. "Tailwind: verify responsive breakpoints (375px, 768px, 1280px)" or "Next.js: test hydration boundaries, client/server component interactions" or "Nav changes: emphasize Discoverability aspect across all agents">
 
@@ -583,12 +664,70 @@ Start ALL of these before browser QA — a frontend pointed at a dead backend fa
 [Engine body from `~/.claude/skills/ux/SKILL.md` embedded here — everything after its `<!-- ENGINE -->` line]
 ```
 
+When you generate the qa or ux target, also copy the human-factors sidecar, because their
+continuity checks read the repo copy first and cloners may not have jacked:
+`mkdir -p .claude/skills/human-factors && cp ~/.claude/skills/human-factors/continuity.js .claude/skills/human-factors/continuity.js`.
+
+### human-factors standalone template:
+
+```markdown
+---
+name: human-factors
+description: "Human factors probes: tab return, Back/Forward, first frame, refusal and empty branches, vendor handoffs, driven cognitive walkthrough of critical tasks. (repo)"
+---
+# Generated by /jacked-setup — <date> | Template v2 | Engine: jacked v<VERSION>
+# Standalone — no dependencies except the continuity.js sidecar (see below). Commit this file. To update: uv tool install --upgrade claude-jacked && jacked install && /jacked-setup human-factors
+
+## Repo Config
+
+- **Project**: <name>
+- **Browser Tool**: <Playwright MCP|Chrome DevTools MCP|none detected>
+- **Dev Server Port**: <port, or "auto-detect">
+- **Sidecar**: `~/.claude/skills/human-factors/continuity.js` (installed by `jacked install`; copy it to `.claude/skills/human-factors/continuity.js` for cloners without jacked)
+
+## Personas
+| Persona | Knows | Does not know | Device and setting | Seed account |
+|---------|-------|---------------|--------------------|--------------|
+
+## Core Value
+<the capability that makes the product worth using, quoted from its source, and its states>
+
+## Critical Tasks
+| Task (person's goal) | Possible use error | Harm | Severity (1-4) |
+|----------------------|--------------------|------|----------------|
+
+## Seed Accounts
+<the command that creates test accounts on a LOCAL instance, with its database target named explicitly (host, port AND database); never rely on a default port or database>
+
+## Recheck Window
+<shortest re-check time on tab return, with its file:line source>
+
+## Vendor Handoffs
+| Vendor | Entry point (file:line) | Sandbox / test accounts |
+|--------|-------------------------|-------------------------|
+
+## Copy & Intake Rules
+<each rule quoted VERBATIM with its source — never paraphrased>
+
+<!-- Staleness fingerprint — the engine compares these against the live repo on each run -->
+- **Generated at commit**: <git rev-parse HEAD from Step 2>
+- **Detected stack**: <manifest set from Step 2 tech-stack detection>
+
+<!-- ENGINE — DO NOT EDIT BELOW THIS LINE -->
+---
+[Engine body from `~/.claude/skills/human-factors/SKILL.md` embedded here — everything after its `<!-- ENGINE -->` line]
+```
+
+When you generate this target, also copy the sidecar so the repo copy works without jacked:
+`cp ~/.claude/skills/human-factors/continuity.js .claude/skills/human-factors/continuity.js`, and
+copy `references/walkthrough.md` to `.claude/skills/human-factors/references/walkthrough.md`.
+
 ### dcr standalone template:
 
 ```markdown
 ---
 name: dcr
-description: "Parallel recursive review — selects relevant lenses, spawns focused reviewers per wave until all selected lenses pass clean. (repo)"
+description: "Risk-tiered multi-lens review - the SMALL/MEDIUM/LARGE tier sets reviewer count and agent budget (4/8/16), findings are validated before fixing, and the run stops after two waves by default. (repo)"
 ---
 # Generated by /jacked-setup — <date> | Template v2 | Engine: jacked v<VERSION>
 # Commit this file. Its LARGE-tier, Codex, and conditional sections read ~/.claude/skills/dcr/references/ from the jacked install. To update: uv tool install --upgrade claude-jacked && jacked install && /jacked-setup dcr
@@ -726,7 +865,7 @@ If a legacy `.claude/commands/<target>.md` was migrated and deleted, add a line:
 Migrated from the old dual-file format — deleted the `JACKED_LEGACY` `.claude/commands/<target>.md` (say whether its `## Repo Config` was carried over or rebuilt from discovery). Commit the deletion.
 ```
 
-If generating `all`, list all six results together (`whats-next`, `qa`, `ux`, `dcr`, `docs-sync`, `release`).
+If generating `all`, list all seven results together (`whats-next`, `qa`, `ux`, `dcr`, `docs-sync`, `release`, `human-factors`).
 
 **After generation, run a .gitignore check:**
 ```bash
