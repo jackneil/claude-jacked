@@ -98,6 +98,17 @@ _DIRECT_GIT = _direct_git_folder()
 if _DIRECT_GIT is not None:
     os.environ["PATH"] = os.pathsep.join([str(_DIRECT_GIT), os.environ.get("PATH", "")])
 
+# A developer or a test rig can set a proxy (the rigs here set HTTPS_PROXY to a
+# dead port to block the network). A client that reads it (websockets 17
+# does, also for ws://) then sends a connection to a test server on 127.0.0.1
+# to that proxy, and the test fails with "Connection refused" (found
+# 2026-11-29). A loopback connection never goes through a proxy, so the
+# loopback names go on NO_PROXY. A test of proxy handling sets or deletes
+# NO_PROXY itself (tests/unit/service/test_loopback.py).
+for _var in ("NO_PROXY", "no_proxy"):
+    _names = [name.strip() for name in os.environ.get(_var, "").split(",") if name.strip()]
+    os.environ[_var] = ",".join(_names + [name for name in ("127.0.0.1", "localhost", "::1") if name not in _names])
+
 from jacked.credentials.models import (  # noqa: E402
     CredentialIdentity,
     IdentityAxis,
