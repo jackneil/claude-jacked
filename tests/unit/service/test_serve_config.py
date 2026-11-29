@@ -147,7 +147,9 @@ def test_a_bind_error_that_is_not_about_the_address_counts_as_this_machine(monke
     assert serve_config.can_bind("100.64.0.9") is True
     assert serve_config.can_bind("100.64.0.9") is True
     lines = [r.getMessage() for r in caplog.records if r.name == "jacked.service.serve_config"]
-    assert len(lines) == 1 and f"({code})" in lines[0]
+    # The log names the error as the OS does: errno.errorcode gives the
+    # WSA name on Windows (WSAEADDRINUSE).
+    assert len(lines) == 1 and f"({errno.errorcode[number]})" in lines[0]
     assert "100.64" not in lines[0]
 
 

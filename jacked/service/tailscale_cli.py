@@ -152,7 +152,7 @@ def cli_fix_steps(*, refused=()) -> list[dict] | None:
     return mac_fix_steps()
 
 
-def cli_fix(*, refused=()) -> str:
+def cli_fix(*, refused=(), platform: str | None = None) -> str:
     """How to give jacked a tailscale CLI that it runs, in the words of the card and the log.
 
     The text names /usr/local/bin, which is in the service PATH of each POSIX
@@ -163,22 +163,26 @@ def cli_fix(*, refused=()) -> str:
     refused (:func:`refused_categories`). Then the fix is to reinstall
     Tailscale, and never a launcher, a script or a link (ruling R5-b). Each
     sentence names only a category that jacked read (PR2-A rule 6).
+    ``platform`` is ``sys.platform`` unless a caller names one.
 
-    >>> cli_fix(refused=[CHANGEABLE]).startswith("reinstall Tailscale from a trusted source")
+    >>> cli_fix(refused=[CHANGEABLE], platform="linux").startswith("reinstall Tailscale from a trusted source")
     True
-    >>> cli_fix(refused=[MISSING])
+    >>> cli_fix(refused=[MISSING], platform="linux")
     'reinstall Tailscale: the file that the CLI runs is not there or cannot be read'
+    >>> cli_fix(refused=[MISSING], platform="win32")
+    'reinstall Tailscale, so that its CLI is in Program Files'
     """
-    if sys.platform == "win32":
+    platform = platform or sys.platform
+    if platform == "win32":
         return "reinstall Tailscale, so that its CLI is in Program Files"
     if not refused:
-        return _mac_fix() if sys.platform == "darwin" else "put the tailscale CLI, or a link to it, in /usr/local/bin"
+        return _mac_fix() if platform == "darwin" else "put the tailscale CLI, or a link to it, in /usr/local/bin"
     gone = "the file that the CLI runs is not there or cannot be read"
     if CHANGEABLE not in refused and SCRIPT not in refused:
         return f"reinstall Tailscale: {gone}"
     how = (
         "with the Mac App Store or the Tailscale installer package, so that root owns the app"
-        if sys.platform == "darwin"
+        if platform == "darwin"
         else "with the package manager of this system, so that root owns the tailscale CLI and each folder above it"
     )
     sentences = [f"reinstall Tailscale from a trusted source, {how}"]

@@ -22,6 +22,7 @@ before it:
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from typing import NamedTuple
 
@@ -105,14 +106,16 @@ def standalone_app(script: str) -> str | None:
         return None
     commands = [line for line in lines[1:] if line and not line.startswith("#")]
     match = _LAUNCH.fullmatch(commands[0]) if len(commands) == 1 else None
-    if match is None or os.path.normpath(match.group(2)) != match.group(2):
+    # A launcher script is POSIX shell, so its path is a POSIX path on every
+    # system (os.path.normpath writes backslashes on Windows).
+    if match is None or posixpath.normpath(match.group(2)) != match.group(2):
         return None
     return match.group(2)
 
 
 def _in_store(path: str) -> str | None:
     """``path`` when it is a normalized path in :data:`NIX_STORE`, else None."""
-    return path if path.startswith(NIX_STORE.rstrip("/") + "/") and os.path.normpath(path) == path else None
+    return path if path.startswith(NIX_STORE.rstrip("/") + "/") and posixpath.normpath(path) == path else None
 
 
 def _store_path(quoted: str) -> str | None:
