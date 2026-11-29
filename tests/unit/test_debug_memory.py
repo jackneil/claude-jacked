@@ -253,14 +253,19 @@ def test_tracing_stops_by_itself_at_the_limit_and_logs_it(debug_client, monkeypa
 
     monkeypatch.setattr(memory_report, "TRACE_LIMIT_SECONDS", 0.2)
     assert debug_client.post(TRACE).json()["active"] is True
+
+    def stops():
+        return [r for r in caplog.records if "stopped by itself" in r.getMessage()]
+
+    # The timer thread stops the trace under the lock and logs after it, so the
+    # trace can be off before the line exists (Windows CI, 2026-11-29): wait for both.
     deadline = time.monotonic() + 10
-    while tracemalloc.is_tracing() and time.monotonic() < deadline:
+    while (tracemalloc.is_tracing() or not stops()) and time.monotonic() < deadline:
         time.sleep(0.05)
 
     assert not tracemalloc.is_tracing()
-    stops = [r for r in caplog.records if "stopped by itself" in r.getMessage()]
-    assert len(stops) == 1
-    assert stops[0].levelno == logging.WARNING
+    assert len(stops()) == 1
+    assert stops()[0].levelno == logging.WARNING
     tracing = debug_client.get(MEMORY).json()["tracing"]
     assert tracing["active"] is False
     assert tracing["started_at"] is None
