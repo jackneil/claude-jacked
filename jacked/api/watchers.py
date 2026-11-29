@@ -19,6 +19,25 @@ from jacked.api.websocket import WebSocketRegistry
 from jacked.session_ancestry import session_processes_running, tracked_pid
 from jacked.web.database import MAX_SESSION_STALENESS_MINUTES
 
+
+async def _in_thread(fn: Callable[..., Any], *args: Any) -> Any:
+    """``asyncio.to_thread``, but a cancel waits for the thread to end before it goes up.
+
+    No one can stop a thread. A cancelled loop closes its connection at once,
+    and the lifespan closes the database after the drain, so a read that still
+    runs would use a closed connection: sqlite3 then crashes the process
+    (Ubuntu CI, 2026-11-29). The wait is as long as the one read.
+    """
+    future = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+    try:
+        return await asyncio.shield(future)
+    except asyncio.CancelledError:
+        await asyncio.wait({future})
+        if not future.cancelled():
+            future.exception()  # the cancel is the answer; this marks an error of the read as read
+        raise
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -134,9 +153,9 @@ async def _watch_database(app, db_obj, spec: _WatchSpec) -> None:
     log = _WatchLog(spec.name)
 
     async def _cycle() -> None:
-        if state["seeded"] and await asyncio.to_thread(_data_version) == state["version"]:
+        if state["seeded"] and await _in_thread(_data_version) == state["version"]:
             return
-        version, current = await asyncio.to_thread(_read)
+        version, current = await _in_thread(_read)
         state["version"] = version
         if not state["seeded"]:
             events = list(spec.seed_events) if state["seed_failed"] else []
@@ -258,7 +277,7 @@ async def logs_watch_loop(app, interval: int = 3):
     try:
         while await next_tick("logs_watch", interval):
             try:
-                dv = await asyncio.to_thread(
+                dv = await _in_thread(
                     lambda: conn.execute("PRAGMA data_version").fetchone()[0]
                 )
                 if dv == last_data_version:
@@ -267,7 +286,7 @@ async def logs_watch_loop(app, interval: int = 3):
 
                 changed_tables = []
                 for table in last_max_ids:
-                    cur_max = await asyncio.to_thread(lambda t=table: _get_max_id(t))
+                    cur_max = await _in_thread(lambda t=table: _get_max_id(t))
                     if cur_max != last_max_ids[table]:
                         changed_tables.append(table)
                         last_max_ids[table] = cur_max
@@ -416,7 +435,7 @@ async def process_alive_sweeper_loop(app, interval: int = 60):
     try:
         while await next_tick("process_alive_sweeper", interval):
             try:
-                stale = await asyncio.to_thread(db_obj.get_stale_open_sessions)
+                stale = await _in_thread(db_obj.get_stale_open_sessions)
                 if not stale:
                     continue
 
@@ -425,18 +444,18 @@ async def process_alive_sweeper_loop(app, interval: int = 60):
                 no_pid_sessions = [s for s in stale if tracked_pid(s) is None]
 
                 # PID-tracked: one batched liveness + identity check.
-                running = await asyncio.to_thread(
+                running = await _in_thread(
                     session_processes_running, pid_sessions
                 )
                 for sess, state in zip(pid_sessions, running):
                     if state is None:
                         continue
                     if state:
-                        await asyncio.to_thread(
+                        await _in_thread(
                             db_obj.heartbeat_session, sess["session_id"]
                         )
                     else:
-                        await asyncio.to_thread(
+                        await _in_thread(
                             db_obj.end_session_account, sess["session_id"]
                         )
                         logger.info(
@@ -447,11 +466,11 @@ async def process_alive_sweeper_loop(app, interval: int = 60):
 
                 # Non-PID: old heuristic fallback
                 if no_pid_sessions:
-                    alive = await asyncio.to_thread(_any_claude_process_alive)
+                    alive = await _in_thread(_any_claude_process_alive)
                     if alive:
-                        await asyncio.to_thread(db_obj.bump_all_stale_sessions)
+                        await _in_thread(db_obj.bump_all_stale_sessions)
                     else:
-                        await asyncio.to_thread(db_obj.close_dead_sessions)
+                        await _in_thread(db_obj.close_dead_sessions)
 
             except Exception as e:
                 logger.warning("Process sweeper error: %s", e)
