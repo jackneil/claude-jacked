@@ -19,7 +19,6 @@ import os
 
 import pytest
 
-
 def isolate_windows_profile(monkeypatch, root):
     """Point APPDATA into ``root`` for the rest of the test.
 

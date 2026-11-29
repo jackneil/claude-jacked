@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 # would snapshot the original Lock at import time and miss every subsequent
 # rebind — silently reintroducing the "bound to a different event loop" bug
 # after the first tray restart. Do NOT auto-tidy this back to a from-import.
+from jacked.api import threaded_json
 from jacked.api.project_paths import (
     LinkOutsideProject,
     ProjectRefused,
@@ -127,7 +128,9 @@ def list_recorded_projects(request: Request):
 
     The installations overview gives only the 20 most recent projects. This
     list has no limit. It reads only the database, never a project folder.
-    No database, or a read that fails, gives an empty list.
+    No database, or a read that fails, gives an empty list. An answer that
+    cannot be encoded is an error, not an empty list: the encoding is after
+    the ``try``.
     """
     from jacked.web.project_activity import list_recorded_projects as _recorded
 
@@ -135,10 +138,11 @@ def list_recorded_projects(request: Request):
     if db is None:
         return {"projects": []}
     try:
-        return {"projects": _recorded(db)}
+        projects = _recorded(db)
     except Exception:
         logger.exception("Could not read the recorded projects")
         return {"projects": []}
+    return threaded_json.json_response({"projects": projects})
 
 
 @router.get("/claude-settings/project-permissions")
@@ -219,7 +223,7 @@ async def set_project_permissions(body: ProjectPermissionsRequest, request: Requ
                     )
 
     async with _project_settings_lock:
-        settings = _read_project_settings(str(resolved))
+        settings = await asyncio.to_thread(_read_project_settings, str(resolved))
         if "permissions" not in settings:
             settings["permissions"] = {}
         if body.allow is not None:
@@ -328,7 +332,7 @@ async def add_permission_rule(body: AddRuleRequest, request: Request):
         if link_error:
             return link_error
         async with _project_settings_lock:
-            settings = _read_project_settings(str(resolved))
+            settings = await asyncio.to_thread(_read_project_settings, str(resolved))
             if "permissions" not in settings:
                 settings["permissions"] = {}
             rules = settings["permissions"].get(body.list_name, [])
@@ -345,7 +349,7 @@ async def add_permission_rule(body: AddRuleRequest, request: Request):
     else:
         async with _features_mod._settings_lock:
             try:
-                settings = _read_settings_json()
+                settings = await asyncio.to_thread(_read_settings_json)
             except SettingsUnreadableError:
                 # A corrupt global settings.json: refuse to add the rule rather
                 # than clobber the user's real permissions with a fresh file.

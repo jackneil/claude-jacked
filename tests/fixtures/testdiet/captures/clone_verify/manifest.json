@@ -1,0 +1,21 @@
+{
+ "date": "2026-11-28",
+ "pytest": "9.0.3",
+ "python": "3.12.12",
+ "scenarios": {
+  "fresh-clone-shift": {
+   "exit": [
+    0
+   ],
+   "output_sha256": [
+    "37150371112588828ef4ef203d07a8d5ef71599160957506e702b5c10d5941dc"
+   ],
+   "outputs": [
+    "fresh-clone-shift.0.txt"
+   ],
+   "sha256": "da2dc90890fc8ac2e5750c4ad1deb891b05b7e71866440fdb8dd75c88de5c610"
+  }
+ },
+ "script": "tests/fixtures/testdiet/capture_runs.py",
+ "system": "Darwin arm64"
+}

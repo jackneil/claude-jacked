@@ -689,6 +689,7 @@ def _denied_decision(db, audit: str, host: str = TAILNET_IP) -> None:
 
     request = SimpleNamespace(
         client=SimpleNamespace(host=host),
+        headers={},  # remote_access.request_is_local reads the forwarding headers.
         app=SimpleNamespace(state=SimpleNamespace(db=db)),
     )
     allowed, _reason, _host = mutation_gate.mutation_decision(request, audit=audit)

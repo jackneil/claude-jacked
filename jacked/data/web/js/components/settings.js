@@ -1956,7 +1956,7 @@ function _renderPermissionsSection(permissions) {
             ? items.map((rule, i) => `
                 <div class="flex items-center justify-between py-1.5 px-2 bg-slate-800 rounded text-sm group">
                     <code class="text-slate-200 text-xs font-mono truncate">${escapeHtml(rule)}</code>
-                    <button class="perm-remove-btn opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 transition-opacity transition-colors ml-2 flex-shrink-0"
+                    <button class="perm-remove-btn opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 transition ml-2 flex-shrink-0"
                             data-list="${listName}" data-index="${i}" title="Remove">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                     </button>

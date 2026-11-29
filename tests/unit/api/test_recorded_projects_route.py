@@ -66,3 +66,31 @@ def test_a_database_that_fails_gives_an_empty_list_and_logs(caplog):
     assert response.status_code == 200
     assert response.json() == {"projects": []}
     assert "recorded projects" in caplog.text
+
+
+def test_an_answer_that_cannot_be_encoded_is_an_error_not_an_empty_list(monkeypatch, caplog):
+    """Only a failed read gives the empty list; a failed encode is a server error."""
+    from jacked.api.error_handlers import value_error_handler
+    from jacked.api.main import general_exception_handler
+
+    # NaN is not JSON: the encoder refuses it with a ValueError.
+    monkeypatch.setattr(
+        "jacked.web.project_activity.list_recorded_projects", lambda db: [float("nan")]
+    )
+
+    bare = TestClient(_client(object()).app, raise_server_exceptions=False)
+    with caplog.at_level("ERROR"):
+        response = bare.get("/api/claude-settings/projects")
+    assert response.status_code == 500
+    assert "Could not read the recorded projects" not in caplog.text
+
+    # With the service's handlers it is a server fault (500 from the general
+    # handler), not the 400 that the ValueError handler gives for bad input.
+    app = FastAPI()
+    app.add_exception_handler(ValueError, value_error_handler)
+    app.add_exception_handler(Exception, general_exception_handler)
+    app.state.db = object()
+    app.include_router(permissions.router, prefix="/api")
+    served = TestClient(app, raise_server_exceptions=False).get("/api/claude-settings/projects")
+    assert served.status_code == 500
+    assert served.json()["error"]["code"] == "INTERNAL_ERROR"

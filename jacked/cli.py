@@ -27,10 +27,12 @@ from rich.panel import Panel
 from jacked.dcr_settings import EFFORT_CHOICES as _DCR_EFFORT_CHOICES
 from jacked.dcr_settings import ENGINE_CHOICES as _DCR_ENGINE_CHOICES
 from jacked.issues_cli import issues_group
+from jacked.testdiet.commands import recorder_group
 from jacked.provider_cli import grok_group, provider_db as _codex_db
 from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnreadable
 from jacked.memory.settings_io import read_settings as _read_settings_strict
 from jacked.service import REPLACEMENT_READY_TIMEOUT
+from jacked import retired_integrity  # the files of the retired settings integrity check (#99i)
 
 
 # Windows legacy consoles (cp1252 / cp437 OEM) can't encode glyphs like → or −;
@@ -180,11 +182,11 @@ def _maybe_prompt_first_run(ctx) -> None:
     banner and (interactively) offer to run it now.
 
     Fires only for a human at an interactive terminal — never for the hook /
-    update-status shims (names starting with ``_``), for ``install`` itself, or
+    update-status shims (names starting with ``_``), for ``install``, ``tests``, or
     for any non-TTY caller (scripts, CI, Claude Code hooks, the test runner), so
     it can't corrupt automated stdout/stderr."""
     sub = ctx.invoked_subcommand
-    if sub and (sub.startswith("_") or sub == "install"):
+    if sub and (sub.startswith("_") or sub in ("install", "tests")):
         return
     if not _is_interactive_tty():
         return
@@ -5018,7 +5020,6 @@ def _run_install(
             console.print("[dim][-][/dim] Removed gatekeeper prompt file (feature retired)")
         except Exception:
             pass
-    from jacked import retired_integrity  # the files of the retired settings integrity check (#99i)
     retired_integrity.report_removal(home, console)
 
     # Install skills — iterate all skills/*/SKILL.md in data root
@@ -6290,7 +6291,6 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     if ref_path.exists():
         ref_path.unlink()
         console.print("[green][OK][/green] Removed jacked reference doc")
-    from jacked import retired_integrity  # the files of the retired settings integrity check (#99i)
     retired_integrity.report_removal(home, console)
 
     # Remove only jacked-installed agents (not the whole directory!)
@@ -7013,8 +7013,8 @@ def dcr_engine_clear():
         console.print("[dim](No config file was present.)[/dim]")
 
 
-main.add_command(issues_group)
-main.add_command(grok_group)
+for _group in (issues_group, grok_group, recorder_group):
+    main.add_command(_group)
 
 
 @main.group(name="memory")

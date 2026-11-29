@@ -40,6 +40,14 @@ function usageTextClass(colorClass) {
 }
 
 /**
+ * Note a time (epoch ms) at which the rendered markup changes
+ * (noteTimeBoundary, utils.js). A no-op where utils.js is not loaded.
+ */
+function _usageNoteBoundary(ms) {
+    if (typeof noteTimeBoundary === 'function') noteTimeBoundary(ms);
+}
+
+/**
  * Render a usage bar.
  * @param {number} percentage - Usage percentage (0-100).
  * @param {string} resetTime - ISO timestamp or human-readable reset time string.
@@ -68,10 +76,23 @@ function renderUsageBar(percentage, resetTime, elapsedFraction, label, opts) {
     const colorClass = usageColorClass(pct);
     const pctColor = usageTextClass(colorClass);
 
+    // The reset time: the reset text, the reason and the marker change there.
+    const resetMs = resetTime ? new Date(resetTime).getTime() : NaN;
+    if (Number.isFinite(resetMs)) _usageNoteBoundary(resetMs);
+
     let markerHtml = '';
-    if (elapsedFraction !== null && elapsedFraction !== undefined && elapsedFraction >= 0 && elapsedFraction <= 1) {
-        const markerPos = (elapsedFraction * 100).toFixed(1);
-        markerHtml = `<div class="elapsed-marker" style="left: ${markerPos}%"></div>`;
+    const markerLeft = elapsedMarkerLeft(elapsedFraction);
+    if (markerLeft !== null) {
+        const markerPos = markerLeft.slice(0, -1);
+        // The dashboard marker is a time value: data-ts (the reset) and
+        // data-window (the window length) let formatTimeElements() (utils.js)
+        // move it, and the accounts view compares its markup without the
+        // left offset (accounts-gate.js). The compact panel has no formatter.
+        const winSecs = opts && opts.windowSeconds;
+        const timeAttrs = !compact && Number.isFinite(resetMs) && Number(winSecs) > 0
+            ? ` data-ts="${resetMs}" data-fmt="elapsed" data-window="${Number(winSecs)}"`
+            : '';
+        markerHtml = `<div class="elapsed-marker" style="left: ${markerPos}%"${timeAttrs}></div>`;
     }
 
     let resetDisplay = resetTime ? formatResetTime(resetTime) : '';
@@ -153,73 +174,6 @@ function renderUsageBar(percentage, resetTime, elapsedFraction, label, opts) {
     `;
 }
 
-// ---------------------------------------------------------------------------
-// Window lengths and the elapsed ("now") marker
-// ---------------------------------------------------------------------------
-
-/**
- * The account fields of each usage window, keyed like the server's
- * acct.windows object. seconds is the length a payload from an older server
- * implies (it sends no windows object): 5 hours and 7 days.
- */
-const USAGE_WINDOW_FIELDS = {
-    five_hour: { value: 'cached_usage_5h', reset: 'cached_5h_resets_at', seconds: 5 * 3600, short: '5h', long: '5-hour' },
-    seven_day: { value: 'cached_usage_7d', reset: 'cached_7d_resets_at', seconds: 7 * 86400, short: '7d', long: '7-day' },
-};
-
-/** The fields of a window key, or null for a key that is not a window. */
-function _usageWindowFields(windowKey) {
-    return Object.prototype.hasOwnProperty.call(USAGE_WINDOW_FIELDS, windowKey)
-        ? USAGE_WINDOW_FIELDS[windowKey]
-        : null;
-}
-
-/** The server's facts about one window of an account (acct.windows[key]):
- *  {state, temporary, seconds, note}, or null when the payload has none. */
-function _usageWindowInfo(acct, windowKey) {
-    const win = acct && acct.windows && acct.windows[windowKey];
-    return win && typeof win === 'object' ? win : null;
-}
-
-/**
- * Fraction of a usage window that has elapsed, for the white "now" marker.
- * @param {string} resetsAt - ISO timestamp when the window resets.
- * @param {number} windowSeconds - Length of the window in seconds.
- * @param {number} [nowMs] - Current time in ms (tests).
- * @returns {number|null} 0-1 fraction elapsed; null when there is no reset,
- *   the reset is already past (a lapsed window has no "now" marker to draw),
- *   or the window length is missing or not positive.
- */
-function computeElapsedFraction(resetsAt, windowSeconds, nowMs) {
-    if (!resetsAt) return null;
-    const seconds = Number(windowSeconds);
-    if (!Number.isFinite(seconds) || seconds <= 0) return null;
-    const resetMs = new Date(resetsAt).getTime();
-    if (!Number.isFinite(resetMs)) return null;
-    const windowMs = seconds * 1000;
-    const now = (nowMs === undefined || nowMs === null) ? Date.now() : nowMs;
-    const elapsed = (now - (resetMs - windowMs)) / windowMs;
-    if (!Number.isFinite(elapsed) || elapsed >= 1) return null;
-    return Math.max(0, elapsed);
-}
-
-/**
- * Elapsed fraction of an account's 5h or 7d window: its cached reset and the
- * window length the server sent (acct.windows[windowKey].seconds). A payload
- * without a usable length (an older server) uses 5 hours or 7 days.
- * @param {object} acct - Account payload.
- * @param {'five_hour'|'seven_day'} windowKey - The window.
- * @returns {number|null} 0-1 fraction elapsed, or null (no marker).
- */
-function windowElapsed(acct, windowKey) {
-    const fields = _usageWindowFields(windowKey);
-    if (!acct || !fields) return null;
-    const win = _usageWindowInfo(acct, windowKey);
-    const sent = win ? Number(win.seconds) : NaN;
-    const seconds = Number.isFinite(sent) && sent > 0 ? sent : fields.seconds;
-    return computeElapsedFraction(acct[fields.reset], seconds);
-}
-
 /**
  * Render the bar of one model-scoped limit: a per-model entry or the binding
  * model (the Fable weekly limit, a Codex named limit). This is the one path
@@ -231,7 +185,8 @@ function windowElapsed(acct, windowKey) {
  */
 function renderModelBar(model, opts) {
     const m = model || {};
-    return renderUsageBar(m.utilization, m.resets_at, computeElapsedFraction(m.resets_at, m.window_seconds), m.label || 'model', opts);
+    const barOpts = Object.assign({}, opts || {}, { windowSeconds: m.window_seconds });
+    return renderUsageBar(m.utilization, m.resets_at, computeElapsedFraction(m.resets_at, m.window_seconds), m.label || 'model', barOpts);
 }
 
 // ---------------------------------------------------------------------------
@@ -247,6 +202,10 @@ const USAGE_STALE_SECS = 30 * 60;
 function _keeperWhen(epochSecs, nowMs) {
     const d = new Date(epochSecs * 1000);
     const now = (nowMs === undefined || nowMs === null) ? Date.now() : nowMs;
+    // The form changes when the moment comes within 24 hours, and again 24
+    // hours after it.
+    _usageNoteBoundary(d.getTime() - 24 * 3600 * 1000);
+    _usageNoteBoundary(d.getTime() + 24 * 3600 * 1000);
     const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     if (Math.abs(d.getTime() - now) < 24 * 3600 * 1000) return time;
     return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + time;
@@ -255,7 +214,7 @@ function _keeperWhen(epochSecs, nowMs) {
 /** Short local date of a reading ("3:45 PM" today, else "Sep 5"). */
 function _keeperReadDate(epochSecs) {
     const d = new Date(epochSecs * 1000);
-    if (d.toDateString() === new Date().toDateString()) {
+    if (d.toDateString() === new Date(Date.now()).toDateString()) {
         return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     }
     return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
@@ -379,6 +338,7 @@ function windowReason(acct, windowKey, nowMs) {
     // pings a Codex account, so a lapsed Codex window has only its last read.
     const cachedAt = Number(acct.usage_cached_at) || 0;
     const stale = cachedAt > 0 && (now / 1000 - cachedAt) > USAGE_STALE_SECS;
+    if (cachedAt > 0) _usageNoteBoundary((cachedAt + USAGE_STALE_SECS) * 1000 + 1000);
     // The provider accepted the ping and a usage read has not shown the new
     // window yet (#238i): the window is opening. It is not a retry and not
     // a lapsed window, and it holds when the last reading is stale too (a
@@ -402,6 +362,7 @@ function windowReason(acct, windowKey, nowMs) {
     // active start): rendered in the viewer's own zone and locale.
     const next = Number(ks.next_attempt_at) || 0;
     const due = next > 0 && next * 1000 <= now;
+    if (next > 0) _usageNoteBoundary(next * 1000);
     switch (ks.skip_reason) {
         case 'keeper_disabled': return reason('keeper off');
         case 'no_token': return reason('no token, re-auth', 'warn', false, 'no token');
@@ -409,6 +370,7 @@ function windowReason(acct, windowKey, nowMs) {
             // The next active start rides its own field: next_attempt_at is
             // a retry deadline the keeper honors across restarts.
             const until = Number(ks.paused_until) || 0;
+            if (until > 0) _usageNoteBoundary(until * 1000);
             return until && until * 1000 > now
                 ? reason('paused until ' + _keeperWhen(until, now), 'muted', false, 'paused')
                 : reason('paused', 'muted', false, 'paused');
@@ -443,7 +405,10 @@ function windowReason(acct, windowKey, nowMs) {
  * @returns {object} renderUsageBar opts.
  */
 function usageBarOpts(acct, windowKey, base) {
-    const opts = Object.assign({}, base || {}, { reason: windowReason(acct, windowKey) });
+    const opts = Object.assign({}, base || {}, {
+        reason: windowReason(acct, windowKey),
+        windowSeconds: _usageWindowSeconds(acct, windowKey),
+    });
     const win = _usageWindowInfo(acct, windowKey);
     if (win && win.temporary && win.note) opts.hint = String(win.note);
     return opts;
@@ -451,9 +416,16 @@ function usageBarOpts(acct, windowKey, base) {
 
 /**
  * Label and hover text for a provider-reported usage block (acct.usage_block),
- * shared by the dashboard badge and the panel marker. The server drops a block
- * whose reset time has passed. A reading older than the stale threshold adds
- * when it was read, because the verdict is only as new as that reading.
+ * shared by the dashboard badge and the panel marker. A reading older than the
+ * stale threshold adds when it was read, because the verdict is only as new
+ * as that reading.
+ *
+ * The page drops a block at the time that the server drops it
+ * (service/usage_block.py usage_block_of_row): a block with a reset time at
+ * that time, and a block with no reset time when its reading is more than
+ * USAGE_STALE_SECS old. Both times are boundaries, so the badge goes with no
+ * accounts read. A block with no reset time and no read time cannot be dated:
+ * it stays.
  * @param {object} acct - Account payload.
  * @param {number} [nowMs] - Current time in ms (tests).
  * @returns {{label: string, title: string}|null}
@@ -461,14 +433,19 @@ function usageBarOpts(acct, windowKey, base) {
 function usageBlockText(acct, nowMs) {
     const block = acct && acct.usage_block;
     if (!block) return null;
+    const now = (nowMs === undefined || nowMs === null) ? Date.now() : nowMs;
+    const readAt = Number(block.read_at) || 0;
+    const resetMs = block.resets_at ? new Date(block.resets_at).getTime() : NaN;
+    if (Number.isFinite(resetMs) && now >= resetMs) return null;
+    if (!block.resets_at && readAt > 0 && (now / 1000 - readAt) > USAGE_STALE_SECS) return null;
     const label = block.reason === 'spend_limit' ? 'Spend limit reached'
         : block.reason === 'limit_reached' ? 'Limit reached' : 'Usage blocked';
     const provider = usageReporterName(acct);
     const reset = block.resets_at ? formatResetTime(block.resets_at) : '';
     let title = label + '. ' + provider + ' blocks new requests for this account.';
     if (/^resets\s+/i.test(reset)) title += ' The limit ' + reset + '.';
-    const now = (nowMs === undefined || nowMs === null) ? Date.now() : nowMs;
-    const readAt = Number(block.read_at) || 0;
+    if (readAt > 0) _usageNoteBoundary((readAt + USAGE_STALE_SECS) * 1000 + 1000);
+    if (block.resets_at) _usageNoteBoundary(resetMs);
     if (readAt > 0 && (now / 1000 - readAt) > USAGE_STALE_SECS) {
         title += ' Last usage read ' + _keeperReadDate(readAt) + '.';
     }

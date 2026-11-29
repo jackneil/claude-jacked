@@ -279,7 +279,7 @@ dev = [
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.9,<4" },
     { name = "click", specifier = ">=8.0,<9" },
-    { name = "fastapi", specifier = ">=0.100,<1" },
+    { name = "fastapi", specifier = ">=0.130,<1" },
     { name = "httpx", specifier = ">=0.24,<1" },
     { name = "packaging", specifier = ">=23.0,<27" },
     { name = "pillow", specifier = ">=9.0,<14" },

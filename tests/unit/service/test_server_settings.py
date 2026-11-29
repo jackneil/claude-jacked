@@ -54,6 +54,14 @@ def test_every_server_spreads_the_shared_settings():
         assert not overridden, f"{path}:{node.lineno} overrides {overridden}"
 
 
+def test_every_server_serves_the_app_that_runs_the_proxy_header_step():
+    """SERVER_SETTINGS turns off uvicorn's proxy-header step, and the main app
+    runs it (security.SocketPeerMiddleware). Another app would have no step."""
+    for path, node in _server_calls():
+        app = node.args[0] if node.args else next((kw.value for kw in node.keywords if kw.arg == "app"), None)
+        assert isinstance(app, ast.Constant) and app.value == "jacked.api.main:app", f"{path}:{node.lineno}"
+
+
 def test_the_settings_resolve_to_the_sans_io_protocol():
     from uvicorn.protocols.websockets.websockets_sansio_impl import (
         WebSocketsSansIOProtocol,

@@ -10,13 +10,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request, WebSocket, WebSocketDisconnect, status
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from jacked import __version__
 from jacked.api.session_observer import session_observation_loop
 from jacked.api.watchers import (
+    accounts_watch_loop,
     logs_watch_loop,
     process_alive_sweeper_loop,
     session_accounts_watch_loop,
@@ -28,16 +28,18 @@ from jacked.api.usage_monitor import (
     full_sweep_loop,
 )
 from jacked.api.log_capture import server_log_buffer
+from jacked.api.loop_switches import next_tick
 from jacked.api.error_handlers import not_found_handler, value_error_handler
 from jacked.api.provider_slot_sync import sync_provider_slots
+from jacked.api import middleware_stack
 from jacked.api.security import (
-    HostValidationMiddleware,
     build_allowed_origins,
     origin_allowed,
 )
 from jacked.api.websocket import WebSocketRegistry
 from jacked.api.write_gate import MutationRefused, mutation_refused_handler, require_mutation_access
 from jacked.credentials.startup_recovery import recover_pending_switches
+from jacked.service import serve_lifespan
 from jacked.service.issue_queue_refresh import issue_queue_refresh_loop
 
 logger = logging.getLogger(__name__)
@@ -66,8 +68,7 @@ LOG_FILE_BACKUP_COUNT = 3
 
 async def _token_refresh_loop():
     """Background task to refresh tokens every 30 minutes."""
-    while True:
-        await asyncio.sleep(TOKEN_REFRESH_INTERVAL)
+    while await next_tick("token_refresh", TOKEN_REFRESH_INTERVAL):
         await sync_provider_slots()
         try:
             from jacked.web.auth import refresh_all_expiring_tokens
@@ -110,8 +111,7 @@ async def _heal_sweep_loop(app=None):
     would otherwise wait for the next restart. With nothing pending the
     retry returns at once.
     """
-    while True:
-        await asyncio.sleep(HEAL_SWEEP_INTERVAL)
+    while await next_tick("heal_sweep", HEAL_SWEEP_INTERVAL):
         await _retry_pending_switch_recovery(app)
         try:
             from jacked.web.auth import heal_invalid_accounts
@@ -149,7 +149,7 @@ async def _stuck_checking_watchdog_loop(app):
     from jacked.web.auth import reset_stale_checking_accounts
 
     interval = 60
-    while True:
+    while await next_tick("stuck_checking_watchdog"):
         try:
             db = getattr(app.state, "db", None)
             if db is not None:
@@ -214,7 +214,7 @@ async def _profile_backfill_loop(app):
         await asyncio.to_thread(sweep_stale_temp_files, Path.home())
     except Exception as e:  # noqa: BLE001 - a sweep failure must not stop the loop
         logger.warning("Claude config temp sweep failed: %s", type(e).__name__)
-    while True:
+    while await next_tick("profile_backfill"):
         await _profile_backfill_once(app)
         await asyncio.sleep(PROFILE_BACKFILL_RETRY_SECONDS)
 
@@ -316,13 +316,13 @@ async def lifespan(app: FastAPI):
     app.state.port = port
     app.state.allowed_origins = build_allowed_origins(host, port)
     # Keep the CORS layer consistent with the live allowlist: CORSMiddleware
-    # holds a reference to _cors_origins (an import-time env read), while the
+    # holds a reference to middleware_stack.cors_origins (an import-time env read), while the
     # WS gate and CSRF guard evaluate at request time. Refresh in place so an
     # env change between import and startup (e.g. the tray's in-process
     # uvicorn restart) cannot make CORS drift from enforcement. Pinned by
     # test_cors_middleware_honors_in_place_refresh, which fails loudly if a
     # future Starlette stops honoring in-place mutation.
-    _cors_origins[:] = app.state.allowed_origins
+    middleware_stack.cors_origins[:] = app.state.allowed_origins
 
     # Wire server log capture (buffer-only until loop/registry set)
     _log_handler = server_log_buffer.handler
@@ -366,26 +366,20 @@ async def lifespan(app: FastAPI):
             host,
         )
 
-    if app.state.db is not None:
-        # Settle any credential switch an earlier process left pending (a
-        # crash or an upgrade's exec between the journal row and the store
-        # writes). Observation only, under the switch lease, after the log
-        # handlers are attached (so the outcome is in the service log) and
-        # before any poll loop can start a new switch; a failure is logged,
-        # never fatal.
-        try:
-            recovered = await asyncio.to_thread(recover_pending_switches, app.state.db)
-        except Exception as e:  # noqa: BLE001 - startup must continue
-            logger.warning("Pending credential switch recovery failed: %s", type(e).__name__)
-        else:
-            if recovered:
-                logger.info("Settled %d pending credential switch(es)", len(recovered))
+    # Settle any credential switch an earlier process left pending (a
+    # crash or an upgrade's exec between the journal row and the store
+    # writes). Observation only, under the switch lease, after the log
+    # handlers are attached (so the outcome is in the service log) and
+    # before any poll loop can start a new switch; a failure is logged,
+    # never fatal. The heal sweep retries it with the same helper.
+    await _retry_pending_switch_recovery(app)
 
     # Start background tasks
     refresh_task = asyncio.create_task(_token_refresh_loop())
     session_watch_task = asyncio.create_task(session_accounts_watch_loop(app))
     session_observer_task = asyncio.create_task(session_observation_loop(app))
     logs_watch_task = asyncio.create_task(logs_watch_loop(app))
+    accounts_watch_task = asyncio.create_task(accounts_watch_loop(app))
     sweeper_task = asyncio.create_task(process_alive_sweeper_loop(app))
     heal_task = asyncio.create_task(_heal_sweep_loop(app))
     active_poll_task = asyncio.create_task(active_account_poll_loop(app))
@@ -405,6 +399,7 @@ async def lifespan(app: FastAPI):
     logger.info("Started session-accounts watcher (every 3s)")
     logger.info("Started session observation resolver (every 10s)")
     logger.info("Started logs watcher (every 3s)")
+    logger.info("Started accounts and swap log watcher (every 3s)")
     logger.info("Started process-alive sweeper (every 60s)")
     logger.info("Started heal sweep (every 5min)")
     logger.info("Started active account poll loop (60s)")
@@ -440,6 +435,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Analytics module unavailable: %s", e)
 
+    await serve_lifespan.start()  # one tailscale serve check before serving, then the watch
     yield
 
     # Shutdown: a running upgrade first, while the log handlers are still
@@ -460,6 +456,7 @@ async def lifespan(app: FastAPI):
         session_watch_task,
         session_observer_task,
         logs_watch_task,
+        accounts_watch_task,
         sweeper_task,
         heal_task,
         getattr(app.state, "active_poll_task", active_poll_task),
@@ -470,10 +467,7 @@ async def lifespan(app: FastAPI):
         profile_backfill_task,
         issue_queue_task,
     ]
-    if analytics_scan_task is not None:
-        tasks_to_cancel.append(analytics_scan_task)
-    if analytics_monitor_task is not None:
-        tasks_to_cancel.append(analytics_monitor_task)
+    tasks_to_cancel += [t for t in (analytics_scan_task, analytics_monitor_task) if t is not None]
     for task in tasks_to_cancel:
         task.cancel()
         try:
@@ -483,9 +477,9 @@ async def lifespan(app: FastAPI):
         except Exception as e:  # noqa: BLE001 - shutdown must continue
             # A task that died earlier re-raises here. Keep draining so the
             # watchdog stop, log detach and DB close below still run.
-            logger.warning(
-                "Background task failed before shutdown: %s", type(e).__name__
-            )
+            logger.warning("Background task failed before shutdown: %s", type(e).__name__)
+
+    serve_lifespan.stop_watch()
 
     # Let an identity watcher check that is mid-write finish, so a restart
     # does not leave the config lock or a temp file behind.
@@ -547,19 +541,8 @@ app = FastAPI(
     dependencies=[Depends(require_mutation_access)],
 )
 
-_cors_origins = build_allowed_origins(
-    os.environ.get("JACKED_HOST", "127.0.0.1"),
-    int(os.environ.get("JACKED_PORT", "8321")),
-)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-# Outermost: covers HTTP and WebSocket handshakes (DNS-rebinding guard).
-app.add_middleware(HostValidationMiddleware)
+# CORS, the DNS-rebinding guard, the page headers and the socket peer, in order.
+middleware_stack.install(app, web=WEB_DIR.exists())
 
 
 # Fixed client text for exceptions no route handled (#289i); see error_handlers.
@@ -680,49 +663,10 @@ except ImportError:
 
 # --- Static files + SPA catch-all ---
 
-# The pages use inline <script> blocks, inline on* handlers and injected
-# <style> (Tailwind Play, SweetAlert2), so script-src and style-src keep
-# 'unsafe-inline'; nothing needs eval. The policy still stops any script,
-# style, image, frame or connection from another origin, <base> hijacks and
-# plugins (tests/unit/test_web_vendor_scripts.py keeps the pages honest).
-_DOCUMENT_CSP = (
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-    "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
-)
-# The update progress page is framed by the local file the tray writes
-# (update_bootstrap.html), an ancestor frame-ancestors cannot name. It only
-# reads status, so it keeps the CSP without the framing ban.
-_FRAMEABLE_PAGES = frozenset({"/update.html"})
-
 if WEB_DIR.exists():
     _css_dir = WEB_DIR / "css"
     _js_dir = WEB_DIR / "js"
     _assets_dir = WEB_DIR / "assets"
-
-    # No browser cache for static assets: a reinstall then needs no hard refresh.
-    @app.middleware("http")
-    async def no_cache_static(request, call_next):
-        response = await call_next(request)
-        path = request.url.path
-        if path.startswith(("/js/", "/css/")):
-            response.headers["Cache-Control"] = "no-cache, must-revalidate"
-        return response
-
-    @app.middleware("http")
-    async def document_security_headers(request, call_next):
-        """Every HTML page the dashboard serves runs only same-origin code and
-        cannot be framed by another site (clickjacking: a framing page could
-        trick clicks onto account, OAuth or remote-access controls)."""
-        response = await call_next(request)
-        if response.headers.get("content-type", "").startswith("text/html"):
-            framed = request.url.path in _FRAMEABLE_PAGES
-            response.headers["Content-Security-Policy"] = (
-                _DOCUMENT_CSP if framed else _DOCUMENT_CSP + "; frame-ancestors 'none'"
-            )
-            if not framed:
-                response.headers["X-Frame-Options"] = "DENY"
-        return response
 
     if _css_dir.exists():
         app.mount("/css", StaticFiles(directory=_css_dir), name="css")

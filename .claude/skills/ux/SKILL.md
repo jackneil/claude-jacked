@@ -8,7 +8,7 @@ description: "Parallel browser-based UX checks: spawns focused agents to test di
 ## Repo Config
 
 - **Project**: claude-jacked
-- **Stack**: vanilla JS / HTML / CSS dashboard (no framework, no build step), Tailwind 3.4 via the vendored play-CDN script, Chart.js + SweetAlert2 vendored; served by FastAPI from `jacked/data/web/`
+- **Stack**: vanilla JS / HTML / CSS dashboard (no framework, no JS build step), Tailwind 3.4 as prebuilt CSS (`scripts/build_css.sh`), Chart.js + SweetAlert2 vendored; served by FastAPI from `jacked/data/web/`
 - **Browser Tool**: Chrome DevTools MCP (preferred), Playwright MCP, or Claude-in-Chrome (all three configured on this machine)
 - **Dev Server Port**: 8321 (the jacked dashboard, served by the jacked background service; `jacked service status` prints the URL). Do NOT start a second server, and do NOT restart or kill the service.
 - **Component Paths**: `jacked/data/web/js/components/`, shared JS in `jacked/data/web/js/`, page shells (`index.html`, `panel.html`, `update.html`, `update_bootstrap.html`) + CSS under `jacked/data/web/`
@@ -49,6 +49,11 @@ If this command was invoked via a local config wrapper (you see a `## Repo Confi
 - **Component Paths** listed? → Use as focus hints for which pages to prioritize in Step 3. These may be per-app (e.g. ``apps/desktop/src/...` (desktop)``) when the repo has `apps/*/` — treat each app's paths as scoping hints for the app that owns the changed file
 - **Credential Hints** listed? → Use those variable names in Step 4 credential search
 - **UX Focus Areas** listed? → Emphasize those aspects in your test plan across all agents
+- **`## Personas`** listed? → Use them in Step 4 instead of the generic pool
+- **`## Core Value`** listed? → Every agent checks that each page under test shows that capability's current state to each persona, signed out included; a page that hides it is a finding
+- **`## Seed Accounts`** command listed? → In Step 7, run it on the isolated instance (Step 6 gate) instead of searching env files or asking for a login
+- **`## Recheck Window`** set? → Use it (plus 5 s) as the `away()` time in the continuity quick check
+- **`## Copy & Intake Rules`** listed? → Give them verbatim to every agent that checks copy, labels, disclaimers or forms, and flag violations against them
 
 If the config overlay date is more than 90 days old, mention: "Your `/ux` config is over 90 days old — consider running `/jacked-setup ux` to refresh it."
 
@@ -138,6 +143,13 @@ Run `git diff --name-only HEAD` to find UI-relevant files:
 Map changed files to affected pages/flows using file paths and conversation context.
 
 If no UI files changed, tell the user and ask if they still want to proceed.
+
+**Flow-risk trigger:** if a changed file handles sign-in, sessions, drafts, navigation or
+history, offline, consent, or a third-party handoff (OAuth, EHR, payment, email link): grep the
+diff for `visibilitychange`, `pageshow`, `pagehide`, `sessionStorage`, `localStorage`,
+`router.`, `history.`, `redirect`, `authorize`, `window.open`, `setTimeout`, `setInterval`.
+Any hit → also run the `human-factors` skill probes A, B and C on the affected flows, beside
+this review. Announce it in the cross-page analysis.
 
 ### Detect New Features (Discoverability trigger)
 
@@ -229,6 +241,9 @@ If cross-page impact detected:
 
 Select 2-3 personas that match the project's target users. These personas shape HOW agents evaluate their assigned aspects — they don't replace the 7 aspects, they add evaluative bias.
 
+**Repo personas win.** When the repo config has a `## Personas` section, use those personas
+(and their `## Seed Accounts`) instead of the generic pool below, and skip Selection Logic.
+
 ### Persona Pool
 
 | Persona | Mindset | Evaluation Bias |
@@ -300,9 +315,7 @@ local DB with seed/fixture data (`docker compose up`, `manage.py runserver`, `np
 dev`, a `seed`/`migrate` command, `.env.local`); (3) a disposable staging. **Then, BEFORE the
 first write, you are READ-ONLY until you affirmatively confirm ALL of:** (a) **host** is
 `localhost`/`127.0.0.1`/the EXACT preview URL — never the prod domain; (b) **DB** — the running
-PROCESS is on a local/throwaway DB, read from the live process (`ps eww <pid>`,
-`/proc/<pid>/environ`) or an app endpoint, NOT a dotfile (a preview/remote URL alone does NOT
-prove the DB — if you can't read its env, stay read-only); (c) **outbound side-effects** —
+PROCESS is on a local/throwaway DB, PROVED from the live process, NOT a dotfile: call an endpoint that touches the DB, then `lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED` on the listener and its children (`pgrep -P <pid>`) shows its database peer, which must be loopback; the listener on that port must be a database server (`ps -o comm= -p <db pid>`), and `select datname from pg_stat_activity where client_port = <client port>` names the database. A name from an environment read proves only that a variable exists, never where it points. Read environments as variable names only, never values: `perl -0ne 'print +(split /=/)[0], "\n"' /proc/<pid>/environ` (Linux) or `ps eww -o command= -p <pid> | tr ' ' '\n' | sed -nE 's/^([A-Z_][A-Z0-9_]*)=.*/\1/p' | sort -u` (macOS); never print a whole `ps eww` line or `cat` a `.env` file, they hold keys and database passwords. A preview or remote URL alone does NOT prove the DB: if you cannot prove it, stay read-only; (c) **outbound side-effects** —
 email/payment/webhook/third-party integrations are sandboxed or disabled (a local DB won't stop a
 real charge or email blast); (d) **you started it** — a server you merely found listening isn't
 proof. ANY doubt → it's production, stay read-only. **Only once ALL pass: exercise every flow to
@@ -325,6 +338,10 @@ If found, use it. If multiple, ask the user. If none, ask for the URL.
 
 ## Step 7: Check for Login Credentials
 
+**Seed command first.** If the repo config lists `## Seed Accounts`, and the Step 6 gate passed,
+run that command against the isolated instance and use the accounts it prints. Name the database target explicitly (host, port AND database, matching the database the gate proved), and count the rows the seed writes before and after. A seed command picks its database from its own environment or dotfiles, not from the app's, so a targetless seed can land in production even after the gate passed. Do not
+ask the user for a login the repo can create. Never run a seed command against production.
+
 If the app requires authentication to access the areas being tested, search for credentials in `.env` files before asking the user.
 
 **Find the repo root**:
@@ -334,12 +351,12 @@ git rev-parse --show-toplevel 2>/dev/null || pwd
 
 **Scan env files** in priority order — run each grep separately (all are auto-approved, stop at first file with results):
 ```bash
-grep -iE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.local
-grep -iE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.development
-grep -iE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.test
-grep -iE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env
+grep -oE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.local | sed 's/=$//'
+grep -oE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.development | sed 's/=$//'
+grep -oE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env.test | sed 's/=$//'
+grep -oE "^[A-Z_]*(EMAIL|PASSWORD|USERNAME|LOGIN)[A-Z_]*=" .env | sed 's/=$//'
 ```
-Run from the repo root. **Skip any variable whose name starts with `DB_`, `DATABASE_`, `POSTGRES_`, `REDIS_`, `MONGO_`, `S3_`, or `AWS_`** — those are infrastructure credentials, not app login credentials.
+Run from the repo root. These print variable NAMES only. **Skip any name that starts with `DB_`, `DATABASE_`, `PG`, `POSTGRES_`, `MYSQL_`, `REDIS_`, `MONGO_`, `S3_`, `AWS_`, `SMTP_` or `MAIL_`** — those are infrastructure credentials, not app login credentials. Then read the values of the ONE login pair you chose, and nothing else (for example `grep -E '^TEST_USER_(EMAIL|PASSWORD)=' .env.local | cut -d= -f2-`), and put them straight into the browser step.
 
 **Announce what was found** (variable names only, never values):
 - ✓ Found: `TEST_USER_EMAIL` + `TEST_USER_PASSWORD` in `.env.local` — "Using these for login."
@@ -598,6 +615,16 @@ Static aspect scoring isn't enough. For EACH selected persona, pick one realisti
 - [ ] Loading state — is there a distinct loading indicator during async work (not a frozen or blank screen)?
 - [ ] Empty state — when there's no data yet, is there a helpful message and a clear next action (not a bare empty container)?
 - [ ] Error state — when an operation fails, is there a distinct, recoverable error screen (not a silent failure or raw stack trace)?
+- [ ] Refused / empty / partial outcome — make one non-happy outcome happen (seed it, or answer the request with `page.route(...).fulfill`). Does a notice appear IN the viewport that says what happened and what to do next? A silent no-op or a bare "0 found" is a finding.
+
+**Continuity quick check (always on when Playwright or Chrome DevTools MCP is present).** Install
+the `human-factors` sidecar: the repo copy `.claude/skills/human-factors/continuity.js` first, else `~/.claude/skills/human-factors/continuity.js`, else `~/.agents/skills/human-factors/continuity.js` (if none exists, report "continuity checks not run: sidecar missing") with `page.addInitScript({ path })` (Chrome DevTools: `navigate_page` with
+`initScript`) BEFORE `goto`, and add ~400 ms latency to API calls with
+`page.route('**/api/**', ...)` (on localhost a remount is otherwise too fast to see).
+- [ ] First frame — cold load, wait for idle, `__hf.settle()`, `__hf.report()`. `verdicts.firstFrameReplaced` true (a placeholder or signed-out state shown, then replaced) is a finding. Judge each `firstFrameMissing` line: server-known state missing from the first frame is a flash.
+- [ ] Tab return — mid-task (click into the text field, type, tick a box), `__hf.mark()`, start `window.__awayP = __hf.away(<recheck window + 5 s>)` un-awaited (default 35000), wait that long + 100 ms, type `ZZ`, then await it and read `__hf.report()`. `flashOnReturn`, `contentLostOnReturn`, `shiftOnReturn`, `focusLostOnReturn`, `caretMovedOnReturn` or `valueLostOnReturn` true, or `ZZ` not landing in the field, is a finding. A second tab in front does NOT hide the page in automated Chrome; use `away()`.
+- [ ] Back / Forward — leave mid-task twice: through an in-app link (soft) and with a full navigation (hard); press Back, then Forward. Is the work and scroll position still there, and if the product cannot keep it, did BOTH ways of leaving warn? Playwright disables the back-forward cache, so `bfcacheExercised: false` means "not tested", never "pass".
+- [ ] Layout shift — `shifts.unexpectedTotal` counts shifts with no input in the previous 500 ms. Any shift that moves content the user is reading or about to click is a finding.
 
 ### Accessibility
 - [ ] Take a snapshot (accessibility tree) — check semantic structure
@@ -644,7 +671,7 @@ For each expected entry point page:
 
 #### Return Navigation
 - [ ] Is there a visible Back button, breadcrumb, or close affordance?
-- [ ] Does the browser Back button work correctly (no broken history stack)?
+- [ ] Does the browser Back button work correctly (no broken history stack)? (The state-preserving Back / Forward check runs on every page in Robustness & States.)
 - [ ] After completing the primary action, where does the user land? Is it the right place?
 - [ ] Are there cross-links to related features that naturally follow from using this one?
 
@@ -688,6 +715,7 @@ Structure your findings like this:
   - Steps: [how to reproduce]
   - Expected: [what should happen]
   - Actual: [what happens]
+  - Confirmed by acting: [yes — you performed the steps and saw it / no — reasoning or code reading only, so it is a hypothesis]
 
 ### Passed Checks
 - [List what looks good]

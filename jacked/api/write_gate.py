@@ -43,6 +43,10 @@ _OAUTH_STORE_ONLY = (
     "Starts an OAuth flow that only stores the login that the user completes "
     "in the browser. The gate decides whether the flow may activate it."
 )
+_DEBUG_LOOPBACK_ONLY = (
+    "Loopback only, which is stricter than the gate: the debug router gate "
+    "refuses every request that is not local and writes the audit line."
+)
 _NO_RENEWAL = (
     "Reads usage or the profile. For a refused caller the route sets "
     "allow_refresh=False: a 401 is reported, and no token is renewed or imported."
@@ -77,6 +81,14 @@ GATE_SKIPS: dict[tuple[str, str], str] = {
     ("POST", "/api/auth/accounts/{account_id}/refresh-usage"): _NO_RENEWAL,
     ("POST", "/api/auth/accounts/refresh-all-usage"): _NO_RENEWAL,
     ("POST", "/api/auth/accounts/{account_id}/validate"): _NO_RENEWAL,
+    # The debug router gate (jacked.api.routes.debug) answers loopback only and
+    # writes the audit line itself. Without this skip the app-wide gate ran
+    # first and logged an in-scope tailnet request as ALLOWED before the
+    # debug gate refused it.
+    ("POST", "/api/admin/debug/memory/trace"): _DEBUG_LOOPBACK_ONLY,
+    ("DELETE", "/api/admin/debug/memory/trace"): _DEBUG_LOOPBACK_ONLY,
+    ("POST", "/api/admin/debug/loops/{name}/pause"): _DEBUG_LOOPBACK_ONLY,
+    ("POST", "/api/admin/debug/loops/{name}/resume"): _DEBUG_LOOPBACK_ONLY,
 }
 
 

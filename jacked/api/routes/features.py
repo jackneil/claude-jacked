@@ -445,8 +445,8 @@ def _detect_rules_status() -> dict:
 # --- GET /api/features ---
 
 @router.get("/features")
-async def list_features():
-    """Full feature manifest with installed status."""
+def list_features():
+    """Full feature manifest with installed status (a plain def: it reads files)."""
     # Read-only consumer: a corrupt settings.json must not 500 the whole feature
     # list. Degrade to {} for detection and flag it so the client can warn.
     try:
@@ -511,7 +511,7 @@ async def list_features():
             # The session-start load-cap lines (#98i) are read-only, and the
             # card shows them whether or not the vault is installed, because
             # Claude Code keeps its own MEMORY.md either way.
-            entry["load_warnings"] = await asyncio.to_thread(load_budget.machine_warnings)
+            entry["load_warnings"] = load_budget.machine_warnings()
             if installed:
                 entry["health"] = _memory_vault_health()
         hooks.append(entry)
@@ -658,7 +658,7 @@ async def _toggle_hook(name: str, enabled: bool, db=None):
 
     async with _settings_lock:
         try:
-            settings = _read_settings_json()
+            settings = await asyncio.to_thread(_read_settings_json)
         except SettingsUnreadableError:
             return _settings_unreadable_response()
         if "hooks" not in settings:
@@ -1023,8 +1023,8 @@ def _disable_sound_hooks(settings: dict):
 # ---------------------------------------------------------------------------
 
 @router.get("/claude-settings")
-async def get_claude_settings():
-    """Return current state of all Claude Code settings."""
+def get_claude_settings():
+    """Return current state of all Claude Code settings (a plain def: it reads a file)."""
     # Read-only: a corrupt settings.json degrades to empty defaults plus a flag
     # rather than 500ing the settings panel.
     try:
@@ -1118,7 +1118,7 @@ async def set_claude_env(name: str, body: EnvToggleRequest):
 
     async with _settings_lock:
         try:
-            settings = _read_settings_json()
+            settings = await asyncio.to_thread(_read_settings_json)
         except SettingsUnreadableError:
             return _settings_unreadable_response()
         if "env" not in settings:
@@ -1171,7 +1171,7 @@ async def set_claude_key(name: str, body: DirectSettingRequest):
 
     async with _settings_lock:
         try:
-            settings = _read_settings_json()
+            settings = await asyncio.to_thread(_read_settings_json)
         except SettingsUnreadableError:
             return _settings_unreadable_response()
 
@@ -1213,7 +1213,7 @@ async def toggle_claude_plugin(name: str, body: PluginToggleRequest):
         )
     async with _settings_lock:
         try:
-            settings = _read_settings_json()
+            settings = await asyncio.to_thread(_read_settings_json)
         except SettingsUnreadableError:
             return _settings_unreadable_response()
         if "enabledPlugins" not in settings:
@@ -1249,7 +1249,7 @@ async def set_claude_permissions(body: PermissionsRequest):
 
     async with _settings_lock:
         try:
-            settings = _read_settings_json()
+            settings = await asyncio.to_thread(_read_settings_json)
         except SettingsUnreadableError:
             return _settings_unreadable_response()
         if "permissions" not in settings:
@@ -1270,7 +1270,7 @@ async def set_claude_permissions(body: PermissionsRequest):
 
 
 @router.get("/claude-settings/raw")
-async def get_raw_settings():
+def get_raw_settings():
     """Return the raw settings.json content for the editor.
 
     Read-only: a corrupt file degrades to empty content plus a flag so the editor
