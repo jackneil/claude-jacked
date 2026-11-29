@@ -39,13 +39,16 @@ from tests.unit.test_testdiet_ledger import (
 
 #: The most git processes of one collect of the default lister, and of one ids of a batch that cuts one test, measured
 #: with git 2.54. They were 20 and 12: read_tree_id asked git four times, and ids asked three times for the common git
-#: directory. A git before 2.34 retries one add for each tree read, so it can run more: the pins allow that.
-COLLECT_GITS = 14
-IDS_GITS = 10
+#: directory. Then 14 and 10; now one call gives the top and the common git directory, a tree read asks for the
+#: sparse-checkout config only when a skip-worktree bit is set, and a chain link diffs before it checks the trees.
+#: A git before 2.34 retries one add for each tree read, so it can run more: the pins allow that.
+COLLECT_GITS = 11
+IDS_GITS = 7
 #: The most git processes of one ledger verify of a ledger with three proved rows (two covered cuts and one speed
 #: row). It was 22: each blob, commit and tree of each proof had its own rev-parse. The fixed specs of the proofs now
 #: come from one cat-file --batch-check in the command (gitproc.prefetch), and a found fixed spec is asked one time.
-VERIFY_GITS = 12
+#: It was 12 before the changes of the collect pin.
+VERIFY_GITS = 10
 
 
 @pytest.fixture
@@ -167,10 +170,39 @@ def test_the_answers_of_a_command_scope_do_not_outlive_it(tmp_path, monkeypatch)
     seen = _git_processes(monkeypatch)
     with tree.command_scope():
         assert tree.work_tree_top(top) == tree.work_tree_top(top / ".") and tree.common_dir(top) == tree.common_dir(top)
-    assert len(seen) == 2, _names(seen)
-    tree.work_tree_top(top)
+    assert len(seen) == 1, _names(seen)  # the call that gives the top gives the common git directory too
     tree.common_dir(top)
-    assert len(seen) == 4, _names(seen)  # outside a command, each call asks git
+    tree.work_tree_top(top)
+    assert len(seen) == 3, _names(seen)  # outside a command, each call asks git
+
+
+def test_on_macos_each_git_call_starts_the_git_that_the_shim_runs(tmp_path, monkeypatch):
+    # /usr/bin/git runs xcrun before git at each call; xcrun --find names that git one time for each process.
+    direct = tmp_path / "git"
+    direct.write_text("#!/bin/sh\n", encoding="ascii")
+    direct.chmod(0o755)
+    asked = []
+
+    def xcrun(argv, **options):
+        asked.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=f"{direct}\n", stderr="")
+
+    monkeypatch.setattr(gitproc, "_DIRECT", {})
+    monkeypatch.setattr(gitproc, "_on_macos", lambda: True)
+    monkeypatch.setattr(gitproc, "find_bin", lambda name: "/usr/bin/git")
+    monkeypatch.setattr(gitproc.subprocess, "run", xcrun)
+    assert gitproc.git_program() == gitproc.git_program() == str(direct)
+    assert asked == [["/usr/bin/xcrun", "--find", "git"]]
+    monkeypatch.setattr(gitproc, "find_bin", lambda name: "/opt/homebrew/bin/git")
+    assert gitproc.git_program() == "/opt/homebrew/bin/git" and len(asked) == 1  # not the shim: as found
+
+    # An xcrun that fails, or names no program, leaves the shim.
+    for answer in (subprocess.CompletedProcess([], 1, stdout="", stderr="xcrun: error"),
+                   subprocess.CompletedProcess([], 0, stdout=f"{tmp_path / 'missing'}\n", stderr="")):
+        monkeypatch.setattr(gitproc, "_DIRECT", {})
+        monkeypatch.setattr(gitproc, "find_bin", lambda name: "/usr/bin/git")
+        monkeypatch.setattr(gitproc.subprocess, "run", lambda argv, answer=answer, **options: answer)
+        assert gitproc.git_program() == "/usr/bin/git"
 
 
 def test_the_count_leaves_out_the_add_retry_of_a_git_before_2_34(tmp_path, monkeypatch):
