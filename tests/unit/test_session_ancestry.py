@@ -105,6 +105,9 @@ def test_an_unreadable_proc_entry_never_raises(monkeypatch):
         return real(self, *a, **k)
 
     monkeypatch.setattr(Path, "read_text", _read)
+    # The /proc and ps path. On Windows the start comes from the kernel, so a
+    # real process 4242 on the runner made this test fail (Windows CI, 2026-11-29).
+    monkeypatch.setattr(pi, "_on_windows", lambda: False)
     monkeypatch.setattr(
         subprocess, "run",
         lambda cmd, **_k: subprocess.CompletedProcess(cmd, 1, stdout="", stderr=""),
