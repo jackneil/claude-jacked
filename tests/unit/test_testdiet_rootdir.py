@@ -307,7 +307,7 @@ RUNS = {
     "config-option-outside": ({"a/pytest.ini": b"[pytest]\n", "b/test_x.py": CLASS_TEST},
                               ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=RUN_TAIL)),
     # The advisor's probe of R5-1: with functions only, JUnit gives the ID test_one (no "::", and no file part), and
-    # since bdb1f384 it resolved to no file, so the run got no line. A plugin item of the session does the same.
+    # since e63dd2bc it resolved to no file, so the run got no line. A plugin item of the session does the same.
     "config-option-outside-functions-only": ({"a/pytest.ini": b"[pytest]\n", "b/test_x.py": TEST},
                                              ["-c", "a/pytest.ini", "b/test_x.py"], EMPTY.format(tail=RUN_TAIL)),
     "plugin-item-with-no-file": (PLUGIN_ITEM, ["tests"], EMPTY.format(tail=RUN_TAIL)),
