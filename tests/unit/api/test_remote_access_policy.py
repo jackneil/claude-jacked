@@ -105,7 +105,7 @@ def test_client_in_scope_tailscale_rejects_lan_ipv4():
 
 def test_client_in_scope_tailscale_accepts_the_ipv6_ula_prefix():
     assert client_in_scope(TAILNET_IPV6, "tailscale") is True
-    assert client_in_scope("fd7a:115c:a1e0:ab12:4843:cd96:6274:2f01", "tailscale") is True
+    assert client_in_scope("fd7a:115c:a1e0:ab12:4843:cd96:6440:2f48", "tailscale") is True
 
 
 def test_client_in_scope_tailscale_rejects_other_ipv6():
