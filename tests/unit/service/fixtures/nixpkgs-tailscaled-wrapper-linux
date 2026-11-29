@@ -1,0 +1,33 @@
+#! /nix/store/9y2r1i8kk3rmlfrxmgsdbpgxyb7qb4sl-bash-5.2p37/bin/bash -e
+PATH=${PATH:+':'$PATH':'}
+PATH=${PATH/':''/nix/store/6t7v8w9x0y1z2a3b4c5d6f7g8h9j0k1l-shadow-4.17.4/bin'':'/':'}
+PATH='/nix/store/6t7v8w9x0y1z2a3b4c5d6f7g8h9j0k1l-shadow-4.17.4/bin'$PATH
+PATH=${PATH#':'}
+PATH=${PATH%':'}
+export PATH
+PATH=${PATH:+':'$PATH':'}
+PATH=${PATH/':''/nix/store/5a6b7c8d9f0g1h2j3k4l5m6n7p8q9r0s-iptables-1.8.11/bin'':'/':'}
+PATH='/nix/store/5a6b7c8d9f0g1h2j3k4l5m6n7p8q9r0s-iptables-1.8.11/bin'$PATH
+PATH=${PATH#':'}
+PATH=${PATH%':'}
+export PATH
+PATH=${PATH:+':'$PATH':'}
+PATH=${PATH/':''/nix/store/4h5j6k7l8m9n0p1q2r3s4t5v6w7x8y9z-iproute2-6.15.0/bin'':'/':'}
+PATH='/nix/store/4h5j6k7l8m9n0p1q2r3s4t5v6w7x8y9z-iproute2-6.15.0/bin'$PATH
+PATH=${PATH#':'}
+PATH=${PATH%':'}
+export PATH
+PATH=${PATH:+':'$PATH':'}
+PATH=${PATH/':''/nix/store/3k8m6b1y9l0q2z4r5t7v8w0x1c2d3f4g-getent-glibc-2.40-66/bin'':'/':'}
+PATH='/nix/store/3k8m6b1y9l0q2z4r5t7v8w0x1c2d3f4g-getent-glibc-2.40-66/bin'$PATH
+PATH=${PATH#':'}
+PATH=${PATH%':'}
+export PATH
+PATH=${PATH:+':'$PATH':'}
+if [[ $PATH != *':''/nix/store/7m8n9p0q1r2s3t4v5w6x7y8z9a0b1c2d-procps-4.0.4/bin'':'* ]]; then
+    PATH=$PATH'/nix/store/7m8n9p0q1r2s3t4v5w6x7y8z9a0b1c2d-procps-4.0.4/bin'
+fi
+PATH=${PATH#':'}
+PATH=${PATH%':'}
+export PATH
+exec -a "$0" "/nix/store/1f2pzjbzx3g8y1lb0v9s1w0zm1x0m7q4-tailscale-1.90.6/bin/.tailscaled-wrapped"  "$@" 

@@ -3,27 +3,28 @@
 The dashboard has no login, so "which client is talking to us?" is the only
 authentication the credential-switching routes get. This module holds that
 decision and nothing else: pure functions over a client address plus the
-persisted remote-access setting, with no ``Request``, no DB handle inside the
-policy itself, and no I/O. The routes in ``jacked/api/routes/auth.py`` only
-have to prove they wire the right three values in.
+persisted remote-access setting, with no DB handle inside the policy itself
+and no I/O. :func:`request_is_local` is the one function that reads a
+connection, and it is the only answer to "is this client on the host?".
+Every authorization site calls it with the connection, never with a host
+string.
 
-The policy, in one sentence: loopback may always switch accounts, and a remote
-client may switch accounts exactly when remote access is turned on AND its
-address falls inside the scope that was turned on. That makes the Settings
+The policy, in one sentence: a local request may always switch accounts, and
+a remote client may switch accounts exactly when remote access is turned on
+AND its address falls inside the scope that was turned on. That makes the Settings
 toggle the single, visible switch that grants credential control, which is
 what both remote-access confirmation dialogs already promise ("anyone on your
 tailnet ... will have full control, including switching accounts").
 
 Everything fails closed: an address that will not parse, a missing client, an
-absent DB, or a scope string nobody recognizes all land on loopback-only.
+absent DB, or a scope string nobody recognizes all land on local-only.
 """
 
 import ipaddress
 import logging
-import threading
-import time
-from collections import deque
+from collections.abc import Callable
 
+from jacked.api.switch_rate_limit import SwitchRateLimiter  # noqa: F401 - re-exported
 from jacked.service.bind import TAILSCALE_CGNAT
 
 logger = logging.getLogger(__name__)
@@ -36,10 +37,25 @@ logger = logging.getLogger(__name__)
 # actively serve.
 TAILSCALE_ULA = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
-# Hosts that mean "this machine". "testclient" is Starlette's TestClient
-# default, local by definition. Kept as literals rather than IP objects
-# because "localhost"/"testclient" are names, not addresses.
-LOOPBACK_HOSTS = ("127.0.0.1", "::1", "localhost", "testclient")
+# A request with one of these headers came through a proxy. Its client is
+# behind the proxy, so the request is never local (see request_is_local).
+# tailscale serve sets X-Forwarded-Host on every proxied request,
+# X-Forwarded-Proto over TLS, and X-Forwarded-For only with its serve context:
+# tailscale's ipn/ipnlocal/serve.go, function addProxyForwardedHeaders. So
+# X-Forwarded-For alone is not enough to see the proxy. The other names are
+# what common proxies set (review L2 of PR-2): Via (RFC 9110, tinyproxy,
+# Squid), X-Real-IP (an nginx proxy_set_header, Traefik), the X-Forwarded-*
+# set of Apache mod_proxy and Traefik, the client-address headers of
+# Cloudflare (and cloudflared), Akamai and Fastly, Envoy's external address,
+# and CDN-Loop (RFC 8586). A browser sends none of them. A proxy that sets no
+# header at all cannot be seen by this rule (README, the remote access section).
+FORWARDING_HEADERS = (
+    "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
+    "via", "x-real-ip", "x-forwarded-server", "x-forwarded-port", "x-forwarded-prefix",
+    "x-forwarded-ssl", "x-forwarded-scheme", "x-forwarded-uri", "x-original-forwarded-for",
+    "x-client-ip", "x-cluster-client-ip", "true-client-ip", "cf-connecting-ip",
+    "fastly-client-ip", "x-envoy-external-address", "cdn-loop",
+)
 
 # The two scope values the settings UI can persist. Anything else (a corrupted
 # row, a hand-edited DB, an older build) is read as the narrow one.
@@ -48,9 +64,40 @@ VALID_SCOPES = ("tailscale", "all")
 
 # Machine-readable reasons a mutation was refused. Published on
 # GET /api/auth/active-credential and used to pick the 403 copy, because the
-# two denials have different fixes: flip a toggle, or widen a scope.
+# three denials have different fixes: flip a toggle, widen a scope, or turn
+# off a raw TCP forward of tailscale serve.
 REASON_REMOTE_ACCESS_OFF = "remote_access_off"
 REASON_OUTSIDE_SCOPE = "outside_scope"
+REASON_RAW_TCP_FORWARD = "raw_tcp_forward"
+# A request from a loopback client that came through a proxy, or by a Host
+# name that is not loopback (review L12): the fix is a direct connection on the
+# host, never a toggle or a wider scope.
+REASON_NOT_DIRECT = "not_direct"
+
+# The copy of a raw_tcp_forward denial, for every action: the fix is the same.
+# It names both relays that jacked counts (a --tcp forward of tailscale serve,
+# and userspace-networking mode, review V1). It claims only a forward that
+# jacked counts, so it is true in each state (a
+# read, tailscaled down, a store that did not read). Its first step is the card,
+# because the steps differ by state: with no CLI found, turning off the forward
+# does not lift the lock (ruling R4-e). HTTP mode is a second step: it does not
+# lift the lock. No em-dash: the text is user-facing.
+RAW_TCP_FORWARD_MESSAGE = (
+    "jacked counts a raw TCP forward to this dashboard (tailscale serve in TCP mode, "
+    "or tailscaled in userspace-networking mode), so it cannot tell where this change "
+    "comes from and refuses it. Settings > Advanced shows the steps that remove the "
+    "lock in this state. Then, to keep remote access, use HTTP mode."
+)
+
+
+# The copy of a not_direct denial, for every action. ``{port}`` is the service
+# port. A tailnet viewer behind a proxy that does not forward its address reads
+# it too, so it names both cases. No em-dash: the text is user-facing.
+NOT_DIRECT_MESSAGE = (
+    "This request came through a proxy, or by a name that is not a loopback address, "
+    "so jacked cannot tell where it comes from and counts it as remote. To make this "
+    "change on the host, open http://localhost:{port} with no proxy between."
+)
 
 
 def read_enabled_scope(db) -> tuple[bool, str]:
@@ -124,11 +171,12 @@ def client_in_scope(host: str | None, scope: str) -> bool:
 
     A host that is not a parsable IP literal is never in scope.
     ``request.client.host`` is a socket peer address, or a forwarded token
-    substituted by a trusted loopback proxy (see the ``forwarded_allow_ips``
-    pinning in cli.py/tray.py), so a name here means an exotic proxy or a
-    stub, and guessing is not a thing a credential gate should do.
+    substituted by a trusted loopback proxy (the proxy-header step of
+    ``security.SocketPeerMiddleware``, with ``serving.PROXY_TRUSTED_HOSTS``),
+    so a name here means an exotic proxy or a stub, and guessing is not a
+    thing a credential gate should do.
 
-    >>> client_in_scope('100.116.47.72', 'tailscale')
+    >>> client_in_scope('100.64.47.72', 'tailscale')
     True
     >>> client_in_scope('192.168.42.5', 'tailscale')
     False
@@ -138,7 +186,7 @@ def client_in_scope(host: str | None, scope: str) -> bool:
     True
     >>> client_in_scope('2001:db8::1', 'tailscale')
     False
-    >>> client_in_scope('hank-llm', 'all')
+    >>> client_in_scope('gpu-box', 'all')
     False
     >>> client_in_scope(None, 'all')
     False
@@ -154,38 +202,212 @@ def client_in_scope(host: str | None, scope: str) -> bool:
     return address in TAILSCALE_CGNAT or address in TAILSCALE_ULA
 
 
-def credential_policy_editable(host: str | None) -> bool:
-    """Whether a client at ``host`` may CHANGE the remote-access setting.
+def is_loopback_address(host: str | None) -> bool:
+    """Whether ``host`` is a loopback IP address, written as an address.
 
-    Loopback only, always, regardless of what the setting currently says.
-    The setting is a live authorization bit: it decides who may switch
-    credentials on the very next request. If a remote peer could flip it,
-    reaching the port once would be enough to grant itself credential
-    control, and "turn remote access off" would not be a revocation (the
-    socket stays bound wide until the service restarts). So the switch that
-    grants remote credential control is only ever flipped at the host.
+    ``host`` is ``request.client.host`` after uvicorn's proxy step. A name
+    is never loopback here, not even ``localhost``. A socket peer is always
+    an address, so a name can only come from an ``X-Forwarded-For`` header.
+    uvicorn copies the forwarded value of a trusted loopback peer into the
+    client address with no check, so any proxy on loopback can make it a
+    name. A name does not prove where the client is. A forwarded loopback
+    ADDRESS is no proof either, and this function cannot see that it was
+    forwarded. Do not call it for an authorization decision: call
+    :func:`request_is_local`, which also refuses a forwarded request.
 
-    >>> credential_policy_editable('127.0.0.1')
+    >>> is_loopback_address('127.0.0.1')
     True
-    >>> credential_policy_editable('localhost')
+    >>> is_loopback_address('::1')
     True
-    >>> credential_policy_editable('100.116.47.72')
+    >>> is_loopback_address('::ffff:127.0.0.1')
+    True
+    >>> is_loopback_address('localhost')
     False
-    >>> credential_policy_editable(None)
+    >>> is_loopback_address('testclient')
+    False
+    >>> is_loopback_address('100.101.102.103')
+    False
+    >>> is_loopback_address(None)
     False
     """
-    return (host.strip().lower() if host else "") in LOOPBACK_HOSTS
+    try:
+        address = ipaddress.ip_address((host or "").strip())
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    return address.is_loopback or bool(mapped and mapped.is_loopback)
+
+
+# The values-free causes that why_not_local gives. An audit line uses them.
+ADDRESS_NOT_LOCAL = "not loopback"
+HOST_NAME_NOT_LOCAL = "host not loopback"
+RAW_TCP_FORWARD = "raw tcp forward from tailscale serve"
+
+
+def _raw_tcp_forward_found() -> bool:
+    from jacked.service.serve_forward import raw_tcp_forward_found
+
+    return raw_tcp_forward_found()
+
+
+def why_not_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) -> str | None:
+    """None when the request on ``conn`` came direct from this machine, else why not.
+
+    ``conn`` is a Starlette ``HTTPConnection`` (a ``Request`` or a
+    ``WebSocket``), after uvicorn's proxy step. The request is local only
+    when all three are true:
+
+    - It carries none of the forwarding headers of :data:`FORWARDING_HEADERS`
+      (``X-Forwarded-For``, ``X-Forwarded-Host``, ``Forwarded``, ``Via``, ...).
+      A request with one came through a proxy, and its client is behind the
+      proxy. uvicorn copies the value that a loopback proxy forwards into
+      ``conn.client`` with no check, so that value does not prove where the
+      client is, even when it is a loopback address. ``tailscale serve``
+      sets ``X-Forwarded-Host`` on every proxied request but
+      ``X-Forwarded-For`` only when it has its serve context (tailscale's
+      ``ipn/ipnlocal/serve.go``, function ``addProxyForwardedHeaders``).
+      Without ``X-Forwarded-For``, uvicorn leaves the 127.0.0.1 peer as the
+      client, so only the other headers show the proxy. The cause is
+      ``forwarded: <header names>``.
+    - ``conn.client.host`` is a loopback IP address (:func:`is_loopback_address`).
+      A name, such as ``localhost`` or Starlette's ``testclient``, is never
+      local. The cause is :data:`ADDRESS_NOT_LOCAL`.
+    - The ``Host`` header names this machine by loopback only
+      (``security.host_is_loopback``). A page that a rebinding attack
+      served keeps its own name (``evil.local``) in the Host header, also
+      when its requests reach jacked from loopback (review V2). The cause
+      is :data:`HOST_NAME_NOT_LOCAL`.
+    - No raw TCP forward of ``tailscale serve`` goes to this service's port
+      (``jacked.service.serve_forward``). Such a forward relays raw TCP with
+      no header, so every tailnet device connects from 127.0.0.1. The cause
+      is :data:`RAW_TCP_FORWARD`. When the serve config cannot be read, this
+      check does not refuse. ``raw_tcp_forward`` replaces the check (tests).
+
+    A caller on the host connects direct, by a loopback name, and sends no
+    forwarding header.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> def conn(peer, **headers):
+    ...     return Conn(client=Conn(host=peer) if peer else None, headers={'host': '127.0.0.1:8321', **headers})
+    >>> none_found, found = (lambda: False), (lambda: True)
+    >>> why_not_local(conn('127.0.0.1'), raw_tcp_forward=none_found) is None
+    True
+    >>> why_not_local(conn('127.0.0.1', **{'x-forwarded-host': 'studio.example.ts.net'}))
+    'forwarded: x-forwarded-host'
+    >>> why_not_local(conn('localhost')), why_not_local(conn(None))
+    ('not loopback', 'not loopback')
+    >>> why_not_local(conn('127.0.0.1', host='evil.local:8321'), raw_tcp_forward=none_found)
+    'host not loopback'
+    >>> why_not_local(conn('127.0.0.1'), raw_tcp_forward=found)
+    'raw tcp forward from tailscale serve'
+    """
+    from jacked.api.security import host_is_loopback
+
+    names = forwarding_header_names(conn)
+    if names:
+        return f"forwarded: {', '.join(names)}"
+    client = conn.client
+    if not is_loopback_address(client.host if client else None):
+        return ADDRESS_NOT_LOCAL
+    if not host_is_loopback(conn.headers.get("host")):
+        return HOST_NAME_NOT_LOCAL
+    if (raw_tcp_forward or _raw_tcp_forward_found)():
+        return RAW_TCP_FORWARD
+    return None
+
+
+def request_is_local(conn, *, raw_tcp_forward: Callable[[], bool] | None = None) -> bool:
+    """Whether the request on ``conn`` came direct from this machine.
+
+    The one rule for every authorization site: see :func:`why_not_local`.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> def conn(host, **headers):
+    ...     return Conn(client=Conn(host=host) if host else None, headers={'host': 'localhost', **headers})
+    >>> none_found = lambda: False
+    >>> request_is_local(conn('127.0.0.1'), raw_tcp_forward=none_found)
+    True
+    >>> request_is_local(conn('::1'), raw_tcp_forward=none_found)
+    True
+    >>> request_is_local(conn('127.0.0.1', **{'x-forwarded-for': '127.0.0.1'}))
+    False
+    >>> request_is_local(conn('127.0.0.1', forwarded='for=127.0.0.1'))
+    False
+    >>> request_is_local(conn('127.0.0.1', **{'x-forwarded-host': 'studio.example.ts.net'}))
+    False
+    >>> request_is_local(conn('localhost')), request_is_local(conn('testclient'))
+    (False, False)
+    >>> request_is_local(conn('100.64.47.72')), request_is_local(conn(None))
+    (False, False)
+    >>> request_is_local(conn('127.0.0.1'), raw_tcp_forward=lambda: True)
+    False
+    """
+    return why_not_local(conn, raw_tcp_forward=raw_tcp_forward) is None
+
+
+def forwarding_header_names(conn) -> list[str]:
+    """The names of the forwarding headers on ``conn``, never their values.
+
+    An audit line uses them to say why a request is not local.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> forwarding_header_names(Conn(headers={'forwarded': 'for=x', 'accept': '*'}))
+    ['forwarded']
+    >>> forwarding_header_names(Conn(headers={}))
+    []
+    """
+    return [name for name in FORWARDING_HEADERS if name in conn.headers]
+
+
+def came_through_this_machine(conn, is_this_machine: Callable[[str], bool]) -> bool:
+    """Whether the request on ``conn`` came in through this machine.
+
+    True when it carries a forwarding header (uvicorn then replaced the
+    socket peer with a value that the relayed client chose), when its client
+    is a loopback address, or when ``is_this_machine(client)`` is True
+    (``serve_forward.is_this_machine``: tailscaled dials a raw TCP forward
+    from an address of this machine). While a raw TCP forward exists, such a
+    request gets no remote authorization from its address.
+
+    >>> from types import SimpleNamespace as Conn
+    >>> def conn(host, **headers):
+    ...     return Conn(client=Conn(host=host) if host else None, headers=headers)
+    >>> own = {'100.64.12.7'}.__contains__
+    >>> came_through_this_machine(conn('127.0.0.1'), own)
+    True
+    >>> came_through_this_machine(conn('100.64.0.9', **{'x-forwarded-for': '100.64.0.9'}), own)
+    True
+    >>> came_through_this_machine(conn('100.64.12.7'), own)
+    True
+    >>> came_through_this_machine(conn('100.64.0.9'), own), came_through_this_machine(conn(None), own)
+    (False, False)
+    """
+    if forwarding_header_names(conn):
+        return True
+    client = conn.client
+    host = client.host if client else None
+    if is_loopback_address(host):
+        return True
+    try:
+        address = ipaddress.ip_address(host or "")
+    except ValueError:
+        return False
+    mapped = getattr(address, "ipv4_mapped", None)
+    return is_this_machine(str(mapped or address))
 
 
 def credential_mutation_decision(
-    host: str | None, enabled: bool, scope: str
+    local: bool, host: str | None, enabled: bool, scope: str
 ) -> tuple[bool, str | None]:
     """``(allowed, reason)`` for a credential mutation by a client at ``host``.
 
-    ``enabled``/``scope`` are the persisted remote-access setting (see
-    :func:`read_enabled_scope`). Loopback is always allowed, since that is
-    someone sitting at the machine. Everyone else needs remote access turned
-    on *and* an address inside the enabled scope.
+    ``local`` is :func:`request_is_local` for the request. ``enabled`` and
+    ``scope`` are the persisted remote-access setting (see
+    :func:`read_enabled_scope`). A local request is always allowed, since
+    that is someone sitting at the machine. Everyone else needs remote
+    access turned on *and* an address inside the enabled scope. ``host``
+    decides the scope only, never locality: a remote request whose host is
+    a loopback address or a name is outside every scope but ``'all'``.
 
     ``reason`` is ``None`` when allowed, otherwise the machine-readable
     ``'remote_access_off'`` (the feature is off entirely) or
@@ -193,105 +415,48 @@ def credential_mutation_decision(
     turns those two into different sentences, because the fix differs: one is
     a toggle, the other is a scope.
 
-    >>> credential_mutation_decision('127.0.0.1', False, 'tailscale')
+    >>> credential_mutation_decision(True, '127.0.0.1', False, 'tailscale')
     (True, None)
-    >>> credential_mutation_decision('100.116.47.72', False, 'tailscale')
+    >>> credential_mutation_decision(False, '127.0.0.1', False, 'tailscale')
     (False, 'remote_access_off')
-    >>> credential_mutation_decision('100.116.47.72', True, 'tailscale')
-    (True, None)
-    >>> credential_mutation_decision('192.168.42.5', True, 'tailscale')
+    >>> credential_mutation_decision(False, 'localhost', True, 'tailscale')
     (False, 'outside_scope')
-    >>> credential_mutation_decision('192.168.42.5', True, 'all')
+    >>> credential_mutation_decision(False, '100.64.47.72', False, 'tailscale')
+    (False, 'remote_access_off')
+    >>> credential_mutation_decision(False, '100.64.47.72', True, 'tailscale')
     (True, None)
-    >>> credential_mutation_decision(None, True, 'all')
+    >>> credential_mutation_decision(False, '192.168.42.5', True, 'tailscale')
+    (False, 'outside_scope')
+    >>> credential_mutation_decision(False, '192.168.42.5', True, 'all')
+    (True, None)
+    >>> credential_mutation_decision(False, None, True, 'all')
     (False, 'outside_scope')
     """
-    normalized = host.strip().lower() if host else ""
-    if normalized in LOOPBACK_HOSTS:
+    if local:
         return True, None
     if not enabled:
         return False, REASON_REMOTE_ACCESS_OFF
-    if client_in_scope(normalized, scope):
+    if client_in_scope(host, scope):
         return True, None
     return False, REASON_OUTSIDE_SCOPE
 
 
 def credential_mutation_allowed(
-    host: str | None, enabled: bool, scope: str
+    local: bool, host: str | None, enabled: bool, scope: str
 ) -> bool:
     """Boolean half of :func:`credential_mutation_decision`.
 
-    >>> credential_mutation_allowed('127.0.0.1', False, 'tailscale')
+    >>> credential_mutation_allowed(True, '127.0.0.1', False, 'tailscale')
     True
-    >>> credential_mutation_allowed('100.116.47.72', False, 'tailscale')
+    >>> credential_mutation_allowed(False, '127.0.0.1', False, 'tailscale')
     False
-    >>> credential_mutation_allowed('100.116.47.72', True, 'tailscale')
+    >>> credential_mutation_allowed(False, '100.64.47.72', True, 'tailscale')
     True
-    >>> credential_mutation_allowed('192.168.42.5', True, 'tailscale')
+    >>> credential_mutation_allowed(False, '192.168.42.5', True, 'tailscale')
     False
-    >>> credential_mutation_allowed('192.168.42.5', True, 'all')
+    >>> credential_mutation_allowed(False, '192.168.42.5', True, 'all')
     True
-    >>> credential_mutation_allowed(None, True, 'all')
+    >>> credential_mutation_allowed(False, None, True, 'all')
     False
     """
-    return credential_mutation_decision(host, enabled, scope)[0]
-
-
-class SwitchRateLimiter:
-    """Per-client-host rolling-window cap on credential switches.
-
-    Only non-loopback peers are metered (the route decides that); someone at
-    the machine is not a threat model. An in-scope remote peer is, though:
-    every accepted switch drives a Keychain write plus settings writes on the
-    host, and a fresh action id per attempt defeats the idempotency replay, so
-    without a cap a single tailnet peer can thrash the live credential store.
-
-    Deliberately in-memory and per-process: this bounds abuse from a reachable
-    peer, it is not an auth boundary (the scope gate is), and a restart
-    clearing it is fine. ``clock`` is injectable so the window is testable
-    without sleeping.
-
-    >>> clock = iter([0.0, 1.0, 2.0, 3.0])
-    >>> limiter = SwitchRateLimiter(limit=2, window=60.0, clock=lambda: next(clock))
-    >>> limiter.check('100.64.0.9')[0], limiter.check('100.64.0.9')[0]
-    (True, True)
-    >>> allowed, retry_after = limiter.check('100.64.0.9')
-    >>> allowed, round(retry_after)
-    (False, 58)
-    >>> limiter.check('100.64.0.10')[0]
-    True
-    """
-
-    def __init__(self, limit: int = 6, window: float = 60.0, clock=time.monotonic):
-        self.limit = limit
-        self.window = window
-        self._clock = clock
-        self._hits: dict[str, deque] = {}
-        self._lock = threading.Lock()
-
-    def check(self, host: str) -> tuple[bool, float]:
-        """Record an attempt by ``host``; return ``(allowed, retry_after)``.
-
-        ``retry_after`` is ``0.0`` when allowed, else whole seconds (at least
-        1) until the oldest hit in the window expires. A blocked attempt does
-        NOT extend the window: the caller is rate limited, not punished.
-        """
-        now = self._clock()
-        cutoff = now - self.window
-        with self._lock:
-            # Drop hosts whose whole window has expired so a peer rotating
-            # source addresses cannot grow this map without bound.
-            for stale in [
-                h
-                for h, hits in self._hits.items()
-                if not hits or hits[-1] <= cutoff
-            ]:
-                del self._hits[stale]
-
-            hits = self._hits.setdefault(host, deque())
-            while hits and hits[0] <= cutoff:
-                hits.popleft()
-            if len(hits) >= self.limit:
-                return False, max(1.0, round(hits[0] + self.window - now, 3))
-            hits.append(now)
-            return True, 0.0
+    return credential_mutation_decision(local, host, enabled, scope)[0]

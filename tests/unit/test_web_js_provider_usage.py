@@ -3,8 +3,8 @@
 usage.js used to call every non-Codex provider "Anthropic" (an unreported
 window) or "The provider" (a usage block), so a Grok row named the wrong
 company. jacked has no Grok usage reader, so a Grok card showed two empty
-bars that read as 0% used. Evals provider.js, usage.js and panel.js under
-node. Skipped when node is not on PATH.
+bars that read as 0% used. Evals provider.js, usage.js (with usage-windows.js) and
+panel.js under node. Skipped when node is not on PATH.
 """
 import json
 import shutil
@@ -16,10 +16,12 @@ import pytest
 WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
 PROVIDER_JS = WEB_JS / "util" / "provider.js"
 USAGE_JS = WEB_JS / "components" / "usage.js"
+USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 GROUPING_JS = WEB_JS / "util" / "account-grouping.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
 ACCOUNTS_JS = WEB_JS / "components" / "accounts.js"
 WEBSOCKET_JS = WEB_JS / "websocket.js"
+CARD_PATCH_JS = WEB_JS / "usage-card-patch.js"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -36,6 +38,8 @@ for (const f of __FILES__) eval(fs.readFileSync(f, 'utf8'));
 
 
 def _run(tmp_path, files, snippet):
+    # usage.js draws each bar with the window helpers of usage-windows.js, as on each page.
+    files = [g for f in files for g in ((f, USAGE_WINDOWS_JS) if f == USAGE_JS else (f,))]
     program = _HARNESS.replace("__FILES__", json.dumps([str(f) for f in files])) + "\n" + snippet
     script = tmp_path / "harness.js"
     script.write_text(program, encoding="utf-8")
@@ -57,7 +61,7 @@ def _acct(provider, **extra):
     return acct
 
 
-@pytest.mark.parametrize("js_file", [USAGE_JS, PANEL_JS, ACCOUNTS_JS, WEBSOCKET_JS],
+@pytest.mark.parametrize("js_file", [USAGE_JS, PANEL_JS, ACCOUNTS_JS, WEBSOCKET_JS, CARD_PATCH_JS],
                          ids=lambda p: p.name)
 def test_node_syntax_check(js_file):
     proc = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
@@ -125,5 +129,5 @@ def test_the_account_card_hides_bars_and_refresh_for_grok():
     assert "|| providerHasUsage(acct);" in src
     assert ": renderNoUsageNote(acct);" in src
     assert "${hasUsage ? `<span class=\"text-slate-600\">|</span>" in src
-    ws = WEBSOCKET_JS.read_text(encoding="utf-8")
-    assert "if (usageContainer && !noUsage &&" in ws
+    patch = CARD_PATCH_JS.read_text(encoding="utf-8")
+    assert "if (usageContainer && !noUsage &&" in patch

@@ -31,6 +31,7 @@ Per-account slots double as the per-account homes: ``accounts/<id>/auth.json``.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -39,7 +40,7 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Mapping, Optional
+from typing import AsyncIterator, Iterator, Mapping, Optional
 
 from jacked import pid_lockdir
 from jacked.atomic_io import atomic_write_text
@@ -165,6 +166,53 @@ def _codex_swap_lock(base: Path, retries: int = 340) -> Iterator[bool]:
     finally:
         if acquired:
             pid_lockdir.release(lock_dir)
+
+
+def _log_late_release_failure(release: asyncio.Future) -> None:
+    """Log a late release of the swap lock that failed.
+
+    The lock then stays until the stale-pid rule of ``pid_lockdir`` frees it.
+    """
+    if not release.cancelled() and (exc := release.exception()) is not None:
+        logger.warning("The late release of the Codex swap lock failed: %s", exc)
+
+
+@contextlib.asynccontextmanager
+async def _codex_swap_lock_off_loop(base: Path, retries: int = 340) -> AsyncIterator[bool]:
+    """Take ``_codex_swap_lock`` from a coroutine, with its file work in a worker thread.
+
+    The lock makes a folder, writes and reads a pid file, and can wait. On the
+    event loop, that work stops every route. This wrapper runs the acquire and
+    the release in worker threads and gives the same ``acquired`` flag.
+
+    A task that is cancelled while the acquire runs does not leave the lock
+    taken: when the acquire ends, a worker thread releases it. A late release
+    that fails, or that cannot start because the loop shuts down, goes to the
+    log; the stale-pid rule frees the lock after this process ends.
+    """
+    lock = _codex_swap_lock(base, retries=retries)
+    loop = asyncio.get_running_loop()
+    acquire = asyncio.ensure_future(asyncio.to_thread(lock.__enter__))
+    try:
+        acquired = await asyncio.shield(acquire)
+    except asyncio.CancelledError:
+        def release_late(done: asyncio.Future) -> None:
+            if done.cancelled() or done.exception() is not None:
+                return
+            try:
+                release = loop.run_in_executor(None, lock.__exit__, None, None, None)
+            except RuntimeError as exc:  # the loop's executor is shut down
+                logger.warning("The late release of the Codex swap lock did not start: %s", exc)
+                return
+            release.add_done_callback(_log_late_release_failure)
+
+        acquire.add_done_callback(release_late)
+        raise
+    try:
+        yield acquired
+    finally:
+        # The release thread runs to its end even when this task is cancelled.
+        await asyncio.to_thread(lock.__exit__, None, None, None)
 
 
 # ---------------------------------------------------------------------------

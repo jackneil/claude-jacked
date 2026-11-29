@@ -6,6 +6,10 @@ threadpool, so a slow query does not block the event loop. The event loop
 serves every route; one blocking query on it stops the whole service (the
 2026-10-10 Windows outage). Keep new DB handlers as plain ``def``, or run the
 DB call through ``asyncio.to_thread``.
+
+FastAPI encodes a returned value on the event loop. Each route that sends
+stored rows encodes its answer with ``jacked.api.threaded_json`` in its own
+worker thread, so a large answer does not stop the event loop.
 """
 
 import asyncio
@@ -16,6 +20,8 @@ from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from jacked.api import threaded_json
+from jacked.web import activity_stats
 
 router = APIRouter()
 
@@ -52,11 +58,6 @@ def _get_cutoff_iso(days: int) -> str:
     return cutoff.isoformat()
 
 
-def _filter_by_date(rows: list[dict], cutoff: str, ts_field: str = "timestamp") -> list[dict]:
-    """Filter rows to only those with timestamp >= cutoff."""
-    return [r for r in rows if (r.get(ts_field) or "") >= cutoff]
-
-
 def _get_db(request: Request):
     """Get database from app state, or None."""
     return getattr(request.app.state, "db", None)
@@ -78,153 +79,41 @@ def _db_unavailable():
 
 @router.get("/agents", response_model=AgentStats)
 def agent_stats(request: Request, days: int = Query(default=7, ge=1, le=365)):
-    """Agent invocation stats -- spawn frequency, duration."""
+    """Agent invocation stats -- spawn frequency, duration.
+
+    The stats count every invocation of the window, in SQL (no row limit).
+    """
     db = _get_db(request)
     if db is None:
         return _db_unavailable()
-
-    cutoff = _get_cutoff_iso(days)
-    all_rows = db.list_agent_invocations(limit=10000)
-    rows = _filter_by_date(all_rows, cutoff)
-
-    total = len(rows)
-    if total == 0:
-        return AgentStats()
-
-    agent_data: dict[str, dict] = {}
-    durations: list[float] = []
-
-    for r in rows:
-        name = r.get("agent_name", "unknown")
-        if name not in agent_data:
-            agent_data[name] = {"agent": name, "count": 0, "durations": []}
-        agent_data[name]["count"] += 1
-        dur = r.get("duration_ms")
-        if dur is not None:
-            agent_data[name]["durations"].append(dur)
-            durations.append(dur)
-
-    breakdown = []
-    for data in sorted(agent_data.values(), key=lambda x: x["count"], reverse=True):
-        entry: dict = {"agent": data["agent"], "count": data["count"]}
-        if data["durations"]:
-            entry["avg_duration_ms"] = round(sum(data["durations"]) / len(data["durations"]), 1)
-        breakdown.append(entry)
-
-    avg_dur = round(sum(durations) / len(durations), 1) if durations else None
-
-    return AgentStats(
-        total_spawns=total,
-        unique_agents=len(agent_data),
-        agent_breakdown=breakdown,
-        avg_duration_ms=avg_dur,
-    )
+    stats = activity_stats.agent_stats(db, _get_cutoff_iso(days))
+    return threaded_json.model_response(AgentStats, AgentStats(**stats), request)
 
 
 @router.get("/hooks", response_model=HookStats)
 def hook_stats(request: Request, days: int = Query(default=7, ge=1, le=365)):
-    """Hook execution stats -- success rate, avg duration."""
+    """Hook execution stats -- success rate, avg duration.
+
+    The stats count every execution of the window, in SQL (no row limit).
+    """
     db = _get_db(request)
     if db is None:
         return _db_unavailable()
-
-    cutoff = _get_cutoff_iso(days)
-    all_rows = db.list_hook_executions(limit=10000)["rows"]
-    rows = _filter_by_date(all_rows, cutoff)
-
-    total = len(rows)
-    if total == 0:
-        return HookStats()
-
-    hook_data: dict[str, dict] = {}
-    successes = 0
-    durations: list[float] = []
-
-    for r in rows:
-        name = r.get("hook_name") or r.get("hook_type", "unknown")
-        if name not in hook_data:
-            hook_data[name] = {"hook": name, "count": 0, "success": 0, "durations": []}
-        hook_data[name]["count"] += 1
-        if r.get("success"):
-            hook_data[name]["success"] += 1
-            successes += 1
-        dur = r.get("duration_ms")
-        if dur is not None:
-            hook_data[name]["durations"].append(dur)
-            durations.append(dur)
-
-    breakdown = []
-    for data in sorted(hook_data.values(), key=lambda x: x["count"], reverse=True):
-        entry: dict = {
-            "hook": data["hook"],
-            "count": data["count"],
-            "success_rate": round(data["success"] / data["count"] * 100, 1) if data["count"] else 0,
-        }
-        if data["durations"]:
-            entry["avg_duration_ms"] = round(sum(data["durations"]) / len(data["durations"]), 1)
-        breakdown.append(entry)
-
-    rate = (successes / total * 100) if total > 0 else 0.0
-    avg_dur = round(sum(durations) / len(durations), 1) if durations else None
-
-    return HookStats(
-        total_executions=total,
-        success_rate=round(rate, 1),
-        hook_breakdown=breakdown,
-        avg_duration_ms=avg_dur,
-    )
+    stats = activity_stats.hook_stats(db, _get_cutoff_iso(days))
+    return threaded_json.model_response(HookStats, HookStats(**stats), request)
 
 
 @router.get("/lessons", response_model=LessonStats)
 def lesson_stats(request: Request, days: int = Query(default=7, ge=1, le=365)):
-    """Lesson tracking stats -- active/graduated counts, top tags."""
-    import json
+    """Lesson tracking stats -- active/graduated counts, top tags.
 
+    The stats count every lesson (``days`` does not apply), with no row limit.
+    """
     db = _get_db(request)
     if db is None:
         return _db_unavailable()
-
-    rows = db.list_lessons(limit=10000)
-
-    total = len(rows)
-    if total == 0:
-        return LessonStats()
-
-    active = 0
-    graduated = 0
-    archived = 0
-    tag_counts: dict[str, int] = {}
-
-    for r in rows:
-        st = r.get("status", "learning")
-        if st == "learning":
-            active += 1
-        elif st == "graduated":
-            graduated += 1
-        elif st == "archived":
-            archived += 1
-        tags_raw = r.get("tags")
-        if isinstance(tags_raw, str):
-            try:
-                tags = json.loads(tags_raw)
-                for t in tags:
-                    tag_counts[t] = tag_counts.get(t, 0) + 1
-            except (json.JSONDecodeError, TypeError):
-                pass
-
-    top_tags = sorted(
-        [{"tag": k, "count": v} for k, v in tag_counts.items()],
-        key=lambda x: x["count"],
-        reverse=True,
-    )[:10]
-
-    return LessonStats(
-        total=total,
-        active=active,
-        graduated=graduated,
-        archived=archived,
-        top_tags=top_tags,
-    )
+    stats = activity_stats.lesson_stats(db)
+    return threaded_json.model_response(LessonStats, LessonStats(**stats), request)
 
 
 # --- Dashboard endpoints (new) ---
@@ -239,7 +128,7 @@ def get_usage_overview(request: Request, days: int = Query(default=1, ge=1, le=3
 
     overview = db.get_overview(days=days)
     flags = db.get_active_flags()
-    return {"overview": overview, "flags": flags}
+    return threaded_json.json_response({"overview": overview, "flags": flags})
 
 
 @router.get("/usage-sessions")
@@ -255,7 +144,7 @@ def get_usage_sessions(
         return JSONResponse({"error": "Analytics not ready"}, status_code=503)
 
     sessions = db.get_session_list(days=days, project_hash=project, flagged_only=flagged_only)
-    return {"sessions": sessions}
+    return threaded_json.json_response({"sessions": sessions})
 
 
 @router.get("/usage-session-detail/{session_id}")
@@ -266,7 +155,7 @@ def get_usage_session_detail(request: Request, session_id: str):
         return JSONResponse({"error": "Analytics not ready"}, status_code=503)
 
     messages = db.get_messages_for_session(session_id)
-    return {"messages": messages}
+    return threaded_json.json_response({"messages": messages})
 
 
 @router.get("/usage-trends")
@@ -277,7 +166,7 @@ def get_usage_trends(request: Request, days: int = Query(default=7, ge=1, le=365
         return JSONResponse({"error": "Analytics not ready"}, status_code=503)
 
     summaries = db.get_daily_summaries(days=days)
-    return {"summaries": summaries}
+    return threaded_json.json_response({"summaries": summaries})
 
 
 @router.get("/usage-flags")
@@ -287,7 +176,7 @@ def get_usage_flags(request: Request):
     if db is None:
         return JSONResponse({"error": "Analytics not ready"}, status_code=503)
 
-    return {"flags": db.get_active_flags()}
+    return threaded_json.json_response({"flags": db.get_active_flags()})
 
 
 @router.post("/usage-flag-dismiss/{flag_id}")

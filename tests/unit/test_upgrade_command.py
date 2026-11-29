@@ -1,6 +1,7 @@
 """Tests for `jacked upgrade` one-shot upgrade command."""
 
 import contextlib
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -8,6 +9,27 @@ from click.testing import CliRunner
 
 from jacked import upgrade_guard
 from jacked.upgrade_guard import IndexVersions
+
+# The platform of the machine that runs the tests, read before any test
+# patches sys.platform.
+_REAL_PLATFORM = sys.platform
+
+
+@pytest.fixture(autouse=True)
+def _no_native_darwin_reads_off_macos(monkeypatch):
+    """Many tests here patch sys.platform to "darwin" on every runner.
+
+    The status file then reads the process start through libproc
+    (``process_identity._darwin_start_marker``). On Linux, when another test
+    has loaded ``ctypes.util`` first, that read runs ``ldconfig -p`` through
+    the ``subprocess.Popen`` that the test mocks, and the test fails. Off
+    macOS the read finds no libproc and gives None, so the stub gives None
+    with no native call. On macOS the real read runs.
+    """
+    if _REAL_PLATFORM != "darwin":
+        from jacked import process_identity
+
+        monkeypatch.setattr(process_identity, "_darwin_start_marker", lambda pid: None)
 
 
 @pytest.fixture(autouse=True)

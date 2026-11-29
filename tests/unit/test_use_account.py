@@ -898,7 +898,7 @@ def test_use_account_committed_switch_records_the_active_pointer(client, db):
 
 _PAGE_SESSION_HEADERS = {"X-Jacked-Page-Session": "page-session-123456"}
 
-TAILNET_IP = "100.116.47.72"
+TAILNET_IP = "100.64.47.72"
 LAN_IP = "192.168.42.5"
 
 # (host, remote_access_enabled, remote_access_scope, gate_passes)
@@ -1298,10 +1298,10 @@ def test_in_scope_remote_switch_still_refuses_a_foreign_origin(app, db):
 
 
 def _proxied_client(app, peer, forwarded_for):
-    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    from jacked.api.security import SocketPeerMiddleware
 
     return TestClient(
-        ProxyHeadersMiddleware(app, trusted_hosts="127.0.0.1"),
+        SocketPeerMiddleware(app),
         client=(peer, 1),
         headers={**_PAGE_SESSION_HEADERS, "X-Forwarded-For": forwarded_for},
     )

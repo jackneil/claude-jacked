@@ -82,8 +82,13 @@ def run_tree(
     log_fh: IO | None = None,
     env: dict[str, str] | None = None,
     cwd: str | None = None,
+    executable: str | None = None,
 ) -> subprocess.CompletedProcess:
     """Run ``argv`` in its own process group and return its result.
+
+    ``executable``: the program to run, when it is not ``argv[0]`` (as in
+    ``subprocess.Popen``). Then ``argv[0]`` is only the name that the program
+    sees.
 
     ``capture``: collect stdout and stderr as text (like ``capture_output``).
     ``relay``: copy each output line to this process's stdout (errors from a
@@ -96,7 +101,7 @@ def run_tree(
     (KeyboardInterrupt, a signal turned into an exception) after the group
     is stopped.
     """
-    kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL, "env": env, "cwd": cwd}
+    kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL, "env": env, "cwd": cwd, "executable": executable}
     if sys.platform == "win32":
         kwargs["creationflags"] = NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
