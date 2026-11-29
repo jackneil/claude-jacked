@@ -147,9 +147,9 @@ def test_the_own_names_are_the_host_name_and_the_tailnet_label(monkeypatch):
     from jacked.api import security
     from jacked.service import tun_mode
 
-    monkeypatch.setattr(socket, "gethostname", lambda: "Jacks-MBP.local")
+    monkeypatch.setattr(socket, "gethostname", lambda: "Dev-MBP.local")
     monkeypatch.setattr(tun_mode, "_self_names", frozenset({"studio"}))
-    assert security.own_host_names() == {"jacks-mbp", "studio"}
+    assert security.own_host_names() == {"dev-mbp", "studio"}
 
 
 def test_the_status_read_keeps_the_magicdns_label_of_this_node(monkeypatch):
@@ -158,6 +158,6 @@ def test_the_status_read_keeps_the_magicdns_label_of_this_node(monkeypatch):
 
     from jacked.service import tun_mode
 
-    status = {"TUN": True, "Self": {"DNSName": "Studio.tailnet-example.ts.net.", "HostName": "Jacks-MBP"}}
+    status = {"TUN": True, "Self": {"DNSName": "Studio.tailnet-example.ts.net.", "HostName": "Dev-MBP"}}
     tun_mode.read_userspace(lambda args, timeout: subprocess.CompletedProcess(args, 0, json.dumps(status), ""), 3)
-    assert tun_mode.self_names() == {"studio", "jacks-mbp"}
+    assert tun_mode.self_names() == {"studio", "dev-mbp"}
