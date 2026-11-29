@@ -10,6 +10,7 @@ own tests (``test_codex_implicit_invocation.py``, ``test_skill_listing.py``, ``t
 from __future__ import annotations
 
 import re
+import socket
 from pathlib import Path
 
 import yaml
@@ -114,9 +115,17 @@ def test_the_skill_and_its_references_have_no_em_dash():
 
 
 def test_the_skill_text_names_no_host_and_no_address():
+    """No address, no home folder and no name of the machine that runs the test.
+
+    The names come from the machine at run time, so this file holds none.
+    A home path names the login, so "/Users/" and "/home/" cover it.
+    """
     address = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[a-z0-9-]+\.(?:local|lan|internal|ts\.net)\b|@[a-z0-9-]+\.[a-z]")
+    host = socket.gethostname().split(".")[0].lower()
     for path in _files():
         text = path.read_text(encoding="utf-8")
         assert not address.findall(text), (path.name, address.findall(text))
-        for name in ("example-host", "example-user", "/Users/", "/home/"):
-            assert name not in text, (path.name, name)
+        for name in ("/Users/", "/home/", str(Path.home())):
+            assert name not in text, (path.name, "a home folder")
+        if len(host) > 3 and host != "localhost":
+            assert host not in text.lower(), (path.name, "the host name of this machine")
