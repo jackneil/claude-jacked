@@ -146,7 +146,7 @@ def _touched(top: Path, base: str, head_tree: str, env: dict[str, str]):
     return touched, skipped
 
 
-def _read_blobs(top: Path, blobs: list[str], env: dict[str, str]) -> dict[str, memoryview]:
+def read_blobs(top: Path, blobs: list[str], env: dict[str, str]) -> dict[str, memoryview]:
     """Read each blob with one ``git cat-file --batch`` process. An empty name is an absent side.
 
     Each value is a ``memoryview`` slice of the one output buffer, so the
@@ -205,7 +205,7 @@ def loss_report(cwd: Path, base: str | None = None) -> LossReport:
         env = tree.object_env(top, objects)
         sides: tuple[Sides, Sides] = ({}, {})
         touched, skipped = _touched(top, commit, head.tree, env)
-        contents = _read_blobs(top, [blob for _, *blobs in touched for blob in blobs], env)
+        contents = read_blobs(top, [blob for _, *blobs in touched for blob in blobs], env)
         for path, *blobs in touched:
             for side, blob in zip(sides, blobs):
                 data = contents.get(blob) if blob else None

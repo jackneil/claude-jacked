@@ -2,7 +2,8 @@
 
 ``jacked.testdiet.run`` runs a gate and records it (``run_gate``). This
 module holds what ``run`` and the commands share: the label check, the
-verdict counts, ``record_files``, ``seen`` and ``repeat_notice``.
+verdict counts, ``record_files``, the rule of a run that proves a tree
+(``ran_clean``, ``same_identity``, ``proves``), ``seen`` and ``repeat_notice``.
 
 Each message goes to standard error through ``jacked.testdiet.model.emit``.
 """
@@ -19,7 +20,7 @@ from typing import TypeVar
 
 from jacked.public_errors import describe
 from jacked.testdiet import history, junit, tree
-from jacked.testdiet.views import recorded_count
+from jacked.testdiet.views_render import recorded_count
 from jacked.testdiet import machine as identity
 from jacked.testdiet.model import (
     DEFAULT_TOP,
@@ -178,11 +179,67 @@ class SeenAnswer:
     why: str
 
 
-def _same_identity(meta: RunMeta, tree_value: TreeId, command_sha: str, folder: str,
-                   inputs_sha: str | None) -> bool:
-    return (meta.source == "run" and meta.schema == SCHEMA and meta.tree is not None
-            and meta.tree.tree == tree_value.tree and meta.command_sha == command_sha
-            and meta.folder == folder and meta.inputs_sha == inputs_sha)
+@dataclass(frozen=True)
+class Identity:
+    """The identity that a run must have to prove a tree: ``seen``, the baseline of a ledger and its refs.
+
+    ``tree`` is a tree hash. ``command_sha`` holds the folder of the gate
+    too. An ``inputs_sha`` of "unavailable" never matches. ``machine_id``
+    must be equal and not empty, unless ``any_machine`` is True.
+    """
+
+    tree: str
+    command_sha: str
+    folder: str
+    inputs_sha: str | None
+    machine_id: str | None
+    any_machine: bool = False
+
+
+def identity_gap(meta: RunMeta, want: Identity) -> str | None:
+    """None when ``meta`` is a run of the identity ``want``. Else the first difference, as text."""
+    if meta.source != "run" or meta.schema != SCHEMA or meta.tree is None:
+        return ran_clean(meta)
+    checks = ((meta.tree.tree == want.tree, "its tree is a different tree"),
+              (bool(want.command_sha) and meta.command_sha == want.command_sha, "its gate command is different"),
+              (meta.folder == want.folder, "its gate folder is different"),
+              (want.inputs_sha != INPUTS_UNAVAILABLE and meta.inputs_sha == want.inputs_sha,
+               "its --input fingerprint is different"),
+              (want.any_machine or (bool(want.machine_id) and meta.machine_id == want.machine_id),
+               "it ran on a different machine, or on a machine with no identity"))
+    return next((text for ok, text in checks if not ok), None)
+
+
+def same_identity(meta: RunMeta, want: Identity) -> bool:
+    """True when ``meta`` is a run of the identity ``want``. Its verdict is not read."""
+    return identity_gap(meta, want) is None
+
+
+def ran_clean(meta: RunMeta) -> str | None:
+    """None when the run ``meta`` proves its own tree. Else the reason why it proves no tree.
+
+    The run proves its tree when ``run`` made it, its schema is ``SCHEMA``,
+    it has a tree, its verdict is "passed", the gate did not change the
+    tree, the user did not stop it, and its ``--input`` files are known to
+    be the same after the gate. The tree can have changes; a caller that
+    needs a commit checks ``meta.tree.clean``.
+    """
+    if meta.source != "run":
+        return "it is a record of jacked tests record, not a run of jacked tests run"
+    if meta.schema != SCHEMA:
+        return "its record format is not the current one"
+    if meta.tree is None:
+        return "it has no tree"
+    return None if _proves(meta) else _cause(meta)
+
+
+def proves(meta: RunMeta, want: Identity) -> str | None:
+    """None when ``meta`` proves that the tree of ``want`` passed. Else the reason, as text.
+
+    It is ``ran_clean`` and ``same_identity`` together. ``seen`` uses the
+    two parts, because the newest run of the identity decides.
+    """
+    return ran_clean(meta) or identity_gap(meta, want)
 
 
 def _proves(meta: RunMeta) -> bool:
@@ -237,7 +294,8 @@ def _not_proved_any(deciders: list[RunMeta]) -> str:
 
 
 def seen_answer(store: Path, tree_value: TreeId, command_sha: str, *, folder: str,
-                inputs_sha: str | None, machine_id: str | None, any_machine: bool = False) -> SeenAnswer:
+                inputs_sha: str | None, machine_id: str | None, any_machine: bool = False,
+                runs: Sequence[RunMeta] | None = None) -> SeenAnswer:
     """Find the run that proves this tree passed this command on this machine.
 
     The identity of a run: its source is "run", its schema is ``SCHEMA``,
@@ -250,24 +308,26 @@ def seen_answer(store: Path, tree_value: TreeId, command_sha: str, *, folder: st
     machine identity decide for that machine, so the times of two machines
     are never compared; a miss then names the newest run of each machine
     (at most ``DEFAULT_TOP``). The commit is not compared, so a second commit
-    with the same content is the same tree.
+    with the same content is the same tree. ``runs`` is the list of
+    ``history.iter_runs`` that a caller already read (newest first), so the
+    store is read one time and each warning prints one time.
     """
     if tree_value is None or not command_sha or inputs_sha == INPUTS_UNAVAILABLE:
         return SeenAnswer(None, None, "")
     if not any_machine and not machine_id:
         return SeenAnswer(None, None, "")
+    want = Identity(tree=tree_value.tree, command_sha=command_sha, folder=folder, inputs_sha=inputs_sha,
+                    machine_id=machine_id, any_machine=any_machine)
     deciders: dict[str | None, RunMeta] = {}
     read: list[RunMeta] = []  # one read of the store: each store warning prints one time
-    for meta in history.iter_runs(store):
+    for meta in history.iter_runs(store) if runs is None else runs:
         read.append(meta)
-        if not _same_identity(meta, tree_value, command_sha, folder, inputs_sha):
-            continue
-        if not any_machine and meta.machine_id != machine_id:
+        if not same_identity(meta, want):
             continue
         if meta.machine_id in deciders:
             continue  # an older run of a machine that already has its newest run
         deciders[meta.machine_id] = meta
-        if _proves(meta):
+        if ran_clean(meta) is None:
             return SeenAnswer(meta, None, "")
         if not any_machine:
             break
@@ -275,7 +335,7 @@ def seen_answer(store: Path, tree_value: TreeId, command_sha: str, *, folder: st
     if decider is not None:
         why = _not_proved_any(list(deciders.values())) if any_machine else _not_proved(decider)
         return SeenAnswer(None, decider, why)
-    all_runs = read if read or not _runs_unreadable(store) else None
+    all_runs = read if read or runs is not None or not _runs_unreadable(store) else None
     return SeenAnswer(None, None, _nearest(all_runs, tree_value, command_sha, folder, inputs_sha,
                                            machine_id, any_machine))
 

@@ -18,8 +18,8 @@ import pytest
 from click.testing import CliRunner
 
 from jacked.cli import main
-from jacked.testdiet import loss, loss_braces, loss_scan
-from tests._testdiet import git, hermetic_git, make_repo, skip_or_fail_in_ci
+from jacked.testdiet import braces, loss, loss_braces, loss_scan
+from tests._testdiet import copy_shape, git, hermetic_git, make_repo, repo_shape, skip_or_fail_in_ci
 
 CALC = b"""\
 import pytest
@@ -45,15 +45,20 @@ def repo(tmp_path, monkeypatch):
     if shutil.which("git") is None:
         skip_or_fail_in_ci("this test drives the real git binary")
     hermetic_git(tmp_path, monkeypatch)
-    path = make_repo(tmp_path / "repo")
+    folder, _ = repo_shape("loss", _build_repo)
+    path = copy_shape(folder, tmp_path / "repo")
+    monkeypatch.chdir(path)
+    return path
+
+
+def _build_repo(path: Path) -> None:
+    """The base tests on the branch work, and a default branch as a clone has it, with no remote and no fetch."""
+    make_repo(path)
     write(path, "tests/test_calc.py", CALC)
     commit(path, "base tests")
-    # The default branch, as a clone has it, with no remote and no fetch.
     git(path, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(path, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     git(path, "checkout", "-q", "-b", "work")
-    monkeypatch.chdir(path)
-    return path
 
 
 def write(repo: Path, rel: str, data: bytes) -> None:
@@ -754,7 +759,7 @@ def test_a_go_function_literal_in_a_for_header_is_not_the_loop_body():
             '\t\tt.Run("n", func(t *testing.T) { _ = n })\n\t}\n}\n')
     found = by_name("calc_test.go", body)["TestFuncRange"]
     assert (found.cases, found.unread) == (None, (loss_scan.COMPUTED_CASES,))
-    index = loss_braces._Index(body, "\"`", "`", chars=True)
+    index = braces.BraceIndex(body, "\"`", "`", chars=True)
     brace = body.index("{", body.index("TestFuncRange"))
     (loop,) = loss_braces._go_loops(body, index, brace, index.body(brace))
     assert loop[1] == body.index("{\n\t\tt.Run")
@@ -915,6 +920,7 @@ def test_a_jsx_apostrophe_gives_no_not_read_line_and_its_tests_pair(repo):
 
 def test_the_blobs_are_views_of_one_batch_output_with_no_copy(repo, monkeypatch):
     # o-L7: one cat-file --batch output; each blob is a slice of it, not a second copy.
+    from jacked.testdiet import gitproc as _gitproc
     from jacked.testdiet import tree as _tree
 
     write(repo, "tests/test_a.py", b"def test_a():\n    assert 1\n")
@@ -923,15 +929,15 @@ def test_the_blobs_are_views_of_one_batch_output_with_no_copy(repo, monkeypatch)
     env = _tree.object_env(repo, repo / ".git" / "objects")
     blobs = [git(repo, "rev-parse", f"HEAD:tests/test_{n}.py") for n in "ab"]
     buffers = []
-    real_all = _tree._All
+    real_all = _gitproc._All  # the git process layer of tree keeps the output buffer
 
     class Recording(real_all):
         def __init__(self):
             super().__init__()
             buffers.append(self.data)
 
-    monkeypatch.setattr(_tree, "_All", Recording)
-    found = loss._read_blobs(repo, blobs, env)
+    monkeypatch.setattr(_gitproc, "_All", Recording)
+    found = loss.read_blobs(repo, blobs, env)
     views = [found[b] for b in blobs]
     assert all(isinstance(v, memoryview) for v in views)
     assert views[0].obj is views[1].obj  # one buffer
@@ -967,7 +973,7 @@ def test_the_brace_scan_reads_each_character_a_bounded_number_of_times(language,
     quotes, multiline, chars, script = language
     text = _CountingText('test("a", () => {\n' + line + "\n});\n")
     _CountingText.reads = 0
-    loss_braces._Index(text, quotes, multiline, chars=chars, script=script)
+    braces.BraceIndex(text, quotes, multiline, chars=chars, script=script)
     assert _CountingText.reads < 20 * len(text), _CountingText.reads
 
 

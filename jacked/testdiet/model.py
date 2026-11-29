@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import re
 import sys
 import unicodedata
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
@@ -16,7 +18,9 @@ STATES = ("passed", "failed", "error", "skipped", "flaky")
 #: The states of a test that make the run fail.
 FAILING_STATES = ("failed", "error")
 RUNNERS = ("pytest", "vitest", "jest", "playwright", "go", "nextest", "unknown")
-#: The values of ``--kind``: a label for the views only.
+#: The runners that a user can name (``--runner``), and that the guards of ``jacked tests ids`` know.
+KNOWN_RUNNERS = tuple(name for name in RUNNERS if name != "unknown")
+#: The values of ``--kind``: a label for the views. ``jacked tests ids`` accepts only a run of the kind full.
 KINDS = ("full", "targeted")
 #: The verdicts of a run, in the order of the views.
 VERDICTS = ("passed", "failed", "conflict", "no-data", "unknown")
@@ -169,9 +173,18 @@ def label_order(label: str | None) -> tuple[bool, str]:
 class CaseResult:
     """The result of one test, with one normalized ID.
 
-    ``file`` is a repository-relative POSIX path inside the root, or None.
+    ``file`` is the file as the runner names it, or None: a POSIX path
+    from the root of the runner (``treefiles.FILE_ROOTS``: the gate folder
+    for pytest, vitest, jest and Playwright, the top for go and nextest).
+    ``ledger_model.resolve_files`` maps it to the top of the work tree.
     ``seconds`` is None when the report holds no time. ``failure_type`` is
     the ``type`` attribute of the failure element, never its message.
+    ``count`` is the number of tests with this ID (ruling 38): two tests of
+    vitest or jest can have one title, so it can be more than 1 for them. A
+    record with no count reads as 1. ``state_counts`` holds the count of
+    the tests in each state when the tests of the ID have more than one
+    state (one failed and one passed, R3-5). It is empty when all ``count``
+    tests have ``state`` (``summary.per_state_counts``).
     """
 
     id: str
@@ -180,6 +193,21 @@ class CaseResult:
     state: str
     failure_type: str | None
     attempts: int
+    count: int = 1
+    state_counts: tuple[tuple[str, int], ...] = ()
+
+
+def run_cases(tests: Iterable[CaseResult]) -> dict[str, Counter[str]]:
+    """The count of the cases of each test ID in each state (``idset`` and ``renamefacts`` read it).
+
+    >>> run_cases([CaseResult(id="a", file=None, seconds=None, state="passed", failure_type=None, attempts=1,
+    ...                       count=2)])
+    {'a': Counter({'passed': 2})}
+    """
+    found: dict[str, Counter[str]] = {}
+    for case in tests:
+        found.setdefault(case.id, Counter())[case.state] += case.count
+    return found
 
 
 @dataclass(frozen=True)
@@ -268,7 +296,19 @@ class JUnitError(ValueError):
 
 
 class ListingError(ValueError):
-    """A test listing holds an error line."""
+    """A test listing holds an error line.
+
+    ``line`` is the number of that line in the listing, from 1. The message
+    names the runner and the line number, never the text of the line, so a
+    caller can print it.
+
+    >>> ListingError("the pytest listing holds an error at line 3", line=3).line
+    3
+    """
+
+    def __init__(self, message: str, *, line: int | None = None) -> None:
+        super().__init__(message)
+        self.line = line
 
 
 #: A reason in ``Declaration.unread``.
@@ -284,6 +324,8 @@ class Declaration:
     ``asserts``, ``skipped`` and ``cases`` are None when the source cannot
     give them. ``unread`` holds the reason of each None value. ``body`` is
     the ``body_print`` of the body, or None when the body is not read.
+    ``item_of`` computes ``item`` on its first read: only the rename gate
+    reads it, and the loss report scans each test of each file.
     """
 
     name: str
@@ -292,6 +334,12 @@ class Declaration:
     cases: int | None = 1
     unread: tuple[str, ...] = ()
     body: str | None = None
+    item_of: Callable[[], str | None] | None = field(default=None, compare=False, repr=False)
+
+    @functools.cached_property
+    def item(self) -> str | None:
+        """The print of the whole test with its name removed (``renamegate``), or None."""
+        return None if self.item_of is None else self.item_of()
 
 
 def body_print(text: str) -> str:

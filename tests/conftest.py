@@ -65,6 +65,51 @@ for _var in CLAUDE_SESSION_ENV:
 # loop freezes every route, whatever form the call takes.
 os.environ.setdefault("JACKED_DB_LOOP_STRICT", "1")
 
+
+def _direct_git_folder():
+    """A folder that holds one link, ``git``, to the git that /usr/bin/git runs on macOS, or None.
+
+    On macOS /usr/bin/git is a shim: it runs xcrun to find the developer
+    tools, then runs their git. The shim costs about 3 ms per spawn (6.9 ms
+    against 4.0 ms for the same git, measured 2026-11-29), and the suite
+    spawns git tens of thousands of times. Only the one name goes in the
+    folder: the developer folder also holds python3, clang and other tools
+    that must not shadow the developer's own on PATH. None when git on PATH is
+    not the shim (Linux, Windows, Homebrew git, a pytest-xdist worker that
+    inherited the controller's PATH) or when xcrun cannot name the binary.
+    """
+    import sys
+
+    if sys.platform != "darwin" or shutil.which("git") != "/usr/bin/git":
+        return None
+    try:
+        found = subprocess.run(["xcrun", "--find", "git"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    real = found.stdout.strip()
+    if found.returncode != 0 or not os.path.isabs(real) or not os.access(real, os.X_OK):
+        return None
+    folder = Path(tempfile.mkdtemp(prefix="jacked-tests-git-"))
+    (folder / "git").symlink_to(real)
+    atexit.register(shutil.rmtree, folder, True)
+    return folder
+
+
+_DIRECT_GIT = _direct_git_folder()
+if _DIRECT_GIT is not None:
+    os.environ["PATH"] = os.pathsep.join([str(_DIRECT_GIT), os.environ.get("PATH", "")])
+
+# A developer or a test rig can set a proxy (the rigs here set HTTPS_PROXY to a
+# dead port to block the network). A client that reads it (websockets 17
+# does, also for ws://) then sends a connection to a test server on 127.0.0.1
+# to that proxy, and the test fails with "Connection refused" (found
+# 2026-11-29). A loopback connection never goes through a proxy, so the
+# loopback names go on NO_PROXY. A test of proxy handling sets or deletes
+# NO_PROXY itself (tests/unit/service/test_loopback.py).
+for _var in ("NO_PROXY", "no_proxy"):
+    _names = [name.strip() for name in os.environ.get(_var, "").split(",") if name.strip()]
+    os.environ[_var] = ",".join(_names + [name for name in ("127.0.0.1", "localhost", "::1") if name not in _names])
+
 from jacked.credentials.models import (  # noqa: E402
     CredentialIdentity,
     IdentityAxis,

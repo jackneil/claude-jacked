@@ -2,9 +2,11 @@
 # (tests/unit/test_web_vendor_scripts.py): never convert their line endings.
 jacked/data/web/js/vendor/*.js -text
 
-# The sample reports of the test-diet recorder keep the bytes of the real
-# run (tests/fixtures/testdiet/capture.py): never convert their line endings.
-tests/fixtures/testdiet/reports/** -text
+# The test-diet fixtures keep the bytes of the real runs: the sample reports,
+# the captured tool outputs, the sample projects and the coverage files are
+# checked by their bytes or a digest (tests/fixtures/testdiet/capture*.py).
+# Never convert their line endings.
+tests/fixtures/testdiet/** -text
 
 # The Codex policy files are pinned by their exact bytes
 # (tests/unit/test_codex_implicit_invocation.py): keep LF on every checkout.

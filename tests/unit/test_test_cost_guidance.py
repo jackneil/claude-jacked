@@ -55,8 +55,7 @@ def test_the_rules_block_has_the_test_cost_rule_between_its_markers():
     before, block = _rules_block()
     assert "- **A test has a cost: each gate pays for it again.**" in block
     assert "A test has a cost" not in before
-    # The sentence that names /test-diet ships with that skill, not here.
-    assert "/test-diet" not in block
+    assert "To cut or speed up a suite that exists, the user runs /test-diet." in block
 
 
 def test_goal_maker_tests_line_has_the_approved_text():

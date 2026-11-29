@@ -192,6 +192,104 @@
       ]
     },
     {
+      "project": "projects/pytest_shapes",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            ".",
+            "--junitxml",
+            "junit.xml",
+            "--doctest-modules",
+            "tests",
+            "src/pkg",
+            "src/calc.py"
+          ],
+          "env": {},
+          "exit_code": 0
+        },
+        {
+          "kind": "list",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            ".",
+            "--collect-only",
+            "-q",
+            "--doctest-modules",
+            "tests",
+            "src/pkg",
+            "src/calc.py"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "name": "pytest_shapes",
+      "files": [
+        "pytest_shapes.list.txt",
+        "pytest_shapes.total.txt",
+        "pytest_shapes.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/pytest_dotted",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            ".",
+            "--junitxml",
+            "junit.xml",
+            "tests"
+          ],
+          "env": {},
+          "exit_code": 0
+        },
+        {
+          "kind": "list",
+          "argv": [
+            "python",
+            "-m",
+            "pytest",
+            "-p",
+            "no:cacheprovider",
+            "--rootdir",
+            ".",
+            "--collect-only",
+            "-q",
+            "tests"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "name": "pytest_dotted",
+      "files": [
+        "pytest_dotted.list.txt",
+        "pytest_dotted.total.txt",
+        "pytest_dotted.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
       "project": "projects/vitest",
       "commands": [
         {
@@ -278,6 +376,149 @@
         "jest.total.txt",
         "jest.xml"
       ]
+    },
+    {
+      "project": "projects/vitest_duplicate",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "npx",
+            "--no-install",
+            "vitest",
+            "run",
+            "--reporter=default",
+            "--reporter=junit",
+            "--outputFile.junit=junit.xml"
+          ],
+          "env": {},
+          "exit_code": 0
+        },
+        {
+          "kind": "list",
+          "argv": [
+            "npx",
+            "--no-install",
+            "vitest",
+            "list",
+            "--no-staticParse"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --save-exact --before=2026-11-12",
+        "package.json: vitest@5.1.0"
+      ],
+      "name": "vitest_duplicate",
+      "files": [
+        "vitest_duplicate.list.txt",
+        "vitest_duplicate.total.txt",
+        "vitest_duplicate.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/jest_duplicate",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "npx",
+            "--no-install",
+            "jest",
+            "--ci",
+            "--reporters=default",
+            "--reporters=jest-junit"
+          ],
+          "env": {
+            "JEST_JUNIT_OUTPUT_DIR": ".",
+            "JEST_JUNIT_OUTPUT_NAME": "junit.xml",
+            "JEST_JUNIT_ADD_FILE_ATTRIBUTE": "true",
+            "JEST_JUNIT_CLASSNAME": "{classname}",
+            "JEST_JUNIT_TITLE": "{title}",
+            "JEST_JUNIT_ANCESTOR_SEPARATOR": " > ",
+            "JEST_JUNIT_REPORT_TEST_SUITE_ERRORS": "true"
+          },
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --save-exact --before=2026-11-12",
+        "package.json: jest@30.5.2, jest-junit@17.0.0"
+      ],
+      "name": "jest_duplicate",
+      "files": [
+        "jest_duplicate.total.txt",
+        "jest_duplicate.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/vitest_retry",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "npx",
+            "--no-install",
+            "vitest",
+            "run",
+            "--reporter=default",
+            "--reporter=junit",
+            "--outputFile.junit=junit.xml"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --save-exact --before=2026-11-12",
+        "package.json: vitest@5.1.0"
+      ],
+      "name": "vitest_retry",
+      "files": [
+        "vitest_retry.total.txt",
+        "vitest_retry.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/jest_retry",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "npx",
+            "--no-install",
+            "jest",
+            "--ci",
+            "--reporters=default",
+            "--reporters=jest-junit"
+          ],
+          "env": {
+            "JEST_JUNIT_OUTPUT_DIR": ".",
+            "JEST_JUNIT_OUTPUT_NAME": "junit.xml",
+            "JEST_JUNIT_ADD_FILE_ATTRIBUTE": "true",
+            "JEST_JUNIT_CLASSNAME": "{classname}",
+            "JEST_JUNIT_TITLE": "{title}",
+            "JEST_JUNIT_ANCESTOR_SEPARATOR": " > ",
+            "JEST_JUNIT_REPORT_TEST_SUITE_ERRORS": "true"
+          },
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        "npm install --ignore-scripts --no-audit --no-fund --save-exact --before=2026-11-12",
+        "package.json: jest@30.5.2, jest-junit@17.0.0"
+      ],
+      "name": "jest_retry",
+      "files": [
+        "jest_retry.total.txt",
+        "jest_retry.xml"
+      ],
+      "date": "2026-11-27"
     },
     {
       "project": "projects/playwright",
@@ -462,6 +703,74 @@
         "nextest.total.txt",
         "nextest.xml"
       ]
+    },
+    {
+      "project": "projects/nextest",
+      "commands": [
+        {
+          "kind": "run",
+          "argv": [
+            "cargo",
+            "nextest",
+            "run",
+            "--no-fail-fast",
+            "--run-ignored",
+            "all"
+          ],
+          "env": {},
+          "exit_code": 100
+        },
+        {
+          "kind": "list",
+          "argv": [
+            "cargo",
+            "nextest",
+            "list",
+            "--run-ignored",
+            "all"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        ".config/nextest.toml: [profile.default.junit] path = \"junit.xml\""
+      ],
+      "name": "nextest_ignored",
+      "files": [
+        "nextest_ignored.list.txt",
+        "nextest_ignored.total.txt",
+        "nextest_ignored.xml"
+      ],
+      "date": "2026-11-27"
+    },
+    {
+      "project": "projects/nextest",
+      "commands": [
+        {
+          "kind": "list",
+          "argv": [
+            "cargo",
+            "nextest",
+            "list",
+            "--message-format",
+            "json"
+          ],
+          "env": {},
+          "exit_code": 0
+        }
+      ],
+      "setup": [
+        ".config/nextest.toml: [profile.default.junit] path = \"junit.xml\""
+      ],
+      "changes": [
+        "The JSON listing keeps only rust-suites, and in each test case only the fields ignored and filter-match. The build data holds paths of the toolchain of the machine."
+      ],
+      "name": "nextest_json",
+      "files": [
+        "nextest_json.list.txt"
+      ],
+      "date": "2026-11-27"
     }
   ]
 }

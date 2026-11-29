@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="nextest-run" tests="7" skipped="0" failures="1" errors="0" uuid="afc46ed8-5f9b-4c51-98be-b46cce099990" timestamp="2026-11-27T19:34:08.083-05:00" time="0.516">
+    <testsuite name="sample" tests="6" skipped="0" errors="0" failures="1">
+        <testcase name="tests::table" classname="sample" timestamp="2026-11-27T19:34:08.083-05:00" time="0.011"/>
+        <testcase name="tests::fails" classname="sample" timestamp="2026-11-27T19:34:08.084-05:00" time="0.012">
+            <failure message="thread &apos;tests::fails&apos; (119708207) panicked at src/lib.rs:18:9" type="test failure with exit code 101">thread &apos;tests::fails&apos; (119708207) panicked at src/lib.rs:18:9:
+assertion `left == right` failed
+  left: &quot;sample-failure-message&quot;
+ right: &quot;a different value&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace</failure>
+            <system-out>
+running 1 test
+test tests::fails ... FAILED
+
+failures:
+
+failures:
+    tests::fails
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+</system-out>
+            <system-err>
+thread &apos;tests::fails&apos; (119708207) panicked at src/lib.rs:18:9:
+assertion `left == right` failed
+  left: &quot;sample-failure-message&quot;
+ right: &quot;a different value&quot;
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+</system-err>
+        </testcase>
+        <testcase name="tests::skipped" classname="sample" timestamp="2026-11-27T19:34:08.083-05:00" time="0.014"/>
+        <testcase name="tests::group::in_nested_group" classname="sample" timestamp="2026-11-27T19:34:08.084-05:00" time="0.014"/>
+        <testcase name="tests::passes" classname="sample" timestamp="2026-11-27T19:34:08.083-05:00" time="0.015"/>
+        <testcase name="tests::sleeps_half_a_second" classname="sample" timestamp="2026-11-27T19:34:08.083-05:00" time="0.515"/>
+    </testsuite>
+    <testsuite name="sample::integration" tests="1" skipped="0" errors="0" failures="0">
+        <testcase name="passes_in_an_integration_test" classname="sample::integration" timestamp="2026-11-27T19:34:08.083-05:00" time="0.014"/>
+    </testsuite>
+</testsuites>

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol
 
 from jacked.atomic_io import atomic_write_text
+from jacked.regular_file import is_reparse_point
 
 from .models import CredentialCapability, CredentialIdentity, StoreStatus
 from .store import CredentialStore
@@ -269,7 +270,7 @@ def _validate_snapshot_path(path: Path) -> None:
             current_stat = current.stat(follow_symlinks=False)
             if not stat.S_ISDIR(current_stat.st_mode):
                 raise OSError("resolver snapshot parent is not a real directory")
-            if getattr(current_stat, "st_file_attributes", 0) & 0x400:
+            if is_reparse_point(current_stat):
                 raise OSError("resolver snapshot parent is a reparse point")
         if current == trusted_root:
             break
@@ -280,7 +281,7 @@ def _validate_snapshot_path(path: Path) -> None:
         target_stat = path.stat(follow_symlinks=False)
         if not stat.S_ISREG(target_stat.st_mode):
             raise OSError("resolver snapshot target is not a regular file")
-        if getattr(target_stat, "st_file_attributes", 0) & 0x400:
+        if is_reparse_point(target_stat):
             raise OSError("resolver snapshot target is a reparse point")
         if target_stat.st_nlink != 1:
             raise OSError("refusing hard-linked resolver snapshot")

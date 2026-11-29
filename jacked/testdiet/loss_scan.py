@@ -57,6 +57,8 @@ not close), or the case list is computed.
 from __future__ import annotations
 
 import ast
+import copy
+import functools
 import re
 import warnings
 
@@ -165,7 +167,20 @@ def _python_body(body: list[ast.stmt], prefix: str, skipped: bool, cases: int | 
             number = _times(cases, _param_cases(node))
             found.append(Declaration(prefix + node.name, asserts, skipped or _decorated_skip(node) or in_body,
                                      number, () if number is not None else (COMPUTED_CASES,),
-                                     body_print("".join(ast.dump(stmt) for stmt in node.body))))
+                                     body_print("".join(ast.dump(stmt) for stmt in node.body)),
+                                     functools.partial(_item_print, node)))
+
+
+def _item_print(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """The item print of the test function ``node`` (``Declaration.item``)."""
+    return body_print(ast.dump(_nameless(node)))
+
+
+def _nameless(node: ast.FunctionDef | ast.AsyncFunctionDef) -> ast.AST:
+    """A copy of the function ``node`` with no name: its decorators, arguments and body stay (``Declaration.item``)."""
+    copied = copy.copy(node)
+    copied.name = ""
+    return copied
 
 
 def _callee(func: ast.expr) -> str:

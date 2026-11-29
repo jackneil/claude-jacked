@@ -26,8 +26,9 @@ from pathlib import Path
 import pytest
 
 from jacked.testdiet import globs, history, junit, machine, process, record, reports, run, tree
+from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import TreeId
-from tests._testdiet import fixture_project, fixture_reports, make_repo, skip_or_fail_in_ci
+from tests._testdiet import copy_shape, fixture_project, fixture_reports, make_repo, repo_shape, skip_or_fail_in_ci
 from tests._testdiet import git as _git
 from tests._testdiet import tree_of
 from tests._testdiet import hermetic_git as _hermetic_git
@@ -90,13 +91,17 @@ def hermetic_git(tmp_path, monkeypatch):
 def repo(hermetic_git):
     if shutil.which("git") is None:
         skip_or_fail_in_ci("this test drives the real git binary")
-    path = make_repo(hermetic_git / "repo")
-    # The test files of the sample projects, so the pytest IDs have their files.
+    folder, _ = repo_shape("run", _build_repo)
+    return copy_shape(folder, hermetic_git / "repo")
+
+
+def _build_repo(path: Path) -> None:
+    """The test files of the sample projects, so the pytest IDs have their files."""
+    make_repo(path)
     for name in ("pytest", "pytest_rerun", "pytest_import_error"):
         shutil.copytree(fixture_project(name) / "tests", path / "tests", dirs_exist_ok=True)
     _git(path, "add", "-A")
     _git(path, "commit", "-q", "-m", "sample tests")
-    return path
 
 
 @pytest.fixture
@@ -326,9 +331,9 @@ def _boom(*args, **kwargs):
 
 
 @pytest.mark.parametrize("owner, name", [
-    (history, "write_run"), (tree, "tree_state"), (junit, "read_junit"), (tree, "store_dir"),
+    (history, "write_run"), (tree, "tree_state"), (junit, "read_cases"), (tree, "store_dir"),
     (globs, "input_fingerprint"),
-], ids=["write_run", "tree_state", "read_junit", "store_dir", "input_fingerprint"])
+], ids=["write_run", "tree_state", "read_cases", "store_dir", "input_fingerprint"])
 @pytest.mark.parametrize("code", [0, 7])
 def test_a_recorder_error_in_one_step_does_not_change_the_exit_code(repo, monkeypatch, capsys, owner,
                                                                     name, code):
@@ -343,7 +348,7 @@ def test_a_recorder_error_in_one_step_does_not_change_the_exit_code(repo, monkey
         return
     [meta] = runs
     assert meta.exit_code == code
-    if name == "read_junit":
+    if name == "read_cases":
         assert meta.counts is None and meta.verdict == ("failed" if code else "no-data")
     elif name == "tree_state":
         assert meta.tree is None and meta.tree_changed is None
@@ -440,7 +445,7 @@ def test_an_interrupt_after_the_gate_keeps_its_exit_code_and_writes_a_record_tha
     def interrupt(*args, **kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(junit, "read_junit", interrupt)
+    monkeypatch.setattr(junit, "read_cases", interrupt)
     assert run.run_gate(junit_gate(0, GREEN), cwd=repo) == 0
     err = capsys.readouterr().err
     lines = [line for line in err.splitlines() if "after the gate stopped" in line]
@@ -523,6 +528,24 @@ def test_a_gate_that_writes_a_file_into_the_tree_is_named_and_never_seen(repo, c
 
 
 _OTHER_TREE = TreeId(commit="c" * 40, tree="d" * 40, clean=True)
+#: The record of the green gate of test_seen_rejects_a_run_that_differs_in_one_field, one for each process.
+_GREEN_RECORD: dict = {}
+
+
+def _green_record(request) -> tuple:
+    """The record of a real green gate run on the run shape, and the tree of the shape (``tree_of``).
+
+    The first call in a process builds a ``repo`` and runs the gate; each later call gives that record and that
+    tree with no git process, because each ``repo`` is a copy of one shape, with the same commit and tree. The
+    machine ID of a test is in its own home folder, so the record gets the machine ID of the current test, as a
+    run of it would."""
+    if "meta" not in _GREEN_RECORD:
+        repo = request.getfixturevalue("repo")
+        run.run_gate(junit_gate(0, GREEN), cwd=repo)
+        found, current = _last(repo), tree_of(repo)
+        assert found.tree == current and found.machine_id is not None
+        _GREEN_RECORD.update(meta=found, tree=current)
+    return dataclasses.replace(_GREEN_RECORD["meta"], machine_id=machine.machine_id()), _GREEN_RECORD["tree"]
 
 
 @pytest.mark.parametrize("field, value", [
@@ -546,15 +569,12 @@ _OTHER_TREE = TreeId(commit="c" * 40, tree="d" * 40, clean=True)
     ("inputs_sha", "invalid"),
     ("interrupted", True),
 ])
-def test_seen_rejects_a_run_that_differs_in_one_field(repo, tmp_path, field, value):
-    argv = junit_gate(0, GREEN)
-    run.run_gate(argv, cwd=repo)
-    real = _last(repo)
+def test_seen_rejects_a_run_that_differs_in_one_field(hermetic_git, request, tmp_path, field, value):
+    real, current = _green_record(request)
     control, twin = tmp_path / "control", tmp_path / "twin"
     history.write_run(control, real, None)
     history.write_run(twin, dataclasses.replace(real, **{field: value}), None)
     args = dict(folder=".", inputs_sha=real.inputs_sha, machine_id=machine.machine_id())
-    current = tree_of(repo)
     assert record.seen(control, current, real.command_sha, **args) is not None
     assert record.seen(twin, current, real.command_sha, **args) is None
     if field == "machine_id":
@@ -895,7 +915,7 @@ def test_a_sigterm_during_the_post_run_steps_keeps_the_code_and_cleans_up(repo, 
         time.sleep(10)
         raise AssertionError("the signal did not stop the recorder")
 
-    monkeypatch.setattr(junit, "read_junit", slow_read)
+    monkeypatch.setattr(junit, "read_cases", slow_read)
     caught = _CaughtTerm()
     previous = signal.signal(signal.SIGTERM, caught)
     try:
@@ -1097,6 +1117,7 @@ def test_a_recorder_step_error_logs_no_traceback_at_warning(repo, monkeypatch, c
 
 def test_the_notice_and_history_give_one_summary_of_a_failing_set(tmp_path):
     from jacked.testdiet import views
+    from jacked.testdiet import views_render
     from tests._testdiet import make_case, store_run
 
     store = tmp_path / "store"
@@ -1108,9 +1129,9 @@ def test_the_notice_and_history_give_one_summary_of_a_failing_set(tmp_path):
     notice = record.repeat_notice(store, meta).splitlines()[0]
     assert "on the default branch: not recorded (2 runs)" in notice and " 0 " not in notice
     assert "trees: 1 (1 not recorded)" in notice
-    text = views.render_history(views.history(store))
+    text = views_render.render_history(views.history(store))
     assert "trees: 1 (1 not recorded), on the default branch: not recorded (3 runs)" in text
-    assert views.recorded_count(None, 1, 1) == "not recorded (1 run)"
+    assert views_render.recorded_count(None, 1, 1) == "not recorded (1 run)"
 
 
 @ROOT_OR_WINDOWS
@@ -1320,8 +1341,8 @@ def test_a_gate_that_changes_an_input_file_cannot_prove_a_tree(repo, capsys):
 
 @pytest.mark.parametrize("owner, name, consequence", [
     (history, "write_run", "The run is not recorded."),
-    (junit, "read_junit", "The run has no test data."),
-], ids=["write_run", "read_junit"])
+    (junit, "read_cases", "The run has no test data."),
+], ids=["write_run", "read_cases"])
 def test_a_failed_recorder_step_says_what_it_costs_and_prints_no_traceback(repo, monkeypatch, capsys,
                                                                             owner, name, consequence):
     monkeypatch.setattr(owner, name, _boom)
@@ -1345,7 +1366,7 @@ def test_the_fixed_reports_are_listed_one_time_after_the_gate(repo, monkeypatch)
     calls = []
     real = _globs.matches
     monkeypatch.setattr(_globs, "matches", lambda top, pattern: calls.append(pattern) or real(top, pattern))
-    reports.read_reports(repo, None, ["a/*.xml", "b/*.xml"], {}, None)
+    reports.read_reports(TreeLookup(repo), reports.ReportInputs(None, ["a/*.xml", "b/*.xml"], {}))
     assert calls == ["a/*.xml", "b/*.xml"]
 
 

@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import os
 import xml.etree.ElementTree as ET
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
-from jacked.testdiet.ids import TreeLookup, detect_runner, normalize
+from jacked.testdiet.ids import detect_runner, normalize
+from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import FAILING_STATES, CaseResult, JUnitError, RunData
 
 _BLOCK = 1 << 16
@@ -31,6 +33,11 @@ _MERGE_ORDER = ("error", "failed", "flaky", "passed", "skipped")
 #: The runners that write each attempt of a rerun as its own testcase element, in order.
 #: gotestsum --rerun-fails does; no other supported runner does.
 _RERUN_AS_ELEMENTS = frozenset({"go"})
+#: The runners whose titles can repeat: each element is one test, and a retry stays in its element. So
+#: the count of an ID is the number of its elements (captured: vitest_duplicate, jest_duplicate,
+#: vitest_retry, jest_retry). For each other runner the runner keeps its IDs unique, and a second element
+#: with one ID is a rerun (pytest_rerun, go_rerun): the count is 1.
+_COUNTS_ELEMENTS = frozenset({"vitest", "jest"})
 
 
 def _seconds(value: str | None) -> float | None:
@@ -135,8 +142,12 @@ class _Target:
 _MIN_EXPAT = (2, 4, 1)
 
 
-def _check_expat() -> None:
-    """Refuse to parse with an expat that has no limit on entity expansion. It fails closed."""
+def check_expat() -> None:
+    """Refuse to parse with an expat that has no limit on entity expansion. It fails closed.
+
+    Ruling 19: the JUnit reader and the Cobertura reader (``covdiff``) call
+    this one check. It raises ``JUnitError``.
+    """
     import pyexpat
 
     if tuple(pyexpat.version_info) < _MIN_EXPAT:
@@ -146,7 +157,7 @@ def _check_expat() -> None:
 
 
 def _parse(path: Path) -> _Target:
-    _check_expat()
+    check_expat()
     target = _Target()
     parser = ET.XMLParser(target=target)
     try:
@@ -205,6 +216,18 @@ def _merged_state(runner: str, elements: list[list[tuple[str, str | None]]]) -> 
     return next(state for state in _MERGE_ORDER if state in states)
 
 
+def _state_counts(runner: str, elements: list[list[tuple[str, str | None]]]) -> tuple[tuple[str, int], ...]:
+    """The count of the elements in each state, when the elements are tests and their states differ (R3-5).
+
+    >>> _state_counts("vitest", [[("failed", "E")], [("passed", None)]]), _state_counts("vitest", [[("passed", None)]] * 2)
+    ((('failed', 1), ('passed', 1)), ())
+    """
+    if runner not in _COUNTS_ELEMENTS:
+        return ()
+    counts = Counter(_state([state for state, _ in element]) for element in elements)
+    return tuple(sorted(counts.items())) if len(counts) > 1 else ()
+
+
 def read_junit(paths: Sequence[Path], *, root: Path, report_root: str | None = None,
                runner: str | None = None) -> RunData:
     """Read the JUnit files ``paths`` of one run.
@@ -214,14 +237,26 @@ def read_junit(paths: Sequence[Path], *, root: Path, report_root: str | None = N
     ``runner`` is found from the files when it is None.
 
     One ID that is in the files more than one time gives one ``CaseResult``:
-    ``attempts`` counts the attempts, and the seconds are the sum. The state
+    ``attempts`` counts the attempts, and the seconds are the sum. ``count``
+    is the number of its elements for vitest and jest, whose titles can
+    repeat, and 1 for each other runner (``_COUNTS_ELEMENTS``). The state
     follows the documented format of the runner (``_merged_state``): for go,
     the last element decides and a pass after a failure is ``flaky``; for
     the other runners, the ID is failing when one element failed, and
     ``flaky`` only through a rerun marker inside one element (the
     ``flakyFailure`` and ``rerunFailure`` children).
     """
-    lookup = TreeLookup(root)
+    return read_cases(paths, TreeLookup(root), report_root=report_root, runner=runner)
+
+
+def read_cases(paths: Sequence[Path], lookup: TreeLookup, *, report_root: str | None = None,
+               runner: str | None = None) -> RunData:
+    """``read_junit`` with a lookup that the caller made: ``lookup.root`` is the folder of the repository.
+
+    ``jacked tests run`` gives a lookup with the view of its recorded tree
+    when its gate is in a folder below the top (``treefiles.TreeView``).
+    """
+    root = lookup.root
     runners: list[str] = []
     suite_failures = 0
     merged: dict[str, dict] = {}
@@ -259,6 +294,8 @@ def read_junit(paths: Sequence[Path], *, root: Path, report_root: str | None = N
             state=_merged_state(entry["runner"], entry["elements"]),
             failure_type=failure_type,
             attempts=len(attempts),
+            count=len(entry["elements"]) if entry["runner"] in _COUNTS_ELEMENTS else 1,
+            state_counts=_state_counts(entry["runner"], entry["elements"]),
         ))
     distinct = set(runners)
     return RunData(

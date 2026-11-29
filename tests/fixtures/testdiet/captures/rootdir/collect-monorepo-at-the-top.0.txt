@@ -1,0 +1,4 @@
+packages/a/tests/test_x.py::test_one
+tests/test_x.py::test_one
+
+2 tests collected in 0.01s

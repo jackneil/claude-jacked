@@ -1,0 +1,4 @@
+tests/test_auth.py::test_login
+tests/test_keep.py::test_keep
+
+2 tests collected in 0.01s

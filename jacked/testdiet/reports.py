@@ -11,10 +11,12 @@ import hashlib
 import os
 import tempfile
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from jacked.regular_file import open_regular_fd
 from jacked.testdiet import globs, junit
+from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import RunData, emit
 
 #: The text in a gate argument that ``run_gate`` replaces with the path of a private report file.
@@ -75,15 +77,30 @@ def make_report_folder() -> Path:
     return Path(tempfile.mkdtemp(prefix="jacked-junit-"))
 
 
-def read_reports(top: Path, report: Path | None, patterns: Sequence[str],
-                 fixed_before: dict[str, str | None] | None, runner: str | None) -> RunData | None:
+@dataclass(frozen=True)
+class ReportInputs:
+    """The reports of one run: the placeholder report, the ``--junit`` globs, their hashes before, the runner."""
+
+    report: Path | None
+    patterns: Sequence[str]
+    fixed_before: dict[str, str | None] | None
+    runner: str | None = None
+
+
+def read_reports(lookup: TreeLookup, inputs: ReportInputs) -> RunData | None:
     """Read the report at the placeholder path and each fixed report that is new or changed.
 
-    The read is all or nothing: when one file cannot be read, the run has no
-    data. A report that is left out could hold a failure. ``fixed_before``
-    is None when the fixed reports were not hashed before the run: then no
-    fixed report is read.
+    ``inputs`` holds the reports (``ReportInputs``, 4-argument rule).
+    ``lookup.root`` is the top of the work tree. ``lookup`` holds the view
+    of the recorded tree when the gate is in a folder below the top, so a
+    pytest ID is the ID of its listing (``treelookup.TreeLookup``). The read is all
+    or nothing: when one file cannot be read, the run has no data. A report
+    that is left out could hold a failure. ``fixed_before`` is None when the
+    fixed reports were not hashed before the run: then no fixed report is
+    read.
     """
+    top = lookup.root
+    report, patterns, fixed_before, runner = inputs.report, inputs.patterns, inputs.fixed_before, inputs.runner
     paths: list[Path] = []
     if report is not None:
         if os.path.lexists(report):
@@ -109,7 +126,7 @@ def read_reports(top: Path, report: Path | None, patterns: Sequence[str],
     if not paths:
         return None
     try:
-        return junit.read_junit(paths, root=top, runner=runner)
+        return junit.read_cases(paths, lookup, runner=runner)
     except (junit.JUnitError, OSError) as exc:
         emit(f"cannot read the report, so the run has no test data: {exc}")
         return None

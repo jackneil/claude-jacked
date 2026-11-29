@@ -1,7 +1,9 @@
 """Start the gate command, wait for it, and send it the stop signals that this process gets.
 
 ``start_and_wait`` gives the exit code of the gate. ``Signals`` holds the
-SIGTERM and SIGHUP handlers of one run (POSIX, main thread only).
+SIGTERM and SIGHUP handlers of one run (POSIX, main thread only). The list
+command of ``jacked tests collect`` uses the same path (``Child``), so a
+stop signal goes to it as it goes to the gate.
 """
 
 from __future__ import annotations
@@ -11,7 +13,9 @@ import signal
 import subprocess
 import sys
 import threading
+from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from jacked.findbin import find_on_path
 from jacked.testdiet.model import emit
@@ -25,7 +29,7 @@ EXIT_INTERRUPTED = 130
 _SIGNAL_BASE = 128
 
 
-def _program(argv: list[str]) -> list[str]:
+def program_argv(argv: list[str]) -> list[str]:
     """Return the argv to start. On Windows, a bare program name is resolved first.
 
     Popen with no shell finds only ``.exe`` files on Windows.
@@ -70,6 +74,8 @@ class Signals:
         self.interrupted = False
         #: The exit code of the gate, when it stopped.
         self.code: int | None = None
+        #: The first SIGTERM or SIGHUP that this process got, at any point (None for no signal).
+        self.received: int | None = None
         self._old: dict = {}
 
     def install(self) -> None:
@@ -112,6 +118,8 @@ class Signals:
             pass
 
     def _handle(self, signum, frame) -> None:
+        if self.received is None:
+            self.received = signum
         if self.child_done:
             if self.stopped is None:
                 self.stopped = signum
@@ -124,22 +132,42 @@ class Signals:
             self._send(signum)
 
 
-def start_and_wait(argv: list[str], cwd: Path, signals: Signals) -> int:
-    """Start the gate, wait for it, and return its exit code.
+@dataclass(frozen=True)
+class Child:
+    """The command that ``start_and_wait`` starts: its name in the lines, its interrupt line, and its streams.
 
-    The child gets the standard streams of this process, and no shell. A
-    command that cannot start gives 127. A child that a signal stops gives
-    128 plus the signal number. An interrupt of this process does not stop
-    the wait: the child gets the interrupt from the terminal too, and its
-    exit code is the result. On POSIX, a SIGTERM or a SIGHUP of this process
-    goes to the child (see ``Signals``), and the wait goes on.
+    The default is the gate: it gets the standard streams of this process.
+    ``stdin`` and ``stdout`` go to ``subprocess.Popen`` as they are. A file
+    for ``stdout`` keeps the output with no size cap, and the wait cannot
+    block on a full pipe.
+    """
+
+    name: str = "gate"
+    interrupt_line: str = ("the run got an interrupt: the user stopped the run. It waits for the gate command to "
+                           "stop, and the record says that the user stopped it.")
+    stdin: int | IO | None = None
+    stdout: int | IO | None = None
+
+
+GATE = Child()
+
+
+def start_and_wait(argv: list[str], cwd: Path, signals: Signals, child: Child = GATE) -> int:
+    """Start the command (``child``, the gate by default), wait for it, and return its exit code.
+
+    The child gets the streams of ``child``, and no shell. A command that
+    cannot start gives 127. A child that a signal stops gives 128 plus the
+    signal number. An interrupt of this process does not stop the wait: the
+    child gets the interrupt from the terminal too, and its exit code is the
+    result. On POSIX, a SIGTERM or a SIGHUP of this process goes to the child
+    (see ``Signals``), and the wait goes on.
     """
     name = os.path.basename(argv[0]) if argv else ""
     try:
-        proc = subprocess.Popen(_program(argv), cwd=cwd)
+        proc = subprocess.Popen(program_argv(argv), cwd=cwd, stdin=child.stdin, stdout=child.stdout)
     except (OSError, ValueError) as exc:
         signals.child_done = True
-        emit(f"the gate command {name!r} cannot start ({type(exc).__name__}). The exit code is 127.")
+        emit(f"the {child.name} command {name!r} cannot start ({type(exc).__name__}). The exit code is 127.")
         return EXIT_NOT_STARTED
     signals.started(proc)
     while True:
@@ -148,8 +176,7 @@ def start_and_wait(argv: list[str], cwd: Path, signals: Signals) -> int:
             break
         except KeyboardInterrupt:
             if not signals.interrupted:
-                emit("the run got an interrupt: the user stopped the run. It waits for the gate "
-                     "command to stop, and the record says that the user stopped it.")
+                emit(child.interrupt_line)
             signals.interrupted = True
     signals.child_done = True
     signals.code = _SIGNAL_BASE - code if code < 0 else code

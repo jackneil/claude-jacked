@@ -144,6 +144,32 @@ def test_the_pytest_rerun_report_shows_two_attempts_and_no_failure():
     assert cases["tests/test_rerun.py::test_passes"].attempts == 1
 
 
+def test_two_tests_with_one_title_count_two_and_a_rerun_or_a_retry_counts_one():
+    """Ruling 38, from real captures: the count of an ID is the number of tests with that ID.
+
+    vitest and jest write one element for each test, so two tests with one
+    title are two elements (vitest_duplicate, jest_duplicate). A retry of
+    vitest or jest stays one element (vitest_retry, jest_retry). For pytest
+    (pytest_rerun) and go (go_rerun), a second element with one ID is a
+    rerun, so their count stays 1.
+    """
+    from tests._testdiet import REPORTS
+
+    for project in ("vitest_duplicate", "jest_duplicate"):
+        data = read_junit(fixture_reports(project), root=fixture_project(project), report_root=REPORT_ROOT)
+        assert {case.id: case.count for case in data.tests} == {
+            "src/duplicate.test.js > group > reads a number": 2, "src/duplicate.test.js > passes": 1}, project
+    for path in sorted(REPORTS.glob("*.xml")):
+        if "duplicate" in path.stem:
+            continue
+        project = fixture_project(path.stem) if (PROJECTS / path.stem).is_dir() else Path("/nowhere")
+        data = read_junit([path], root=project, report_root=REPORT_ROOT)
+        assert {case.count for case in data.tests} == {1}, path.name
+    rerun = read_junit(fixture_reports("pytest_rerun"), root=fixture_project("pytest_rerun"), report_root=REPORT_ROOT)
+    assert {case.id: (case.attempts, case.count) for case in rerun.tests}[
+        "tests/test_rerun.py::test_fails_then_passes"] == (2, 1)
+
+
 def test_a_flaky_failure_element_counts_as_a_failed_attempt(tmp_path):
     report = _write(tmp_path, (
         '<testsuites name="nextest-run"><testsuite name="c">'
@@ -268,11 +294,19 @@ def test_provenance_names_the_two_rewrites_as_the_only_changes():
         "Each hostname attribute is replaced by gate.example.",
     ]
     names = {run["name"] for run in data["runs"]}
-    assert set(RUNNERS) | {"pytest_rerun", "pytest_import_error", "playwright_moved", "go_rerun"} == names
+    assert set(RUNNERS) | {"pytest_rerun", "pytest_import_error", "playwright_moved", "go_rerun", "vitest_duplicate",
+                           "jest_duplicate", "vitest_retry", "jest_retry", "pytest_shapes", "nextest_ignored",
+                           "nextest_json", "pytest_dotted"} == names
+    # One run changes its file past the two rewrites, and its own record says how.
+    own = {run["name"]: run["changes"] for run in data["runs"] if "changes" in run}
+    assert own == {"nextest_json": ["The JSON listing keeps only rust-suites, and in each test case only the fields "
+                                    "ignored and filter-match. The build data holds paths of the toolchain of the "
+                                    "machine."]}
     listed = {name for run in data["runs"] for name in run["files"]}
     assert listed == {path.name for path in (FIXTURES / "reports").iterdir()}
 
 
+@pytest.mark.live_tool
 def test_pytest_collects_nothing_under_the_fixture_projects():
     env = {k: v for k, v in os.environ.items() if k not in ("PYTEST_ADDOPTS", "PYTEST_XDIST_WORKER")}
     proc = subprocess.run(
@@ -333,52 +367,3 @@ def test_each_sample_report_has_no_failure_at_suite_level_only():
     assert len(paths) >= 10
     for path in paths:
         assert read_junit([path], root=Path("/nowhere"), report_root=REPORT_ROOT).suite_failures == 0, path.name
-
-
-# --------------------------------------------------------------------------- same-ID elements, by runner
-
-
-def test_the_go_rerun_capture_stays_flaky_and_its_gate_stays_passed():
-    """A control of b-L3: it passes on the code before the per-runner rule by design.
-
-    The rule changed the other runners; this pins that the real go capture keeps its result.
-    """
-    from jacked.testdiet import history
-
-    data = read_junit(fixture_reports("go_rerun"), root=fixture_project("go_rerun"), report_root=REPORT_ROOT)
-    assert {c.id: c.state for c in data.tests}["example.com/sample/calc.TestFailsThenPasses"] == "flaky"
-    assert history.verdict_of(0, data) == "passed"
-
-
-@pytest.mark.parametrize("children, state", [
-    (("", "<failure/>"), "failed"),           # passed, then failed: the last attempt decides
-    (("<failure/>", "<failure/>"), "failed"),
-    (("<failure/>", ""), "flaky"),             # failed, then passed
-    (("<failure/>", "<error/>"), "error"),
-])
-def test_a_go_report_gives_each_id_the_state_of_its_last_attempt(tmp_path, children, state):
-    cases = "".join(f'<testcase classname="example.com/x" name="TestA">{c}</testcase>' for c in children)
-    report = _write(tmp_path, f'<testsuites><testsuite name="example.com/x">{cases}</testsuite></testsuites>')
-    (case,) = read_junit([report], root=tmp_path, runner="go").tests
-    assert (case.state, case.attempts) == (state, 2)
-
-
-@pytest.mark.parametrize("runner", ["jest", "vitest", "pytest", "playwright", "nextest"])
-def test_two_tests_with_one_id_in_one_report_are_failing_when_one_failed(tmp_path, runner):
-    from jacked.testdiet import history
-
-    report = _write(tmp_path, (
-        '<testsuites name="jest tests"><testsuite name="a.test.js">'
-        '<testcase classname="works" name="works" file="a.test.js"/>'
-        '<testcase classname="works" name="works" file="a.test.js"><failure type="E"/></testcase>'
-        "</testsuite></testsuites>"))
-    (case,) = read_junit([report], root=tmp_path, runner=runner).tests
-    assert (case.state, case.failure_type) == ("failed", "E")
-    data = read_junit([report], root=tmp_path, runner=runner)
-    assert history.verdict_of(0, data) == "conflict" and history.failing_of(data) == (case.id,)
-
-
-def test_a_suite_count_with_non_ascii_digits_counts_zero(tmp_path):
-    report = _write(tmp_path, '<testsuites failures="١"><testsuite name="s" failures="١">'
-                              '<testcase classname="a" name="t"/></testsuite></testsuites>')
-    assert read_junit([report], root=tmp_path).suite_failures == 0
