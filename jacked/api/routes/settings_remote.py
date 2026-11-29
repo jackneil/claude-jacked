@@ -92,6 +92,9 @@ def _settings_local_only(request: Request) -> JSONResponse:
     forward gets the forward message, because the host's own browser is
     refused too (``mutation_gate.raw_tcp_forward_relay``), and
     ``raw_tcp_forward_relayed`` is True.
+
+    The audit line reads the machine's own addresses (a bind test, and a
+    file read on Linux), so a coroutine calls this function in a thread.
     """
     from jacked.api.mutation_gate import audit_client, local_denial, log_denial, not_direct, raw_tcp_forward_relay
     from jacked.api.remote_access import NOT_DIRECT_MESSAGE
@@ -206,7 +209,7 @@ async def update_remote_access(request: Request, body: RemoteAccessSettings):
 
     Loopback only: see ``_settings_local_only``."""
     if not _is_loopback_client(request):
-        return _settings_local_only(request)
+        return await asyncio.to_thread(_settings_local_only, request)
     db = _get_db(request)
     if db is not None:
         # One transaction: a credential gate reading in between must never
@@ -242,7 +245,7 @@ async def restart_remote_access(request: Request):
     if not _is_loopback_client(request):
         # Checked before the lock, so a refused remote call can never wedge a
         # later local apply behind a 409.
-        return _settings_local_only(request)
+        return await asyncio.to_thread(_settings_local_only, request)
 
     # Capture the lock instance so the daemon thread releases exactly the one
     # it acquired, even if the module global is later rebound.

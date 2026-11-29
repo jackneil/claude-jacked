@@ -24,6 +24,17 @@ from tests.unit.test_debug_memory import (
 )
 
 
+class _FirstTick(Exception):
+    """Ends the token refresh loop at its first tick.
+
+    One ``task.cancel()`` does not always stop that loop. On Python 3.11,
+    ``asyncio.wait_for`` returns the result of its call when the cancel
+    arrives in the same turn as that call ends (fixed in 3.12). With an
+    instant refresh, the loop then runs on after the cancel, and the test
+    waits for ever.
+    """
+
+
 def test_a_paused_loop_runs_no_tick_until_resumed(debug_client, monkeypatch, caplog):  # noqa: F811
     from jacked.api import main
 
@@ -32,6 +43,7 @@ def test_a_paused_loop_runs_no_tick_until_resumed(debug_client, monkeypatch, cap
 
     async def _sync_provider_slots():
         ticks.append(time.monotonic())
+        raise _FirstTick
 
     async def _refresh(buffer_seconds):
         return {"checked": 0, "refreshed": 0, "skipped": 0, "failed": 0}
@@ -65,7 +77,7 @@ def test_a_paused_loop_runs_no_tick_until_resumed(debug_client, monkeypatch, cap
             assert ticks, "the resumed loop ran no tick"
         finally:
             task.cancel()
-            with suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError, _FirstTick):
                 await task
 
     asyncio.run(_scenario())
@@ -304,6 +316,7 @@ def test_a_paused_loop_ticks_again_at_its_limit(debug_client, fake_clock, monkey
 
     async def _sync_provider_slots():
         ticks.append(fake_clock.now)
+        raise _FirstTick
 
     async def _refresh(buffer_seconds):
         return {"checked": 0, "refreshed": 0, "skipped": 0, "failed": 0}
@@ -325,11 +338,10 @@ def test_a_paused_loop_ticks_again_at_its_limit(debug_client, fake_clock, monkey
                 if ticks:
                     break
                 await asyncio.sleep(0)
-            assert ticks, "the loop did not tick at the end of its pause"
-            assert set(ticks) == {T0 + 60}
+            assert ticks == [T0 + 60], "the loop did not tick at the end of its pause"
         finally:
             task.cancel()
-            with suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError, _FirstTick):
                 await task
 
     asyncio.run(_scenario())
