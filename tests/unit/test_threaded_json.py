@@ -57,6 +57,20 @@ TEXT = "café ✓ 日本"
 # through the wrong encoder sends different bytes.
 TINY = 1e-07
 
+
+@pytest.fixture(autouse=True)
+def _fresh_fastapi_endpoint_contexts(monkeypatch):
+    """Give FastAPI an empty cache of endpoint contexts for each test.
+
+    FastAPI keeps the context of an endpoint (file, line, function) in a
+    dict keyed by ``id(endpoint)``. The endpoints of these tests are
+    functions made in each test. When one is freed, a later endpoint can get
+    the same id, and FastAPI then names the old function in its error text.
+    The service never frees an endpoint, so only a test sees that.
+    """
+    monkeypatch.setattr(fastapi.routing, "_endpoint_context_cache", {}, raising=False)
+
+
 # Every route that this change sends through threaded_json: (URL, route path).
 CHANGED_ROUTES = [
     ("/api/analytics/agents?days=7", "/api/analytics/agents"),
