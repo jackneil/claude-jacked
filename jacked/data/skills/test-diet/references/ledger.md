@@ -30,7 +30,7 @@ The ledger is the file `ledger.json` of the run folder `docs/test-diet/<date>-<s
 ```
 
 - `scope` is `report`, `full`, or the path of `/test-diet <path>`.
-- `base_tree`, `gate_command_sha` and `baseline_run` name the baseline. `jacked tests ids` writes `baseline_sha` and `baseline.json` (the baseline evidence) and `id_command_sha` (the command SHA-256 of the first ref). For a ledger with no batch, `jacked tests ledger baseline <ledger>` writes the evidence.
+- `base_tree`, `gate_command_sha` and `baseline_run` name the baseline. `jacked tests ids` writes `baseline_sha` and `baseline.json` (the baseline evidence) and `id_command_sha` (the command SHA-256 of the first ref). For a ledger with no batch in a run folder `docs/test-diet/<name>/`, `jacked tests ledger baseline <ledger>` writes the evidence. A candidate ledger of the report scope (in `<git common dir>/jacked-test-diet/`) has no baseline evidence: `ledger baseline` refuses it, and `baseline_sha` stays null.
 - `jacked tests ids` writes the entry of each batch in `batches`, only for the next number, only when the batch passes.
 - `jacked tests covdiff` writes `coverage`.
 
@@ -63,11 +63,13 @@ The other marks change these fields (each other field is as above):
 - `speed`: `"kind": null`. Its proof is `"method": "defect"` with `"subject": "failed"` and `"after": "failed"`, and `"commits"` as for consolidate. `"blobs"` has `"subject"` and `"after"`.
 - `fix`: as speed.
 - `tier`: `"kind": null`, `"tier_runner"` (the runner of the slow lane) and `"tier_cadence"` (how often it runs). It needs no proof. The full gate always runs the slow lane.
-- `retain`: `"kind": null` and no proof. With `"renamed_to"`, it is a pure rename. A restore row is a retain row with `"restore_reason"`.
+- `retain`: `"kind": null` and `"proof": null`. With `"renamed_to"`, it is a pure rename. A restore row is a retain row with `"restore_reason"`.
+
+`"protected"` is null, or a short text that names the protected class of SKILL.md (for example `"security"`, or `"The only test of a public call."`). A number is refused.
 
 ## Statuses
 
-- `planned`: written, not in a batch yet. `"batch": null`.
+- `planned`: written, not in a batch yet. `"batch": null`. Each row of a report-scope ledger is `planned`.
 - `applied`: in a batch. `"batch"` is its number, and the batch has an entry after `ids`.
 - `proposed`: only a delete or a consolidate row that the run does not apply, or a row that renames a protected test. It has no batch, and it needs the full evidence and the proof of its kind. Its test stays in the tree. A delete or a consolidate row with a `"protected"` class must be proposed.
 

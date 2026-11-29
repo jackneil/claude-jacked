@@ -1,6 +1,6 @@
 # The commands of each runner
 
-Read each command in the runner's own documentation before you write it into a ledger, a batch or a Tests section. Versions change flags. The commands here were read in the documentation of each runner on 2026-11-28. Use the gate command of the repository as it is typed: the recorder pins the SHA-256 of the typed command, so a different spelling is a different gate.
+Read each command in the runner's own documentation before you write it into a ledger, a batch or a Tests section. Versions change flags. The commands here were read in the documentation of each runner on 2026-11-28. When the session cannot read the documentation, use the commands here as they are and say so in the report. Use the gate command of the repository as it is typed: the recorder pins the SHA-256 of the typed command, so a different spelling is a different gate.
 
 For each runner:
 
@@ -17,7 +17,7 @@ Each coverage command writes its output into the coverage folder of the run, out
 
 ## pytest
 
-- Full gate: `jacked tests run --kind full -- <python -m pytest ...> --junitxml={junit}`.
+- Full gate: `jacked tests run --kind full -- <python -m pytest ...> --junitxml={junit}`. pytest writes `__pycache__/` folders into the work tree, and then the run cannot prove a tree: set `PYTHONDONTWRITEBYTECODE=1` in the environment of `jacked tests run`, not in the typed command.
 - One file: `python -m pytest tests/test_x.py`.
 - IDs: `jacked tests collect --runner pytest -- python -m pytest --collect-only -q <the selection of the gate>`, with no `-n`. A module that pytest skips at import has no line in the listing. When the before side of batch 1 lacks a test of the baseline for that reason, use the run IDs of the two gates as the refs.
 - Random order: pytest has none of its own. Use the plugin that the repository has: pytest-randomly shuffles by default (`-p no:randomly` turns it off), and pytest-random-order needs `--random-order`. Add no plugin to the repository for this.

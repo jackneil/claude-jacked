@@ -50,14 +50,17 @@ A rename of a protected test needs the same approval as a cut, unless the new te
 
 ## The four ways to start it
 
-- `/test-diet report`: read-only. Where the wait is, the candidate ledger, and the saving that the history supports. It edits no tracked file and adds no file to the work tree, because an untracked file changes the tree identity. It writes the candidate ledger and the report to `<git common dir>/jacked-test-diet/<date>-<slug>/` and prints that path. A ledger there has no batch and no applied row.
+- `/test-diet report`: read-only. Where the wait is, the candidate ledger, and the measured seconds of the files. It edits no tracked file and adds no file that git sees to the work tree, because an untracked file changes the tree identity. It writes the candidate ledger and the report to `<git common dir>/jacked-test-diet/<date>-<slug>/` and prints the path of `report.html` in that folder. A ledger there has no batch and no applied row.
+  - It runs the rules, the ledger search, and steps 1 to 5. Then it runs `jacked tests ledger verify <ledger>` (the checks of a report ledger) and `jacked tests report --ledger <ledger> --out <that folder>/report.html` with no `--after`, because it has no final gate. Then it stops.
+  - Its worktree has no branch: `git worktree add --detach <folder> <start commit>`, with the folder outside the work tree. At the end, remove it with `git worktree remove <folder>`.
+  - Give the findings of step 3 in the chat, beside the path: the levers by measured seconds, the repeat runs, the setup share, and the collection and import time. The ledger and the report hold only the rows and the numbers.
 - `/test-diet`: the report, then the edits in batches on a branch, then a pull request. The scope is the slow files and the tests that fail gate after gate.
 - `/test-diet full`: the whole suite by owner area, across sessions. The ledger says which areas are done, so a later session continues.
 - `/test-diet <path>`: the same, for one part of the suite.
 
-A run keeps its files in the run folder `docs/test-diet/<date>-<slug>/`: `ledger.json`, `baseline.json`, `proofs/<row key>.patch` and `report.html`. They go into the pull request. The record of what was retired and why stays in the repository, so that an agent does not write the same test again.
+A run keeps its files in the run folder `docs/test-diet/<date>-<slug>/`: `ledger.json`, `baseline.json`, `proofs/<row key>.patch` and `report.html`. `<date>` is the UTC date as YYYY-MM-DD. `<slug>` is `report`, `full`, or the path of `/test-diet <path>` with each `/` as `-`. They go into the pull request. The record of what was retired and why stays in the repository, so that an agent does not write the same test again.
 
-Before a new run, find the newest ledger. A ledger of a run that is not merged is only on its own branch, so look on each branch: `git fetch`, then `git log --all --format='%h %D' -- 'docs/test-diet/*/ledger.json'` lists the commits of each local and remote branch that changed a ledger. The open pull requests show the same runs. When the branch of the newest ledger is not merged, continue that branch and that ledger. When it is merged, copy its areas and their states into the new ledger.
+Before a new run, find the newest ledger. A ledger of a run that is not merged is only on its own branch, so look on each branch: `git fetch`, then `git log --all --format='%h %D' -- 'docs/test-diet/*/ledger.json'` lists the commits of each local and remote branch that changed a ledger. The open pull requests show the same runs. When the branch of the newest ledger is not merged, continue that branch and that ledger. When it is merged, copy its areas and their states into the new ledger. Also list `<git common dir>/jacked-test-diet/*/ledger.json`: a candidate ledger of an earlier report can give the first rows. It is never a record of done areas.
 
 ## The steps of a run
 
@@ -65,19 +68,29 @@ Do the steps in this order. `references/ledger.md` gives the fields, the statuse
 
 ### 1. Preflight
 
-Make the run's own worktree on a new branch from the clean start commit. Read the repository's rules for tests: `CLAUDE.md`, `AGENTS.md`, `lessons.md`, `.claude/rules/`, a guardrails file, `CONTRIBUTING`, the gate script. Look for a lock for one test session, a shared test database and ports. Obey these rules in each scratch worktree too. When the rules allow one test session only, run the proofs one at a time.
+Make the run's own worktree on a new branch, `test-diet/<date>-<slug>`, from the clean start commit, in a folder outside the work tree (the report scope makes a worktree with no branch: see above). Read the repository's rules for tests: `CLAUDE.md`, `AGENTS.md`, `lessons.md`, `.claude/rules/`, a guardrails file, `CONTRIBUTING`, the gate script. Look for a lock for one test session, a shared test database and ports. Obey these rules in each scratch worktree too. When the rules allow one test session only, run the proofs one at a time.
 
 ### 2. Baseline
 
-`jacked tests seen --json -- <gate>` gives the newest green record of the tree. When it says no, run the full gate one time: `jacked tests run --kind full -- <gate with {junit}>`. Read the run ID from its run line (`jacked tests: recorded <run id>, verdict <verdict>, recorder N.N s.`). On a red run that line is not the last line: find it by its text. The history store is local to each clone: `ids`, `ledger baseline` and `report` read only the records of their own clone. So when the repository names a gate machine, run the whole run (its worktree and each `jacked tests` command) in one clone on that machine. Then the baseline and the final gate are records of that one machine.
+`jacked tests seen --json -- <gate with {junit}>` gives the newest green record of the tree. Give it the same command, spelled the same way, that `jacked tests run` gets: `seen` compares the SHA-256 of the typed command. When it says no, run the full gate one time: `jacked tests run --kind full -- <gate with {junit}>`. Read the run ID from its run line (`jacked tests: recorded <run id>, verdict <verdict>, recorder N.N s.`). On a red run that line is not the last line: find it by its text.
+
+When the recorder prints "This run cannot prove a tree", the run is not a baseline, even when its verdict is `passed`, and `jacked tests report` refuses it. The usual cause is a gate that writes files into the work tree (for pytest, `__pycache__/` folders). Keep that output out of the tree, then run the gate again:
+
+- Put the setting in the environment, not in the typed command, so the command SHA does not change. For pytest: `PYTHONDONTWRITEBYTECODE=1`.
+- Or add a pattern for the paths to `<git common dir>/info/exclude`. This changes no tracked file, but every worktree of the clone then ignores those paths, so add only the paths that the gate writes.
+- Never edit `.gitignore` in the report scope.
+
+Name as `baseline_run` only a run that `jacked tests seen --json -- <gate with {junit}>` returns. The history store is local to each clone: `ids`, `ledger baseline` and `report` read only the records of their own clone. So when the repository names a gate machine, run the whole run (its worktree and each `jacked tests` command) in one clone on that machine. Then the baseline and the final gate are records of that one machine.
 
 A red baseline gives a report only. List its failing tests as possible defects.
 
 ### 3. Where the wait is
 
-Read `jacked tests history` and `jacked tests profile`: the full runs, the share of red runs, the failing sets that return, the full runs of a tree that had passed already, the slow files, the setup share, and the collection and import time.
+Read `jacked tests history` and `jacked tests profile`: the full runs, the share of red runs, the failing sets that return, the full runs of a tree that had passed already, the slow files and the setup share. `profile` gives the setup share only when the JUnit file holds the phase times. For the collection and import time, run the command of `references/runners.md`. The repeat runs that this run made itself (the baseline and its retries) are not a lever of the suite.
 
-For each failing set that returns, run those tests on the base branch (`origin/HEAD`) in the run's own worktree, before the first edit: `jacked tests run --kind targeted -- <those tests>`. Then give it a verdict in `failing_sets`:
+`<base>` is the default branch: `origin/HEAD` when the clone has it. When it does not (a clone with no remote, or a remote with no HEAD), give the default branch by its name, for example `main`. Use the same base in steps 3, 4 and 10.
+
+For each failing set that returns, run those tests on `<base>` in the run's own worktree, before the first edit: `jacked tests run --kind targeted -- <those tests>`. Then give it a verdict in `failing_sets`:
 
 - `checkout-state`: the state of the checkout.
 - `known-failure`: a known failure that ran through the full gate again.
@@ -165,7 +178,8 @@ Calibration: four worked examples from jacked's own suite (the claude-jacked rep
 
 ## Agents and budget
 
-- Classify the run with the chain-of-command tier (SMALL, MEDIUM or LARGE) before any fan-out, and stay in its agent budget.
+- Classify the run with the tier of the `chain-of-command` skill before any fan-out, and stay in its agent budget: SMALL (at most 4 agents), MEDIUM (at most 8) or LARGE (at most 16).
+- When the session cannot dispatch an agent, collect the evidence in the main loop and say so in the report. Then no second agent argues against a cut, so each cut row stays `proposed`.
 - The main loop keeps every judgment: the verdict of each row, each ruling on evidence, and each check of a finding.
 - The evidence agents are read-only and run on Opus. Each one gets the test, its file and the question, and returns pointers and excerpts.
 - The second agent that argues against each cut runs on Opus. It gets the row, not your conclusion, and it searches the rule files.
@@ -178,7 +192,7 @@ Calibration: four worked examples from jacked's own suite (the claude-jacked rep
 
 ## A thin history
 
-When the store has few gates, read the local session transcripts for the summary lines of a gate. That is a pointer to look at. It is not a record, and its text is never copied into the ledger, the report or a commit.
+When the store has few gates, read the local session transcripts of this repository for the summary lines of a gate (Claude Code keeps them under `~/.claude/projects/`, Codex under `~/.codex/sessions/`). That is a pointer to look at. It is not a record, and its text is never copied into the ledger, the report or a commit.
 
 ## The end
 
