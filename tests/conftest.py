@@ -94,6 +94,12 @@ assert (
 import tests._local_test_client  # noqa: E402, F401 - every TestClient connects as 127.0.0.1
 from tests._tailscale_fixtures import _fake_tailscale_serve_status, _no_failed_probe_check, allow_failed_check, tailscale_serve_config  # noqa: E402, F401, E501
 
+# The sample projects of the test-diet recorder hold real test files of other
+# runners (tests/fixtures/testdiet/projects). They are data, not tests of this
+# suite: tests/fixtures/testdiet/capture.py runs them in a temporary folder.
+collect_ignore_glob = ["fixtures/testdiet/projects/*"]
+
+
 # --------------------------------------------------------------------------- #
 # Tripwire: nothing may replace the pytest process.
 #
