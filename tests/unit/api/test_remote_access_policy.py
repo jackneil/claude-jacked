@@ -1,33 +1,35 @@
 """Truth table for the credential-mutation scope policy.
 
-``jacked/api/remote_access.py`` is deliberately pure: it takes a client host
-plus the persisted remote-access setting and answers "may this client switch
-accounts?" with no Request, no DB, and no network. That makes the security
-decision itself testable as a matrix, so the route layer only has to prove it
-wires the right three values in.
+``jacked/api/remote_access.py`` is deliberately pure: it takes whether the
+request is local, the client host and the persisted remote-access setting, and
+answers "may this client switch accounts?" with no DB and no network. That
+makes the security decision itself testable as a matrix, so the route layer
+only has to prove it wires the right values in. ``request_is_local`` is the
+one function that reads a connection; its own table is below.
 """
 
 import ipaddress
 import logging
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
 from jacked.api.remote_access import (
     DEFAULT_SCOPE,
-    LOOPBACK_HOSTS,
     TAILSCALE_ULA,
     SwitchRateLimiter,
     client_in_scope,
     credential_mutation_allowed,
     credential_mutation_decision,
-    credential_policy_editable,
+    is_loopback_address,
     read_enabled_scope,
+    request_is_local,
 )
 
 # A real tailnet address (CGNAT 100.64.0.0/10) and a LAN address that is NOT
 # on the tailnet — the pair the whole policy turns on.
-TAILNET_IP = "100.116.47.72"
+TAILNET_IP = "100.64.47.72"
 LAN_IP = "192.168.42.5"
 TAILNET_IPV6 = "fd7a:115c:a1e0::1"
 
@@ -103,7 +105,7 @@ def test_client_in_scope_tailscale_rejects_lan_ipv4():
 
 def test_client_in_scope_tailscale_accepts_the_ipv6_ula_prefix():
     assert client_in_scope(TAILNET_IPV6, "tailscale") is True
-    assert client_in_scope("fd7a:115c:a1e0:ab12:4843:cd96:6274:2f01", "tailscale") is True
+    assert client_in_scope("fd7a:115c:a1e0:ab12:4843:cd96:6440:2f48", "tailscale") is True
 
 
 def test_client_in_scope_tailscale_rejects_other_ipv6():
@@ -111,7 +113,7 @@ def test_client_in_scope_tailscale_rejects_other_ipv6():
     assert client_in_scope("fd00::1", "tailscale") is False
 
 
-@pytest.mark.parametrize("host", ["hank-llm", "", None, "not an ip", "100.64.0.9/10"])
+@pytest.mark.parametrize("host", ["gpu-box", "", None, "not an ip", "100.64.0.9/10"])
 @pytest.mark.parametrize("scope", ["tailscale", "all"])
 def test_client_in_scope_rejects_unparsable_hosts(host, scope):
     assert client_in_scope(host, scope) is False
@@ -129,46 +131,103 @@ def test_client_in_scope_treats_unknown_scopes_as_tailscale(scope):
 # credential_mutation_allowed
 # ---------------------------------------------------------------------------
 
-
-@pytest.mark.parametrize("host", list(LOOPBACK_HOSTS))
-@pytest.mark.parametrize("enabled,scope", [(False, "tailscale"), (True, "tailscale"), (True, "all")])
-def test_loopback_is_always_allowed(host, enabled, scope):
-    assert credential_mutation_allowed(host, enabled, scope) is True
+SETTINGS = [(False, "tailscale"), (True, "tailscale"), (True, "all")]
 
 
-def test_loopback_is_matched_case_insensitively():
-    assert credential_mutation_allowed("LOCALHOST", False, "tailscale") is True
-    assert credential_mutation_allowed("::1", False, "tailscale") is True
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", None])
+@pytest.mark.parametrize("enabled,scope", SETTINGS)
+def test_a_local_request_is_always_allowed(host, enabled, scope):
+    assert credential_mutation_allowed(True, host, enabled, scope) is True
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "127.0.0.2", "localhost", "testclient"])
+def test_a_loopback_host_that_is_not_local_is_a_remote_client(host):
+    """A relayed loopback address or a name is never local by its host.
+
+    It gets the remote rule: refused while remote access is off, outside the
+    tailnet scope, and allowed only by the "all" scope, which allows anyone.
+    """
+    assert credential_mutation_allowed(False, host, False, "tailscale") is False
+    assert credential_mutation_allowed(False, host, False, "all") is False
+    assert credential_mutation_allowed(False, host, True, "tailscale") is False
 
 
 def test_remote_denied_while_remote_access_is_off():
-    assert credential_mutation_allowed(TAILNET_IP, False, "tailscale") is False
-    assert credential_mutation_allowed(TAILNET_IP, False, "all") is False
-    assert credential_mutation_allowed(LAN_IP, False, "all") is False
+    assert credential_mutation_allowed(False, TAILNET_IP, False, "tailscale") is False
+    assert credential_mutation_allowed(False, TAILNET_IP, False, "all") is False
+    assert credential_mutation_allowed(False, LAN_IP, False, "all") is False
 
 
 def test_scope_all_allows_any_remote_client():
-    assert credential_mutation_allowed(LAN_IP, True, "all") is True
-    assert credential_mutation_allowed(TAILNET_IP, True, "all") is True
+    assert credential_mutation_allowed(False, LAN_IP, True, "all") is True
+    assert credential_mutation_allowed(False, TAILNET_IP, True, "all") is True
 
 
 def test_scope_tailscale_allows_only_tailnet_clients():
-    assert credential_mutation_allowed(TAILNET_IP, True, "tailscale") is True
-    assert credential_mutation_allowed(TAILNET_IPV6, True, "tailscale") is True
-    assert credential_mutation_allowed(LAN_IP, True, "tailscale") is False
-    assert credential_mutation_allowed("2001:db8::1", True, "tailscale") is False
+    assert credential_mutation_allowed(False, TAILNET_IP, True, "tailscale") is True
+    assert credential_mutation_allowed(False, TAILNET_IPV6, True, "tailscale") is True
+    assert credential_mutation_allowed(False, LAN_IP, True, "tailscale") is False
+    assert credential_mutation_allowed(False, "2001:db8::1", True, "tailscale") is False
 
 
-@pytest.mark.parametrize("host", ["hank-llm", "", None])
-@pytest.mark.parametrize("enabled,scope", [(False, "tailscale"), (True, "tailscale"), (True, "all")])
+@pytest.mark.parametrize("host", ["gpu-box", "", None])
+@pytest.mark.parametrize("enabled,scope", SETTINGS)
 def test_unparsable_or_missing_host_is_denied(host, enabled, scope):
-    assert credential_mutation_allowed(host, enabled, scope) is False
+    assert credential_mutation_allowed(False, host, enabled, scope) is False
 
 
 @pytest.mark.parametrize("scope", ["", "lan", None, "everything"])
 def test_unknown_scope_is_treated_as_tailscale(scope):
-    assert credential_mutation_allowed(TAILNET_IP, True, scope) is True
-    assert credential_mutation_allowed(LAN_IP, True, scope) is False
+    assert credential_mutation_allowed(False, TAILNET_IP, True, scope) is True
+    assert credential_mutation_allowed(False, LAN_IP, True, scope) is False
+
+
+# ---------------------------------------------------------------------------
+# request_is_local: the one answer to "is this client on the host?"
+# ---------------------------------------------------------------------------
+
+
+def _conn(host, **headers):
+    """A stand-in for a Starlette HTTPConnection after uvicorn's proxy step.
+
+    It sends the Host header of a browser on the host (127.0.0.1:8321), as
+    every real request has one (review V2 of PR-2).
+    """
+    client = SimpleNamespace(host=host) if host is not None else None
+    return SimpleNamespace(client=client, headers={"host": "127.0.0.1:8321", **headers})
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "::1", "::ffff:127.0.0.1"])
+def test_a_direct_loopback_address_is_local(host):
+    assert request_is_local(_conn(host)) is True
+
+
+@pytest.mark.parametrize(
+    "host", ["localhost", "LOCALHOST", "testclient", TAILNET_IP, LAN_IP, TAILNET_IPV6, "", None]
+)
+def test_a_name_or_a_remote_address_is_not_local(host):
+    assert request_is_local(_conn(host)) is False
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        {"x-forwarded-for": "127.0.0.1"},
+        {"x-forwarded-for": ""},
+        {"forwarded": "for=127.0.0.1"},
+        {"x-forwarded-host": "studio.tailnet-example.ts.net"},
+        {"x-forwarded-proto": "https"},
+    ],
+)
+def test_a_forwarded_request_is_never_local(header):
+    """The header alone decides: its value is the proxy's word, not proof."""
+    assert request_is_local(_conn("127.0.0.1", **header)) is False
+
+
+def test_is_loopback_address_takes_no_name():
+    assert is_loopback_address("127.0.0.1") is True
+    assert is_loopback_address("localhost") is False
+    assert is_loopback_address("testclient") is False
 
 
 # ---------------------------------------------------------------------------
@@ -239,75 +298,64 @@ def test_read_enabled_scope_error_log_carries_no_secret(caplog):
 
 
 # ---------------------------------------------------------------------------
-# credential_policy_editable: who may flip the switch itself
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("host", list(LOOPBACK_HOSTS))
-def test_policy_is_editable_from_loopback(host):
-    assert credential_policy_editable(host) is True
-
-
-@pytest.mark.parametrize("host", [TAILNET_IP, LAN_IP, TAILNET_IPV6, "hank-llm", "", None])
-def test_policy_is_not_editable_from_anywhere_else(host):
-    """The switch that grants remote credential control is flipped only at
-    the host, whatever the setting currently says."""
-    assert credential_policy_editable(host) is False
-
-
-def test_policy_editable_is_case_insensitive():
-    assert credential_policy_editable("LocalHost") is True
-
-
-# ---------------------------------------------------------------------------
 # credential_mutation_decision: the reason behind the answer
 # ---------------------------------------------------------------------------
 
 
-def test_decision_allows_loopback_with_no_reason():
-    assert credential_mutation_decision("127.0.0.1", False, "tailscale") == (True, None)
-    assert credential_mutation_decision("127.0.0.1", True, "all") == (True, None)
+def test_decision_allows_a_local_request_with_no_reason():
+    assert credential_mutation_decision(True, "127.0.0.1", False, "tailscale") == (True, None)
+    assert credential_mutation_decision(True, "127.0.0.1", True, "all") == (True, None)
 
 
 def test_decision_reports_remote_access_off():
-    assert credential_mutation_decision(TAILNET_IP, False, "tailscale") == (
+    assert credential_mutation_decision(False, TAILNET_IP, False, "tailscale") == (
         False,
         "remote_access_off",
     )
-    assert credential_mutation_decision(LAN_IP, False, "all") == (
+    assert credential_mutation_decision(False, LAN_IP, False, "all") == (
+        False,
+        "remote_access_off",
+    )
+    # A relayed loopback address is remote: the toggle is what refuses it.
+    assert credential_mutation_decision(False, "127.0.0.1", False, "tailscale") == (
         False,
         "remote_access_off",
     )
 
 
 def test_decision_reports_outside_scope():
-    assert credential_mutation_decision(LAN_IP, True, "tailscale") == (
+    assert credential_mutation_decision(False, LAN_IP, True, "tailscale") == (
         False,
         "outside_scope",
     )
-    assert credential_mutation_decision("2001:db8::1", True, "tailscale") == (
+    assert credential_mutation_decision(False, "2001:db8::1", True, "tailscale") == (
         False,
         "outside_scope",
     )
     # An unparsable host is outside every scope, not "remote access off".
-    assert credential_mutation_decision("hank-llm", True, "all") == (
+    assert credential_mutation_decision(False, "gpu-box", True, "all") == (
+        False,
+        "outside_scope",
+    )
+    assert credential_mutation_decision(False, "localhost", True, "tailscale") == (
         False,
         "outside_scope",
     )
 
 
 def test_decision_allows_in_scope_remote_with_no_reason():
-    assert credential_mutation_decision(TAILNET_IP, True, "tailscale") == (True, None)
-    assert credential_mutation_decision(LAN_IP, True, "all") == (True, None)
+    assert credential_mutation_decision(False, TAILNET_IP, True, "tailscale") == (True, None)
+    assert credential_mutation_decision(False, LAN_IP, True, "all") == (True, None)
 
 
 def test_decision_and_boolean_helper_never_disagree():
-    for host in [TAILNET_IP, LAN_IP, TAILNET_IPV6, "127.0.0.1", "hank-llm", None]:
-        for enabled in (True, False):
-            for scope in ("tailscale", "all"):
-                allowed, reason = credential_mutation_decision(host, enabled, scope)
-                assert allowed is credential_mutation_allowed(host, enabled, scope)
-                assert (reason is None) is allowed
+    for local in (True, False):
+        for host in [TAILNET_IP, LAN_IP, TAILNET_IPV6, "127.0.0.1", "gpu-box", None]:
+            for enabled in (True, False):
+                for scope in ("tailscale", "all"):
+                    allowed, reason = credential_mutation_decision(local, host, enabled, scope)
+                    assert allowed is credential_mutation_allowed(local, host, enabled, scope)
+                    assert (reason is None) is allowed
 
 
 # ---------------------------------------------------------------------------

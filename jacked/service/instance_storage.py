@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from jacked.atomic_io import replace_with_retry
+from jacked.regular_file import is_reparse_point
 from jacked.service.instance_models import InstanceManifest, ProcessIdentity
 
 logger = logging.getLogger(__name__)
@@ -40,7 +41,7 @@ def _validate_private_file(path: Path) -> os.stat_result:
     status = path.lstat()
     if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1:
         raise ValueError("manifest must be a regular private file")
-    if getattr(status, "st_file_attributes", 0) & 0x400:
+    if is_reparse_point(status):
         raise ValueError("manifest must not be a Windows reparse point")
     if os.name == "posix":
         if status.st_uid != os.getuid() or status.st_mode & 0o077:
@@ -61,7 +62,7 @@ def _recover_interrupted_hardlink(path: Path, temp_prefix: str) -> bool:
         if (
             not stat.S_ISREG(target.st_mode)
             or target.st_nlink != 2
-            or bool(getattr(target, "st_file_attributes", 0) & 0x400)
+            or is_reparse_point(target)
         ):
             return False
         if os.name == "posix" and (

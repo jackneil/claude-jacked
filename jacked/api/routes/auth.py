@@ -19,16 +19,15 @@ from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from jacked.api import provider_accounts
+from jacked.api import provider_accounts, threaded_json
 from jacked.providers import is_claude, provider_of
-from jacked.api.mutation_gate import mutation_decision
+from jacked.api.mutation_gate import denial_message, mutation_decision
 from jacked.api.write_gate import mutation_refusal
 from jacked.api.remote_access import (
-    LOOPBACK_HOSTS,
     REASON_OUTSIDE_SCOPE,
     REASON_REMOTE_ACCESS_OFF,
     SwitchRateLimiter,
-    credential_policy_editable,
+    request_is_local,
 )
 from jacked.web.auth import (
     fetch_usage,
@@ -392,23 +391,16 @@ class SubmitCodeRequest(BaseModel):
     code: str
 
 
-# Single definition, shared with the credential-mutation policy.
-_LOOPBACK_HOSTS = LOOPBACK_HOSTS
-
-
 def _manual_oauth(request: Request, remote: bool) -> bool:
     """Whether an OAuth flow must use manual code entry.
 
     Manual mode applies when the client asked for it (``remote=true``) or
     when the request comes from a non-loopback address: for a remote user,
-    the server's own browser and localhost callback are useless.
-    ("testclient" is Starlette's TestClient — local by definition.)
+    the server's own browser and localhost callback are useless. A forwarded
+    request is not local (``remote_access.request_is_local``), so a client
+    behind a proxy gets manual mode.
     """
-    if remote:
-        return True
-    client = request.client
-    host = client.host if client else ""
-    return host not in _LOOPBACK_HOSTS
+    return remote or not request_is_local(request)
 
 
 # Reason-keyed denial copy. The two denials have different fixes, so they get
@@ -515,8 +507,8 @@ class ActiveCredentialResponse(BaseModel):
     # browser. The JS side defaults a MISSING field to true instead, so an
     # older server stays usable.
     allow_credential_activation: bool
-    # Why not, when not: 'remote_access_off' or 'outside_scope' (None when
-    # allowed). The two have different fixes, so the UI words them differently.
+    # Why not, when not: 'remote_access_off', 'outside_scope' or 'raw_tcp_forward'
+    # (None when allowed). Each has its own fix, so the UI words each one apart.
     credential_activation_reason: Optional[str] = None
 
 
@@ -1080,13 +1072,13 @@ async def list_accounts(request: Request, include_inactive: bool = False):
         return _db_unavailable()
 
     # _account_to_response can reconcile the active account, which reads the
-    # Keychain and may call the profile endpoint. Keep the list read and the
-    # conversion off the loop, in one thread hop.
+    # Keychain and may call the profile endpoint. The list read, the conversion
+    # and the JSON encoding run off the loop, in one thread hop.
     return await asyncio.to_thread(
-        lambda: [
+        lambda: threaded_json.model_response(list[AccountResponse], [
             _account_to_response(row, db=db)
             for row in db.list_accounts(include_inactive=include_inactive)
-        ]
+        ], request)
     )
 
 
@@ -1254,7 +1246,7 @@ async def refresh_usage(account_id: int, request: Request):
     from jacked.api.credential_helpers import read_fresh_active_token
 
     allow_refresh = await asyncio.to_thread(_credential_mutation_allowed, request)
-    fresh_token = read_fresh_active_token(account_id)
+    fresh_token = await asyncio.to_thread(read_fresh_active_token, account_id)
     # Only pass fresh_token when it differs from DB token — passing a non-None
     # access_token to fetch_usage() bypasses its cache freshness guard (auth.py:339).
     db_token = account.get("access_token")
@@ -1485,7 +1477,7 @@ async def refresh_all_usage(
 
                     effective_token = None
                     if acct["id"] == active_acct_id:
-                        fresh_token = read_fresh_active_token(acct["id"])
+                        fresh_token = await asyncio.to_thread(read_fresh_active_token, acct["id"])
                         db_token = acct.get("access_token")
                         if fresh_token and fresh_token != db_token:
                             effective_token = fresh_token
@@ -1758,7 +1750,7 @@ async def use_account(account_id: int, request: Request):
             status_code=status.HTTP_403_FORBIDDEN,
             content={
                 "error": {
-                    "message": _SWITCH_DENIED_MESSAGES[reason],
+                    "message": denial_message(reason, _SWITCH_DENIED_MESSAGES),
                     "code": "CREDENTIAL_MUTATION_LOCAL_ONLY",
                 }
             },
@@ -1770,7 +1762,7 @@ async def use_account(account_id: int, request: Request):
     # switch drives a Keychain write plus settings writes on the host, and a
     # fresh action id per attempt defeats the idempotency replay, so without a
     # cap one reachable peer can thrash the live credential store.
-    if not credential_policy_editable(client_host):
+    if not request_is_local(request):
         ok, retry_after = _switch_rate_limiter(request).check(client_host or "")
         if not ok:
             logger.warning(
@@ -2037,7 +2029,7 @@ async def use_account(account_id: int, request: Request):
         # Attribute a remote switch so Swap History can tell it apart from one
         # made at the machine. (This route writes no swap_log row itself; the
         # reason travels on the broadcast that drives the history view.)
-        if not credential_policy_editable(client_host):
+        if not request_is_local(request):
             reason = f"{reason} from {client_host}"
         ws_registry = getattr(request.app.state, "ws_registry", None)
         if ws_registry:
@@ -2078,7 +2070,7 @@ def get_credential_operation(identifier: str, request: Request):
             status_code=status.HTTP_403_FORBIDDEN,
             content={
                 "error": {
-                    "message": _STATUS_DENIED_MESSAGES[reason],
+                    "message": denial_message(reason, _STATUS_DENIED_MESSAGES),
                     "code": "CREDENTIAL_STATUS_LOCAL_ONLY",
                 }
             },
@@ -2220,8 +2212,8 @@ def get_session_account(request: Request, session_id: str = ""):
     if db is None or not session_id:
         return {"records": []}
     if len(session_id) < 36:
-        return {"records": db.lookup_session_by_suffix(session_id)}
-    return {"records": db.get_session_accounts(session_id)}
+        return threaded_json.json_response({"records": db.lookup_session_by_suffix(session_id)})
+    return threaded_json.json_response({"records": db.get_session_accounts(session_id)})
 
 
 @router.get("/accounts/{account_id}/sessions")
@@ -2230,7 +2222,7 @@ def get_account_sessions(request: Request, account_id: int, limit: int = 50):
     db = _get_db(request)
     if db is None:
         return {"sessions": []}
-    return {"sessions": db.get_account_sessions(account_id, limit=min(limit, 200))}
+    return threaded_json.json_response({"sessions": db.get_account_sessions(account_id, limit=min(limit, 200))})
 
 
 @router.get("/active-sessions")
@@ -2355,4 +2347,4 @@ def get_display_name_audit(request: Request, limit: int = 50):
         return _db_unavailable()
 
     entries = db.get_label_audit_log(limit=min(max(limit, 1), 200))
-    return {"entries": entries}
+    return threaded_json.json_response({"entries": entries})

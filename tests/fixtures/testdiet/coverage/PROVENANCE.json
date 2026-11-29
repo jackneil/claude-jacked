@@ -1,0 +1,63 @@
+{
+  "date": "2026-11-28",
+  "script": "tests/fixtures/testdiet/capture.py coverage",
+  "system": "Darwin arm64",
+  "python": "3.12.12",
+  "packages": {
+    "pytest": "9.0.3",
+    "pytest-cov": "7.1.0",
+    "coverage": "7.14.0"
+  },
+  "docs": {
+    "pytest-cov": "https://pytest-cov.readthedocs.io/en/latest/reporting.html",
+    "coverage": "https://coverage.readthedocs.io/en/latest/cmd.html#xml-reporting-coverage-xml"
+  },
+  "project": "projects/pytest_coverage",
+  "project_sha256": "9a2cd90b1c7b1308366f22df3dcc2d0ea076ec1cf6b2a6c4f148226d030765d9",
+  "runs": [
+    {
+      "name": "before",
+      "argv": [
+        "python",
+        "-m",
+        "pytest",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:xdist",
+        "--rootdir",
+        ".",
+        "--cov=.",
+        "--cov-report=xml:coverage.xml",
+        "-q",
+        "tests"
+      ],
+      "file": "before.xml"
+    },
+    {
+      "name": "after",
+      "argv": [
+        "python",
+        "-m",
+        "pytest",
+        "-p",
+        "no:cacheprovider",
+        "-p",
+        "no:xdist",
+        "--rootdir",
+        ".",
+        "--cov=.",
+        "--cov-report=xml:coverage.xml",
+        "-q",
+        "tests"
+      ],
+      "removed": [
+        "tests/test_divide.py"
+      ],
+      "file": "after.xml"
+    }
+  ],
+  "changes": [
+    "The absolute root of the temporary project is replaced by /work."
+  ]
+}

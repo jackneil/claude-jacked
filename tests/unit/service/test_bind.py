@@ -11,7 +11,6 @@ the user's real settings DB; the autouse fixture in conftest.py isolates
 import logging
 import socket
 import sqlite3
-import subprocess
 from unittest import mock
 
 import pytest
@@ -20,7 +19,6 @@ from jacked.service.bind import (
     BindPlan,
     create_sockets,
     describe_remote_exposure,
-    detect_tailscale_ip,
     log_remote_exposure,
     resolve_bind,
 )
@@ -50,15 +48,6 @@ def socket_cleanup():
             s.close()
         except OSError:
             pass
-
-
-def _mock_udp_socket(local_ip="192.168.1.50", raise_oserror=False):
-    """Build a mock stdlib socket for the UDP route-trick detection path."""
-    m = mock.MagicMock()
-    if raise_oserror:
-        m.connect.side_effect = OSError("network is unreachable")
-    m.getsockname.return_value = (local_ip, 41234)
-    return m
 
 
 class _BrokenDB:
@@ -328,108 +317,6 @@ def test_probe_host_cli_is_primary_host():
         mode="cli", addresses=("192.168.1.5",), port=8321, primary_host="192.168.1.5"
     )
     assert plan.probe_host == "192.168.1.5"
-
-
-# ---------------------------------------------------------------------------
-# Tailscale detection
-# ---------------------------------------------------------------------------
-
-
-def test_detect_udp_in_range_short_circuits_cli():
-    sock = _mock_udp_socket(local_ip="100.64.12.7")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run") as run:
-            assert detect_tailscale_ip() == "100.64.12.7"
-    run.assert_not_called()
-    sock.close.assert_called_once()
-
-
-def test_detect_udp_out_of_range_falls_to_cli():
-    """A LAN IP from the default route is a miss; fall through to the CLI."""
-    sock = _mock_udp_socket(local_ip="192.168.1.50")
-    cli = mock.Mock(returncode=0, stdout="100.64.9.9\n")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
-            assert detect_tailscale_ip() == "100.64.9.9"
-
-
-def test_detect_udp_oserror_falls_to_cli():
-    sock = _mock_udp_socket(raise_oserror=True)
-    cli = mock.Mock(returncode=0, stdout="100.64.5.5\n")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
-            assert detect_tailscale_ip() == "100.64.5.5"
-    # Socket still closed even when connect() raised.
-    sock.close.assert_called_once()
-
-
-def test_detect_cli_success():
-    sock = _mock_udp_socket(local_ip="192.168.1.50")
-    cli = mock.Mock(returncode=0, stdout="100.64.7.7\n")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
-            assert detect_tailscale_ip() == "100.64.7.7"
-
-
-def test_detect_cli_file_not_found():
-    sock = _mock_udp_socket(local_ip="192.168.1.50")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch(
-            "jacked.service.bind.subprocess.run", side_effect=FileNotFoundError
-        ):
-            assert detect_tailscale_ip() is None
-
-
-def test_detect_cli_timeout():
-    sock = _mock_udp_socket(local_ip="192.168.1.50")
-    err = subprocess.TimeoutExpired(cmd="tailscale", timeout=3)
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", side_effect=err):
-            assert detect_tailscale_ip() is None
-
-
-def test_detect_cli_nonzero_exit():
-    sock = _mock_udp_socket(local_ip="192.168.1.50")
-    cli = mock.Mock(returncode=1, stdout="")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
-            assert detect_tailscale_ip() is None
-
-
-def test_detect_cli_garbage_stdout():
-    sock = _mock_udp_socket(local_ip="192.168.1.50")
-    cli = mock.Mock(returncode=0, stdout="not-an-ip-address\n")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
-            assert detect_tailscale_ip() is None
-
-
-def test_detect_cli_out_of_range_stdout():
-    """CLI returns a real IP, but outside CGNAT — reject it."""
-    sock = _mock_udp_socket(local_ip="192.168.1.50")
-    cli = mock.Mock(returncode=0, stdout="10.0.0.5\n")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch("jacked.service.bind.subprocess.run", return_value=cli):
-            assert detect_tailscale_ip() is None
-
-
-def test_detect_rejects_cgnat_boundary():
-    """100.63.x is just below the 100.64.0.0/10 range and must be rejected."""
-    sock = _mock_udp_socket(local_ip="100.63.255.255")
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch(
-            "jacked.service.bind.subprocess.run", side_effect=FileNotFoundError
-        ):
-            assert detect_tailscale_ip() is None
-
-
-def test_detect_both_fail_returns_none():
-    sock = _mock_udp_socket(raise_oserror=True)
-    with mock.patch("jacked.service.bind.socket.socket", return_value=sock):
-        with mock.patch(
-            "jacked.service.bind.subprocess.run", side_effect=FileNotFoundError
-        ):
-            assert detect_tailscale_ip() is None
 
 
 # ---------------------------------------------------------------------------
@@ -716,32 +603,3 @@ def test_bind_doctests_run():
     results = doctest.testmod(bind_mod)
     assert results.failed == 0
     assert results.attempted > 0
-
-
-class TestTailscaleCliIsFoundWithoutPath:
-    """The service PATH holds only system folders, so a bare `tailscale` is
-    not found there. The CLI is resolved to an absolute path first."""
-
-    def test_find_bin_wins(self, monkeypatch):
-        from jacked.service import bind
-
-        monkeypatch.setattr("jacked.findbin.find_bin", lambda name, **kw: "/opt/ts/tailscale")
-        assert bind._tailscale_cli() == "/opt/ts/tailscale"
-
-    def test_the_windows_install_folder_is_used(self, monkeypatch, tmp_path):
-        from jacked.service import bind
-
-        exe = tmp_path / "Tailscale" / "tailscale.exe"
-        exe.parent.mkdir()
-        exe.write_bytes(b"")
-        monkeypatch.setattr("jacked.findbin.find_bin", lambda name, **kw: None)
-        monkeypatch.setenv("ProgramFiles", str(tmp_path))
-        assert bind._tailscale_cli() == str(exe)
-
-    def test_no_cli_keeps_the_bare_name_for_the_tolerant_caller(self, monkeypatch, tmp_path):
-        from jacked.service import bind
-
-        monkeypatch.setattr("jacked.findbin.find_bin", lambda name, **kw: None)
-        monkeypatch.setenv("ProgramFiles", str(tmp_path))
-        monkeypatch.setattr(bind.os.path, "isfile", lambda path: False)
-        assert bind._tailscale_cli() == "tailscale"

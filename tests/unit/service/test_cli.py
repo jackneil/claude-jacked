@@ -2216,8 +2216,8 @@ class TestProxyHeaderTrustIsPinned:
 
         assert result.exit_code == 0, result.output
         kwargs = captured["config"]["k"]
-        assert kwargs["proxy_headers"] is True
-        assert kwargs["forwarded_allow_ips"] == "127.0.0.1"
+        assert kwargs["proxy_headers"] is False  # the app runs the step (R3-d)
+        assert kwargs["forwarded_allow_ips"] == "127.0.0.1"  # inert while proxy_headers is False; test_socket_peer pins the app step
 
     def test_webux_reload_pins_proxy_headers_too(self, monkeypatch):
         import uvicorn
@@ -2232,8 +2232,8 @@ class TestProxyHeaderTrustIsPinned:
         result = CliRunner().invoke(main, ["webux", "--no-browser", "--reload"])
 
         assert result.exit_code == 0, result.output
-        assert captured["kwargs"]["proxy_headers"] is True
-        assert captured["kwargs"]["forwarded_allow_ips"] == "127.0.0.1"
+        assert captured["kwargs"]["proxy_headers"] is False  # the app runs the step (R3-d)
+        assert captured["kwargs"]["forwarded_allow_ips"] == "127.0.0.1"  # inert while proxy_headers is False; test_socket_peer pins the app step
 
 
 class TestStartupExposureWarning:

@@ -1,0 +1,37 @@
+
+==================================== ERRORS ====================================
+____________________________ ERROR collecting tests ____________________________
+/venv/lib/python3.12/site-packages/pluggy/_hooks.py:512: in __call__
+    return self._hookexec(self.name, self._hookimpls.copy(), kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/venv/lib/python3.12/site-packages/pluggy/_manager.py:120: in _hookexec
+    return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/venv/lib/python3.12/site-packages/_pytest/python.py:198: in pytest_collect_file
+    file_path, parent.config.getini("python_files")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/venv/lib/python3.12/site-packages/_pytest/config/__init__.py:1668: in getini
+    self._inicache[canonical_name] = val = self._getini(canonical_name)
+                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/venv/lib/python3.12/site-packages/_pytest/config/__init__.py:1710: in _getini
+    return self._getini_ini(name, canonical_name, type, value, default)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/venv/lib/python3.12/site-packages/_pytest/config/__init__.py:1752: in _getini_ini
+    return shlex.split(value) if isinstance(value, str) else value
+           ^^^^^^^^^^^^^^^^^^
+/python/lib/python3.12/shlex.py:313: in split
+    return list(lex)
+           ^^^^^^^^^
+/python/lib/python3.12/shlex.py:300: in __next__
+    token = self.get_token()
+            ^^^^^^^^^^^^^^^^
+/python/lib/python3.12/shlex.py:109: in get_token
+    raw = self.read_token()
+          ^^^^^^^^^^^^^^^^^
+/python/lib/python3.12/shlex.py:191: in read_token
+    raise ValueError("No closing quotation")
+E   ValueError: No closing quotation
+=========================== short test summary info ============================
+ERROR tests - ValueError: No closing quotation
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+no tests collected, 1 error in 0.01s

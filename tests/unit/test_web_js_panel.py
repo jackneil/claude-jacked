@@ -16,6 +16,7 @@ import pytest
 
 WEB_JS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "js"
 USAGE_JS = WEB_JS / "components" / "usage.js"
+USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 GROUPING_JS = WEB_JS / "util" / "account-grouping.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
 PROVIDER_JS = WEB_JS / "util" / "provider.js"
@@ -32,7 +33,7 @@ global.escapeHtml = (s) => String(s == null ? '' : s)
 global.formatResetTime = (iso) => iso ? 'resets soon' : '';
 const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
 eval(fs.readFileSync(__PROVIDER__, 'utf8'));
-eval(fs.readFileSync(__USAGE__, 'utf8'));
+for (const f of __USAGE__) eval(fs.readFileSync(f, 'utf8'));
 eval(fs.readFileSync(__GROUPING__, 'utf8'));
 eval(fs.readFileSync(__PANEL__, 'utf8'));
 """
@@ -42,7 +43,7 @@ def _run(tmp_path, snippet):
     program = (
         _HARNESS
         .replace("__PROVIDER__", json.dumps(str(PROVIDER_JS)))
-        .replace("__USAGE__", json.dumps(str(USAGE_JS)))
+        .replace("__USAGE__", json.dumps([str(USAGE_JS), str(USAGE_WINDOWS_JS)]))
         .replace("__GROUPING__", json.dumps(str(GROUPING_JS)))
         .replace("__PANEL__", json.dumps(str(PANEL_JS)))
         + "\n" + snippet

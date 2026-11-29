@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="jest tests" tests="3" failures="0" errors="0" time="0.141">
+  <testsuite name="group" errors="0" failures="0" skipped="0" timestamp="2026-11-27T22:19:53" time="0.076" tests="3">
+    <testcase classname="group" name="reads a number" time="0.001" file="src/duplicate.test.js">
+    </testcase>
+    <testcase classname="group" name="reads a number" time="0.001" file="src/duplicate.test.js">
+    </testcase>
+    <testcase classname="" name="passes" time="0" file="src/duplicate.test.js">
+    </testcase>
+  </testsuite>
+</testsuites>

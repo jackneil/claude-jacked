@@ -613,48 +613,6 @@ function _memoryLoadNotes(h) {
         .join('');
 }
 
-// The hook and settings integrity panel (#99i). Read-only: it shows the state
-// that GET /api/features reports and never changes it. Accepting a change is a
-// terminal command, so a click in the dashboard can never approve a hook that
-// something else added.
-// What the script watch does not cover (the same text as jacked doctor).
-const _INTEGRITY_SCOPE = 'jacked hashes a hook script, or a file that an option loads, only when the hook command '
-    + 'names it with an absolute path, ~/ or $HOME. A script or file named with ${CLAUDE_PLUGIN_ROOT}, '
-    + 'another variable or a relative path is watched only through the hook command. '
-    + 'jacked reads only the first program of a command, so it hashes no script for cd /r && python3 /h/x.py, '
-    + 'timeout 5 /h/x.sh or bash -c "/h/x.sh", and only a for a && b. '
-    + 'A script path with a space is hashed only when the file exists.';
-
-function _integrityPanel(integ) {
-    if (!integ || typeof integ.state !== 'string') return '';
-    const wrap = (body, tone) => `
-        <div class="mt-3 p-3 rounded border ${tone}" data-integrity-panel>${body}</div>`;
-    const scope = `<div class="text-xs text-slate-500 mt-2">${escapeHtml(_INTEGRITY_SCOPE)}</div>`;
-    if (integ.state === 'ok') {
-        return wrap(`<div class="text-xs text-slate-400">Hook and settings integrity: OK (baseline ${escapeHtml(integ.baseline_time || 'unknown')})</div>${scope}`,
-            'border-slate-700/50 bg-slate-900/50');
-    }
-    if (integ.state === 'drift') {
-        const lines = Array.isArray(integ.lines) ? integ.lines : [];
-        const count = lines.length;
-        const items = lines
-            .map(l => `<li class="font-mono text-xs text-yellow-200 break-all">${escapeHtml(l)}</li>`)
-            .join('');
-        return wrap(`
-            <div class="text-sm text-yellow-300">Hook and settings integrity: ${count} change${count === 1 ? '' : 's'} outside jacked</div>
-            <ul class="mt-2 space-y-1">${items}</ul>
-            <div class="text-xs text-slate-400 mt-2">Review each change. If you made it, run <code class="text-slate-300">jacked integrity accept</code> in a terminal.</div>
-            ${scope}`,
-            'border-yellow-600/50 bg-yellow-900/20');
-    }
-    if (integ.state === 'no_baseline') {
-        return wrap('<div class="text-xs text-slate-400">Hook and settings integrity: no baseline yet. jacked makes one at the next session start.</div>',
-            'border-slate-700/50 bg-slate-900/50');
-    }
-    return wrap('<div class="text-xs text-slate-400">Hook and settings integrity: not checked.</div>',
-        'border-slate-700/50 bg-slate-900/50');
-}
-
 function _renderFeatureFilter(placeholder) {
     return `
         <div class="mb-4">
@@ -822,7 +780,6 @@ async function renderFeaturesTab(container) {
                     <div class="space-y-2">
                         ${hookRows}
                     </div>
-                    ${_integrityPanel(features.integrity)}
                 </div>
 
                 ${dcrEngineSection}
@@ -1999,7 +1956,7 @@ function _renderPermissionsSection(permissions) {
             ? items.map((rule, i) => `
                 <div class="flex items-center justify-between py-1.5 px-2 bg-slate-800 rounded text-sm group">
                     <code class="text-slate-200 text-xs font-mono truncate">${escapeHtml(rule)}</code>
-                    <button class="perm-remove-btn opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 transition-opacity transition-colors ml-2 flex-shrink-0"
+                    <button class="perm-remove-btn opacity-0 group-hover:opacity-100 text-red-400 hover:text-red-300 transition ml-2 flex-shrink-0"
                             data-list="${listName}" data-index="${i}" title="Remove">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
                     </button>

@@ -26,12 +26,13 @@ from rich.panel import Panel
 # stdlib-only at import time too, so this costs nothing at startup.
 from jacked.dcr_settings import EFFORT_CHOICES as _DCR_EFFORT_CHOICES
 from jacked.dcr_settings import ENGINE_CHOICES as _DCR_ENGINE_CHOICES
-from jacked.integrity_cli import integrity_group, print_doctor_lines
 from jacked.issues_cli import issues_group
+from jacked.testdiet.commands import recorder_group
 from jacked.provider_cli import grok_group, provider_db as _codex_db
 from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnreadable
 from jacked.memory.settings_io import read_settings as _read_settings_strict
 from jacked.service import REPLACEMENT_READY_TIMEOUT
+from jacked import retired_integrity  # the files of the retired settings integrity check (#99i)
 
 
 # Windows legacy consoles (cp1252 / cp437 OEM) can't encode glyphs like → or −;
@@ -181,11 +182,11 @@ def _maybe_prompt_first_run(ctx) -> None:
     banner and (interactively) offer to run it now.
 
     Fires only for a human at an interactive terminal — never for the hook /
-    update-status shims (names starting with ``_``), for ``install`` itself, or
+    update-status shims (names starting with ``_``), for ``install``, ``tests``, or
     for any non-TTY caller (scripts, CI, Claude Code hooks, the test runner), so
     it can't corrupt automated stdout/stderr."""
     sub = ctx.invoked_subcommand
-    if sub and (sub.startswith("_") or sub == "install"):
+    if sub and (sub.startswith("_") or sub in ("install", "tests")):
         return
     if not _is_interactive_tty():
         return
@@ -2833,10 +2834,10 @@ def _rotate_backups(dir_path: Path, prefix: str, keep: int = 5) -> None:
 
 
 def _write_settings_atomic(settings_path: Path, data: dict) -> None:
-    """Write settings.json via ``settings_io.write_settings`` (atomic, size-checked; rebaselines integrity, #99i)."""
+    """Write settings.json via ``settings_io.write_settings`` (atomic, size-checked, read back)."""
     from jacked.memory.settings_io import write_settings
 
-    write_settings(settings_path, data, reason="jacked cli")
+    write_settings(settings_path, data)
 
 
 def _link_or_copy(src: Path, dst: Path) -> str:
@@ -5008,6 +5009,7 @@ def _run_install(
             console.print("[dim][-][/dim] Removed gatekeeper prompt file (feature retired)")
         except Exception:
             pass
+    retired_integrity.report_removal(home, console)
 
     # Install skills — iterate all skills/*/SKILL.md in data root
     # Claude Code expects skills in subdirectories with SKILL.md
@@ -6110,8 +6112,6 @@ def doctor():
         )
         console.print("  Recovery: [cyan]jacked service restart[/cyan]")
 
-    print_doctor_lines(console)
-
     # Install-method-specific recovery
     if method == "editable":
         console.print(
@@ -6280,6 +6280,7 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     if ref_path.exists():
         ref_path.unlink()
         console.print("[green][OK][/green] Removed jacked reference doc")
+    retired_integrity.report_removal(home, console)
 
     # Remove only jacked-installed agents (not the whole directory!)
     agents_src = pkg_root / "agents"
@@ -7001,9 +7002,8 @@ def dcr_engine_clear():
         console.print("[dim](No config file was present.)[/dim]")
 
 
-main.add_command(issues_group)
-main.add_command(integrity_group)
-main.add_command(grok_group)
+for _group in (issues_group, grok_group, recorder_group):
+    main.add_command(_group)
 
 
 @main.group(name="memory")
@@ -8781,7 +8781,7 @@ def claude_cmd(account, claude_args):
     Examples:
         jacked claude 2
         jacked claude alice@test.com
-        jacked claude udifi
+        jacked claude acme
         jacked claude 2 -p editor
 
     >>> # CLI command: jacked claude [ACCOUNT] [CLAUDE_ARGS...]

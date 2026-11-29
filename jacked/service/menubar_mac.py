@@ -643,24 +643,21 @@ if RUMPS_AVAILABLE:
             webbrowser.open(self._base_url)
 
         def _on_add_account(self, _sender):
-            """Kick the existing OAuth add flow (it opens the browser itself)."""
-            try:
-                _http_send_json(self._base_url + "/api/auth/accounts/add", "POST", {})
-            except Exception:
-                logger.exception("Add-account flow failed; opening dashboard instead")
-                webbrowser.open(self._base_url)
+            """Start the OAuth add flow; a flow that opens no window opens the dashboard."""
+            from jacked.service import menubar_actions
+
+            menubar_actions.add_account(self._base_url, send=_http_send_json, open_url=webbrowser.open, notify=self._mac_notify)
 
         def _on_toggle_auto_swap(self, sender):
-            try:
-                cur = _http_get_json(self._base_url + "/api/settings/swap-settings")
-                cur["auto_swap_enabled"] = not bool(cur.get("auto_swap_enabled"))
-                _http_send_json(
-                    self._base_url + "/api/settings/swap-settings", "PUT", cur
-                )
-                self._auto_swap_enabled = cur["auto_swap_enabled"]
-                sender.state = 1 if self._auto_swap_enabled else 0
-            except Exception:
-                logger.exception("Auto-swap toggle failed")
+            """Toggle auto-swap; a refusal shows the dashboard's reason (menubar_actions)."""
+            from jacked.service import menubar_actions
+
+            enabled = menubar_actions.toggle_auto_swap(
+                self._base_url, get=_http_get_json, send=_http_send_json, notify=self._mac_notify
+            )
+            if enabled is not None:
+                self._auto_swap_enabled = enabled
+                sender.state = 1 if enabled else 0
 
         # -- version / update (parity with the pystray tray) -----------------
 

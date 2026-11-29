@@ -9,6 +9,8 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from jacked.regular_file import is_reparse_point
+
 SNAPSHOT_FILENAME = "jacked-resolver-snapshot.json"
 SNAPSHOT_SCHEMA_VERSION = 1
 SNAPSHOT_MAX_BYTES = 64 * 1024
@@ -58,7 +60,7 @@ def read_resolver_snapshot(
         if (
             not stat.S_ISREG(info.st_mode)
             or info.st_size > SNAPSHOT_MAX_BYTES
-            or getattr(info, "st_file_attributes", 0) & 0x400
+            or is_reparse_point(info)
             or info.st_nlink != 1
         ):
             return None

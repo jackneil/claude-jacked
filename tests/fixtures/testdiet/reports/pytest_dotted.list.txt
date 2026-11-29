@@ -1,0 +1,5 @@
+tests/api.v2/test_x.py::test_one
+tests/api.v2/test_x.py::TestGroup::test_two
+tests/test_ok.py::test_ok
+
+3 tests collected in 0.00s

@@ -28,7 +28,12 @@ dependencies = [
     # from resolving a release older than the CVE-2026-28684 fix (1.2.2).
     "python-dotenv>=1.2.2,<2",
     "rich>=13.0,<16",
-    "fastapi>=0.100,<1",
+    # Explicit floor, for jacked/api/threaded_json.py: EndpointContext and
+    # ResponseValidationError(endpoint_ctx=...) first appeared in fastapi
+    # 0.124.0 (older: the service fails at import), and fastapi 0.130.0 first
+    # encodes a route with a response model in pydantic (Rust), the bytes
+    # that threaded_json.model_response gives (older: other number bytes).
+    "fastapi>=0.130,<1",
     # Explicit floor: status.HTTP_422_UNPROCESSABLE_CONTENT (RFC9110 names)
     # first appeared in starlette 0.48.0; the fastapi range alone permits
     # far older starlette in shared envs.
@@ -122,7 +127,13 @@ python_files = ["test_*.py"]
 markers = [
     "real_process: the test deliberately executes a sandboxed stub process (opts out of the real-service tripwire in tests/conftest.py)",
     "real_process_tree: the test needs the real jacked.service.updater.run_process_tree (opts out of the subprocess.run seam in tests/conftest.py)",
+    "real_tailscale_seam: the test needs the real jacked.service.serve_forward._run_cli and mocks subprocess.run itself (opts out of the tailscale CLI tripwire in tests/conftest.py)",
 ]
+
+[tool.ruff]
+# The sample projects of the test-diet recorder are inputs of other runners,
+# kept as a real run wrote them (tests/fixtures/testdiet/capture.py).
+extend-exclude = ["tests/fixtures/testdiet/projects"]
 
 [tool.ruff.lint]
 # Ruff's default rule set before 0.16, pinned so a ruff upgrade never
