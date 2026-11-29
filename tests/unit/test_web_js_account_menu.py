@@ -66,8 +66,12 @@ escapeHtml = global.escapeHtml;
 
 
 def _run_render(tmp_path, snippet):
-    # utils.js, accounts.js and account-status.js in page order, in one scope.
-    files = [WEB / "js" / "utils.js", ACCOUNTS_JS, ACCOUNTS_JS.with_name("account-status.js")]
+    # utils.js, accounts.js, account-status.js and account-switch-hint.js in
+    # page order, in one scope.
+    files = [
+        WEB / "js" / "utils.js", ACCOUNTS_JS,
+        ACCOUNTS_JS.with_name("account-status.js"), ACCOUNTS_JS.with_name("account-switch-hint.js"),
+    ]
     program = _RENDER_HARNESS.replace("__TARGET__", json.dumps([str(f) for f in files])) + snippet
     script = tmp_path / "render.js"
     script.write_text(program, encoding="utf-8")

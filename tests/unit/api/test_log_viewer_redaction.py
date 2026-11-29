@@ -297,3 +297,129 @@ def test_codex_app_server_error_carries_the_code_only():
         asyncio.run(scenario())
     assert str(caught.value) == "codex app-server returned JSON-RPC error -32603"
     assert TOKEN not in str(caught.value)
+
+
+# --- R5-f (F6, LOG-EXCEPTION-HOME-PATH): the home folder shows as "~" ------------
+#
+# Under a raw TCP forward of tailscale serve, a relayed tailnet device reads the
+# log viewer as 127.0.0.1. Exception arguments are already described by type;
+# a home path can still come in plain text (str(exc), a path argument).
+
+HOME = "/home/owner"
+
+
+def _home(monkeypatch, home=HOME):
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
+
+
+def _denied(home=HOME, sep="/"):
+    return PermissionError(13, "Permission denied", sep.join([home, ".claude", "jacked-server.log"]))
+
+
+def test_a_home_path_in_the_text_of_an_entry_shows_as_a_tilde(monkeypatch):
+    _home(monkeypatch)
+
+    entry = _format_entry(_record("File logging unavailable: %s", (str(_denied()),)))
+
+    assert entry["msg"] == "File logging unavailable: [Errno 13] Permission denied: '~/.claude/jacked-server.log'"
+
+
+def test_a_longer_folder_name_is_not_the_home_folder(monkeypatch):
+    _home(monkeypatch)
+
+    assert _format_entry(_record("in %s", (f"{HOME}x/data",)))["msg"] == f"in {HOME}x/data"
+
+
+def test_the_windows_short_form_of_the_home_folder_shows_as_a_tilde(monkeypatch):
+    """Review L7 of PR-2: with a long user name or one with a space, TEMP and
+    some APIs give the 8.3 short form (C:\\Users\\JACKNE~1), which names the
+    first characters of the user name."""
+    from jacked.api import log_capture
+
+    home, short = r"C:\Users\Jack Neil", r"C:\Users\JACKNE~1"
+    monkeypatch.setenv("USERPROFILE", home)
+    monkeypatch.setattr(log_capture, "_short_path", lambda path: short if path == home else None, raising=False)
+    log_capture._home_forms.cache_clear()
+    try:
+        entry = _format_entry(_record("open %s and %r", (r"C:\Users\JACKNE~1\AppData\Local\Temp\x.tmp", r"c:\users\jackne~1\y")))
+    finally:
+        log_capture._home_forms.cache_clear()
+
+    assert entry["msg"] == r"open ~\AppData\Local\Temp\x.tmp and '~\\y'"
+
+
+def test_the_short_form_lookup_is_none_off_windows():
+    from jacked.api import log_capture
+
+    if __import__("sys").platform == "win32":
+        import pytest
+
+        pytest.skip("the lookup reads the real file system on Windows")
+    assert log_capture._short_path("/home/owner") is None
+
+
+def test_a_windows_home_path_shows_as_a_tilde_in_any_case(monkeypatch):
+    home = r"C:\Users\owner"
+    monkeypatch.setenv("USERPROFILE", home)
+
+    entry = _format_entry(_record("open %s", (r"c:\users\OWNER\.claude\x.log",)))
+
+    assert entry["msg"] == r"open ~\.claude\x.log"
+
+
+def test_the_logs_route_serves_no_home_path_to_any_viewer(monkeypatch):
+    from jacked.api.log_capture import ServerLogBuffer
+    from jacked.api.routes import logs
+
+    _home(monkeypatch)
+    buf = ServerLogBuffer()
+    monkeypatch.setattr(logs, "server_log_buffer", buf)
+    buf._handle_record(_record("File logging unavailable: %s", (str(_denied()),)))
+    buf._handle_record(_record("File logging unavailable: %s", (_denied(),)))
+    app = FastAPI()
+    app.include_router(logs.router, prefix="/api")
+
+    text = TestClient(app, client=("127.0.0.1", 50000)).get("/api/logs/server").text
+
+    assert HOME not in text
+    assert "~/.claude/jacked-server.log" in text and "PermissionError(EACCES)" in text
+
+
+# --- PR2-C (R5F-WINDOWS-FORMS / R6-4): every text form of the home folder -------
+
+_WIN_HOME = r"C:\Users\owner"
+
+
+def _forms():
+    from pathlib import PureWindowsPath
+
+    return [
+        pytest.param(HOME, "open /home/owner/x", "open ~/x", id="POSIX literal"),
+        pytest.param(HOME, "HOME is /home/owner.", "HOME is ~.", id="POSIX then a period"),
+        pytest.param(HOME, "a quote '/home/owner' and (/home/owner) and [/home/owner]", "a quote '~' and (~) and [~]",
+                     id="POSIX then a quote or a closing bracket"),
+        pytest.param(_WIN_HOME, r"open C:\Users\owner\x.log", r"open ~\x.log", id="Windows literal"),
+        pytest.param(_WIN_HOME, str(PermissionError(13, "x", r"C:\Users\owner\a.log")), r"[Errno 13] x: '~\\a.log'",
+                     id="Windows doubled (str of OSError)"),
+        pytest.param(_WIN_HOME, repr(PureWindowsPath(r"C:\Users\owner\a")), "PureWindowsPath('~/a')",
+                     id="Windows forward slash (pathlib)"),
+        pytest.param(_WIN_HOME, r"open c:\users\OWNER\x and C:/USERS/owner/y", r"open ~\x and ~/y", id="Windows other case"),
+        pytest.param(_WIN_HOME, r"open C:\Users\owner2\x and C:/Users/owner2/y", r"open C:\Users\owner2\x and C:/Users/owner2/y",
+                     id="Windows longer name"),
+        pytest.param(HOME, "open /home/owner2/x", "open /home/owner2/x", id="POSIX longer name"),
+        pytest.param(HOME, "a=/home/owner, b:/home/owner; c>/home/owner| d=/home/owner:x e@/home/owner>",
+                     "a=~, b:~; c>~| d=~:x e@~>", id="POSIX then other punctuation"),
+        pytest.param(HOME, "keep /home/owner.bak/x and /home/owner-old", "keep /home/owner.bak/x and /home/owner-old",
+                     id="POSIX longer name with a period or a hyphen"),
+    ]
+
+
+@pytest.mark.parametrize(("home", "text", "shown"), _forms())
+def test_every_text_form_of_the_home_folder_shows_as_a_tilde(monkeypatch, home, text, shown):
+    """The literal form, the doubled-backslash form of repr and OSError, and the
+    forward-slash form of pathlib. A Windows home matches in any case. The match
+    ends at a path boundary, so a longer folder name is not the home folder."""
+    _home(monkeypatch, home)
+
+    assert _format_entry(_record("%s", (text,)))["msg"] == shown

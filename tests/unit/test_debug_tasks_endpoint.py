@@ -11,6 +11,11 @@ from starlette.testclient import TestClient
 from jacked.api.routes.system import router
 
 
+# The debug routes answer loopback addresses only, so these tests call from
+# 127.0.0.1 and not from the TestClient default host "testclient".
+LOOPBACK_PEER = ("127.0.0.1", 50000)
+
+
 def _make_app() -> FastAPI:
     app = FastAPI()
     app.include_router(router, prefix="/api")
@@ -22,7 +27,7 @@ def test_returns_at_least_the_request_handler_task():
     handler task itself. Shape must be: count >= 1, tasks list non-empty,
     each task has the documented keys."""
     app = _make_app()
-    client = TestClient(app)
+    client = TestClient(app, client=LOOPBACK_PEER)
     resp = client.get("/api/admin/debug/tasks")
     assert resp.status_code == 200
     body = resp.json()
@@ -38,7 +43,7 @@ def test_heartbeat_snapshot_shape_when_absent():
     """If active_poll_last_tick_at hasn't been set on app.state, the
     heartbeat block reports None values rather than crashing."""
     app = _make_app()
-    client = TestClient(app)
+    client = TestClient(app, client=LOOPBACK_PEER)
     resp = client.get("/api/admin/debug/tasks")
     body = resp.json()
     assert "heartbeat" in body
@@ -52,7 +57,7 @@ def test_heartbeat_snapshot_reports_age_when_present():
     import time as _time
     app = _make_app()
     app.state.active_poll_last_tick_at = _time.monotonic() - 5
-    client = TestClient(app)
+    client = TestClient(app, client=LOOPBACK_PEER)
     resp = client.get("/api/admin/debug/tasks")
     body = resp.json()
     age = body["heartbeat"]["active_poll_heartbeat_age_seconds"]
@@ -64,7 +69,7 @@ def test_location_includes_filename_and_line_when_task_alive(monkeypatch):
     """A live task's location field should include a 'file:line in func'
     string so a wedge point can be pinpointed by reading the response."""
     app = _make_app()
-    client = TestClient(app)
+    client = TestClient(app, client=LOOPBACK_PEER)
     resp = client.get("/api/admin/debug/tasks")
     body = resp.json()
     # Find at least one task with a location populated — the request

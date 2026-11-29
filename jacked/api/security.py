@@ -22,12 +22,15 @@ on an allowed machine must not become a confused deputy:
   serves a page from ``attacker.example`` and re-points that name at this
   machine, making the browser's requests *same-origin*, so CORS and origin
   checks cannot see it. The tell is the ``Host`` header, which keeps the
-  attacker's domain. We reject any Host that is not an IP literal, a
-  single-label name (MagicDNS short names, mDNS), ``localhost``,
-  ``*.ts.net`` (Tailscale MagicDNS FQDNs), ``*.local`` (mDNS), or an
-  explicit entry in ``JACKED_ALLOWED_HOSTS``. Public rebinding requires a
-  registrable multi-label domain the attacker controls, which can never
-  take any of those forms.
+  attacker's domain. We reject any Host that is not an IP literal,
+  ``localhost`` or ``*.localhost``, ``*.ts.net`` (Tailscale MagicDNS
+  FQDNs), or an explicit entry in ``JACKED_ALLOWED_HOSTS``. A single-label
+  name (MagicDNS short names, mDNS) and ``<name>.local`` (mDNS) pass only
+  when the name is this host's own name and the dashboard listens beyond
+  loopback, because any device on the same link can answer for another
+  such name. Local authority needs a loopback Host
+  too (``remote_access.why_not_local``), so a rebound page is never the
+  person at the machine.
 
 Environment knobs (both comma-separated, read at request time):
 
@@ -43,16 +46,13 @@ import ipaddress
 import json
 import logging
 import os
+import socket
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
 _LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
 
-# Suffixes an attacker cannot serve a rebinding page from: .ts.net names
-# are issued only by Tailscale's DNS, .local is reserved for mDNS, and
-# .localhost always resolves to loopback per RFC 6761.
-_TRUSTED_SUFFIXES = (".ts.net", ".local", ".localhost")
 
 _DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 
@@ -132,34 +132,96 @@ def _is_ip_literal(hostname: str) -> bool:
         return False
 
 
-def host_header_allowed(host_header: str) -> bool:
+def _hostname(host_header: str) -> str:
+    """The lower-case host name of a Host header, with no port and no trailing dot."""
+    # A trailing dot is the absolute-FQDN form of the same name; strip it
+    # so "studio.tailnet.ts.net." and "studio." match their dotless twins.
+    return _split_hostport(host_header or "")[0].rstrip(".")
+
+
+def host_is_loopback(host_header: str | None) -> bool:
+    """Whether a Host header names this machine by loopback only.
+
+    ``localhost``, a ``*.localhost`` name (RFC 6761: it always resolves to
+    loopback) or a loopback IP literal. No LAN device can answer for such a
+    name, so a page that a rebinding attack served cannot have it (review V2).
+
+    >>> [host_is_loopback(h) for h in ("127.0.0.1:8321", "[::1]:8321", "LOCALHOST", "a.localhost.")]
+    [True, True, True, True]
+    >>> [host_is_loopback(h) for h in ("evil.local:8321", "wpad", "100.64.12.7", "", None)]
+    [False, False, False, False, False]
+    """
+    from jacked.api.remote_access import is_loopback_address
+
+    hostname = _hostname(host_header or "")
+    return hostname == "localhost" or hostname.endswith(".localhost") or is_loopback_address(hostname)
+
+
+def listens_beyond_loopback() -> bool:
+    """Whether this dashboard listens on an address that is not loopback (remote access serves it).
+
+    The bind plan says it, else ``JACKED_HOST`` (``jacked webux`` publishes
+    no plan). A host that is not an IP literal counts as beyond loopback.
+    """
+    from jacked.api.remote_access import is_loopback_address
+    from jacked.service.bind import get_active_plan
+
+    plan = get_active_plan()
+    hosts = plan.addresses if plan is not None else (os.environ.get("JACKED_HOST") or "127.0.0.1",)
+    return any(not is_loopback_address(host) for host in hosts)
+
+
+def host_header_allowed(host_header: str, *, network_names: bool | None = None) -> bool:
     """True if the request's Host header cannot be a DNS-rebinding vector.
 
     Allowed forms: IP literals (loopback, LAN, tailnet), ``localhost``,
-    single-label names (MagicDNS short names, mDNS shorthand; these are
-    not registrable on public DNS, so a rebinding page cannot be served
-    from one), ``*.ts.net`` / ``*.local`` / ``*.localhost``, and explicit
-    ``JACKED_ALLOWED_HOSTS`` entries.
+    ``*.localhost``, ``*.ts.net`` (``tailscale serve`` keeps the Host of a
+    tailnet name), and explicit ``JACKED_ALLOWED_HOSTS`` entries.
+    A single-label name (a MagicDNS short name, mDNS shorthand) or a
+    ``<name>.local`` name is allowed only when it is one of this host's own
+    names (:func:`own_host_names`) and ``network_names`` is True (default:
+    :func:`listens_beyond_loopback`): remote access serves those names. Any
+    device on the same link can answer an mDNS, LLMNR or NBNS lookup of
+    another such name, and a rebinding page would arrive by one (review V2).
     """
     if not host_header:
         return False
-    hostname, _port = _split_hostport(host_header)
-    # A trailing dot is the absolute-FQDN form of the same name; strip it
-    # so "studio.tailnet.ts.net." and "studio." match their dotless twins.
-    hostname = hostname.rstrip(".")
+    hostname = _hostname(host_header)
     if not hostname:
         return False
-    if hostname in _LOOPBACK_NAMES:
+    if hostname in _LOOPBACK_NAMES or hostname.endswith(".localhost"):
         return True
     if _is_ip_literal(hostname):
         return True
-    if hostname.endswith(_TRUSTED_SUFFIXES):
-        return True
-    if "." not in hostname:
+    if hostname.endswith(".ts.net"):
         return True
     if hostname in extra_allowed_hosts():
         return True
+    label = hostname[: -len(".local")] if hostname.endswith(".local") else hostname
+    if "." not in label:
+        network = listens_beyond_loopback() if network_names is None else network_names
+        return bool(network) and label in own_host_names()
     return False
+
+
+def own_host_names() -> frozenset[str]:
+    """The names of this host that remote access serves, as first labels, lowercased.
+
+    The OS host name, and the MagicDNS name and host name that the last
+    ``tailscale status`` read gave (``jacked.service.tun_mode.self_names``).
+    A rebinding name is not one of them: the host answers its own mDNS name,
+    and the attacker controls only a name that it serves its page from first
+    (review V2 of PR-2). Another name needs ``JACKED_ALLOWED_HOSTS``.
+    """
+    from jacked.service.tun_mode import self_names
+
+    names = set(self_names())
+    try:
+        names.add(socket.gethostname().strip(".").split(".", 1)[0].lower())
+    except OSError:
+        pass
+    names.discard("")
+    return frozenset(names)
 
 
 def origin_allowed(
@@ -198,6 +260,49 @@ def origin_allowed(
 
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+# The scope key that holds the socket peer, from before the proxy-header step.
+SOCKET_PEER_KEY = "jacked.socket_peer"
+
+
+def _keep_socket_peer(scope) -> None:
+    scope[SOCKET_PEER_KEY] = scope.get("client")
+
+
+class SocketPeerMiddleware:
+    """Keep the socket peer, then run uvicorn's proxy-header step.
+
+    uvicorn's own step (``proxy_headers``) replaces ``scope["client"]`` with
+    the forwarded address before the app runs, so the app cannot see the
+    socket peer. ``jacked.api.serving.SERVER_SETTINGS`` turns that step off,
+    and this layer (the outermost one) runs the same step with the same
+    trusted host. ``scope[SOCKET_PEER_KEY]`` keeps the peer for the audit
+    line (``mutation_gate.audit_client``, ruling R3-d of Task 7b fix round 3).
+    """
+
+    def __init__(self, app, trusted_hosts: str | None = None):
+        from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+        from jacked.api.serving import PROXY_TRUSTED_HOSTS
+
+        self.app = ProxyHeadersMiddleware(app, trusted_hosts=trusted_hosts or PROXY_TRUSTED_HOSTS)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            _keep_socket_peer(scope)
+        await self.app(scope, receive, send)
+
+
+def socket_peer(conn) -> str | None:
+    """The host of the socket peer of ``conn``, or None when no layer kept it.
+
+    >>> from types import SimpleNamespace
+    >>> socket_peer(SimpleNamespace(scope={SOCKET_PEER_KEY: ("127.0.0.1", 5)})), socket_peer(SimpleNamespace())
+    ('127.0.0.1', None)
+    """
+    peer = (getattr(conn, "scope", None) or {}).get(SOCKET_PEER_KEY)
+    return str(peer[0]) if peer else None
 
 
 class HostValidationMiddleware:

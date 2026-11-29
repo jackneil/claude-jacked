@@ -307,6 +307,7 @@ async def initial_scan_loop(app) -> None:
 
 async def live_monitor_loop(app) -> None:
     """Poll active JSONL files and push updates via WebSocket."""
+    from jacked.api.loop_switches import next_tick
     from jacked.web.analytics_paths import get_claude_data_dirs
     from jacked.web.analytics_scanner import parse_jsonl_from_offset
 
@@ -319,7 +320,7 @@ async def live_monitor_loop(app) -> None:
     active_files: dict[str, int] = {}  # path -> last_byte_offset
     detect_failures = _WarnLimiter(LIVE_FAILURE_WARN_INTERVAL)
 
-    while True:
+    while await next_tick("live_monitor"):
         try:
             ws = getattr(app.state, "ws_registry", None)
             has_viewers = ws.has_subscribers("analytics") if ws else False

@@ -723,12 +723,18 @@ with code `CREDENTIAL_MUTATION_LOCAL_ONLY` and a message chosen by the reason
 (`remote_access_off` or `outside_scope`).
 
 `request.client.host` is the socket peer, or the address a trusted loopback
-proxy forwarded. All three uvicorn launch sites pin `proxy_headers=True,
-forwarded_allow_ips="127.0.0.1"` explicitly rather than inheriting
-`FORWARDED_ALLOW_IPS`: `tailscale serve` proxies from loopback and rewrites
-`X-Forwarded-For` to the real tailnet source, so honoring a loopback proxy is
-what stops a serve viewer from inheriting loopback's unconditional permission,
-and pinning the trusted set stops the environment from widening it.
+proxy forwarded. The app runs the proxy-header step itself:
+`jacked.api.security.SocketPeerMiddleware` is the outermost layer. It keeps
+the socket peer in the scope, then runs uvicorn's `ProxyHeadersMiddleware`
+with the trusted set `127.0.0.1` (`jacked.api.serving.PROXY_TRUSTED_HOSTS`).
+All three uvicorn launch sites spread `SERVER_SETTINGS`, which sets
+`proxy_headers=False`, so uvicorn does not run a second step before the app.
+The trusted set is pinned and never comes from `FORWARDED_ALLOW_IPS`.
+`tailscale serve` proxies from loopback and rewrites `X-Forwarded-For` to the
+real tailnet source, so honoring a loopback proxy stops a serve viewer from
+inheriting loopback's unconditional permission. The audit line uses the kept
+socket peer: under a raw TCP forward, a request with a forwarding header is
+named `relayed` only when its socket peer is this machine.
 
 Accepted remote switches are rate limited per client host (6 per rolling 60
 seconds, 429 `CREDENTIAL_SWITCH_RATE_LIMITED` with `Retry-After`), evaluated

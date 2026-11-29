@@ -1293,8 +1293,8 @@ async function loadActiveCredential() {
         // the enabled scope. Only an explicit false locks the UI, so a server
         // that predates the field keeps behaving as it always has.
         window.jackedState.credentialActivationAllowed = (data.allow_credential_activation !== false);
-        // Why not, when not: 'remote_access_off' or 'outside_scope'. The two
-        // have different fixes, so the UI words them differently.
+        // Why not, when not: 'remote_access_off', 'outside_scope' or
+        // 'raw_tcp_forward'. Each has its own fix, so the UI words each apart.
         window.jackedState.credentialActivationReason = data.credential_activation_reason || null;
     } catch {
         window.jackedState.activeCredentialAccountId = null;
