@@ -14,6 +14,14 @@ over the limit. The test fails in four conditions:
 The count is the number of newline characters, which is the count that
 ``wc -l`` gives.
 
+The same ratchet applies to the dashboard scripts, ``jacked/data/web/js/``
+(not ``js/vendor/``): SCRIPT_BASELINE holds the count of each script that is
+over the limit. The first count of an entry is the count on master, or the
+real count if it is lower. A script that is over the limit on master or
+grows past it gets no higher entry: move the new code into a new script of
+its concern, and load that script in each page and test that loads the old
+one.
+
 To lower an entry after a split, run this test. It names each entry that is
 above the real size and gives the new count. Set the entry to that count.
 When the module is at or under 500 lines, remove the entry. Do not raise an
@@ -44,11 +52,11 @@ BASELINE: dict[str, int] = {
     "jacked/api/claude_identity.py": 601,
     "jacked/api/credential_helpers.py": 1326,
     "jacked/api/identity_watcher.py": 799,
-    "jacked/api/main.py": 786,
-    "jacked/api/routes/auth.py": 2358,
+    "jacked/api/main.py": 730,
+    "jacked/api/routes/auth.py": 2350,
     "jacked/api/routes/features.py": 1464,
-    "jacked/api/routes/system.py": 1205,
-    "jacked/api/usage_monitor.py": 2257,
+    "jacked/api/routes/system.py": 1139,
+    "jacked/api/usage_monitor.py": 2256,
     "jacked/cli.py": 9297,
     "jacked/codex/installer.py": 570,
     "jacked/codex/usage.py": 516,
@@ -64,7 +72,7 @@ BASELINE: dict[str, int] = {
     "jacked/memory/vault.py": 1249,
     "jacked/packs.py": 807,
     "jacked/recover.py": 554,
-    "jacked/service/menubar_mac.py": 842,
+    "jacked/service/menubar_mac.py": 839,
     "jacked/service/spec.py": 585,
     "jacked/service/tray.py": 2081,
     "jacked/service/update_status.py": 983,
@@ -74,8 +82,23 @@ BASELINE: dict[str, int] = {
     "jacked/web/analytics_db.py": 625,
     "jacked/web/auth.py": 3092,
     "jacked/web/browser_launch.py": 576,
-    "jacked/web/database.py": 4020,
+    "jacked/web/database.py": 3966,
     "jacked/web/oauth.py": 1238,
+}
+
+WEB_JS = PACKAGE / "data" / "web" / "js"
+
+# The line count of each dashboard script over LIMIT, sorted by path: the
+# count on master, or the real count where it is lower. The same rules apply
+# as for BASELINE.
+SCRIPT_BASELINE: dict[str, int] = {
+    "jacked/data/web/js/components/account-actions.js": 1307,
+    "jacked/data/web/js/components/accounts.js": 635,
+    "jacked/data/web/js/components/auto-swap.js": 763,
+    "jacked/data/web/js/components/installations.js": 527,
+    "jacked/data/web/js/components/oauth-flows.js": 677,
+    "jacked/data/web/js/components/settings.js": 2794,
+    "jacked/data/web/js/websocket.js": 688,
 }
 
 
@@ -94,6 +117,20 @@ def module_sizes(package: Path) -> dict[str, int]:
         path.relative_to(package.parent).as_posix(): line_count(path)
         for path in sorted(package.rglob("*.py"))
         if path.is_file()
+    }
+
+
+def script_sizes(js_root: Path, base: Path) -> dict[str, int]:
+    """The line count of each ``*.js`` file under *js_root*, except ``vendor/``.
+
+    Each key is the path from *base*, with forward slashes on every platform
+    (for example ``jacked/data/web/js/app.js``).
+    """
+    vendor = js_root / "vendor"
+    return {
+        path.relative_to(base).as_posix(): line_count(path)
+        for path in sorted(js_root.rglob("*.js"))
+        if path.is_file() and vendor not in path.parents
     }
 
 
@@ -143,6 +180,22 @@ def test_the_docstring_gives_a_path_for_a_small_fix_to_a_listed_module():
 
 def test_the_baseline_is_sorted_by_path():
     assert list(BASELINE) == sorted(BASELINE)
+
+
+def test_every_dashboard_script_fits_the_ratchet():
+    problems = ratchet_problems(script_sizes(WEB_JS, PACKAGE.parent), SCRIPT_BASELINE)
+    assert not problems, "\n".join(problems)
+
+
+def test_the_script_baseline_is_sorted_by_path():
+    assert list(SCRIPT_BASELINE) == sorted(SCRIPT_BASELINE)
+
+
+def test_the_script_ratchet_reads_the_dashboard_scripts():
+    """A wrong folder would give no scripts, and the ratchet would pass."""
+    sizes = script_sizes(WEB_JS, PACKAGE.parent)
+    assert "jacked/data/web/js/app.js" in sizes
+    assert set(SCRIPT_BASELINE) <= set(sizes)
 
 
 @pytest.mark.parametrize(
@@ -209,3 +262,18 @@ def test_module_sizes_keys_each_python_file_by_its_forward_slash_path(tmp_path):
     (package / "sub" / "b.py").write_bytes(b"y\n")
     (package / "notes.txt").write_bytes(b"z\n" * 900)
     assert module_sizes(package) == {"jacked/a.py": 3, "jacked/sub/b.py": 1}
+
+
+def test_script_sizes_keys_each_script_by_its_path_and_skips_vendor(tmp_path):
+    js_root = tmp_path / "jacked" / "data" / "web" / "js"
+    (js_root / "components").mkdir(parents=True)
+    (js_root / "vendor" / "lib").mkdir(parents=True)
+    (js_root / "app.js").write_bytes(b"a\n" * 4)
+    (js_root / "components" / "card.js").write_bytes(b"b\n" * 2)
+    (js_root / "vendor" / "big.min.js").write_bytes(b"c\n" * 900)
+    (js_root / "vendor" / "lib" / "deep.js").write_bytes(b"d\n" * 900)
+    (js_root / "notes.txt").write_bytes(b"e\n" * 900)
+    assert script_sizes(js_root, tmp_path) == {
+        "jacked/data/web/js/app.js": 4,
+        "jacked/data/web/js/components/card.js": 2,
+    }

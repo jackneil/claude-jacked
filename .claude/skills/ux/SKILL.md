@@ -8,7 +8,7 @@ description: "Parallel browser-based UX checks: spawns focused agents to test di
 ## Repo Config
 
 - **Project**: claude-jacked
-- **Stack**: vanilla JS / HTML / CSS dashboard (no framework, no build step), Tailwind 3.4 via the vendored play-CDN script, Chart.js + SweetAlert2 vendored; served by FastAPI from `jacked/data/web/`
+- **Stack**: vanilla JS / HTML / CSS dashboard (no framework, no JS build step), Tailwind 3.4 as prebuilt CSS (`scripts/build_css.sh`), Chart.js + SweetAlert2 vendored; served by FastAPI from `jacked/data/web/`
 - **Browser Tool**: Chrome DevTools MCP (preferred), Playwright MCP, or Claude-in-Chrome (all three configured on this machine)
 - **Dev Server Port**: 8321 (the jacked dashboard, served by the jacked background service; `jacked service status` prints the URL). Do NOT start a second server, and do NOT restart or kill the service.
 - **Component Paths**: `jacked/data/web/js/components/`, shared JS in `jacked/data/web/js/`, page shells (`index.html`, `panel.html`, `update.html`, `update_bootstrap.html`) + CSS under `jacked/data/web/`

@@ -13,6 +13,39 @@ const STALENESS_OPTIONS = [
 ];
 
 // ---------------------------------------------------------------------------
+// Time values of a session
+// ---------------------------------------------------------------------------
+// A session's "Xm ago" text is a time value (utils.js timeValueSpan): the
+// markup holds the activity time, and formatTimeElements() fills the text.
+// So a new heartbeat changes no markup.
+
+/** Epoch ms of the session's last activity (else its detection), or NaN. */
+function _sessionActivityMs(s) {
+    if (typeof isoToMs !== 'function') return NaN;
+    return isoToMs(s.last_activity_at || s.detected_at);
+}
+
+/** The "Xm ago" element of an ISO time, or '' when there is no time. */
+function _sessionAgoHtml(ms, attrs, cls) {
+    if (!Number.isFinite(ms) || typeof timeValueSpan !== 'function') return '';
+    return timeValueSpan(ms, 'ago', attrs, cls);
+}
+
+/**
+ * Note the fade time of each shown session: its activity time plus the
+ * page's staleness setting. The server leaves a session out of the session
+ * states from that time on (COALESCE(last_activity_at, detected_at) > cutoff).
+ */
+function _noteSessionFades(sessions) {
+    if (typeof noteTimeBoundary !== 'function') return;
+    const staleness = Number(window.jackedState.sessionStalenessMs) || 0;
+    for (const s of sessions) {
+        const ms = _sessionActivityMs(s);
+        if (Number.isFinite(ms) && staleness > 0) noteTimeBoundary(ms + staleness, true);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Session controls bar (above account cards)
 // ---------------------------------------------------------------------------
 function renderSessionControls() {
@@ -87,13 +120,14 @@ function renderSessionLookupResult() {
         const status = r.ended_at ? 'Ended' : 'Active';
         const statusClass = r.ended_at ? 'text-slate-500' : 'text-green-400';
         const sid = r.session_id ? '...' + r.session_id.slice(-8) : '';
-        const ago = r.detected_at ? formatTimeAgo(r.detected_at) : '';
+        const ago = r.detected_at && typeof isoToMs === 'function'
+            ? _sessionAgoHtml(isoToMs(r.detected_at), null, 'text-slate-600') : '';
         return `<div class="flex items-center gap-2">
             <span class="font-medium text-blue-300">${escapeHtml(email)}</span>
             <span class="text-slate-500">${escapeHtml(repo)}</span>
             <span class="text-slate-600">${escapeHtml(sid)}</span>
             <span class="${statusClass}">${status}</span>
-            ${ago ? `<span class="text-slate-600">${escapeHtml(ago)}</span>` : ''}
+            ${ago}
         </div>`;
     }).join('');
 
@@ -162,6 +196,7 @@ function renderActiveSessions(acct) {
         : allSessions.filter(s => !s.is_subagent);
 
     if (sessions.length === 0) return '';
+    _noteSessionFades(sessions);
 
     if (window.jackedState.sessionGroupByRepo) {
         return renderGroupedSessions(sessions, acct.id);
@@ -176,6 +211,7 @@ function renderUnknownSessions() {
         ? sessions
         : sessions.filter(s => !s.is_subagent);
     if (visible.length === 0) return '';
+    _noteSessionFades(visible);
 
     return `
         <div class="mb-4 rounded-lg border border-amber-700/50 bg-amber-950/20 px-4 py-3">
@@ -199,12 +235,11 @@ function renderFlatSessions(sessions) {
     html += mainSessions.map(s => {
         const fullPath = s.repo_path || 'unknown';
         const name = fullPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || fullPath;
-        const ago = s.last_activity_at ? formatTimeAgo(s.last_activity_at) : (s.detected_at ? formatTimeAgo(s.detected_at) : '');
+        const ago = _sessionAgoHtml(_sessionActivityMs(s), { prefix: ' \u00b7 ' });
         const sid = s.session_id || '';
         const sidTag = sid ? ` (${sid})` : '';
-        const label = ago ? `${name}${sidTag} \u00b7 ${ago}` : `${name}${sidTag}`;
         const tooltip = sid ? `${fullPath}\nSession: ...${sid}` : fullPath;
-        return `<span class="active-repo-tag session-evidence-pill" title="${escapeHtml(tooltip)}">${escapeHtml(label)}${_renderSessionTruth(s)}</span>`;
+        return `<span class="active-repo-tag session-evidence-pill" title="${escapeHtml(tooltip)}">${escapeHtml(`${name}${sidTag}`)}${ago}${_renderSessionTruth(s)}</span>`;
     }).join('');
 
     if (subSessions.length > 0) {
@@ -277,7 +312,7 @@ function renderGroupedSessions(sessions, acctId) {
 function _renderSessionPill(s) {
     const fullPath = s.repo_path || 'unknown';
     const sid = s.session_id || '';
-    const ago = s.last_activity_at ? formatTimeAgo(s.last_activity_at) : (s.detected_at ? formatTimeAgo(s.detected_at) : '');
+    const activityMs = _sessionActivityMs(s);
 
     if (s.is_subagent) {
         const name = fullPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || fullPath;
@@ -286,9 +321,14 @@ function _renderSessionPill(s) {
         return `<span class="active-repo-tag session-evidence-pill subagent-tag" title="${escapeHtml(tooltip)}">${escapeHtml(agentLabel)} \u00b7 ${escapeHtml(name)}${_renderSessionTruth(s)}</span>`;
     }
 
-    const pill = sid ? `(${sid}) \u00b7 ${ago}` : ago;
     const tooltip = sid ? `${fullPath}\nSession: ...${sid}` : fullPath;
-    return `<span class="active-repo-tag session-evidence-pill" title="${escapeHtml(tooltip)}">${escapeHtml(pill || 'session')}${_renderSessionTruth(s)}</span>`;
+    let pill;
+    if (sid) {
+        pill = escapeHtml(`(${sid})`) + _sessionAgoHtml(activityMs, { prefix: ' \u00b7 ' });
+    } else {
+        pill = _sessionAgoHtml(activityMs, { empty: 'session' }) || 'session';
+    }
+    return `<span class="active-repo-tag session-evidence-pill" title="${escapeHtml(tooltip)}">${pill}${_renderSessionTruth(s)}</span>`;
 }
 
 // ---------------------------------------------------------------------------

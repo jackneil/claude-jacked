@@ -29,11 +29,11 @@ pytestmark = pytest.mark.skipif(
 )
 
 # Minimal DOM/window/api stubs, then a direct (sloppy-mode) eval of the
-# target file so its function declarations leak into module scope where
-# the appended test snippet can call them. eval is safe here: it only
-# executes first-party component source checked into this repo (the
-# files under test), never external or user-supplied input — and it is
-# the only way to load non-module browser scripts for unit testing.
+# target file (auto-swap.js after utils.js and before its split scripts, as
+# on the page; escapeHtml stays the string stub) into module scope. eval is
+# safe here: it only executes first-party component source checked into
+# this repo (the files under test), never external or user-supplied input,
+# and it is the only way to load non-module browser scripts for unit testing.
 _HARNESS = r"""
 const fs = require('fs');
 const TARGET = __TARGET__;
@@ -139,7 +139,7 @@ const SRC = fs.readFileSync(TARGET, 'utf8');
 if (TARGET.endsWith('websocket.js')) {
     eval(SRC + '\n;global.__jackedWS = jackedWS;');
 } else {
-    eval(SRC);
+    eval(TARGET.endsWith('auto-swap.js') ? [fs.readFileSync(TARGET.replace(/components[\\/]auto-swap\.js$/, 'utils.js'), 'utf8'), SRC, ...['auto-swap-pause.js', 'decision-detail.js', 'swap-log.js'].map((n) => fs.readFileSync(TARGET.replace(/auto-swap\.js$/, n), 'utf8'))].join('\n;\n') + '\n;escapeHtml = global.escapeHtml;' : SRC);
 }
 """
 
@@ -159,7 +159,7 @@ def _run_js(tmp_path, snippet, js_file=AUTO_SWAP_JS):
 
 @pytest.mark.parametrize(
     "js_file",
-    [AUTO_SWAP_JS, ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, WEBSOCKET_JS, UTILS_JS],
+    [AUTO_SWAP_JS, *(AUTO_SWAP_JS.with_name(n) for n in ("auto-swap-pause.js", "decision-detail.js", "swap-log.js")), ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, WEBSOCKET_JS, UTILS_JS],
     ids=lambda p: p.name,
 )
 def test_node_syntax_check(js_file):
@@ -349,7 +349,7 @@ window.jackedState.swapSettings = {
 };
 const expiredHtml = renderAutoSwapPanel();
 
-// 24h counter next to the Enable Auto-Swap toggle
+// 24h counter next to the Enable Auto-Swap toggle: empty in the markup; updateSwapCounter() fills it.
 window.jackedState.swapsLast24h = 4;
 window.jackedState.swapSettings = {};
 const counterHtml = renderAutoSwapPanel();
@@ -360,7 +360,7 @@ out({
     uiHasNotice: uiHtml.includes('Auto-swap paused until'),
     uiHasSuffix: uiHtml.includes('(manual switch)'),
     expiredHasNotice: expiredHtml.includes('Auto-swap paused until'),
-    counterShown: counterHtml.includes('4 swaps / 24h'),
+    counterEmpty: counterHtml.includes('id="auto-swap-24h-counter" class="text-xs text-slate-500 tabular-nums"></span>'),
     counterId: counterHtml.includes('id="auto-swap-24h-counter"'),
 });
 """)
@@ -369,7 +369,7 @@ out({
         assert result["uiHasNotice"] is True
         assert result["uiHasSuffix"] is False
         assert result["expiredHasNotice"] is False
-        assert result["counterShown"] is True
+        assert result["counterEmpty"] is True, "the swap count is not in the compared markup"
         assert result["counterId"] is True
 
 

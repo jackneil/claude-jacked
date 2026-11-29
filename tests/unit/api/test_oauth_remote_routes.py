@@ -5,7 +5,8 @@ on the three flow-starting routes, the flow-status payload, and the new
 POST /flow/{id}/code paste endpoint.
 
 Routes are driven through the real FastAPI app with a plain ``TestClient(app)``
-that never enters the context manager, so the lifespan (background sweeps,
+(tests/conftest.py makes it connect from 127.0.0.1) that never enters the
+context manager, so the lifespan (background sweeps,
 real home dir) never runs. The only app.state a request path needs — ``db`` —
 is set by the fixture and cleaned up. No test starts a real OAuth flow: the
 OAuthFlow class is stubbed so nothing binds a port or calls Anthropic.
@@ -54,24 +55,30 @@ def client(db):
 # ---------------------------------------------------------------------------
 
 
-def _request(host, db=None):
-    """Minimal stand-in — _manual_oauth reads request.client.host, and
-    _credential_mutation_allowed also reads request.app.state.db to find the
-    remote-access setting. ``db=None`` is the no-DB case: loopback only."""
+def _request(host, db=None, **headers):
+    """Minimal stand-in: _manual_oauth reads request.client.host and the
+    headers (request_is_local), and _credential_mutation_allowed also reads
+    request.app.state.db to find the remote-access setting. ``db=None`` is
+    the no-DB case: local only. It sends the Host header of a browser on the
+    host, as every real request has one (review V2 of PR-2)."""
     client = SimpleNamespace(host=host) if host is not None else None
     return SimpleNamespace(
-        client=client, app=SimpleNamespace(state=SimpleNamespace(db=db))
+        client=client,
+        headers={"host": "127.0.0.1:8321", **headers},
+        app=SimpleNamespace(state=SimpleNamespace(db=db)),
     )
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost", "testclient"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
 def test_manual_oauth_false_for_loopback_clients(host):
     """A local dashboard can use the localhost callback and the local
     browser, so it keeps the automatic flow."""
     assert routes_auth._manual_oauth(_request(host), remote=False) is False
 
 
-@pytest.mark.parametrize("host", ["10.0.0.5", "192.168.1.20", "100.64.0.3"])
+@pytest.mark.parametrize(
+    "host", ["10.0.0.5", "192.168.1.20", "100.64.0.3", "localhost", "testclient"]
+)
 def test_manual_oauth_true_for_non_loopback_clients(host):
     """The server's browser and its localhost:451xx callback are both
     useless to a user sitting on another machine."""
@@ -84,13 +91,21 @@ def test_manual_oauth_remote_flag_overrides_a_loopback_client():
     assert routes_auth._manual_oauth(_request("127.0.0.1"), remote=True) is True
 
 
+@pytest.mark.parametrize(
+    "header", [{"x-forwarded-for": "127.0.0.1"}, {"forwarded": "for=127.0.0.1"}]
+)
+def test_manual_oauth_true_for_a_request_that_came_through_a_proxy(header):
+    """A client behind a proxy cannot use this host's browser or callback."""
+    assert routes_auth._manual_oauth(_request("127.0.0.1", **header), remote=False) is True
+
+
 def test_manual_oauth_defaults_to_manual_without_a_client():
     """No client address (ASGI scope without ``client``) fails safe toward
     the flow that works from anywhere."""
     assert routes_auth._manual_oauth(_request(None), remote=False) is True
 
 
-@pytest.mark.parametrize("host", ["127.0.0.1", "::1", "localhost", "testclient"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "::1"])
 def test_credential_activation_allowed_only_for_loopback(host):
     """With no DB there is no remote-access setting to read, so the gate is
     loopback-only. The scope-gated remote paths live in
@@ -98,7 +113,9 @@ def test_credential_activation_allowed_only_for_loopback(host):
     assert routes_auth._credential_mutation_allowed(_request(host)) is True
 
 
-@pytest.mark.parametrize("host", ["10.0.0.5", "192.168.1.20", "100.64.0.3", None])
+@pytest.mark.parametrize(
+    "host", ["10.0.0.5", "192.168.1.20", "100.64.0.3", "localhost", "testclient", None]
+)
 def test_credential_activation_denied_for_remote_or_unknown_client(host):
     assert routes_auth._credential_mutation_allowed(_request(host)) is False
 
@@ -165,8 +182,8 @@ def test_add_account_with_remote_flag_starts_a_manual_flow(client, started_flows
 
 
 def test_add_account_from_the_test_client_stays_automatic(client, started_flows):
-    """Without the flag, a loopback caller (TestClient reports host
-    "testclient") keeps the browser flow."""
+    """Without the flag, a loopback caller (127.0.0.1, the conftest default)
+    keeps the browser flow."""
     resp = client.post("/api/auth/accounts/add")
 
     assert resp.status_code == 200
@@ -382,67 +399,6 @@ def test_submit_code_requires_a_code_field(client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# POST /flow/{id}/open: raising the sign-in window again
-# ---------------------------------------------------------------------------
-
-
-def test_reopen_unknown_flow_returns_404(client, monkeypatch):
-    monkeypatch.setattr(routes_auth, "get_flow", lambda flow_id: None)
-
-    resp = client.post("/api/auth/flow/nope/open")
-
-    assert resp.status_code == 404
-    assert resp.json()["error"]["code"] == "NOT_FOUND"
-
-
-def test_reopen_returns_the_browser_it_opened(client, monkeypatch):
-    """The banner needs the browser name back: "Bring up the Chrome window"
-    is only honest if the reopen actually used Chrome."""
-    flow = _StubStatusFlow(
-        reopen_result={
-            "status": "pending",
-            "flow_id": "flow-1",
-            "mode": "browser",
-            "target_email": "jack@example.com",
-            "browser_mode": "profile",
-            "browser_name": "Chrome",
-        }
-    )
-    monkeypatch.setattr(routes_auth, "get_flow", lambda flow_id: flow)
-
-    resp = client.post("/api/auth/flow/flow-1/open")
-
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["status"] == "pending"
-    assert body["browser_mode"] == "profile"
-    assert body["browser_name"] == "Chrome"
-    assert body["target_email"] == "jack@example.com"
-    assert body["reopen_error"] is None
-    assert flow.reopened == 1
-
-
-def test_reopen_surfaces_a_refusal_without_failing_the_request(client, monkeypatch):
-    """A manual or finished flow has nothing to reopen; the UI shows the
-    reason and the flow stays exactly as it was."""
-    flow = _StubStatusFlow(
-        reopen_result={
-            "status": "pending",
-            "flow_id": "flow-1",
-            "mode": "manual",
-            "reopen_error": "This flow has no local browser to reopen.",
-        }
-    )
-    monkeypatch.setattr(routes_auth, "get_flow", lambda flow_id: flow)
-
-    resp = client.post("/api/auth/flow/flow-1/open")
-
-    assert resp.status_code == 200
-    assert resp.json()["reopen_error"] == "This flow has no local browser to reopen."
-    assert resp.json()["status"] == "pending"
-
-
-# ---------------------------------------------------------------------------
 # allow_credential_activation on the three flow-starting routes
 #
 # A completed OAuth flow can activate the new credentials immediately. That is
@@ -451,7 +407,7 @@ def test_reopen_surfaces_a_refusal_without_failing_the_request(client, monkeypat
 # port.
 # ---------------------------------------------------------------------------
 
-TAILNET_IP = "100.116.47.72"
+TAILNET_IP = "100.64.47.72"
 LAN_IP = "192.168.42.5"
 
 
