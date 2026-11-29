@@ -13,41 +13,6 @@ const MODEL_DISPLAY_NAMES = {
 };
 
 /**
- * Determine visual status for an account (worst-of-two: primary + CC).
- * Uses server-computed fields: acct.is_expired, acct.expires_in_seconds.
- * Priority: disabled > expired/invalid > warning > cc-missing > checking > valid > unknown
- */
-function getAccountStatus(acct) {
-    if (!acct.is_active) return 'disabled';
-    // Only flag expired for non-refreshable accounts (API keys); OAuth tokens
-    // renew automatically so the card should not show an expired state.
-    if (acct.is_expired && !acct.has_refresh_token) return 'expired';
-    if (acct.validation_status === 'invalid') return 'invalid';
-
-    // Near-expiry warning (primary < 1h) — only for non-refreshable (API key) accounts.
-    // OAuth tokens renew automatically; showing a warning would contradict the pill's "valid".
-    if (!acct.has_refresh_token && acct.expires_in_seconds != null && acct.expires_in_seconds < TOKEN_EXPIRY_WARN_SECS) {
-        return 'warning';
-    }
-
-    // CC worst-of-two (only if CC fields present — backward compat)
-    if (acct.has_cc_token !== undefined) {
-        if (!acct.has_cc_token) return 'cc-missing';
-        if (acct.cc_needs_auth) return 'warning';
-        // CC expiry check — only flag for non-refreshable CC tokens
-        if (acct.cc_expires_at && !acct.has_cc_refresh_token) {
-            const ccRemaining = acct.cc_expires_at - Math.floor(Date.now() / 1000);
-            if (ccRemaining <= 0) return 'expired';
-            if (ccRemaining < TOKEN_EXPIRY_WARN_SECS) return 'warning';
-        }
-    }
-
-    if (acct.validation_status === 'checking') return 'checking';
-    if (acct.validation_status === 'valid') return 'valid';
-    return 'unknown';
-}
-
-/**
  * Get subscription display text: "<plan> subscription". The plan name is the
  * one the server resolved (acct.plan.label: the provider's own plan name,
  * else the plan catalog's), so a renamed plan ("Max 20x" is now "Ultra")
@@ -73,7 +38,7 @@ const PLAN_DRIFT_HINT = 'The plan catalog in this jacked release does not match 
  * Render the plan label of the card info row. The hover gives the former plan
  * name ("Formerly Max 20x") and, on catalog drift, the update hint; a drift
  * label is underlined (dotted) so the hover can be found.
- * NOTE: data-plan-label is a DOM contract: _usageUpdateCardDOM (websocket.js)
+ * NOTE: data-plan-label is a DOM contract: _usageUpdateCardDOM (usage-card-patch.js)
  * replaces this span when a WebSocket event carries a plan.
  */
 function renderPlanLabel(acct) {
@@ -108,32 +73,35 @@ const USAGE_POLL_DEFAULT_SECS = 300;
 
 /**
  * Render cache age display.
- * NOTE: data-cache-age is a DOM contract — queried by _usageUpdateCardDOM (websocket.js)
+ * NOTE: data-cache-age is a DOM contract — queried by _usageUpdateCardDOM (usage-card-patch.js)
  * for surgical updates during usage refresh. Do not rename without updating consumers.
+ * The age ("5m ago") and the next-check countdown are time values
+ * (timeValueSpan, utils.js): formatTimeElements() fills their text, so the
+ * markup changes only when the data changes.
  */
 function renderCacheAge(usageCachedAt, acctId) {
     if (usageCachedAt === null || usageCachedAt === undefined) {
         return '<span class="text-xs text-slate-500" data-cache-age>Usage: never fetched</span>';
     }
-    const ago = timeAgoFromUnix(usageCachedAt);
+    const ago = timeValueSpan(usageCachedAt * 1000, 'updated');
     let checkHtml = '';
     const ss = window.jackedState.swapSettings || {};
     if (ss.auto_swap_enabled && acctId === window.jackedState.activeCredentialAccountId) {
         var acctArr = window.jackedState.accounts || [];
         var acctObj = acctArr.find(function(a) { return a.id === acctId; });
-        var ageS = Math.floor(Date.now() / 1000) - usageCachedAt;
-        // The active-poll WS broadcast publishes the REAL interval and tier
-        // (_poll_interval, _poll_tier). Before the first broadcast, count down
-        // from the backend default and show no tier: a tier guessed from the
-        // 5h value is wrong for a plan with no 5-hour window.
+        // The active-poll WS broadcast publishes the REAL interval, tier and
+        // last poll time (_poll_interval, _poll_tier, _last_poll_at). Before
+        // the first broadcast, count down from the usage read with the
+        // backend default and show no tier: a tier guessed from the 5h value
+        // is wrong for a plan with no 5-hour window.
         var published = acctObj ? Number(acctObj._poll_interval) : NaN;
         var pollInterval = Number.isFinite(published) && published > 0 ? published : USAGE_POLL_DEFAULT_SECS;
-        var rem = Math.max(0, pollInterval - ageS);
-        var label = rem > 0 ? escapeHtml(rem + 's') : 'checking\u2026';
-        var tierLabel = (acctObj && acctObj._poll_tier) ? ' (' + acctObj._poll_tier + ')' : '';
-        checkHtml = ' \u00b7 <span class="text-teal-500" data-next-check data-cached-at="' + usageCachedAt + '">' + label + escapeHtml(tierLabel) + '</span>';
+        var lastPollAt = (acctObj && acctObj._last_poll_at) || usageCachedAt;
+        var tier = (acctObj && acctObj._poll_tier) || '';
+        var countdown = timeValueSpan(lastPollAt * 1000, 'countdown', { 'next-check': ' ', interval: pollInterval, tier: tier }, 'text-teal-500');
+        checkHtml = ' \u00b7 ' + countdown;
     }
-    return '<span class="text-xs text-slate-500" data-cache-age>Usage updated ' + escapeHtml(ago) + checkHtml + '</span>';
+    return '<span class="text-xs text-slate-500" data-cache-age>Usage updated ' + ago + checkHtml + '</span>';
 }
 
 /**
@@ -160,14 +128,14 @@ function renderPerModelBars(usage) {
  * Render the inline "binding model" bar shown right under the 5h/7d bars — the
  * per-model weekly cap the provider flags as the currently-active constraint
  * (e.g. Fable at 92%). Returns a stable [data-binding-bar] wrapper ALWAYS (empty
- * inner when there's no binding model) so websocket.js can patch it in place and
+ * inner when there's no binding model) so usage-card-patch.js can patch it in place and
  * the 5h/7d child indexing in _usageUpdateCardDOM stays fixed.
  */
 function renderBindingBar(acct) {
     const bm = acct.usage && acct.usage.binding_model;
     // renderModelBar draws the elapsed marker of the limit's own window.
     const inner = bm ? renderModelBar(bm) : '';
-    // Title stays on the wrapper (not the inner bar) so it survives websocket.js's
+    // Title stays on the wrapper (not the inner bar) so it survives usage-card-patch.js's
     // innerHTML swaps and clarifies that this row is a per-model cap, not
     // another time window like the 5h/7d bars above it. Not "weekly": a Codex
     // named limit can have a window of another length.
@@ -195,7 +163,6 @@ function renderExtraUsageCredits(usage) {
     }
 
     const colorClass = pct >= 90 ? 'red' : (pct >= 71 ? 'yellow' : 'green');
-    const barColor = colorClass === 'red' ? 'bg-red-500' : colorClass === 'yellow' ? 'bg-yellow-500' : 'bg-green-500';
     // Themed via usageTextClass (usage.js, loaded before this file) so the America
     // 250 scheme recolors the percent label alongside the CSS-themed bar fill.
     const textColor = usageTextClass(colorClass);
@@ -551,7 +518,7 @@ function renderAccountCard(acct, idx, total) {
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
                         </button>` : ''}
                     </div>
-                    <!-- data-usage-container: queried by _usageUpdateCardDOM (websocket.js) for surgical bar updates -->
+                    <!-- data-usage-container: queried by _usageUpdateCardDOM (usage-card-patch.js) for surgical bar updates -->
                     <div class="ml-5" data-usage-container>
                         ${usage5h}
                         ${usage7d}

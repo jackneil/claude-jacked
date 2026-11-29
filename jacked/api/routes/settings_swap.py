@@ -16,6 +16,7 @@ from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
+from jacked.api import threaded_json
 from jacked.api.mutation_gate import denied_response, mutation_decision
 from jacked.api.remote_access import REASON_OUTSIDE_SCOPE, REASON_REMOTE_ACCESS_OFF
 from jacked.api.usage_monitor import _setting_bool, _Snapshot
@@ -391,14 +392,21 @@ def resume_auto_swap(request: Request):
 
 @router.get("/swap-log")
 def get_swap_log(request: Request, limit: int = Query(default=50, ge=1, le=500)):
-    """Get recent swap events (with status/residency) plus trailing-24h committed count."""
+    """Get recent swap events (with status/residency) plus trailing-24h committed count.
+
+    ``swaps_last_24h_times`` holds the time of each committed swap in that
+    window, with no limit, so an open page counts the window down as the
+    clock moves (components/swap-log.js).
+    """
     db = _get_db(request)
     if db is None:
         return {"swaps": [], "swaps_last_24h": 0}
-    return {
+    times = db.swap_times_last_24h(committed_only=True)
+    return threaded_json.json_response({
         "swaps": db.list_swaps(limit=limit),
-        "swaps_last_24h": db.swaps_last_24h(committed_only=True),
-    }
+        "swaps_last_24h": len(times),
+        "swaps_last_24h_times": times,
+    })
 
 
 @router.get("/decision-log")
@@ -412,4 +420,4 @@ def get_decision_log(
     if db is None:
         return []
     actions = action if action else None
-    return db.list_decisions(limit=limit, actions=actions)
+    return threaded_json.json_response(db.list_decisions(limit=limit, actions=actions))

@@ -19,7 +19,7 @@ from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from jacked.api import provider_accounts
+from jacked.api import provider_accounts, threaded_json
 from jacked.providers import is_claude, provider_of
 from jacked.api.mutation_gate import mutation_decision
 from jacked.api.write_gate import mutation_refusal
@@ -1080,13 +1080,13 @@ async def list_accounts(request: Request, include_inactive: bool = False):
         return _db_unavailable()
 
     # _account_to_response can reconcile the active account, which reads the
-    # Keychain and may call the profile endpoint. Keep the list read and the
-    # conversion off the loop, in one thread hop.
+    # Keychain and may call the profile endpoint. The list read, the conversion
+    # and the JSON encoding run off the loop, in one thread hop.
     return await asyncio.to_thread(
-        lambda: [
+        lambda: threaded_json.model_response(list[AccountResponse], [
             _account_to_response(row, db=db)
             for row in db.list_accounts(include_inactive=include_inactive)
-        ]
+        ], request)
     )
 
 
@@ -1254,7 +1254,7 @@ async def refresh_usage(account_id: int, request: Request):
     from jacked.api.credential_helpers import read_fresh_active_token
 
     allow_refresh = await asyncio.to_thread(_credential_mutation_allowed, request)
-    fresh_token = read_fresh_active_token(account_id)
+    fresh_token = await asyncio.to_thread(read_fresh_active_token, account_id)
     # Only pass fresh_token when it differs from DB token — passing a non-None
     # access_token to fetch_usage() bypasses its cache freshness guard (auth.py:339).
     db_token = account.get("access_token")
@@ -1485,7 +1485,7 @@ async def refresh_all_usage(
 
                     effective_token = None
                     if acct["id"] == active_acct_id:
-                        fresh_token = read_fresh_active_token(acct["id"])
+                        fresh_token = await asyncio.to_thread(read_fresh_active_token, acct["id"])
                         db_token = acct.get("access_token")
                         if fresh_token and fresh_token != db_token:
                             effective_token = fresh_token
@@ -2220,8 +2220,8 @@ def get_session_account(request: Request, session_id: str = ""):
     if db is None or not session_id:
         return {"records": []}
     if len(session_id) < 36:
-        return {"records": db.lookup_session_by_suffix(session_id)}
-    return {"records": db.get_session_accounts(session_id)}
+        return threaded_json.json_response({"records": db.lookup_session_by_suffix(session_id)})
+    return threaded_json.json_response({"records": db.get_session_accounts(session_id)})
 
 
 @router.get("/accounts/{account_id}/sessions")
@@ -2230,7 +2230,7 @@ def get_account_sessions(request: Request, account_id: int, limit: int = 50):
     db = _get_db(request)
     if db is None:
         return {"sessions": []}
-    return {"sessions": db.get_account_sessions(account_id, limit=min(limit, 200))}
+    return threaded_json.json_response({"sessions": db.get_account_sessions(account_id, limit=min(limit, 200))})
 
 
 @router.get("/active-sessions")
@@ -2355,4 +2355,4 @@ def get_display_name_audit(request: Request, limit: int = 50):
         return _db_unavailable()
 
     entries = db.get_label_audit_log(limit=min(max(limit, 1), 200))
-    return {"entries": entries}
+    return threaded_json.json_response({"entries": entries})

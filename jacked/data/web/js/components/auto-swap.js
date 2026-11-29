@@ -17,30 +17,6 @@ async function loadAutoSwapSettings() {
     }
 }
 
-async function loadSwapLog() {
-    try {
-        const data = await api.get('/api/settings/swap-log?limit=20');
-        // Legacy shape: bare array. Current shape: {swaps, swaps_last_24h}.
-        if (Array.isArray(data)) return data;
-        const swaps = Array.isArray(data && data.swaps) ? data.swaps : [];
-        if (data && typeof data.swaps_last_24h === 'number') {
-            window.jackedState.swapsLast24h = data.swaps_last_24h;
-            updateSwapCounter();
-        }
-        return swaps;
-    } catch (e) {
-        console.error('Failed to load swap log:', e);
-        return [];
-    }
-}
-
-function updateSwapCounter() {
-    const el = document.getElementById('auto-swap-24h-counter');
-    if (!el) return;
-    const n = window.jackedState.swapsLast24h;
-    el.textContent = n == null ? '' : `${n} swaps / 24h`;
-}
-
 async function loadDecisionLog(showAll) {
     try {
         const params = showAll ? '?limit=200' : '?limit=100&action=swap&action=manual_switch';
@@ -61,60 +37,6 @@ async function loadDecisionLog(showAll) {
 const SWAP_5H_RULE_ROWS = [['rng-warn-5h', 'row-warn-5h'], ['rng-crit-5h', 'row-crit-5h']];
 // The dim of a row whose control is disabled (as on a locked remote-access row).
 const SWAP_5H_DIM_CLASS = 'opacity-60';
-
-// The pause block of the panel: the notice, the badge, and the pause menu or
-// the Resume button. It renders inside #swap-pause-state, so a pause change
-// renders this block again in place (_refreshSwapPauseState) and an open
-// panel stays open.
-function renderSwapPauseState(s) {
-    const pausedUntil = s.auto_swap_paused_until || null;
-
-    // Compute pause status
-    let pauseLabel = '';
-    let pausedUntilTime = '';
-    let isPaused = false;
-    if (pausedUntil) {
-        const pauseEnd = new Date(pausedUntil);
-        const nowMs = Date.now();
-        const remainMs = pauseEnd.getTime() - nowMs;
-        if (remainMs > 0) {
-            isPaused = true;
-            pausedUntilTime = pauseEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            const remainMin = Math.ceil(remainMs / 60000);
-            pauseLabel = remainMin >= 60
-                ? `${Math.floor(remainMin / 60)}h ${remainMin % 60}m`
-                : `${remainMin}m`;
-        }
-    }
-
-    // UI-initiated pauses are tracked in _uiPauseUntil this session; any
-    // other pause came from the backend's 15-min post-manual-switch hold.
-    const isManualSwitchPause = isPaused && window.jackedState._uiPauseUntil !== pausedUntil;
-    const pausedNotice = isPaused
-        ? `<div class="text-xs text-amber-400">Auto-swap paused until ${escapeHtml(pausedUntilTime)}${isManualSwitchPause ? ' (manual switch)' : ''}</div>`
-        : '';
-
-    return `
-        ${pausedNotice}
-        <!-- Pause / Snooze -->
-        <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-                <span class="text-slate-400 text-sm">Pause Auto-Swap</span>
-                ${isPaused ? `<span class="text-xs px-2 py-0.5 bg-amber-600/20 text-amber-400 border border-amber-600/30 rounded">Paused: ${escapeHtml(pauseLabel)} left</span>` : ''}
-            </div>
-            <div class="flex items-center gap-1.5">
-                ${isPaused
-                    ? '<button id="btn-swap-resume" class="text-xs px-2.5 py-1 bg-teal-600/20 text-teal-400 border border-teal-600/30 rounded hover:bg-teal-600/30 transition active:scale-[0.96]">Resume</button>'
-                    : `<select id="sel-swap-pause" class="bg-slate-700 border border-slate-600 text-slate-300 text-xs rounded px-2 py-1 cursor-pointer hover:border-slate-500 transition-colors">
-                            <option value="">Not paused</option>
-                            <option value="30">30 min</option>
-                            <option value="60">1 hour</option>
-                            <option value="120">2 hours</option>
-                        </select>`}
-            </div>
-        </div>
-    `;
-}
 
 // What the panel's controls show for stored settings: the render and the
 // restore after a failed save read the same defaults.
@@ -142,15 +64,16 @@ function renderAutoSwapPanel() {
     const fiveHourSliderOff = fiveHourRules ? '' : ' disabled';
     const fiveHourRowClass = fiveHourRules ? '' : ` class="${SWAP_5H_DIM_CLASS}"`;
 
-    const swapsLast24h = window.jackedState.swapsLast24h;
-    const counterText = swapsLast24h == null ? '' : `${swapsLast24h} swaps / 24h`;
+    // The 24h counter belongs to the swap log (loadSwapLog): the markup has
+    // an empty counter, and updateSwapCounter() fills it after each write of
+    // the accounts view. So a swap log read changes no markup.
 
     return `
         <div id="swap-exhaustion-banner" class="hidden mb-3"></div>
         <div class="mt-6">
             <div class="bg-slate-800 border border-slate-700 rounded-lg">
                 <!-- Collapsible Header -->
-                <button id="btn-toggle-swap-panel" class="w-full flex items-center justify-between px-4 py-3 text-left hover:bg-slate-750 transition-colors rounded-lg">
+                <button id="btn-toggle-swap-panel" class="w-full flex items-center justify-between px-4 py-3 text-left transition-colors rounded-lg">
                     <div class="flex items-center gap-2">
                         <svg class="w-4 h-4 text-teal-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
                         <span class="text-white font-medium">Auto-Swap &amp; Window Keeper</span>
@@ -172,7 +95,7 @@ function renderAutoSwapPanel() {
                                 <div class="flex items-center justify-between">
                                     <div class="flex items-center gap-2">
                                         <span class="text-slate-400 text-sm">Enable Auto-Swap</span>
-                                        <span id="auto-swap-24h-counter" class="text-xs text-slate-500 tabular-nums">${escapeHtml(counterText)}</span>
+                                        <span id="auto-swap-24h-counter" class="text-xs text-slate-500 tabular-nums"></span>
                                     </div>
                                     <label class="toggle-switch">
                                         <input type="checkbox" id="chk-auto-swap" ${autoSwapEnabled ? 'checked' : ''}>
@@ -388,22 +311,11 @@ function renderDecisionLogTable(entries) {
             ? escapeHtml(new Date(e.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))
             : '-';
 
-        const action = e.action || 'unknown';
-        let actionBadge = '';
-        if (action === 'swap') {
-            actionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-teal-900/50 text-teal-300">swap</span>';
-        } else if (action === 'manual_switch') {
-            actionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-900/50 text-blue-300">manual</span>';
-        } else {
-            actionBadge = '<span class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-700/50 text-slate-400">check</span>';
-        }
-
+        const actionBadge = decisionActionBadge(e.action);
         const reason = escapeHtml(e.reason || '-');
         const hasDetail = e.detail && typeof e.detail === 'object';
         const detailId = 'decision-detail-' + e.id;
-        const accountLabel = hasDetail && e.detail.active
-            ? escapeHtml(e.detail.active.label || e.detail.active.email || '-')
-            : '-';
+        const accountLabel = escapeHtml(decisionAccountLabel(e));
 
         let detailHtml = '';
         if (hasDetail) {
@@ -434,136 +346,37 @@ function renderDecisionLogTable(entries) {
         '</tr></thead><tbody>' + rows + '</tbody></table>';
 }
 
-const TIER_LABELS = {
-    0: 'T0 (<24h)',
-    1: 'T1 (24-48h)',
-    2: 'T2 (48h-4d)',
-    3: 'T3 (4-7d)',
-    4: 'T?',
-};
-
-const TIER_TOOLTIPS = {
-    0: 'Tier 0: 7d window expires in under 24 hours. Drain to 100%. Capacity that is not used is lost.',
-    1: 'Tier 1: 7d window expires in 24-48 hours. Drive to 90% (10% buffer for last-day work).',
-    2: 'Tier 2: 7d window expires in 2-4 days. Stay slightly ahead of the white bar (week-elapsed line).',
-    3: 'Tier 3: 7d window expires in 4-7 days. Do not go past the white bar. Save capacity for later.',
-    4: 'No 7d data, or the window already expired. Excluded from selection.',
-};
-
-// The Wall column of the candidate table (#224i): why the wall filter
-// rejects a candidate. A walled departure reason (wall) shows its first
-// word: "weekly critical: ..." gives "weekly", "model weekly critical: ..."
-// gives "model", and the full reason is the tooltip. A candidate that cannot
-// serve the model of the active account (serves_model false) shows "model".
-// Else a plain "-": a row logged before these fields has neither.
-const WALL_NO_MODEL_TITLE = 'This account cannot serve the model of the active account.';
-
-function candidateWall(c) {
-    if (c.wall) {
-        const reason = String(c.wall);
-        return { label: reason.trim().split(/[\s:]/)[0], title: reason };
-    }
-    if (c.serves_model === false) return { label: 'model', title: WALL_NO_MODEL_TITLE };
-    return { label: '-', title: '' };
-}
-
-function buildDecisionDetailHtml(d, detailId) {
-    const parts = [];
-
-    // Active account info
-    if (d.active) {
-        parts.push(
-            '<div class="mb-2"><span class="text-slate-400">Active:</span> ' +
-            escapeHtml(d.active.label || d.active.email || '?') +
-            ' <span class="text-slate-500">(5h=' +
-            escapeHtml(String(d.active['5h'] != null ? d.active['5h'] : '?')) +
-            '% 7d=' +
-            escapeHtml(String(d.active['7d'] != null ? d.active['7d'] : '?')) +
-            '%)</span></div>'
-        );
-    }
-
-    // Candidates table
-    if (d.candidates && d.candidates.length > 0) {
-        let table = '<div class="mb-2"><span class="text-slate-400">Candidates evaluated:</span></div>' +
-            '<table class="w-full text-[10px] mb-2 tabular-nums"><thead><tr class="text-slate-500">' +
-            '<th class="text-left pr-2">Account</th>' +
-            '<th class="pr-2 text-right">5h</th>' +
-            '<th class="pr-2 text-right">7d</th>' +
-            '<th class="pr-2">Tier</th>' +
-            '<th class="pr-2 text-right">Target</th>' +
-            '<th class="pr-2 text-right">Deficit</th>' +
-            '<th class="pr-2 text-center">Best</th>' +
-            '<th class="pr-2">Wall</th>' +
-            '</tr></thead><tbody>';
-
-        d.candidates.forEach(function(c) {
-            const isBest = c.is_best === true;
-            const rowCls = isBest ? 'text-teal-300' : 'text-slate-400';
-            const tierLabel = TIER_LABELS[c.tier] != null ? TIER_LABELS[c.tier] : '-';
-            const fivehStr = c['5h'] != null ? Number(c['5h']).toFixed(1) + '%' : '-';
-            const sevendStr = c['7d'] != null ? Number(c['7d']).toFixed(1) + '%' : '-';
-            const targetStr = c.target_7d != null ? Number(c.target_7d).toFixed(1) + '%' : '-';
-            let deficitStr = '-';
-            if (c.deficit != null) {
-                const deficit = Number(c.deficit);
-                deficitStr = (deficit >= 0 ? '+' : '') + deficit.toFixed(1) + '%';
-            }
-            const bestStr = isBest ? '\u2713' : '';
-            const wall = candidateWall(c);
-            const wallCell = wall.title
-                ? '<span title="' + escapeHtml(wall.title) + '" class="cursor-help">' + escapeHtml(wall.label) + '</span>'
-                : escapeHtml(wall.label);
-            table += '<tr class="' + rowCls + '">' +
-                '<td class="pr-2">' + escapeHtml(c.label || c.email || '?') + '</td>' +
-                '<td class="pr-2 text-right">' + escapeHtml(fivehStr) + '</td>' +
-                '<td class="pr-2 text-right">' + escapeHtml(sevendStr) + '</td>' +
-                '<td class="pr-2"><span title="' +
-                escapeHtml(TIER_TOOLTIPS[c.tier] || '') +
-                '" class="cursor-help">' + escapeHtml(tierLabel) + '</span></td>' +
-                '<td class="pr-2 text-right">' + escapeHtml(targetStr) + '</td>' +
-                '<td class="pr-2 text-right">' + escapeHtml(deficitStr) + '</td>' +
-                '<td class="pr-2 text-center text-teal-300">' + bestStr + '</td>' +
-                '<td class="pr-2">' + wallCell + '</td>' +
-                '</tr>';
-        });
-        table += '</tbody></table>';
-        parts.push(table);
-    }
-
-    // Decision flags
-    parts.push(
-        '<div class="text-slate-500">should_swap=' +
-        escapeHtml(String(d.should_swap)) +
-        ' cooldown=' + escapeHtml(String(d.cooldown_active)) +
-        '</div>'
-    );
-
-    return '<tr id="' + escapeHtml(detailId) + '" class="hidden">' +
-        '<td colspan="4" class="py-2 px-3 bg-slate-900/50 border-t border-slate-700/30">' +
-        '<div class="text-[11px] font-mono">' + parts.join('') + '</div></td></tr>';
-}
+// The markup of each holder that renderDecisionLog wrote. The holder is the
+// only child of the container. A write rebuilds the rows and closes an open
+// detail row, so a render with the same markup does no DOM write. A rebuild
+// of the accounts view moves the drawn holder into the new container, and
+// its entry stays valid. A new, empty container has no holder: it gets a
+// write.
+const _decisionLogMarkup = new WeakMap();
 
 async function renderDecisionLog(containerId) {
-    const container = document.getElementById(containerId);
-    if (!container) return;
+    const first = document.getElementById(containerId);
+    if (!first) return;
 
-    const showAll = container.dataset.showAll === 'true';
+    const showAll = first.dataset.showAll === 'true';
     const entries = await loadDecisionLog(showAll);
+    // A rebuild of the accounts view during the read makes a new container:
+    // draw into the one on the page. A toggle during the read changes the
+    // filter of the container and starts a newer render: that render draws.
+    const container = document.getElementById(containerId);
+    if (!container || (container.dataset.showAll === 'true') !== showAll) return;
 
     const toggleLabel = showAll ? 'Show swaps only' : 'Show all checks';
-    const toggleBtn = '<button onclick="toggleDecisionLogFilter()" ' +
+    const markup = '<div><button onclick="toggleDecisionLogFilter()" ' +
         'class="text-xs text-teal-400 hover:text-teal-300 mb-2">' +
-        escapeHtml(toggleLabel) + '</button>';
-
-    container.textContent = '';
-    const btnDiv = document.createElement('div');
-    btnDiv.innerHTML = toggleBtn;
-    container.appendChild(btnDiv);
-
-    const tableDiv = document.createElement('div');
-    tableDiv.innerHTML = renderDecisionLogTable(entries);
-    container.appendChild(tableDiv);
+        escapeHtml(toggleLabel) + '</button></div>' +
+        '<div>' + renderDecisionLogTable(entries) + '</div>';
+    const drawn = container.firstElementChild;
+    if (drawn && _decisionLogMarkup.get(drawn) === markup) return;
+    const holder = document.createElement('div');
+    holder.innerHTML = markup;
+    container.replaceChildren(holder);
+    _decisionLogMarkup.set(holder, markup);
 }
 
 function toggleDecisionLogFilter() {
@@ -783,6 +596,8 @@ function _refreshSwapPauseState() {
     const slot = document.getElementById('swap-pause-state');
     if (!slot) return;
     slot.innerHTML = renderSwapPauseState(window.jackedState.swapSettings || {});
+    // The time left is a time value, and the pause end is a time boundary.
+    if (typeof onAccountsViewPatched === 'function') onAccountsViewPatched(slot);
     _bindSwapPauseEvents();
 }
 

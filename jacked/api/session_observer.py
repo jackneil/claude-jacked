@@ -322,26 +322,76 @@ def run_session_observation_pass(
     return len(rows)
 
 
+async def _send_credentials_changed(app, changed: bool) -> bool:
+    """Send ``credentials_changed`` when *changed*. Return False if the send failed.
+
+    With no page connected there is nobody to tell: a page refetches every
+    value when its socket opens, so that counts as sent.
+    """
+    registry = getattr(app.state, "ws_registry", None)
+    if not changed or registry is None or registry.client_count == 0:
+        return True
+    try:
+        await registry.broadcast("credentials_changed", source="session_observer")
+    except Exception as e:
+        logger.warning("credentials_changed broadcast failed: %s", type(e).__name__)
+        return False
+    return True
+
+
 async def session_observation_loop(
     app,
     interval: float = SESSION_OBSERVER_INTERVAL_SECONDS,
     *,
     limit: int = SESSION_OBSERVER_BATCH_LIMIT,
+    refresh: Callable[[SessionObservationDatabase | None], SnapshotUpdate]
+    | None = None,
 ) -> None:
-    """Continuously refresh before TTL expiry without blocking the event loop."""
+    """Continuously refresh before TTL expiry without blocking the event loop.
+
+    Each pass learns the active credential identity. The loop sends
+    ``credentials_changed`` when the identity key of the pass
+    (``jacked.api.dashboard_digest.credential_identity_key``: the state, the
+    observed account and its organization, and the selected account) is
+    different from the key of
+    the previous pass. The event carries no credential, token or email: each
+    page refetches ``/api/auth/active-credential``. The first pass seeds the
+    key and sends nothing. When a pass before the seed failed, the pass that
+    seeds sends the event once, because a change can land before it. The
+    loop keeps the new key only after the event went out, so a send that
+    fails is done again on the next pass.
+    """
+    from jacked.api.dashboard_digest import credential_identity_key
+
+    refresh = refresh or refresh_resolver_snapshot
+    previous_key: tuple | None = None
+    seed_failed = False
     while True:
+        updates: list[SnapshotUpdate] = []
+
+        def _refresh(db: SessionObservationDatabase | None) -> SnapshotUpdate:
+            update = refresh(db)
+            updates.append(update)
+            return update
+
         try:
             db = getattr(app.state, "db", None)
             acknowledged = await asyncio.to_thread(
-                run_session_observation_pass, db, limit=limit
+                run_session_observation_pass, db, limit=limit, refresh=_refresh
             )
             if acknowledged:
                 logger.debug(
                     "Refreshed resolver snapshot for %d session event(s)",
                     acknowledged,
                 )
+            key = credential_identity_key(updates[-1])
         except asyncio.CancelledError:
             raise
         except Exception:
+            seed_failed = seed_failed or previous_key is None
             logger.warning("Session observation refresh failed", exc_info=True)
+        else:
+            changed = seed_failed if previous_key is None else key != previous_key
+            if await _send_credentials_changed(app, changed):
+                previous_key, seed_failed = key, False
         await asyncio.sleep(interval)

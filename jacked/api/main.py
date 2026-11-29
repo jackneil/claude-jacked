@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from jacked import __version__
 from jacked.api.session_observer import session_observation_loop
 from jacked.api.watchers import (
+    accounts_watch_loop,
     logs_watch_loop,
     process_alive_sweeper_loop,
     session_accounts_watch_loop,
@@ -366,26 +367,20 @@ async def lifespan(app: FastAPI):
             host,
         )
 
-    if app.state.db is not None:
-        # Settle any credential switch an earlier process left pending (a
-        # crash or an upgrade's exec between the journal row and the store
-        # writes). Observation only, under the switch lease, after the log
-        # handlers are attached (so the outcome is in the service log) and
-        # before any poll loop can start a new switch; a failure is logged,
-        # never fatal.
-        try:
-            recovered = await asyncio.to_thread(recover_pending_switches, app.state.db)
-        except Exception as e:  # noqa: BLE001 - startup must continue
-            logger.warning("Pending credential switch recovery failed: %s", type(e).__name__)
-        else:
-            if recovered:
-                logger.info("Settled %d pending credential switch(es)", len(recovered))
+    # Settle any credential switch an earlier process left pending (a
+    # crash or an upgrade's exec between the journal row and the store
+    # writes). Observation only, under the switch lease, after the log
+    # handlers are attached (so the outcome is in the service log) and
+    # before any poll loop can start a new switch; a failure is logged,
+    # never fatal. The heal sweep retries it with the same helper.
+    await _retry_pending_switch_recovery(app)
 
     # Start background tasks
     refresh_task = asyncio.create_task(_token_refresh_loop())
     session_watch_task = asyncio.create_task(session_accounts_watch_loop(app))
     session_observer_task = asyncio.create_task(session_observation_loop(app))
     logs_watch_task = asyncio.create_task(logs_watch_loop(app))
+    accounts_watch_task = asyncio.create_task(accounts_watch_loop(app))
     sweeper_task = asyncio.create_task(process_alive_sweeper_loop(app))
     heal_task = asyncio.create_task(_heal_sweep_loop(app))
     active_poll_task = asyncio.create_task(active_account_poll_loop(app))
@@ -405,6 +400,7 @@ async def lifespan(app: FastAPI):
     logger.info("Started session-accounts watcher (every 3s)")
     logger.info("Started session observation resolver (every 10s)")
     logger.info("Started logs watcher (every 3s)")
+    logger.info("Started accounts and swap log watcher (every 3s)")
     logger.info("Started process-alive sweeper (every 60s)")
     logger.info("Started heal sweep (every 5min)")
     logger.info("Started active account poll loop (60s)")
@@ -460,6 +456,7 @@ async def lifespan(app: FastAPI):
         session_watch_task,
         session_observer_task,
         logs_watch_task,
+        accounts_watch_task,
         sweeper_task,
         heal_task,
         getattr(app.state, "active_poll_task", active_poll_task),
@@ -681,7 +678,7 @@ except ImportError:
 # --- Static files + SPA catch-all ---
 
 # The pages use inline <script> blocks, inline on* handlers and injected
-# <style> (Tailwind Play, SweetAlert2), so script-src and style-src keep
+# <style> (SweetAlert2) and style attributes, so script-src and style-src keep
 # 'unsafe-inline'; nothing needs eval. The policy still stops any script,
 # style, image, frame or connection from another origin, <base> hijacks and
 # plugins (tests/unit/test_web_vendor_scripts.py keeps the pages honest).

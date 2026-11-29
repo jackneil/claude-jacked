@@ -1,3 +1,7 @@
 # Vendored browser scripts are pinned by SHA-256
 # (tests/unit/test_web_vendor_scripts.py): never convert their line endings.
 jacked/data/web/js/vendor/*.js -text
+
+# Shell scripts run under bash, which stops at a CR ("set: pipefail: invalid
+# option name"). Keep them LF on every checkout, Windows with autocrlf too.
+*.sh text eol=lf

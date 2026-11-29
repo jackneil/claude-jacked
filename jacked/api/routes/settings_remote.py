@@ -121,9 +121,16 @@ def get_remote_access(request: Request):
 
 
 @router.put("/remote-access")
-def update_remote_access(request: Request, body: RemoteAccessSettings):
+async def update_remote_access(request: Request, body: RemoteAccessSettings):
     """Persist the remote-access setting. Does NOT restart — the client calls
     POST /remote-access/restart to apply, so save and apply stay distinct.
+
+    The save sends ``remote_access_changed`` with no value. The scope decides
+    which remote pages may switch accounts, and that answer depends on the
+    address of each page, so each page refetches
+    ``/api/auth/active-credential``. The other writers of the setting (the
+    ``--host`` start option and the service migration) run when the service
+    starts, and a page refetches every value when its socket opens again.
 
     Loopback only: see ``_settings_local_only``."""
     if not _is_loopback_client(request):
@@ -132,11 +139,16 @@ def update_remote_access(request: Request, body: RemoteAccessSettings):
     if db is not None:
         # One transaction: a credential gate reading in between must never
         # see the new flag with the old scope.
-        db.set_settings({
+        await asyncio.to_thread(db.set_settings, {
             "remote_access_enabled": "true" if body.enabled else "false",
             "remote_access_scope": body.scope,
         })
-    return {**_read_state(db), "editable": True}
+        await _restart_broadcast(
+            getattr(request.app.state, "ws_registry", None),
+            "remote_access_changed",
+            {},
+        )
+    return {**(await asyncio.to_thread(_read_state, db)), "editable": True}
 
 
 async def _restart_broadcast(ws_registry, event: str, payload: dict) -> None:

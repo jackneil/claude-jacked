@@ -26,7 +26,7 @@ function formatResetTime(isoStr) {
     if (!isoStr) return '';
     try {
         const d = new Date(isoStr);
-        const now = new Date();
+        const now = new Date(Date.now());
 
         // Past reset — no active usage window
         if (d <= now) return 'no active window';
@@ -65,11 +65,6 @@ function formatUnixResetTime(unixSeconds) {
     return formatResetTime(new Date(unixSeconds * 1000).toISOString());
 }
 
-function timeAgoFromUnix(unixSeconds) {
-    if (unixSeconds === null || unixSeconds === undefined) return 'never';
-    return timeAgo(new Date(unixSeconds * 1000).toISOString());
-}
-
 // ---------------------------------------------------------------------------
 // Token expiry time remaining (used by token pills)
 // ---------------------------------------------------------------------------
@@ -91,22 +86,212 @@ function formatTimeRemaining(seconds) {
 }
 
 // ---------------------------------------------------------------------------
-// ISO timestamp time-ago (used by sessions and accounts)
+// Time values in rendered markup
+//
+// A text that changes with the clock ("5m ago", a countdown, a time left)
+// renders as an empty element with an absolute time in data-ts (epoch
+// milliseconds) and a format kind in data-fmt. formatTimeElements() fills the
+// text. So the markup of a view changes only when its data changes, and the
+// accounts view can skip a rebuild with the same markup (accounts-gate.js).
+//
+// A branch or a class that changes with the clock stays in the markup. The
+// render notes the time of each such change with noteTimeBoundary(), and the
+// accounts view renders again at the earliest one.
 // ---------------------------------------------------------------------------
-function formatTimeAgo(isoStr) {
-    try {
-        const then = parseUTCDate(isoStr);
-        const diffMs = Date.now() - then.getTime();
-        if (diffMs < 0) return '';
-        const mins = Math.floor(diffMs / 60000);
-        if (mins < 1) return 'just now';
-        if (mins < 60) return `${mins}m ago`;
-        const hrs = Math.floor(mins / 60);
-        if (hrs < 24) return `${hrs}h ago`;
-        return `${Math.floor(hrs / 24)}d ago`;
-    } catch {
-        return '';
+const _timeBoundaries = { at: Infinity, fadeAt: Infinity };
+
+/**
+ * Note a future time (epoch ms) at which the rendered markup changes. A
+ * fade time (fade = true) is the time at which a shown session passes the
+ * staleness setting: the page then reads the session states again.
+ * A time that is not in the future is ignored, except for a fade time.
+ */
+function noteTimeBoundary(ms, fade) {
+    const t = Number(ms);
+    if (!Number.isFinite(t)) return;
+    if (fade) {
+        if (t < _timeBoundaries.fadeAt) _timeBoundaries.fadeAt = t;
+        return;
     }
+    if (t <= Date.now()) return;
+    if (t < _timeBoundaries.at) _timeBoundaries.at = t;
+}
+
+/** Forget the noted times. Call this before a full render. */
+function resetTimeBoundaries() {
+    _timeBoundaries.at = Infinity;
+    _timeBoundaries.fadeAt = Infinity;
+}
+
+/** The earliest noted times: {at, fadeAt} (Infinity when none). */
+function takeTimeBoundaries() {
+    return { at: _timeBoundaries.at, fadeAt: _timeBoundaries.fadeAt };
+}
+
+/** Epoch ms of an ISO time (no zone reads as UTC), or NaN. */
+function isoToMs(isoStr) {
+    if (!isoStr) return NaN;
+    const d = parseUTCDate(String(isoStr));
+    return d ? d.getTime() : NaN;
+}
+
+/**
+ * The markup of one time value: an empty span that formatTimeElements()
+ * fills. attrs holds more data-* attributes (prefix, empty, interval, tier).
+ * @param {number} ms - Epoch milliseconds.
+ * @param {string} fmt - The format kind (see timeValueText).
+ * @param {object} [attrs] - Name (without "data-") to value.
+ * @param {string} [cls] - The class attribute.
+ */
+function timeValueSpan(ms, fmt, attrs, cls) {
+    let extra = '';
+    for (const [k, v] of Object.entries(attrs || {})) {
+        if (v === null || v === undefined || v === '') continue;
+        extra += ` data-${k}="${escapeHtml(String(v))}"`;
+    }
+    const clsAttr = cls ? ` class="${cls}"` : '';
+    const ts = Number.isFinite(Number(ms)) ? String(Math.round(Number(ms))) : '';
+    return `<span${clsAttr} data-ts="${ts}" data-fmt="${fmt}"${extra}></span>`;
+}
+
+/** The text kinds that formatTimeElements() fills. */
+const TIME_VALUE_KINDS = ['ago', 'updated', 'remaining', 'countdown', 'pause-left'];
+
+/**
+ * The text of one time value at nowMs.
+ *   ago       "just now", "5m ago", "3h ago", "2d ago"; '' for a future time
+ *   updated   the same, but a future time reads "just now"
+ *   remaining the time left until ts ("2h 5m"); '' when ts is past
+ *   countdown seconds to the next active poll: ts is the last poll,
+ *             data.interval the poll interval (s), data.tier the poll tier
+ *   pause-left the auto-swap pause time left, in whole minutes up
+ *             ("1h 5m", "12m"); '' when ts is past
+ * data.prefix goes before a text that is not empty; data.empty replaces an
+ * empty text.
+ */
+function timeValueText(fmt, tsMs, nowMs, data) {
+    const d = data || {};
+    const ts = Number(tsMs);
+    const has = tsMs !== '' && tsMs !== null && Number.isFinite(ts);
+    let text = '';
+    if (fmt === 'ago' || fmt === 'updated') {
+        if (has) {
+            const diff = nowMs - ts;
+            if (diff < 0) {
+                text = fmt === 'updated' ? 'just now' : '';
+            } else {
+                const mins = Math.floor(diff / 60000);
+                if (mins < 1) text = 'just now';
+                else if (mins < 60) text = `${mins}m ago`;
+                else if (mins < 1440) text = `${Math.floor(mins / 60)}h ago`;
+                else text = `${Math.floor(mins / 1440)}d ago`;
+            }
+        }
+    } else if (fmt === 'remaining') {
+        if (has) text = formatTimeRemaining(Math.floor((ts - nowMs) / 1000)) || '';
+    } else if (fmt === 'pause-left') {
+        if (has && ts > nowMs) {
+            const remainMin = Math.ceil((ts - nowMs) / 60000);
+            text = remainMin >= 60 ? `${Math.floor(remainMin / 60)}h ${remainMin % 60}m` : `${remainMin}m`;
+        }
+    } else if (fmt === 'countdown') {
+        if (!has || ts <= 0) {
+            text = 'starting…';
+        } else {
+            const published = Number(d.interval);
+            const interval = Number.isFinite(published) && published > 0 ? published : 300;
+            const age = Math.floor(nowMs / 1000) - Math.floor(ts / 1000);
+            const rem = Math.max(0, interval - age);
+            const tier = d.tier ? ' (' + d.tier + ')' : '';
+            if (rem > 0) text = rem + 's' + tier;
+            else if (age > 2 * interval) text = 'delayed';
+            else text = 'checking…';
+        }
+    }
+    if (text && d.prefix) text = d.prefix + text;
+    if (!text && d.empty) text = d.empty;
+    return text;
+}
+
+/**
+ * Fill each time value under root for the time nowMs (default: now). It
+ * writes only the textContent of [data-ts] elements, and only when the text
+ * changes. The elapsed marker of a usage bar (data-fmt="elapsed") gets its
+ * left offset (style.left) instead: no element is made or removed.
+ */
+function formatTimeElements(root, nowMs) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const now = (nowMs === undefined || nowMs === null) ? Date.now() : nowMs;
+    const els = root.querySelectorAll('[data-ts]');
+    for (let i = 0; i < els.length; i++) {
+        const el = els[i];
+        const data = el.dataset || {};
+        if (data.fmt === 'elapsed') {
+            // The same math as the render (usage-windows.js computeElapsedFraction and
+            // elapsedMarkerLeft). After the reset passes there is no marker:
+            // the formatter hides it until the boundary render removes it.
+            if (typeof computeElapsedFraction !== 'function' || typeof elapsedMarkerLeft !== 'function' || !el.style) continue;
+            const left = elapsedMarkerLeft(computeElapsedFraction(Number(data.ts), Number(data.window), now));
+            if (left === null) {
+                if (el.style.display !== 'none') el.style.display = 'none';
+                continue;
+            }
+            if (el.style.display === 'none') el.style.display = '';
+            if (el.style.left !== left) el.style.left = left;
+            continue;
+        }
+        // An element of another kind (or of none) is not ours: leave it.
+        if (!TIME_VALUE_KINDS.includes(data.fmt)) continue;
+        const text = timeValueText(data.fmt, data.ts === '' ? NaN : Number(data.ts), now, data);
+        if (el.textContent !== text) el.textContent = text;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Token expiry from absolute times
+// ---------------------------------------------------------------------------
+/**
+ * The token times of an account at nowMs, from the absolute times that the
+ * accounts API returns (expires_at, cc_expires_at: epoch seconds). The
+ * server-computed is_expired, expires_in_seconds and cc_needs_auth are true
+ * only for the moment of the answer: an open page reads them again only on
+ * an accounts event. Without expires_at (an older server) the server fields
+ * apply. Notes each future threshold (warning, expiry) as a time boundary.
+ * @returns {{isExpired: boolean, expiresInSecs: (number|null), ccNeedsAuth: boolean, ccExpiresInSecs: (number|null), ccExpiresAtMs: (number|null), expiresAtMs: (number|null)}}
+ */
+function accountTokenClock(acct, nowMs) {
+    const a = acct || {};
+    const now = (nowMs === undefined || nowMs === null) ? Date.now() : nowMs;
+    const warnMs = TOKEN_EXPIRY_WARN_SECS * 1000;
+    const exp = Number(a.expires_at);
+    let isExpired = !!a.is_expired;
+    let expiresInSecs = a.expires_in_seconds === undefined ? null : a.expires_in_seconds;
+    let expiresAtMs = null;
+    if (Number.isFinite(exp) && exp > 0) {
+        expiresAtMs = exp * 1000;
+        isExpired = now >= expiresAtMs;
+        expiresInSecs = Math.max(0, Math.floor((expiresAtMs - now) / 1000));
+        if (!a.has_refresh_token) {
+            noteTimeBoundary(expiresAtMs - warnMs);
+            noteTimeBoundary(expiresAtMs);
+        }
+    }
+    const ccExp = Number(a.cc_expires_at);
+    let ccExpiresAtMs = null;
+    let ccExpiresInSecs = null;
+    // The server rule (routes/auth.py): a CC access token with no CC refresh
+    // token and no primary refresh token needs auth from cc_expires_at on.
+    let ccNeedsAuth = !!a.cc_needs_auth;
+    if (Number.isFinite(ccExp) && ccExp > 0) {
+        ccExpiresAtMs = ccExp * 1000;
+        ccExpiresInSecs = Math.floor((ccExpiresAtMs - now) / 1000);
+        if (!a.has_cc_refresh_token) {
+            noteTimeBoundary(ccExpiresAtMs - warnMs);
+            noteTimeBoundary(ccExpiresAtMs);
+            if (a.has_cc_token && !a.has_refresh_token && now >= ccExpiresAtMs) ccNeedsAuth = true;
+        }
+    }
+    return { isExpired, expiresInSecs, expiresAtMs, ccNeedsAuth, ccExpiresInSecs, ccExpiresAtMs };
 }
 
 // ---------------------------------------------------------------------------

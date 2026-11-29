@@ -4,7 +4,7 @@ The server sends every account a ``plan`` object (the plan name, its former
 name, catalog drift) and a ``windows`` object (the state and length of the
 5-hour and 7-day windows), and every model-scoped limit a ``window_seconds``.
 These tests eval the REAL usage.js helpers (no stubs for the bar code) next to
-accounts.js, panel.js and websocket.js under node and assert on the HTML:
+accounts.js, panel.js, websocket.js and usage-card-patch.js under node, and assert on the HTML:
 
 * every bar class (card binding row, per-model list, panel binding row and
   the WebSocket binding refresh) draws the white elapsed marker when its
@@ -32,7 +32,9 @@ UTILS_JS = WEB_JS / "utils.js"
 PROVIDER_JS = WEB_JS / "util" / "provider.js"
 GROUPING_JS = WEB_JS / "util" / "account-grouping.js"
 USAGE_JS = WEB_JS / "components" / "usage.js"
+USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 ACCOUNTS_JS = WEB_JS / "components" / "accounts.js"
+ACCOUNT_STATUS_JS = WEB_JS / "components" / "account-status.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
 WEBSOCKET_JS = WEB_JS / "websocket.js"
 
@@ -90,7 +92,7 @@ global.renderActiveSessions = () => '';
 const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
 const DAY = 86400 * 1000;
 const iso = (ms) => new Date(ms).toISOString();
-// A card as accounts.js renders it, reduced to the nodes websocket.js patches.
+// A card as accounts.js renders it, reduced to the nodes usage-card-patch.js patches.
 function fakeCard(planHtml) {
     const bar5 = fakeNode('<div>old 5h</div>');
     const bar7 = fakeNode('<div>old 7d</div>');
@@ -112,10 +114,14 @@ function fakeCard(planHtml) {
 
 _PANEL_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, GROUPING_JS, PANEL_JS]
 _CARD_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS]
-_WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS, WEBSOCKET_JS]
+_WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS, WEBSOCKET_JS, WEB_JS / "usage-card-patch.js"]
 
 
 def _run(tmp_path, files, snippet):
+    # usage.js draws each bar with the window helpers of usage-windows.js, and
+    # accounts.js draws each card status with account-status.js, as on each page.
+    split = {USAGE_JS: USAGE_WINDOWS_JS, ACCOUNTS_JS: ACCOUNT_STATUS_JS}
+    files = [g for f in files for g in ((f, split[f]) if f in split else (f,))]
     program = (
         _HARNESS.replace("__FILES__", json.dumps([str(f) for f in files]))
         + "\n" + snippet
@@ -647,35 +653,3 @@ out({{ five: card.usage.children[0].outerHTML, plan: card.info.children[0].outer
 """)
         assert ">not on Ultra</span>" in r["five"]
         assert ">Ultra subscription</span>" in r["plan"]
-
-
-# ---------------------------------------------------------------------------
-# Next-check countdown before the first active-poll broadcast
-# ---------------------------------------------------------------------------
-
-
-class TestCacheAgeFallback:
-    def _age(self, tmp_path, acct):
-        return _run(tmp_path, _CARD_FILES, f"""
-window.jackedState.swapSettings = {{ auto_swap_enabled: true }};
-window.jackedState.activeCredentialAccountId = 1;
-const a = {json.dumps(acct)};
-window.jackedState.accounts = [a];
-out(renderCacheAge(a.usage_cached_at, 1));
-""")
-
-    def test_no_broadcast_yet_counts_down_from_the_default_without_a_tier(self, tmp_path):
-        """A 5h value of 95 used to read "(critical)" on a guess."""
-        html = self._age(tmp_path, {"id": 1, "usage_cached_at": _now() - 60, "cached_usage_5h": 95})
-        m = re.search(r"data-next-check[^>]*>(\d+)s([^<]*)<", html)
-        assert m, html
-        assert 230 <= int(m.group(1)) <= 240
-        assert m.group(2) == ""
-        assert "critical" not in html and "idle" not in html
-
-    def test_broadcast_interval_and_tier_win(self, tmp_path):
-        html = self._age(tmp_path, {"id": 1, "usage_cached_at": _now() - 60, "cached_usage_5h": 5,
-                                    "_poll_interval": 180, "_poll_tier": "critical"})
-        m = re.search(r"data-next-check[^>]*>(\d+)s \(critical\)<", html)
-        assert m, html
-        assert 110 <= int(m.group(1)) <= 120

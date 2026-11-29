@@ -20,26 +20,15 @@
         })();
     </script>
     <title>jacked dashboard</title>
-    <script src="/js/vendor/tailwindcss-3.4.17.js"></script>
     <script src="/js/vendor/sweetalert2-11.26.25.all.min.js"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        slate: {
-                            850: '#172033',
-                        }
-                    }
-                }
-            }
-        }
-    </script>
     <link rel="stylesheet" href="/css/style.css">
     <link rel="stylesheet" href="/css/token-pills.css">
     <link rel="stylesheet" href="/css/swal-dark.css">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💪</text></svg>">
+    <!-- Prebuilt by scripts/build_css.sh from tailwind.config.js. It is the last
+         element of <head>, where the Play runtime put its style, so Tailwind
+         still wins ties against the house stylesheets above. -->
+    <link rel="stylesheet" href="/css/tailwind.css">
 </head>
 <body class="bg-slate-900 text-slate-200 min-h-screen flex" style="-webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;">
 
@@ -152,21 +141,31 @@
 
     <!-- Scripts -->
     <script src="/js/websocket.js"></script>
+    <script src="/js/account-push.js"></script>
+    <script src="/js/usage-card-patch.js"></script>
     <script src="/js/utils.js"></script>
     <script src="/js/util/provider.js"></script>
     <script src="/js/components/oauth-flows.js"></script>
     <script src="/js/components/codex-add-flow.js"></script>
     <script src="/js/components/grok-add-flow.js"></script>
     <script src="/js/app.js"></script>
+    <script src="/js/accounts-gate.js"></script>
+    <script src="/js/components/sidebar.js"></script>
     <script src="/js/components/header.js"></script>
     <script src="/js/components/install-summary.js"></script>
     <script src="/js/components/usage.js"></script>
+    <script src="/js/components/usage-windows.js"></script>
     <script src="/js/components/token-pills.js"></script>
     <script src="/js/components/auto-swap.js"></script>
+    <script src="/js/components/auto-swap-pause.js"></script>
+    <script src="/js/components/decision-detail.js"></script>
+    <script src="/js/components/swap-log.js"></script>
     <script src="/js/components/accounts.js"></script>
+    <script src="/js/components/account-status.js"></script>
     <script src="/js/components/sessions.js"></script>
     <script src="/js/components/account-actions.js"></script>
     <script src="/js/components/installations.js"></script>
+    <script src="/js/components/installations-lessons.js"></script>
     <script src="/js/components/remote-access.js"></script>
     <script src="/js/components/settings.js"></script>
     <script src="/js/components/logs.js"></script>

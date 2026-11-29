@@ -10,7 +10,7 @@ description: "Roadmap advisor: weighs a coverage-matrix read plus plans, issues,
 
 - **Project**: claude-jacked
 - **Type**: CLI tool + local FastAPI web dashboard / background service (Python)
-- **Stack**: Python 3.11 (FastAPI, uvicorn, hatchling; pystray tray + macOS rumps menubar); vanilla JS/HTML/CSS dashboard under `jacked/data/web/` (vendored Tailwind 3.4, Chart.js, SweetAlert2); one combined SessionStart hook (`jacked/data/hooks/session_start.py`) with seven fixed-order steps; file-based Memory Vault (`jacked/memory/`); hook and settings integrity tripwire (`jacked/integrity*.py`)
+- **Stack**: Python 3.11 (FastAPI, uvicorn, hatchling; pystray tray + macOS rumps menubar); vanilla JS/HTML/CSS dashboard under `jacked/data/web/` (prebuilt Tailwind 3.4 CSS from `scripts/build_css.sh`; vendored Chart.js, SweetAlert2); one combined SessionStart hook (`jacked/data/hooks/session_start.py`) with seven fixed-order steps; file-based Memory Vault (`jacked/memory/`); hook and settings integrity tripwire (`jacked/integrity*.py`)
 - **Lifecycle**: Beta
 - **GitHub**: authenticated
 
