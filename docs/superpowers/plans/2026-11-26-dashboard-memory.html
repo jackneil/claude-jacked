@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<!--
+  jacked artifact template — for plans, specs, research, checkpoints.
+  Replace placeholders, keep what you need, delete sections you don't.
+  Opens cleanly in any browser, offline. Mermaid diagrams load from CDN.
+-->
+<title>Dashboard and service memory: plan</title>
+
+<!-- Metadata block — adjust fields per artifact type -->
+<meta name="jacked:type" content="plan">
+<meta name="jacked:status" content="draft">
+<meta name="jacked:branch" content="jack_20261126_dashboard_memory">
+<meta name="jacked:date" content="2026-11-26">
+<meta name="jacked:project" content="claude-jacked">
+
+<style>
+  :root {
+    --fg: #1a1a1a;
+    --fg-muted: #555;
+    --bg: #fafaf7;
+    --bg-card: #fff;
+    --accent: #2266aa;
+    --accent-bg: #e7f0fa;
+    --warn: #b3681c;
+    --warn-bg: #fcf3e7;
+    --danger: #b32424;
+    --danger-bg: #fbe9e7;
+    --ok: #1f7a3f;
+    --ok-bg: #e8f4ec;
+    --border: #d8d4cc;
+    --code-bg: #f3efe8;
+    --shadow: 0 1px 3px rgba(0,0,0,.06);
+    --radius: 6px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8e6e1;
+      --fg-muted: #a8a5a0;
+      --bg: #161616;
+      --bg-card: #1f1f1f;
+      --accent: #6aa8e8;
+      --accent-bg: #1a2935;
+      --warn: #e0a85b;
+      --warn-bg: #3a2d18;
+      --danger: #ea7670;
+      --danger-bg: #3a1f1c;
+      --ok: #6acd8e;
+      --ok-bg: #1c3327;
+      --border: #2e2e2e;
+      --code-bg: #232323;
+      --shadow: 0 1px 3px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--fg);
+    background: var(--bg);
+    margin: 0;
+    padding: 2rem 1rem;
+  }
+  .wrap {
+    max-width: 880px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 2rem;
+    margin: 0 0 .25rem;
+    line-height: 1.2;
+  }
+  h2 {
+    font-size: 1.4rem;
+    margin: 2.5rem 0 .75rem;
+    padding-bottom: .35rem;
+    border-bottom: 1px solid var(--border);
+  }
+  h3 {
+    font-size: 1.1rem;
+    margin: 1.5rem 0 .5rem;
+    color: var(--fg-muted);
+  }
+  p { margin: .5rem 0 1rem; }
+  a { color: var(--accent); }
+  a:hover { text-decoration: underline; }
+
+  /* Metadata strip under title */
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+    margin: .5rem 0 2rem;
+    padding: .75rem 1rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    font-size: .9rem;
+  }
+  .meta .kv { display: flex; gap: .35rem; }
+  .meta .k { color: var(--fg-muted); }
+  .meta .v { font-family: var(--mono); }
+
+  /* Status badges — drop into a <span class="badge X"> */
+  .badge {
+    display: inline-block;
+    padding: .15rem .6rem;
+    border-radius: 99px;
+    font-size: .8rem;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  .badge.ok       { background: var(--ok-bg);     color: var(--ok); }
+  .badge.warn     { background: var(--warn-bg);   color: var(--warn); }
+  .badge.danger   { background: var(--danger-bg); color: var(--danger); }
+  .badge.info     { background: var(--accent-bg); color: var(--accent); }
+
+  /* Table of contents */
+  nav.toc {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.25rem;
+    margin-bottom: 2rem;
+    box-shadow: var(--shadow);
+  }
+  nav.toc h2 {
+    margin: 0 0 .5rem;
+    font-size: .9rem;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--fg-muted);
+    border: none;
+    padding: 0;
+  }
+  nav.toc ol {
+    margin: 0;
+    padding-left: 1.5rem;
+  }
+  nav.toc li { margin: .15rem 0; }
+
+  /* Callouts — drop into <aside class="callout warn"> ... </aside> */
+  aside.callout {
+    margin: 1rem 0;
+    padding: .9rem 1.1rem;
+    border-left: 4px solid var(--accent);
+    background: var(--accent-bg);
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  aside.callout.warn   { border-color: var(--warn);   background: var(--warn-bg); }
+  aside.callout.danger { border-color: var(--danger); background: var(--danger-bg); }
+  aside.callout.ok     { border-color: var(--ok);     background: var(--ok-bg); }
+  aside.callout > :first-child { margin-top: 0; }
+  aside.callout > :last-child  { margin-bottom: 0; }
+
+  /* Code */
+  code {
+    font-family: var(--mono);
+    font-size: .92em;
+    background: var(--code-bg);
+    padding: .12em .35em;
+    border-radius: 3px;
+  }
+  pre {
+    font-family: var(--mono);
+    font-size: .88rem;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: .9rem 1rem;
+    overflow-x: auto;
+    line-height: 1.45;
+  }
+  pre code { background: transparent; padding: 0; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    background: var(--bg-card);
+    border-radius: var(--radius);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  th, td {
+    text-align: left;
+    padding: .55rem .8rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--code-bg);
+    font-weight: 600;
+    font-size: .9rem;
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Task checklist — use <ul class="tasks"> + <li><input type="checkbox" disabled> ...</li> */
+  ul.tasks { list-style: none; padding-left: 0; }
+  ul.tasks li {
+    padding: .25rem 0;
+    display: flex;
+    align-items: flex-start;
+    gap: .6rem;
+  }
+  ul.tasks input[type="checkbox"] { margin-top: .4rem; }
+
+  /* Mermaid diagram wrappers */
+  .diagram {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem;
+    margin: 1rem 0;
+    text-align: center;
+    overflow-x: auto;
+  }
+  /* If mermaid fails (no network), fall back to showing the source in a code block */
+  .diagram pre.mermaid-source {
+    text-align: left;
+    display: none;
+  }
+  .diagram.failed pre.mermaid-source { display: block; }
+  .diagram.failed svg { display: none; }
+
+  blockquote {
+    border-left: 3px solid var(--border);
+    padding: .2rem 1rem;
+    margin: 1rem 0;
+    color: var(--fg-muted);
+    font-style: italic;
+  }
+
+  hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 2.5rem 0;
+  }
+
+  /* Print: paginate cleanly, drop the dark-mode flip, expand TOC */
+  @media print {
+    body { background: white; color: black; padding: 0; }
+    .wrap { max-width: none; }
+    nav.toc { break-inside: avoid; }
+    h2, h3 { break-after: avoid; }
+    pre, table, aside.callout, .diagram { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Dashboard and service memory: implementation plan</h1>
+<p class="meta">Branch <code>jack_20261126_dashboard_memory</code>. Plan for subagent-driven development: one implementer and one reviewer per task, in order.</p>
+
+<h2>Goal</h2>
+<p>A dashboard tab that stays open for a week keeps the memory of a fresh tab. A broadcast with no change does no DOM work. One tab holds one WebSocket. Large analytics answers do not stop the event loop. The service can report where its memory goes, to loopback callers only.</p>
+
+<h2>Evidence (measured 2026-11-26)</h2>
+<ul>
+<li>A fresh tab is about 105 MB. About 40 MB of it is the Tailwind Play runtime (<code>jacked/data/web/index.html:23</code>), a fixed cost.</li>
+<li>An accelerated week (10,000 cycles of the real message mix) took the renderer from 84 MB to 401 MB. The Blink (Oilpan) heap grew from 8.8 MB to 291.5 MB while live Blink objects stayed under 9 MB. Memory pressure plus GC freed 3 MB. JS heap, DOM nodes, listeners and timers stayed flat.</li>
+<li>The growth comes from <code>content.innerHTML = renderAccounts(...)</code> (<code>app.js:289</code>), about 19 KB for each rebuild. The data fetches alone and the countdown ticks alone are flat.</li>
+<li>Rebuild drivers: the forced <code>sessions_changed</code> broadcast every 60 s with no change (<code>jacked/api/watchers.py:49-73</code>), the poll (<code>app.js:378</code>), and the visibility handler.</li>
+<li>Multiplier: <code>forceReconnect()</code> (<code>websocket.js:154</code>) closes a socket that is still connecting; that socket's <code>onclose</code> (<code>:106</code>) then calls <code>_scheduleReconnect()</code> and <code>connect()</code> overwrites <code>this.ws</code> (<code>:69</code>). The replaced socket stays open with its <code>onmessage</code>, so each broadcast is handled once per orphan. Five wakes left six open sockets.</li>
+<li>The stall watchdog logged a 5.1 s event-loop stall in the JSON encoding of one large answer; the service report names two analytics routes as likely. FastAPI encodes a route's return value on the event loop.</li>
+<li>Observed traffic: about 13 <code>sessions_changed</code> per 10 minutes, 10 of them forced and 3 from real changes.</li>
+<li>The service on a Windows host grew to several gigabytes in a week, 85-90% of the current growth in the C heap. The cause is not proven. The repros that the service team ran excluded the HTTP request path, the WS broadcast, httpx/TLS churn and the analytics monitor in steady state.</li>
+<li><code>/api/admin/debug/tasks</code> (<code>jacked/api/routes/system.py:150</code>) says "the dashboard binds to 127.0.0.1, so no auth is layered here". With remote access on, the dashboard serves the tailnet, so that route answers remote callers.</li>
+</ul>
+
+<h2>Global constraints</h2>
+<ul>
+<li>Server-to-client updates go by WebSocket push. While the socket is open the page does not poll. A fallback poll runs only while the socket is closed.</li>
+<li>No row cap, no page cap and no field cut on any answer. Large answers move off the event loop; they stay complete.</li>
+<li>Dashboard copy and docstrings in ASD-STE100 Simplified Technical English. No em-dash in user-visible text.</li>
+<li>JS behavior is tested with <code>node</code> from pytest, like <code>tests/unit/test_web_js_account_menu.py</code> (skip when node is absent). Python tests run with <code>uv run python -m pytest</code>.</li>
+<li>A test never starts a real service, a real browser or a real socket to the live dashboard on :8321.</li>
+<li>The suite runs on Linux, macOS and Windows in hosted CI.</li>
+<li>No AI-design tells in any UI change (house rule): this plan changes no visual design, and the Tailwind move must render each page the same, pixel for pixel.</li>
+</ul>
+
+<h2>Review focus</h2>
+<ol>
+<li>A real change (a new session, an ended session, a resurrected session, an account added or removed, a usage update, a credential scope change) still reaches an open page with no reload.</li>
+<li>A session that passes the page's own staleness setting leaves the view at that time, with no server message and no poll.</li>
+<li>The open account menu, an expanded account, the OAuth banner and typed text survive every update path.</li>
+<li>A page that loses its socket and gets it back holds exactly one socket, and the server count of clients matches the number of tabs.</li>
+<li>Each page looks the same after the Tailwind move, in both themes, at desktop and mobile size, with menus, modals and banners open, including classes that JS builds at run time.</li>
+<li>A socket that hangs while it connects, or that stays open on a dead path, is replaced; the page never freezes on an open but silent socket.</li>
+</ol>
+
+<h3>Task 1: one live WebSocket per page</h3>
+<p><b>Files:</b> modify <code>jacked/data/web/js/websocket.js</code>; test <code>tests/unit/test_web_js_websocket_single_socket.py</code>.</p>
+<ul>
+<li><code>connect()</code> detaches the four handlers of the previous socket (sets them to null) and closes it, before it makes a new one.</li>
+<li>Each handler closes over its own socket (<code>const ws = new WebSocket(...)</code>) and returns at once when <code>ws !== this.ws</code>.</li>
+<li><code>forceReconnect()</code> clears <code>_reconnectTimer</code>, and does nothing while the current socket is <code>CONNECTING</code>.</li>
+<li>Only the current socket's <code>onclose</code> schedules a reconnect.</li>
+<li>Added after review: a 10 s open deadline replaces a socket that hangs while it connects; a socket with no message (pings included) for 75 s, 2.5 times the 30 s server keepalive, is replaced; a socket replaced while it closes still runs the disconnect cleanup (the upgrade modal's health poll).</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Write the failing tests with a fake <code>WebSocket</code> class in node:
+<pre>def test_five_wakes_while_connecting_leave_one_socket_open()
+def test_a_message_on_a_replaced_socket_runs_no_handler()
+def test_the_close_of_a_replaced_socket_schedules_no_reconnect()
+def test_force_reconnect_clears_a_pending_reconnect_timer()
+def test_a_broadcast_runs_each_handler_once_after_three_reconnects()</pre></li>
+<li><input type="checkbox"> Run them: they fail on master (five wakes give six open sockets).</li>
+<li><input type="checkbox"> Implement. Run the tests and every <code>tests/unit/test_web_js_*.py</code> file that reads <code>websocket.js</code>.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): a page holds one WebSocket, and a replaced socket runs no handler</code>.</li>
+</ul>
+
+<h3>Task 2: the server sends sessions_changed for each visible change, and not on a timer</h3>
+<p><b>Files:</b> modify <code>jacked/api/watchers.py</code> (<code>session_accounts_watch_loop</code> and the sweeper's broadcast); create <code>jacked/api/session_diff.py</code> (a pure diff function); test <code>tests/unit/test_session_watcher_broadcast.py</code>.</p>
+<ul>
+<li>Remove the 60 s forced broadcast (<code>force_broadcast_seconds</code>).</li>
+<li>On each <code>PRAGMA data_version</code> change, read <code>db.get_active_session_states(MAX_SESSION_STALENESS_MINUTES)</code> (<code>database.py:3176</code>). For each session keep two values: a hash of the whole row with the pure event-time columns removed (<code>last_activity_at</code> and <code>observed_at</code>; read the query and the page code, and name in the docstring every column you remove and why), and the activity time.</li>
+<li>Broadcast when a session enters or leaves that set, when its hash changes, or when its activity time moves forward from a value older than 5 minutes (the staleness floor in <code>database.py</code>): a resurrection. This rule is structural: any column the page can show triggers it, so a reassign (<code>database.py:3588</code>), an observation-state change (<code>:3286</code>), an account switch inside one session (a new span) and an evidence or credential-scope write all broadcast, with no list of cases.</li>
+<li>A heartbeat inside an active session broadcasts nothing. The page refetches at its own fade time (Task 4), so it never removes a live session.</li>
+<li>The sweeper's hourly bump of an idle live session (<code>watchers.py:291</code>) goes through the same diff; say in its docstring whether it still broadcasts.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Failing tests. Test the pure diff function directly, and test the loop with a temporary database file and a second writer connection (<code>PRAGMA data_version</code> moves only for another connection, and an in-memory database makes the loop return at <code>watchers.py:35-40</code>):
+<pre>def test_an_unchanged_set_of_sessions_broadcasts_nothing_for_an_hour()
+def test_a_new_session_broadcasts_once()
+def test_an_ended_session_broadcasts_once()
+def test_a_heartbeat_inside_an_active_session_broadcasts_nothing()
+def test_a_heartbeat_after_six_idle_minutes_broadcasts_once()
+def test_a_reassigned_session_broadcasts_once()
+def test_an_observation_state_change_broadcasts_once()
+def test_an_account_switch_inside_one_session_broadcasts_once()
+def test_an_evidence_or_scope_write_broadcasts_once()
+def test_the_loop_sees_a_write_from_a_second_connection()</pre></li>
+<li><input type="checkbox"> Implement, run the tests and every test file that imports <code>watchers</code>.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): sessions_changed is sent for each visible change, not every minute</code>.</li>
+</ul>
+
+<h3>Task 3: each value the page shows has a push event, and the poll runs only while the socket is closed</h3>
+<p><b>Files:</b> modify <code>jacked/api/watchers.py</code>, <code>jacked/api/main.py</code> (start the new loops), <code>jacked/api/routes/settings_remote.py</code>, the identity watcher, <code>jacked/data/web/js/websocket.js</code>, <code>jacked/data/web/js/app.js</code>; test <code>tests/unit/test_dashboard_push_events.py</code>, <code>tests/unit/test_web_js_push_inventory.py</code>.</p>
+<p>The inventory. Each row is one value the poll at <code>app.js:378</code> catches today. The implementer confirms each writer by reading the code and adds any row it finds.</p>
+<table>
+<tr><th>Value</th><th>Writers</th><th>Event</th><th>Page action</th></tr>
+<tr><td>Sessions</td><td>hooks, the sweeper, reassign</td><td><code>sessions_changed</code> (Task 2)</td><td>refetch session states</td></tr>
+<tr><td>Accounts list and fields</td><td>routes, the CLI, other jacked processes</td><td>new <code>accounts_changed</code> from an accounts-table <code>data_version</code> watcher (same pattern as <code>logs_watch_loop</code>)</td><td>refetch accounts</td></tr>
+<tr><td>Usage</td><td>usage loops</td><td><code>usage_updated</code> (exists)</td><td>patch the card in place (exists)</td></tr>
+<tr><td>Active credential identity</td><td>Claude Code <code>/login</code>, the CLI, other processes</td><td><code>credentials_changed</code> sent by the identity watcher or the active poll loop when the identity changes; the client handler at <code>websocket.js:216</code> exists and no server code sends it today</td><td>refetch the active credential</td></tr>
+<tr><td>Remote-access scope and <code>allow_credential_activation</code></td><td><code>PUT /remote-access</code> (<code>settings_remote.py:129-139</code>)</td><td>new <code>remote_access_changed</code>; it carries no value, because the answer depends on each client's address</td><td>refetch <code>/api/auth/active-credential</code></td></tr>
+<tr><td>Swap history</td><td>the swap write path</td><td>name the event that the write sends, or add one</td><td>reload the swap log only, no view rebuild</td></tr>
+<tr><td>Decision log</td><td>the decision writer</td><td><code>decision_log_entry</code> (exists)</td><td>re-render the log (exists)</td></tr>
+</table>
+<ul>
+<li>The poll runs only while <code>!jackedWS.isConnected()</code>.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Tests:
+<pre>def test_an_accounts_write_from_a_second_connection_sends_accounts_changed()
+def test_an_identity_change_sends_credentials_changed_once()
+def test_the_remote_access_put_sends_remote_access_changed()
+def test_each_event_makes_the_page_refetch_its_endpoint()
+def test_no_poll_runs_while_the_socket_is_open()
+def test_the_poll_runs_while_the_socket_is_closed()
+def test_a_swap_write_reloads_the_swap_log_without_a_view_rebuild()</pre></li>
+<li><input type="checkbox"> Commit: <code>feat(dashboard): every value on the page has a push event, so an open socket replaces the poll</code>.</li>
+</ul>
+
+<h3>Task 4: the Accounts view does DOM work only when what it shows changes</h3>
+<p><b>Files:</b> modify <code>jacked/data/web/js/app.js</code>, <code>jacked/data/web/js/components/accounts.js</code>, <code>sessions.js</code>, <code>usage.js</code>, <code>account-actions.js</code>; test <code>tests/unit/test_web_js_accounts_rerender_gate.py</code>.</p>
+<ul>
+<li>One gate for each write to <code>#content</code> on the Accounts route: <code>rerenderAccountsView()</code> and <code>renderRoute()</code>/<code>refreshAndRender()</code> (the visibility handler, <code>onopen</code>, <code>auto_swap_triggered</code>, the bulk usage refresh). A write for another route clears the gate state.</li>
+<li>Time-dependent output does not go in the compared markup. Enumerate each <code>Date.now()</code> and <code>new Date()</code> in the <code>renderAccounts</code> call graph. Known: session "Xm ago" labels (<code>sessions.js:90, 202, 280</code>), "Usage updated" (<code>accounts.js:118, 136</code>), the poll countdown (<code>accounts.js:124-133</code>), reset times with a "today" branch (<code>usage.js:249-258</code>), the token-expiry status class (<code>accounts.js:39-41</code>). Each text renders as an element with an absolute time in <code>data-ts</code> and a format kind in <code>data-fmt</code>, with no text. One formatter fills those texts after each write and on the existing tick.</li>
+<li>The gate compares the markup with the <code>data-ts</code> values blanked. When it skips, it writes the new <code>data-ts</code> values in place and runs the formatter.</li>
+<li>A time-dependent class or branch (the token-expiry status) stays in the markup. One "next time boundary" timer runs at the earliest of: a shown session's fade time (activity time plus the page's staleness setting), a token-expiry threshold, and local midnight. At a fade time it refetches the session states (it never removes a session from its own old copy), then renders through the gate. It is set again after each render and after a change of the staleness setting (<code>sessions.js:302-309</code>).</li>
+<li>The swap log reload moves out of the rebuild (Task 3 gives it its own event).</li>
+<li>Inventory every caller of the two render paths. A caller that needs a rebuild with the same markup passes <code>{force: true}</code>, with the reason written beside it.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Failing tests in node:
+<pre>def test_a_rerender_with_the_same_data_does_no_dom_write()
+def test_render_route_on_accounts_with_the_same_data_does_no_dom_write()
+def test_a_rerender_with_a_changed_account_writes_the_dom_once()
+def test_another_route_then_accounts_rebuilds()
+def test_a_heartbeat_only_change_patches_the_time_and_does_no_dom_write()
+def test_at_a_fade_time_the_page_refetches_and_keeps_a_live_session()
+def test_at_a_fade_time_an_idle_session_leaves_the_view()
+def test_a_token_expiry_threshold_changes_the_status_once()
+def test_midnight_changes_the_reset_text()
+def test_the_menu_rows_lookup_text_and_oauth_banner_survive_a_real_rebuild()</pre></li>
+<li><input type="checkbox"> Implement; run the new tests and every <code>tests/unit/test_web_js_*.py</code> file that reads a changed file.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): an update with no visible change does no DOM work</code>.</li>
+</ul>
+
+<h3>Task 5: prebuilt Tailwind CSS replaces the Play runtime</h3>
+<p><b>Files:</b> create <code>scripts/build_css.sh</code>, <code>jacked/data/web/tailwind.config.js</code>, <code>jacked/data/web/css/tailwind.css</code> (generated, committed); modify <code>jacked/data/web/index.html</code>, <code>jacked/data/web/js/vendor/LICENSES.md</code>, <code>tests/unit/test_web_vendor_scripts.py</code>; delete <code>jacked/data/web/js/vendor/tailwindcss-3.4.17.js</code>; test <code>tests/unit/test_web_tailwind_build.py</code>.</p>
+<ul>
+<li>The build script downloads the standalone Tailwind CLI 3.4.17 (the version the runtime uses today) into a temporary folder and refuses to run it unless its SHA-256 equals the hash written in the script. No <code>npx</code>.</li>
+<li>The config is the inline <code>tailwind.config</code> from <code>index.html</code>, <code>darkMode: 'class'</code> included. Content: each <code>.html</code> and <code>.js</code> under <code>jacked/data/web</code> except <code>vendor/</code>.</li>
+<li>Audit each class that JS builds from parts (concatenation or a template literal). Each one goes in the <code>safelist</code> with its source file:line in a comment.</li>
+<li>The Play runtime appends its style at the end of <code>&lt;head&gt;</code>, after <code>style.css</code>, <code>token-pills.css</code> and <code>swal-dark.css</code> (<code>index.html:39-41</code>), so Tailwind wins ties today. The new link is the last element of <code>&lt;head&gt;</code>.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Tests:
+<pre>def test_no_page_loads_the_tailwind_runtime()
+def test_the_tailwind_link_is_the_last_element_of_head()
+def test_every_class_in_a_class_context_is_in_the_css_or_is_a_house_class()
+def test_every_safelisted_class_is_in_the_css()
+def test_the_build_script_pins_the_cli_hash()</pre>
+The class test reads tokens only from class contexts (<code>class="..."</code>, <code>className</code>, <code>classList</code>).</li>
+<li><input type="checkbox"> Visual proof on the scratch-HOME demo rig with seeded fake accounts (never the live :8321 service): every route, in the classic and the America 250 themes (<code>index.html:16-18</code>), at a desktop and a mobile viewport, and with each open state (account menu, modals and alerts, toasts, the OAuth banner, the swap and exhaustion banners). A screenshot and a computed-style dump of every element on master and on the branch. Zero differences, or each difference named and fixed.</li>
+<li><input type="checkbox"> Commit: <code>perf(dashboard): ship prebuilt Tailwind CSS instead of the in-browser compiler</code>.</li>
+</ul>
+
+<h3>Task 6: large JSON answers are encoded off the event loop</h3>
+<p><b>Files:</b> create <code>jacked/api/threaded_json.py</code>; modify <code>jacked/api/routes/analytics.py</code> and each other route whose answer grows with stored data, sync and async (the sweep includes <code>logs.py:15</code>, <code>auth.py:1076</code>, the session states and the swap log); test <code>tests/unit/test_threaded_json.py</code>.</p>
+<ul>
+<li>A route with a <code>response_model</code> (<code>analytics.py:79, 124, 178</code>) keeps its validation and field filtering: validate the model and call <code>model_dump_json</code> in a worker thread.</li>
+<li>A route with no model gets bytes equal to <code>JSONResponse.render</code> (<code>ensure_ascii=False</code>, <code>allow_nan=False</code>, separators <code>(",", ":")</code>), after <code>jsonable_encoder</code>, in a worker thread. An async route awaits <code>asyncio.to_thread</code> for this.</li>
+<li>The answer stays complete: no limit, no page size.</li>
+<li>Evidence note: the stall watchdog logged one 5.1 s stall in JSON encoding; the service report names the two analytics routes as likely. The fix covers every list route, so it does not depend on which one it was.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Tests:
+<pre>def test_each_listed_route_gives_the_same_bytes_as_a_default_twin_route()
+def test_a_model_route_still_filters_and_validates()
+def test_the_encoding_runs_off_the_event_loop_thread()
+def test_a_listed_route_answer_holds_every_row()</pre></li>
+<li><input type="checkbox"> Commit: <code>perf(api): large answers are encoded in a worker thread</code>.</li>
+</ul>
+
+<h3>Task 7: moved to the stacked pull request</h3>
+<p><b>Ruling (2026-11-28, split).</b> Task 7 (the memory report, the loop switches and the one local-request rule) and Task 7b (the raw TCP forward lock) are now the branch <code>jack_20261128_local_request_rule</code>. That branch is stacked on this one. Five fix rounds of Task 7b each found new defects that the branch introduced, so by the owner's review rule the work leaves this pull request. The cut is before Task 7, because the Task 7 debug routes (with the loop-switch writes) are safe only with the raw TCP forward lock beside them.</p>
+
+<h3>Task 7a: the test environment scrub</h3>
+<p><b>Files:</b> create <code>tests/secret_env.py</code> and <code>tests/unit/test_secret_env.py</code>; modify <code>conftest.py</code> and <code>tests/conftest.py</code>.</p>
+<ul>
+<li>Port the scrub from the stacked branch, as it is at <code>5e871488</code>: the module, its canary test, the root <code>conftest.py</code> call before any test module loads, and the session-scoped autouse <code>_no_secret_env</code> fixture in <code>tests/conftest.py</code>. Port nothing else from those files.</li>
+<li>The scrub removes each variable whose name holds a secret word as a whole segment, each name that ends in DSN, and each variable whose value holds a URL with userinfo. It never prints or logs a value.</li>
+<li>The canary runs in a second pytest process with fake values only. It must fail when a rule is removed.</li>
+</ul>
+
+<h3>Task 7c: the JavaScript module size ratchet</h3>
+<p><b>Files:</b> modify <code>tests/unit/test_module_size_ratchet.py</code> (or a sibling test that reuses its helpers); split the JavaScript files that this branch grew past 500 lines.</p>
+<ul>
+<li>The ratchet also covers <code>jacked/data/web/js/**/*.js</code>, except <code>js/vendor/</code>. Its baseline for a file that is over 500 lines on master is the master line count. A file that is 500 lines or fewer on master has no baseline entry.</li>
+<li>Each JavaScript file that this branch grew past its master size, or past 500 lines, gets the growth of this branch moved out into a new module of its concern (for example <code>websocket.js</code> 755 on master). Do not raise a baseline. The script order in <code>index.html</code> and the JS test harness load lists follow the split.</li>
+<li>The test files that this branch grew past 500 lines get the same treatment, with the Python ratchet rule of the tests folder, if the repo has one. If it has none, split them by concern.</li>
+</ul>
+
+<h3>Task 7d: no new table header leaks a media query</h3>
+<p><b>Root cause (measured 2026-11-28).</b> Chrome 158's user-agent stylesheet has <code>thead, tfoot { break-inside: if(media(overflow-block: paged): avoid;) }</code>. For each new <code>&lt;thead&gt;</code> or <code>&lt;tfoot&gt;</code>, the style engine keeps one more functional media-query set in a strongly keyed map, and never removes it. The page makes a new <code>&lt;thead&gt;</code> each time it rebuilds a table, for example the decision log on each <code>decision_log_entry</code>. Each kept set is a few small Blink heap objects. With the other render work in between, each set holds a heap page that is otherwise empty, and the Blink heap does not compact those pages. The soak shows 1,265 kept sets and about 22 KB of heap per simulated minute. A soak without the decision log drops to 4.7 KB per minute. microsoft/vscode #337444i shows the same pattern, tracked upstream as Chromium issue 578309740.</p>
+<p><b>Files:</b> modify <code>jacked/data/web/css/style.css</code>; test in a <code>tests/unit/test_web_*.py</code> file of its concern.</p>
+<ul>
+<li>Add the author rule <code>thead, tfoot { break-inside: avoid; }</code> to <code>style.css</code>, with a comment in ASD-STE100 that gives the cause and the two references above. An author declaration wins the cascade, so Chrome never evaluates the user-agent <code>if()</code>. The value <code>avoid</code> keeps the print behavior that the user-agent rule wants for paged media. On screen, <code>break-inside</code> has no effect.</li>
+<li>The A/B proof: with the rule, the count of <code>blink::MediaQuerySet</code> in a heap snapshot stays flat (14 to 14 over 46 decision-log rebuilds). Without it, the count grows (18 to 85).</li>
+<li>Pin: a test that reads <code>style.css</code> and finds the rule, and a test that every page that loads a script that builds a <code>&lt;thead&gt;</code> or <code>&lt;tfoot&gt;</code> also loads <code>style.css</code>.</li>
+<li>The Task 8 soak is the live proof of this task.</li>
+</ul>
+
+<h3>Task 7e: the decision log does DOM work only when what it shows changes</h3>
+<p><b>Measured (2026-11-28).</b> The A/B soak proves that the Task 7d rule stops the Blink heap growth (fix arm flat after cycle 500, frozen and varied). But <code>renderDecisionLog</code> (<code>js/components/auto-swap.js:494-518</code>) still rewrites the whole container on each <code>decision_log_entry</code>: about 6,000 identical rewrites of about 50 KB of markup per simulated week, because most entries are checks that the default "swaps only" view does not show. Each rewrite also closes a detail row that the user opened, so an open row closes within a minute while nothing on the screen changed.</p>
+<p><b>Files:</b> modify <code>jacked/data/web/js/components/auto-swap.js</code>; test in a <code>tests/unit/test_web_js_*.py</code> file of its concern, in node.</p>
+<ul>
+<li>Build the full markup of the log (the filter button and the table) as one string. Keep the last written string per container element in a <code>WeakMap</code>. If the new string is equal to the last one for that element, do no DOM write. A new container element (a rebuild of the Accounts view) has no entry, so it gets a full write.</li>
+<li>The markup holds no time that depends on the current time: the row time is the absolute entry time. Confirm this in the test.</li>
+<li>A filter toggle changes the markup, so it writes.</li>
+</ul>
+<ul class="checklist">
+<li><input type="checkbox"> Failing tests in node:
+<pre>def test_a_decision_log_render_with_the_same_entries_does_no_dom_write()
+def test_an_open_detail_row_stays_open_after_a_render_with_the_same_entries()
+def test_a_new_shown_entry_writes_the_log_once()
+def test_the_filter_toggle_writes_the_log()
+def test_a_new_container_element_gets_a_full_write()</pre></li>
+<li><input type="checkbox"> Implement; run the new tests and every <code>tests/unit/test_web_js_*.py</code> file that reads <code>auto-swap.js</code>, with <code>-n auto</code> when more than a few files.</li>
+<li><input type="checkbox"> Commit: <code>fix(dashboard): a decision log update with no visible change does no DOM work</code>.</li>
+</ul>
+
+<h3>Task 8: live proof, gate, review, PR</h3>
+<ul class="checklist">
+<li><input type="checkbox"> Point the soak harness at the branch demo rig, never at :8321. First measure the noise between two fresh tabs. Then run two simulated weeks: frozen data, and varied data at the observed real-change rate (3 real <code>sessions_changed</code> per 10 minutes, account and usage changes, subagent rows). Bar: the week-old tab is within twice the fresh-tab noise of a fresh tab, and one socket after five wakes while connecting. Put the before and after table in the PR.</li>
+<li><input type="checkbox"> If the varied-data week misses the bar, the remaining cost is the full rebuild on real changes: change the Accounts view to patch only the changed account cards and session rows in place (keyed by account and session ID), then rerun the week.</li>
+<li><input type="checkbox"> <code>/qa</code> of every route in a browser on the demo rig.</li>
+<li><input type="checkbox"> Full suite once, then the local CI replica, then <code>/dcr</code>, then open the PR and stop.</li>
+<li><input type="checkbox"> Not a gate for this PR: the Windows service trace needs this build released on the Windows host. File an issue with the trace procedure (start the trace, read the memory report at 0, 1 and 3 hours, pause loops one at a time) and link it from the PR.</li>
+</ul>
+
+<hr>
+
+<p style="color: var(--fg-muted); font-size: .85rem; text-align: center;">
+  Generated with the <a href="https://github.com/jackneil/claude-jacked">jacked</a>
+  HTML artifact template. Edit freely.
+</p>
+
+</div>
+
+<!-- Mermaid: render diagrams, fail gracefully if CDN unreachable -->
+<script type="module">
+  try {
+    const mermaid = (await import("https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs")).default;
+    // startOnLoad waits for the window "load" event, which has already fired by the time this
+    // dynamic import resolves, so it never renders. Render explicitly instead.
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default",
+      flowchart: { curve: "basis" },
+      securityLevel: "loose"
+    });
+    await mermaid.run({ querySelector: ".diagram pre.mermaid" });
+  } catch (err) {
+    // Network unreachable or import failed — show source instead of broken diagrams.
+    document.querySelectorAll(".diagram").forEach(d => d.classList.add("failed"));
+    console.warn("mermaid load failed, diagrams shown as source:", err);
+  }
+</script>
+
+</body>
+</html>

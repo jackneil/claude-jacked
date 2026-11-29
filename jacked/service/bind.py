@@ -40,7 +40,15 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
-from jacked.winproc import NO_WINDOW
+# The tailscale CLI lives in jacked.service.tailscale_cli. These names stay
+# importable from here (re-exports).
+from jacked.service.tailscale_cli import (  # noqa: F401
+    TAILSCALE_CLI,
+    _tailscale_install_paths,
+    run_tailscale,
+    tailscale_program,
+)
+from jacked.winproc import NO_WINDOW  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +122,11 @@ _active_plan: BindPlan | None = None
 
 
 def set_active_plan(plan: BindPlan | None) -> None:
-    """Publish the BindPlan the server actually bound (``None`` clears it)."""
+    """Publish the BindPlan the server actually bound (``None`` clears it).
+
+    ``jacked.service.serve_forward`` reads its addresses: a raw TCP forward
+    to one of them relays tailnet clients as this machine.
+    """
     global _active_plan
     _active_plan = plan
 
@@ -346,13 +358,7 @@ def _detect_via_cli() -> str | None:
     the same CGNAT range.
     """
     try:
-        result = subprocess.run(
-            ["tailscale", "ip", "-4"],
-            capture_output=True,
-            text=True,
-            timeout=3,
-            creationflags=NO_WINDOW,  # hidden console on Windows, no-op on POSIX
-        )
+        result = run_tailscale(["ip", "-4"], timeout=3)
     except (OSError, subprocess.SubprocessError) as exc:
         # FileNotFoundError (⊂ OSError), TimeoutExpired (⊂ SubprocessError), ...
         # debug-level so an on-call can distinguish "binary missing" from "CLI

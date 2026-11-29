@@ -1,8 +1,9 @@
 """Unit tests for swap_log status/residency tracking and the swap-log endpoint.
 
 Covers: record_swap status defaults and returned row id, update_swap_status,
-swaps_last_24h windowing + committed filtering, migration of legacy swap_log
-tables, and the /swap-log endpoint payload shape.
+swap_times_last_24h windowing + committed filtering, migration of legacy
+swap_log tables, and the /swap-log endpoint payload shape (the 24h count and
+the time of each swap in it, so an open page counts the window down).
 """
 
 import os
@@ -88,21 +89,21 @@ class TestRecordSwap:
 
 
 # ------------------------------------------------------------------
-# swaps_last_24h
+# swap_times_last_24h
 # ------------------------------------------------------------------
 
 class TestSwapsLast24h:
     def test_empty_db(self):
         db = Database(":memory:")
-        assert db.swaps_last_24h() == 0
+        assert db.swap_times_last_24h() == []
 
     def test_counts_only_committed_by_default(self):
         db = Database(":memory:")
         db.record_swap(1, 2, "r", "auto")  # committed
         db.record_swap(2, 1, "r", "auto", status="pending")
         db.record_swap(1, 2, "r", "auto", status="failed")
-        assert db.swaps_last_24h() == 1
-        assert db.swaps_last_24h(committed_only=False) == 3
+        assert len(db.swap_times_last_24h()) == 1
+        assert len(db.swap_times_last_24h(committed_only=False)) == 3
 
     def test_excludes_swaps_older_than_24h(self):
         db = Database(":memory:")
@@ -110,7 +111,16 @@ class TestSwapsLast24h:
         recent_id = db.record_swap(2, 1, "r", "auto")
         _age_swap(db, old_id, hours=25)
         _age_swap(db, recent_id, hours=23)
-        assert db.swaps_last_24h() == 1
+        times = db.swap_times_last_24h()
+        assert len(times) == 1
+        assert times[0] == _swap_by_id(db, recent_id)["timestamp"]
+
+    def test_times_are_oldest_first(self):
+        db = Database(":memory:")
+        first, second = db.record_swap(1, 2, "r", "auto"), db.record_swap(2, 1, "r", "auto")
+        _age_swap(db, first, hours=20)
+        _age_swap(db, second, hours=2)
+        assert db.swap_times_last_24h() == [_swap_by_id(db, first)["timestamp"], _swap_by_id(db, second)["timestamp"]]
 
 
 # ------------------------------------------------------------------
@@ -149,7 +159,7 @@ class TestSwapLogMigration:
         # Pre-existing rows backfill to 'committed' (they were real swaps)
         assert swaps[0]["status"] == "committed"
         assert swaps[0]["residency_seconds"] is None
-        assert db.swaps_last_24h() == 1
+        assert len(db.swap_times_last_24h()) == 1
         # New writes work against the migrated table
         rid = db.record_swap(2, 1, "new row", "auto", status="pending")
         assert _swap_by_id(db, rid)["status"] == "pending"
@@ -177,6 +187,8 @@ class TestSwapLogEndpoint:
         statuses = {s["status"] for s in data["swaps"]}
         assert statuses == {"committed", "pending"}
         assert data["swaps_last_24h"] == 1  # committed only
+        committed = next(s for s in data["swaps"] if s["status"] == "committed")
+        assert data["swaps_last_24h_times"] == [committed["timestamp"]]
 
     def test_no_db_returns_empty_payload(self):
         app = _make_app(db=None)

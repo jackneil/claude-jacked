@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from unittest.mock import patch
+from tests.secret_env import _no_secret_env  # noqa: F401 -- an autouse session fixture
 
 # The developer's real home, captured before anything can move HOME. The
 # first pytest process records it in JACKED_TESTS_REAL_HOME (the root
@@ -90,7 +91,8 @@ assert (
     is _REAL_SUBPROCESS_RUN
 ), "the Keychain backend default bound to a patched subprocess.run"
 
-
+import tests._local_test_client  # noqa: E402, F401 - every TestClient connects as 127.0.0.1
+from tests._tailscale_fixtures import _fake_tailscale_serve_status, _no_failed_probe_check, allow_failed_check, tailscale_serve_config  # noqa: E402, F401, E501
 
 # The sample projects of the test-diet recorder hold real test files of other
 # runners (tests/fixtures/testdiet/projects). They are data, not tests of this

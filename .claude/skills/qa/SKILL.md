@@ -8,7 +8,7 @@ description: "Browser-based QA testing: targeted single-component check (/qa) or
 ## Repo Config
 
 - **Project**: claude-jacked
-- **Stack**: vanilla JS / HTML / CSS dashboard (no framework, no build step), Tailwind 3.4 via the vendored play-CDN script (`jacked/data/web/js/vendor/tailwindcss-3.4.17.js`), Chart.js + SweetAlert2 vendored; served by FastAPI from `jacked/data/web/`
+- **Stack**: vanilla JS / HTML / CSS dashboard (no framework, no JS build step), Tailwind 3.4 as prebuilt CSS (`jacked/data/web/css/tailwind.css`, rebuilt by `scripts/build_css.sh` from `jacked/data/web/tailwind.config.js`), Chart.js + SweetAlert2 vendored; served by FastAPI from `jacked/data/web/`
 - **Browser Tool**: Chrome DevTools MCP (preferred), Playwright MCP, or Claude-in-Chrome (all three configured on this machine)
 - **Dev Server Port**: 8321 (the jacked dashboard). It is served by the jacked background service (autostart; `jacked service status` prints the URL). Do NOT start a second server, and do NOT restart or kill the service. `jacked webux` is a foreground alternative only when the service is stopped; both cannot own the port.
 - **Component Paths**: `jacked/data/web/js/components/` (accounts, account-actions, oauth-flows, codex-add-flow, token-pills, usage + usage-overview/-sessions/-trends, analytics, auto-swap, sessions, installations, install-summary, remote-access, settings, logs + logs-hooks/-server/-version-checks, header, panel), shared JS in `jacked/data/web/js/` (`app.js`, `utils.js`, `websocket.js`, `util/provider.js`), page shells `index.html`, `panel.html`, `update.html`, `update_bootstrap.html`, CSS in `jacked/data/web/css/`
@@ -20,7 +20,7 @@ none found: the local dashboard on `127.0.0.1:8321` has no login. Only ask the u
 Vanilla JS (no framework/bundler): emphasize:
 - Script load order: no `ReferenceError` from a missing global (the scripts in `index.html` load in a fixed order); if `type="module"` is used, verify import boundaries resolve.
 - DOM/state freshness: confirm views update after actions (**stale cards after an action are a recurring bug class here**); live updates arrive by WebSocket push (`websocket.js`); the account view also refreshes on a timer (`app.js`: every 120 s while connected, every 30 s while disconnected) and the log view falls back to polling while the socket is down, so check freshness across a disconnect and a reconnect; check handlers re-render and clean up their listeners.
-- Tailwind (play CDN): classes must exist at runtime; check responsive classes at 375 / 820 / 1366 px.
+- Tailwind (prebuilt CSS): a class gets a rule only if it is a whole word in the source; a class added in JS needs `scripts/build_css.sh` and a committed `css/tailwind.css` (`tests/unit/test_web_tailwind_build.py` fails otherwise). Any new class-like word needs the same rebuild, also a new lowercase word in a comment (`scripts/tailwind_inputs.py` defines the words). Check responsive classes at 375 / 820 / 1366 px.
 - Dark theme: verify WCAG-AA contrast on pills/cards and catch any dark-on-dark text.
 - Multi-account panels (Claude and Codex providers): exercise 1 / few / many accounts, plus empty / loading / error states and the re-auth flow.
 - Settings > Features, Hooks section: the hook and settings integrity panel is read-only (OK line with baseline time, or a list of changes outside jacked; no accept button; the scope note about unwatched scripts renders).

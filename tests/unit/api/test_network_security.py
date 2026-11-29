@@ -92,15 +92,23 @@ def test_build_allowed_origins_appends_env_extras_normalized_and_deduped(monkeyp
         "::1",
         "192.168.1.50:8321",
         "100.101.102.103",
-        "studio",
-        "studio:8321",
         "studio.tail1234.ts.net:8321",
-        "mymac.local",
         "anything.localhost",
     ],
 )
 def test_host_header_allowed_accepts_trusted_forms(host_header):
     assert host_header_allowed(host_header) is True
+
+
+@pytest.mark.parametrize("host_header", ["studio", "studio:8321", "mymac.local"])
+def test_host_header_allowed_accepts_network_names_while_remote_access_serves_them(host_header, monkeypatch):
+    """Review V2 of PR-2: a single-label or .local name of this host passes only
+    while the dashboard listens beyond loopback (tests/unit/api/test_host_rule.py)."""
+    from jacked.api import security
+
+    monkeypatch.setattr(security, "own_host_names", lambda: frozenset({"studio", "mymac"}))
+    assert host_header_allowed(host_header, network_names=True) is True
+    assert host_header_allowed(host_header, network_names=False) is False
 
 
 def test_host_header_allowed_accepts_env_extra(monkeypatch):
@@ -248,9 +256,9 @@ def test_post_with_foreign_origin_is_403_csrf(client):
 
 
 def test_post_with_same_origin_is_not_403(client):
-    """Same-origin (Origin host matches the default `testserver` Host) must
-    pass the CSRF gate; a route-level 404/405 is fine."""
-    resp = client.post("/api/anything", headers={"origin": "http://testserver"})
+    """Same-origin (Origin host matches the default Host of the test client,
+    127.0.0.1:8321) must pass the CSRF gate; a route-level 404/405 is fine."""
+    resp = client.post("/api/anything", headers={"origin": "http://127.0.0.1:8321"})
     assert resp.status_code != 403
 
 
@@ -280,7 +288,7 @@ def test_get_with_foreign_origin_is_not_blocked(client):
 
 def test_ws_same_origin_connects(client):
     with client.websocket_connect(
-        "/api/ws", headers={"origin": "http://testserver"}
+        "/api/ws", headers={"origin": "http://127.0.0.1:8321"}
     ) as ws:
         assert ws is not None
 
@@ -381,8 +389,11 @@ def test_unterminated_bracketed_ipv6_host_rejected():
         "studio.",
     ],
 )
-def test_trailing_dot_absolute_fqdn_treated_as_dotless_twin(host_header):
-    assert host_header_allowed(host_header) is True
+def test_trailing_dot_absolute_fqdn_treated_as_dotless_twin(host_header, monkeypatch):
+    from jacked.api import security
+
+    monkeypatch.setattr(security, "own_host_names", lambda: frozenset({"studio", "box"}))
+    assert host_header_allowed(host_header, network_names=True) is True
 
 
 def test_trailing_dot_does_not_rescue_registrable_domains():
@@ -390,11 +401,11 @@ def test_trailing_dot_does_not_rescue_registrable_domains():
 
 
 def test_cors_middleware_honors_in_place_refresh(client):
-    """The lifespan sync (main.py) refreshes the module-level _cors_origins
-    list IN PLACE, relying on CORSMiddleware holding the same list object and
+    """The lifespan sync (main.py) refreshes middleware_stack.cors_origins
+    IN PLACE, relying on CORSMiddleware holding the same list object and
     doing per-request membership checks. If a future Starlette copies the
     list at init, this test fails and the sync strategy must be revisited."""
-    from jacked.api.main import _cors_origins
+    from jacked.api.middleware_stack import cors_origins as _cors_origins
 
     probe = "http://cors-probe.example.com"
     _cors_origins.append(probe)

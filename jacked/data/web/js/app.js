@@ -117,17 +117,26 @@ function updateNavHighlight(route) {
     });
 }
 
+/**
+ * Draw a route into #content. The accounts route goes through the gate of
+ * drawAccountsView(): a call with the same markup does no DOM work.
+ */
 async function renderRoute(route) {
     const content = document.getElementById('content');
+    const routeChanged = window.jackedState.activeRoute !== route;
 
-    // Clean up any active OAuth polling before switching routes
-    if (window.jackedState.flowPolling) {
+    // Clean up any active OAuth polling when the user leaves a route. A
+    // render of the route that is open keeps the flow: drawAccountsView()
+    // carries its banner across a rebuild.
+    if (routeChanged && window.jackedState.flowPolling) {
         clearInterval(window.jackedState.flowPolling);
         window.jackedState.flowPolling = null;
         window.jackedState._accountActionInFlight = false;
     }
 
     window.jackedState.activeRoute = route;
+    // A write for another route clears the accounts gate.
+    if (route !== 'accounts') forgetAccountsView();
     updateNavHighlight(route);
 
     // Save active tab to localStorage
@@ -136,18 +145,9 @@ async function renderRoute(route) {
     switch (route) {
         case 'accounts':
             if (typeof renderAccounts === 'function') {
-                content.innerHTML = renderAccounts(window.jackedState.accounts);
-                if (typeof bindAccountEvents === 'function') bindAccountEvents();
-                if (typeof bindAutoSwapEvents === 'function') bindAutoSwapEvents();
-                // Load swap history
-                if (typeof loadSwapLog === 'function' && typeof renderSwapLogTable === 'function') {
-                    loadSwapLog().then(entries => {
-                        const el = document.getElementById('swap-history-container');
-                        if (el) el.textContent = '', el.appendChild(Object.assign(document.createElement('div'), {innerHTML: renderSwapLogTable(entries)}));
-                    });
-                }
-                if (typeof renderDecisionLog === 'function') renderDecisionLog('decision-log-container');
-                // Auto-validate stale accounts on mount
+                drawAccountsView();
+                // Auto-validate stale accounts (it validates only accounts
+                // whose last check is older than one hour).
                 autoValidateStaleAccounts();
             }
             break;
@@ -183,10 +183,34 @@ async function renderRoute(route) {
 // ---------------------------------------------------------------------------
 // Data loading
 // ---------------------------------------------------------------------------
+// The active poll schedule. Only the usage_poll_updated push carries it:
+// the accounts API has none of these fields.
+const POLL_SCHEDULE_FIELDS = ['_poll_interval', '_poll_tier', '_last_poll_at'];
+
+/**
+ * Copy the poll schedule of the account that the last poll read from the
+ * rows before a refetch into the new rows. An older schedule of another
+ * account is not copied: it would count down from an old poll time.
+ */
+function _keepPollSchedule(before, after) {
+    let polled = null;
+    for (const a of before || []) {
+        if (a && a._last_poll_at && (!polled || a._last_poll_at > polled._last_poll_at)) polled = a;
+    }
+    const row = polled && (after || []).find((a) => a && a.id === polled.id);
+    if (!row) return;
+    for (const f of POLL_SCHEDULE_FIELDS) {
+        if (!(f in row) && f in polled) row[f] = polled[f];
+    }
+}
+
 async function loadAccounts() {
     try {
         const data = await api.get('/api/auth/accounts?include_inactive=true');
-        window.jackedState.accounts = data.accounts || data || [];
+        const rows = data.accounts || data || [];
+        // Read the old rows after the await: a poll can land during it.
+        _keepPollSchedule(window.jackedState.accounts, rows);
+        window.jackedState.accounts = rows;
     } catch (e) {
         console.error('Failed to load accounts:', e);
         showToast('Failed to load accounts', 'error');
@@ -261,79 +285,6 @@ async function refreshAndRender() {
 }
 
 // ---------------------------------------------------------------------------
-// Centralized accounts re-render (preserves UI expansion state)
-// ---------------------------------------------------------------------------
-function rerenderAccountsView() {
-    if (window.jackedState.activeRoute !== 'accounts') return;
-    if (typeof renderAccounts !== 'function') return;
-
-    const content = document.getElementById('content');
-    // Save expanded account details
-    const expandedDetails = new Set();
-    document.querySelectorAll('.account-details:not(.hidden)').forEach(el => {
-        expandedDetails.add(el.dataset.detailsId);
-    });
-    // Save expanded repo groups
-    const savedRepoGroups = new Set(window.jackedState.expandedRepoGroups);
-    // Save session lookup input value
-    const savedLookupValue = document.getElementById('inp-session-lookup')?.value || '';
-    // Save the live OAuth banner nodes — an in-flight flow (especially manual
-    // code entry, which can sit for minutes) must survive a session-event
-    // re-render. Moving the nodes keeps their listeners and any typed code.
-    const savedOauthBanner = [...(document.getElementById('oauth-flow-status')?.childNodes || [])];
-    // Save the open account (kebab) menu. This runs on routine websocket events
-    // (a Claude Code session starting or stopping), so without this the menu
-    // vanishes under the user's pointer with no action of their own.
-    const savedOpenMenuId = typeof openAccountMenuId === 'function' ? openAccountMenuId() : null;
-
-    content.innerHTML = renderAccounts(window.jackedState.accounts);
-    if (typeof bindAccountEvents === 'function') bindAccountEvents();
-    if (typeof bindAutoSwapEvents === 'function') bindAutoSwapEvents();
-    // Refresh swap history (renderSwapLogTable escapeHtml's all user data)
-    if (typeof loadSwapLog === 'function' && typeof renderSwapLogTable === 'function') {
-        loadSwapLog().then(entries => {
-            const el = document.getElementById('swap-history-container');
-            if (el) { el.textContent = ''; const w = document.createElement('div'); w.innerHTML = renderSwapLogTable(entries); el.appendChild(w); }
-        });
-    }
-    if (typeof renderDecisionLog === 'function') renderDecisionLog('decision-log-container');
-
-    // Restore expanded details
-    expandedDetails.forEach(id => {
-        const details = document.querySelector(`.account-details[data-details-id="${id}"]`);
-        const btn = document.querySelector(`.btn-toggle-details[data-id="${id}"]`);
-        if (details) {
-            details.classList.remove('hidden');
-            const arrow = btn?.querySelector('.details-arrow');
-            if (arrow) arrow.innerHTML = '&#9650;';
-            if (btn) btn.childNodes[0].textContent = 'Hide details ';
-        }
-    });
-    // Restore session lookup input value
-    const restoredInput = document.getElementById('inp-session-lookup');
-    if (restoredInput && savedLookupValue) restoredInput.value = savedLookupValue;
-    // Restore the OAuth banner into the freshly rendered slot
-    if (savedOauthBanner.length) {
-        const oauthSlot = document.getElementById('oauth-flow-status');
-        if (oauthSlot) savedOauthBanner.forEach(node => oauthSlot.appendChild(node));
-    }
-    // Restore the open account menu on the freshly rendered card. bindAccountEvents()
-    // above dropped the reference to the detached node, so this re-opens against the
-    // new DOM. A no-op when that account is gone from the list (deleted or filtered).
-    if (savedOpenMenuId !== null && typeof openAccountMenuForId === 'function') {
-        openAccountMenuForId(savedOpenMenuId);
-    }
-    // Restore repo group expansion
-    window.jackedState.expandedRepoGroups = savedRepoGroups;
-    savedRepoGroups.forEach(key => {
-        const sessionsEl = [...document.querySelectorAll('.repo-group-sessions')].find(el => el.dataset.groupKey === key);
-        const chevron = [...document.querySelectorAll('.repo-group-chevron')].find(el => el.dataset.groupKey === key);
-        if (sessionsEl) sessionsEl.classList.remove('hidden');
-        if (chevron) chevron.classList.add('expanded');
-    });
-}
-
-// ---------------------------------------------------------------------------
 // Auto-validation for stale accounts
 // ---------------------------------------------------------------------------
 async function autoValidateStaleAccounts() {
@@ -367,15 +318,23 @@ async function autoValidateStaleAccounts() {
 }
 
 // ---------------------------------------------------------------------------
-// Polling (30s default, 120s when WebSocket connected)
+// Fallback polling: every 30 s, and only while the WebSocket is closed
 // ---------------------------------------------------------------------------
-function _currentPollInterval() {
-    return (typeof jackedWS !== 'undefined' && jackedWS.isConnected()) ? 120000 : 30000;
+// While the socket is open, each value on the page has a push event
+// (websocket.js, account-push.js), so the page does not poll. The socket's open handler stops
+// the poll, and its disconnect handler starts it.
+const FALLBACK_POLL_MS = 30000;
+
+function _socketOpen() {
+    return typeof jackedWS !== 'undefined' && !!jackedWS.isConnected();
 }
 
 function startPolling() {
     stopPolling();
+    if (_socketOpen()) return;
     window.jackedState.polling = setInterval(async () => {
+        // The socket can open between two ticks.
+        if (_socketOpen()) { stopPolling(); return; }
         if (window.jackedState._accountActionInFlight) return;
         if (window.jackedState._usageRefreshInProgress) return;
         await loadAccounts();
@@ -385,7 +344,10 @@ function startPolling() {
         // offering a Use Account button the server now refuses.
         await loadActiveCredential();
         rerenderAccountsView();
-    }, _currentPollInterval());
+        // The swap log and the decision log have only socket events, and a
+        // rebuild does not read them again: the poll reads them.
+        reloadAccountsLogs();
+    }, FALLBACK_POLL_MS);
 }
 
 function stopPolling() {
@@ -444,10 +406,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Pill handlers are registered via bindAccountEvents() inside renderRoute()
     // No standalone call needed here — it would double-attach on initial load.
 
-    // Start account polling
+    // Start the fallback poll. The socket is not open yet; its open
+    // handler stops the poll.
     startPolling();
 
-    // Connect WebSocket event bus (handlers defined in websocket.js)
+    // Connect WebSocket event bus (handlers defined in websocket.js and account-push.js)
     if (typeof jackedWS !== 'undefined') {
         jackedWS.connect();
     }
@@ -496,68 +459,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     }
 
-    // Mobile sidebar toggle
-    const sidebar = document.getElementById('sidebar');
-    const sidebarToggle = document.getElementById('sidebar-toggle');
-    const sidebarBackdrop = document.getElementById('sidebar-backdrop');
-
-    function openSidebar() {
-        sidebar.classList.remove('hidden');
-        sidebar.classList.add('flex', 'flex-col');
-        sidebarBackdrop.classList.remove('hidden');
-        document.body.classList.add('overflow-hidden');
-    }
-
-    function closeSidebar() {
-        sidebar.classList.add('hidden');
-        sidebar.classList.remove('flex', 'flex-col');
-        sidebarBackdrop.classList.add('hidden');
-        document.body.classList.remove('overflow-hidden');
-    }
-
-    if (sidebarToggle) {
-        sidebarToggle.addEventListener('click', () => {
-            if (sidebar.classList.contains('hidden')) {
-                openSidebar();
-            } else {
-                closeSidebar();
-            }
-        });
-    }
-
-    if (sidebarBackdrop) {
-        sidebarBackdrop.addEventListener('click', closeSidebar);
-    }
-
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !sidebarBackdrop.classList.contains('hidden')) {
-            closeSidebar();
-        }
-    });
-
-    // Close sidebar on nav link click (mobile)
-    document.querySelectorAll('.nav-link').forEach(link => {
-        link.addEventListener('click', () => {
-            if (window.innerWidth < 768) {
-                closeSidebar();
-            }
-        });
-    });
-
-    // Reset sidebar state when crossing md breakpoint
-    window.matchMedia('(min-width: 768px)').addEventListener('change', (e) => {
-        if (e.matches) {
-            // Crossed to desktop — reset mobile sidebar state
-            sidebar.classList.remove('flex', 'flex-col');
-            sidebar.classList.remove('hidden');
-            sidebarBackdrop.classList.add('hidden');
-            document.body.classList.remove('overflow-hidden');
-        } else {
-            // Crossed to mobile — hide sidebar
-            sidebar.classList.add('hidden');
-            sidebar.classList.remove('flex', 'flex-col');
-            sidebarBackdrop.classList.add('hidden');
-            document.body.classList.remove('overflow-hidden');
-        }
-    });
+    // Mobile sidebar toggle (components/sidebar.js)
+    if (typeof bindSidebar === 'function') bindSidebar();
 });

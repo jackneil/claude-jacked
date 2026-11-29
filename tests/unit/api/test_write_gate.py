@@ -28,7 +28,7 @@ from jacked.api import write_gate
 from jacked.api.main import app
 from jacked.web.database import Database
 
-TAILNET_IP = "100.116.47.72"
+TAILNET_IP = "100.64.47.72"
 LAN_IP = "192.168.42.5"
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -57,6 +57,13 @@ EXPECTED_SKIPS = {
     ("POST", "/api/auth/accounts/{account_id}/refresh-usage"): "allow_refresh",
     ("POST", "/api/auth/accounts/refresh-all-usage"): "allow_refresh",
     ("POST", "/api/auth/accounts/{account_id}/validate"): "allow_refresh",
+    # Loopback only, which is stricter than the gate: a router-level gate, so
+    # the endpoint source holds no evidence. tests/unit/test_debug_routes_loopback.py
+    # proves that every debug route runs require_loopback_client.
+    ("POST", "/api/admin/debug/memory/trace"): "",
+    ("DELETE", "/api/admin/debug/memory/trace"): "",
+    ("POST", "/api/admin/debug/loops/{name}/pause"): "",
+    ("POST", "/api/admin/debug/loops/{name}/resume"): "",
 }
 
 

@@ -302,7 +302,9 @@ def test_scan_all_projects_walks_and_prunes_off_the_loop(monkeypatch, tmp_path):
 # Analytics routes
 # ---------------------------------------------------------------------------
 
-_MAIN_DB_METHODS = ("list_agent_invocations", "list_hook_executions", "list_lessons")
+# The stats routes read jacked.db through jacked.web.activity_stats, which
+# opens the read connection itself.
+_MAIN_DB_METHODS = ("_reader",)
 _ANALYTICS_DB_METHODS = (
     "get_overview",
     "get_active_flags",
