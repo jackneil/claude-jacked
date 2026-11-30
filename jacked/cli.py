@@ -3621,7 +3621,6 @@ def _remove_behavioral_rules(claude_md_path: Path) -> bool:
     return True
 
 
-
 def _session_tracker_marker() -> str:
     """Marker to identify jacked session-account tracker hooks."""
     return "# jacked-session-tracker"
@@ -3866,27 +3865,16 @@ def _remove_security_hook(settings_path: Path) -> bool:
 
 
 def _remove_session_tracker_hooks(settings_path: Path) -> bool:
-    """Remove jacked session-account tracker hooks. Returns True if removed."""
-    import json
+    """Remove jacked session-account tracker hooks; a user's own handler stays. Returns True if removed."""
+    from jacked.hook_entries import drop_entries
 
-    if not settings_path.exists():
-        return False
-
-    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    settings = _read_settings_strict(settings_path)
     modified = False
-
     for event_name, _ in SESSION_TRACKER_EVENTS:
-        if event_name not in settings.get("hooks", {}):
-            continue
-        before = len(settings["hooks"][event_name])
-        settings["hooks"][event_name] = [
-            h
-            for h in settings["hooks"][event_name]
-            if "session_account_tracker" not in str(h)
-        ]
-        if len(settings["hooks"][event_name]) < before:
-            modified = True
-
+        kept, changed = drop_entries(settings.get("hooks", {}).get(event_name, []), "session_account_tracker",
+                                     _session_tracker_marker())
+        if changed:
+            settings["hooks"][event_name], modified = kept, True
     if modified:
         _write_settings_atomic(settings_path, settings)
         console.print("[green][OK][/green] Removed session tracker hooks")
@@ -3938,22 +3926,12 @@ def _remove_qa_hook(settings_path: Path) -> bool:
     >>> callable(_remove_qa_hook)
     True
     """
-    import json
+    from jacked.hook_entries import drop_entries
 
-    if not settings_path.exists():
-        return False
-
-    settings = json.loads(settings_path.read_text(encoding="utf-8"))
-
-    if "Stop" not in settings.get("hooks", {}):
-        return False
-
-    before = len(settings["hooks"]["Stop"])
-    settings["hooks"]["Stop"] = [
-        h for h in settings["hooks"]["Stop"] if "qa_suggest" not in str(h)
-    ]
-
-    if len(settings["hooks"]["Stop"]) < before:
+    settings = _read_settings_strict(settings_path)
+    kept, changed = drop_entries(settings.get("hooks", {}).get("Stop", []), "qa_suggest", _qa_hook_marker())
+    if changed:
+        settings["hooks"]["Stop"] = kept
         _write_settings_atomic(settings_path, settings)
         console.print("[green][OK][/green] Removed QA suggest hook")
         return True
@@ -5067,6 +5045,10 @@ def _run_install(
 
     # Install QA suggestion hook (always — lightweight, no deps)
     _install_qa_hook(existing, settings_path)
+    from jacked.testdiet.governor import refresh as _refresh_governor
+
+    if _refresh_governor(existing):  # entries an older jacked wrote: the current command and if conditions
+        _write_settings_atomic(settings_path, existing)
 
     # Re-wire the memory-vault hooks when the feature is already enabled
     # (upgrade parity; install never enables the feature itself).
@@ -6084,10 +6066,12 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     _remove_qa_hook(settings_path)
     try:
         from jacked.testdiet.cap import release_cap
+        from jacked.testdiet.governor import set_governor
 
+        set_governor(settings_path, False)
         release_cap(settings_path)  # only the value that jacked tests cap on wrote
     except _SettingsUnreadable:
-        console.print("[yellow]settings.json cannot be read: the pytest worker cap stays[/yellow]")
+        console.print("[yellow]settings.json cannot be read: the test governor and worker cap stay[/yellow]")
     _remove_chain_of_command_hook(settings_path)
     # Every feature the combined SessionStart entry serves is going away with
     # this uninstall, so this is the last-one-out case that may drop it.

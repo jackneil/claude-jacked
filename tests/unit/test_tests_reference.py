@@ -90,6 +90,12 @@ def _run_gate(tmp_path: Path, name: str, standins: dict[str, bytes]) -> subproce
                           text=True, stdin=subprocess.DEVNULL, timeout=60)
 
 
+def _before_command(tokens: list[str]) -> list[str]:
+    """The tokens before the ``--`` that starts CMD, bare or optional (``[-- CMD...]``)."""
+    ends = [i for i, token in enumerate(tokens) if token.strip("[]|") == "--"]
+    return tokens[:ends[0]] if ends else tokens
+
+
 def _code_text(text: str) -> list[str]:
     """Return the lines of each code block and each inline code span, with quoted text removed.
 
@@ -157,10 +163,7 @@ def test_each_jacked_tests_command_in_the_reference_exists_in_the_cli(path):
             found += 1
             sub = match.group(1)
             assert sub in commands, f"{path.name}: jacked tests {sub} is not a command"
-            tokens = match.group(2).split()
-            if "--" in tokens:
-                tokens = tokens[:tokens.index("--")]
-            for token in tokens:
+            for token in _before_command(match.group(2).split()):
                 option = token.strip("[]|.,;()").split("=", 1)[0]
                 if option.startswith("--"):
                     assert option in _options(commands[sub]), f"{path.name}: jacked tests {sub} {option}"
@@ -176,10 +179,8 @@ def _usage_lines() -> dict[str, set[str]]:
     for line in match.group(1).splitlines():
         found = COMMAND_RE.match(line)
         assert found, f"not a usage line: {line!r}"
-        sub, tokens = found.group(1), found.group(2).split()
+        sub, tokens = found.group(1), _before_command(found.group(2).split())
         assert sub not in usage, f"two usage lines for {sub}"
-        if "--" in tokens:
-            tokens = tokens[:tokens.index("--")]
         usage[sub] = {tok.strip("[]|").split("=", 1)[0] for tok in tokens if tok.strip("[]|").startswith("--")}
     return usage
 
@@ -246,7 +247,7 @@ def test_each_command_of_the_group_is_in_the_reference(name):
     section = "\n".join(_code_text(_section(name)))
     _, commands = _group()
     assert set(commands) == {"run", "record", "seen", "profile", "history", "prune", "loss", "ledger", "collect",
-                             "ids", "covdiff", "report", "load", "cap"}
+                             "ids", "covdiff", "report", "load", "cap", "governor", "affected"}
     for sub in commands:
         assert f"jacked tests {sub}" in section, f"{name}: jacked tests {sub}"
 

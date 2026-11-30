@@ -5,7 +5,9 @@ copies that older installs left, so a machine collected 8 tracker entries on
 each of four events and 7 qa_suggest entries on Stop. The tracker installer
 also claimed any jacked entry with its matcher, so on Stop it could replace
 the qa_suggest entry. This seeds both shapes next to foreign hooks, and an
-entry that mixes a jacked handler with the user's own.
+entry that mixes a jacked handler with the user's own. Uninstall used to
+drop every entry whose text held the hook's name, so it took the user's
+handler of a mixed entry, and a user script named like the hook, with it.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
-from jacked.cli import _install_qa_hook, _install_session_tracker_hook
+from jacked.cli import _install_qa_hook, _install_session_tracker_hook, _remove_qa_hook
 
 
 def _jacked(name: str, exe: str = "jacked.EXE") -> dict:
@@ -64,3 +66,14 @@ def test_an_upgrade_keeps_the_keys_the_user_added(tmp_path):
     qa = [e for e in existing["hooks"]["Stop"] if "qa_suggest" in e["hooks"][0]["command"]]
     assert qa == [{"matcher": "", "hooks": [{"type": "command", "command": '"C:/b/jacked.EXE" _hook qa_suggest',
                                              "async": True, "timeout": 30}]}]
+
+
+def test_uninstall_removes_the_jacked_handler_and_keeps_the_users(tmp_path):
+    settings_path = tmp_path / "settings.json"
+    own_script = {"matcher": "", "hooks": [{"type": "command", "command": "/home/me/qa_suggest.sh"}]}
+    mixed = {"matcher": "", "hooks": [_jacked("qa_suggest")["hooks"][0], FOREIGN["hooks"][0]]}
+    settings_path.write_text(json.dumps({"hooks": {"Stop": [_jacked("qa_suggest"), own_script, mixed]}}),
+                             encoding="utf-8")
+    assert _remove_qa_hook(settings_path) is True
+    stop = json.loads(settings_path.read_text(encoding="utf-8"))["hooks"]["Stop"]
+    assert stop == [own_script, FOREIGN]

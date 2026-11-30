@@ -96,6 +96,29 @@ def _merge(entry: dict, new: dict) -> dict:
     return {**entry, **new, "hooks": handlers}
 
 
+def drop_entries(entries: list, hook: str, marker: str | None = None) -> tuple[list, bool]:
+    """Return (entries, changed) without any handler of ``hook``, whatever the matcher. An entry left empty goes.
+
+    >>> mine = {"matcher": "Bash", "hooks": [{"command": '"/b/jacked" _hook gov'}]}
+    >>> other = {"matcher": "Bash", "hooks": [{"command": "/x/gov.sh"}]}
+    >>> mixed = {"matcher": "Bash", "hooks": [{"command": '"/b/jacked" _hook gov'}, {"command": "/x/mine"}]}
+    >>> out, changed = drop_entries([mine, other, mixed], "gov")
+    >>> changed, [[h["command"] for h in e["hooks"]] for e in out]
+    (True, [['/x/gov.sh'], ['/x/mine']])
+    """
+    result, changed = [], False
+    for entry in entries:
+        handlers = entry.get("hooks") if isinstance(entry, dict) else None
+        if not isinstance(handlers, list) or not any(_mine(h, hook, marker) for h in handlers):
+            result.append(entry)
+            continue
+        changed = True
+        rest = [h for h in handlers if not _mine(h, hook, marker)]
+        if rest:
+            result.append({**entry, "hooks": rest})
+    return result, changed
+
+
 def upsert_entry(entries: list, new: dict, hook: str, marker: str | None = None) -> tuple[list, bool]:
     """Return (entries, changed) with exactly one entry of ``hook`` for the matcher of ``new``.
 

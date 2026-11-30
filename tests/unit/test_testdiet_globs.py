@@ -150,7 +150,7 @@ def test_a_missing_git_binary_is_never_a_silent_skip(monkeypatch, tmp_path):
     text = {path.name: path.read_text(encoding="utf-8") for path in files}
     plain = [name for name, body in text.items() if f'pytest.skip("{_NO_GIT}")' in body]
     assert plain == [], plain
-    assert sum(body.count(f'skip_or_fail_in_ci("{_NO_GIT}")') for body in text.values()) == 6
+    assert sum(body.count(f'skip_or_fail_in_ci("{_NO_GIT}")') for body in text.values()) == 7
     from tests.unit import test_testdiet_tree_history as module
 
     monkeypatch.setattr(module.shutil, "which", lambda name, *args, **kwargs: None)
