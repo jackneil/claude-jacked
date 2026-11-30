@@ -68,6 +68,21 @@ def test_bootstrap_template_exists_and_is_self_hosting():
     assert "/update.html" in html
 
 
+def test_bootstrap_loads_the_mirror_that_the_status_writer_writes():
+    """While no server answers, the local page reads the phases from the page
+    mirror. A rename on either side leaves the page blank with no error, so
+    the page must name the file and the callback that the writer uses."""
+    from jacked.service.update_status import UPDATE_STATUS_FILE
+    from jacked.service.update_status_files import (
+        PAGE_MIRROR_CALLBACK,
+        page_mirror_path,
+    )
+
+    html = (_web_dir() / "update_bootstrap.html").read_text(encoding="utf-8")
+    assert f'"{page_mirror_path(UPDATE_STATUS_FILE).name}"' in html
+    assert f"window.{PAGE_MIRROR_CALLBACK} = function" in html
+
+
 def test_bootstrap_template_only_targets_loopback():
     """No external resources — the only http(s) URL is 127.0.0.1 loopback."""
     import re
@@ -83,6 +98,11 @@ def test_update_html_posts_state_and_breaks_out_of_frame():
     escape the iframe on dashboard links (_top), and render the down state."""
     html = (_web_dir() / "update.html").read_text(encoding="utf-8")
     assert "postMessage" in html
+    # The bootstrap (any build) hands its view over on exactly this key; a
+    # rename leaves the local panel up for good and the success note hidden.
+    assert "jackedUpdateOverall: state.overall" in html
+    bootstrap = (_web_dir() / "update_bootstrap.html").read_text(encoding="utf-8")
+    assert "d.jackedUpdateOverall" in bootstrap
     assert "_top" in html
     assert "The service is restarting. Reconnecting" in html
 
@@ -101,6 +121,21 @@ def test_update_html_explains_every_warning_phase():
     keys = set(re.findall(r"^\s*(\w+):", block.group(1), re.MULTILINE))
     assert WARNING_PHASE_NAMES, "expected at least one warning phase"
     assert keys == set(WARNING_PHASE_NAMES)
+
+
+def test_update_html_hides_the_same_optional_phases_as_the_mirror():
+    """The local page takes the optional flag from update_phases through the
+    mirror; update.html keeps its own set. When they differ, the phase list
+    changes shape the moment the live page takes over."""
+    import re
+
+    from jacked.service.update_phases import OPTIONAL_PHASE_NAMES
+
+    html = (_web_dir() / "update.html").read_text(encoding="utf-8")
+    block = re.search(r"const OPTIONAL_PHASES = new Set\(\[(.*?)\]\)", html)
+    assert block, "update.html has no OPTIONAL_PHASES set"
+    assert OPTIONAL_PHASE_NAMES, "expected at least one optional phase"
+    assert set(re.findall(r'"(\w+)"', block.group(1))) == set(OPTIONAL_PHASE_NAMES)
 
 
 def test_update_html_styles_the_warning_state():

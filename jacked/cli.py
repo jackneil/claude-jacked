@@ -2611,7 +2611,7 @@ def _release_install_shim(timeout, check_only, port, wait_process):
             timeout=timeout,
             stop=not check_only,
             port=DEFAULT_PORT if port is None else port,
-            wait_process=wait_process,
+            wait_process=wait_process, report=lambda text: click.echo(f"[release-install] {text}"),
         )
     except Exception as exc:  # noqa: BLE001 - the batch needs an exit code
         click.echo(

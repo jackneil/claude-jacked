@@ -26,6 +26,7 @@
         .dot.warning { background: #f59e0b; }
         .dot.pending { background: #6b7280; }
         @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: 0.3 } }
+        @media (prefers-reduced-motion: reduce) { .dot.in_progress { animation: none; } }
         .banner { padding: 1em; border-radius: 6px; margin: 1.5em 0;
                   background: #1f2937; display: none; }
         .banner.succeeded { background: #064e3b; }
@@ -368,7 +369,8 @@
         await Promise.all([pollStatus(), pollVersion()]);
         render();
         // Surface state to a hosting bootstrap frame (harmless standalone:
-        // parent === window). The bootstrap reveals its success note on this.
+        // parent === window). The bootstrap hands its view to this frame once
+        // it posts; a bootstrap from another build reads it, so never rename it.
         try {
             window.parent.postMessage(
                 {jackedUpdateOverall: state.overall, jackedCurrentVersion: state.currentVersion},

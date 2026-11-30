@@ -1,4 +1,4 @@
-"""Atomic reader/writer for the update-status JSON file.
+"""Reader/writer for the update-status JSON file and its page mirror.
 
 Used by the detached POSIX updater, the Windows cmd.exe batch (via the
 `jacked _update_status` CLI shim), and the `/api/update/status` endpoint.
@@ -29,10 +29,13 @@ from typing import Optional
 
 from packaging.version import InvalidVersion, Version
 
-from jacked.atomic_io import atomic_write_text
 from jacked.process_identity import creation_id as _creation_id
 from jacked.service import CLAUDE_DIR
 from jacked.service.update_noop import is_unclaimed_preinit
+# _atomic_write is the one choke point of every status write (update_noop.py
+# uses it too): the record, then the page mirror the local update page reads.
+from jacked.service.update_status_files import remove_status_files
+from jacked.service.update_status_files import write_status_files as _atomic_write
 
 logger = logging.getLogger(__name__)
 
@@ -168,10 +171,6 @@ def _lock_path(path: Path) -> Path:
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _atomic_write(path: Path, data: dict) -> None:
-    atomic_write_text(path, json.dumps(data, indent=2))
 
 
 def _read_raw(path: Path) -> Optional[dict]:
@@ -974,10 +973,5 @@ def mark_failed(
 
 
 def clear_status(path: Path) -> None:
-    """Delete the status file. Used by the tray's refusal path."""
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
+    """Delete the status file and its page mirror. Used by the tray's refusal path."""
+    remove_status_files(path)

@@ -20,6 +20,58 @@ def test_init_creates_file_with_metadata(tmp_path):
     assert "started_at" in data
 
 
+def test_every_status_write_leaves_a_page_mirror_and_clear_removes_it(tmp_path):
+    """The local update page cannot reach the service during the update and
+    reads the page mirror instead. A write that skipped the mirror froze the
+    page (2026-11-30), and a mirror left after clear_status shows an old
+    update."""
+    import json
+    from datetime import datetime
+
+    from jacked.service.update_status import (
+        _read_raw, begin_phase, clear_status, init_status,
+    )
+    from jacked.service.update_status_files import page_mirror_path
+
+    p = tmp_path / "status.json"
+    init_status(p, from_version="a", to_version="b", method="uv", log_path="/x/y.log")
+    begin_phase(p, "installing_package")
+    text = page_mirror_path(p).read_text(encoding="utf-8")
+    payload = json.loads(text[text.index("(") + 1 : text.rindex(")")])
+    record = _read_raw(p)
+    assert payload["status"]["started_at"] == record["started_at"]
+    assert [ph["status"] for ph in payload["status"]["phases"]] == ["in_progress"]
+    # Any local HTML file can load the mirror: only what the page draws.
+    assert "log_path" not in payload["status"] and "updater_pid" not in payload["status"]
+    # The page compares instants; a timestamp with no offset reads as local time.
+    assert datetime.fromisoformat(payload["written_at"]).tzinfo is not None
+    assert datetime.fromisoformat(record["started_at"]).tzinfo is not None
+    clear_status(p)
+    assert not p.exists()
+    assert not page_mirror_path(p).exists()
+
+
+def test_a_refused_mirror_write_never_fails_the_status_write(tmp_path, monkeypatch):
+    """A browser that reads the mirror can make Windows refuse the replace.
+    The record is the authority, so the status write must still succeed:
+    the POSIX updater stops its update when begin_phase raises."""
+    from jacked.service import update_status_files as files
+    from jacked.service.update_status import begin_phase, init_status, read_status
+
+    real = files.atomic_write_text
+
+    def refuse_the_mirror(path, text, **kwargs):
+        if str(path).endswith(".js"):
+            raise PermissionError("held by a reader")
+        return real(path, text, **kwargs)
+
+    monkeypatch.setattr(files, "atomic_write_text", refuse_the_mirror)
+    p = tmp_path / "status.json"
+    init_status(p, from_version="a", to_version="b", method="uv")
+    begin_phase(p, "installing_package")
+    assert read_status(p)["current_phase"] == "installing_package"
+
+
 def test_begin_phase_appends_entry(tmp_path):
     from jacked.service.update_status import init_status, begin_phase, read_status
     p = tmp_path / "status.json"

@@ -219,20 +219,20 @@ FOREIGN_PORT_NOTE = (
 )
 
 
-def _identify_listener(port: int) -> str:
-    """Return the kind of program that listens on the service port.
+def _identify_listener(port: int) -> tuple[str, str]:
+    """Return the kind of program that listens on the service port, and why.
 
-    The value is ``LISTENER_JACKED``, ``LISTENER_FOREIGN`` or
-    ``LISTENER_UNKNOWN`` from :mod:`jacked.service.updater`. The import is
-    local because the updater imports this module.
+    The kind is ``LISTENER_JACKED``, ``LISTENER_FOREIGN`` or
+    ``LISTENER_UNKNOWN`` from :mod:`jacked.service.updater`; the reason names
+    the failure class (a timeout, a refused probe) and holds no body text, PID
+    or path. The import is local because the updater imports this module.
     """
     from jacked.service.updater import (
         IDENTIFY_TIMEOUT_SECONDS,
         classify_jacked_listener,
     )
 
-    verdict, _reason = classify_jacked_listener(port, IDENTIFY_TIMEOUT_SECONDS)
-    return verdict
+    return classify_jacked_listener(port, IDENTIFY_TIMEOUT_SECONDS)
 
 
 class _PortCheck:
@@ -254,14 +254,16 @@ class _PortCheck:
             return None
         from jacked.service.updater import LISTENER_FOREIGN, LISTENER_JACKED
 
-        verdict = _identify_listener(port)
+        verdict, why = _identify_listener(port)
         if verdict == LISTENER_FOREIGN:
             self.foreign = True
             return None
         self.foreign = False
         if verdict == LISTENER_JACKED:
             return "the service port is still in use by a jacked service"
-        return "the service port is still in use"
+        # Why the listener could not be identified is what a slow release
+        # log needs: a probe that timed out is not a probe that was refused.
+        return f"the service port is still in use ({why})"
 
 
 def _holder(
@@ -383,6 +385,18 @@ def _owner_or_refusal(
     return None, None
 
 
+def _report(report: Callable[[str], None] | None, text: str) -> None:
+    """Hand ``text`` to ``report``. A failing report never fails the release.
+
+    >>> _report(lambda text: 1 / 0, "waiting 1.0s: the port is in use")
+    """
+    if report is not None:
+        try:
+            report(text)
+        except Exception:  # noqa: BLE001 - the log line is not the release
+            pass
+
+
 def release_install(
     paths: ServicePaths | None = None,
     *,
@@ -393,11 +407,16 @@ def release_install(
     poll_interval: float = 0.25,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    report: Callable[[str], None] | None = None,
 ) -> ReleaseResult:
     """Stop the owned service and wait until it releases the install.
 
     Use ``stop=False`` to check only: the function then refuses when a live
     service holds the install, and it sends no stop request.
+
+    ``report`` receives one line each time the reason for the wait changes,
+    and one line when the install is free, each with the seconds waited. The batch logs them, so a slow release names what held
+    it. A ``report`` that raises is ignored.
 
     Use ``port`` for the service port that applies when no manifest exists.
     When a manifest exists, the function uses the port in the manifest.
@@ -445,15 +464,22 @@ def release_install(
         )
 
     failure_code = EXIT_STOPPED_NOT_RELEASED if stopped else EXIT_NOT_STOPPED
-    deadline = clock() + max(0.0, timeout)
+    started = clock()
+    deadline = started + max(0.0, timeout)
     reason: str | None = "the service did not exit"
+    reported: str | None = None
     try:
         while True:
             reason = check()
             if reason is None:
+                # Every run ends with this line, so a log with no line lost it.
+                _report(report, f"released after {clock() - started:.1f}s")
                 if port_check.foreign:
                     success = f"{success} {FOREIGN_PORT_NOTE}"
                 return ReleaseResult(EXIT_RELEASED, success)
+            if reason != reported:
+                _report(report, f"waiting {clock() - started:.1f}s: {reason}")
+                reported = reason
             if clock() >= deadline:
                 break
             sleep(poll_interval)

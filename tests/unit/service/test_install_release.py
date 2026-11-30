@@ -100,9 +100,9 @@ class World:
         self.probed_ports.append(port)
         return self.port_free
 
-    def _identify_listener(self, port) -> str:
+    def _identify_listener(self, port) -> tuple[str, str]:
         self.identified_ports.append(port)
-        return self.listener
+        return self.listener, "the test listener did not answer"
 
     def _identity(self, pid):
         if self.identity_probe_error is not None:
@@ -146,11 +146,15 @@ class TestNothingHoldsTheInstall:
         self, tmp_path, monkeypatch
     ):
         world = World(tmp_path, monkeypatch)
-        result, _clock = world.release()
+        lines: list[str] = []
+        result, _clock = world.release(report=lines.append)
         assert result.exit_code == ir.EXIT_RELEASED
         assert result.released
         assert world.stop_calls == 0
         assert "No jacked service is running" in result.message
+        # A release with no wait still logs its line: in the batch log, a
+        # missing line then means the step never ran, not that it was quick.
+        assert lines == ["released after 0.0s"]
 
     def test_a_stale_manifest_with_a_free_port_is_released_without_a_stop(
         self, tmp_path, monkeypatch
@@ -440,6 +444,39 @@ class TestNoManifestIsNotProofOfRelease:
         assert result.exit_code == ir.EXIT_RELEASED
         assert clock.sleeps == 2
 
+    def test_the_wait_names_each_holder_once_then_the_release(
+        self, tmp_path, monkeypatch
+    ):
+        """A 39 s release logged nothing about what held it (2026-11-30). Each
+        new reason is one line with the seconds waited, not one per poll, and
+        every run ends with the release line, so a log with none lost it."""
+        world = World(tmp_path, monkeypatch)
+        world.port_free = False
+        probes = {"tray": 0, "port": 0}
+
+        def tray_exits_after_its_first_probe(pid):
+            probes["tray"] += 1
+            if probes["tray"] == 1:
+                return SimpleNamespace(pid=pid, creation_id=TRAY[1])
+            raise ProcessLookupError(pid)
+
+        def frees_on_third_probe(_host, _port):
+            probes["port"] += 1
+            return probes["port"] >= 3
+
+        monkeypatch.setattr(ir, "process_identity", tray_exits_after_its_first_probe)
+        monkeypatch.setattr(ir, "is_port_available", frees_on_third_probe)
+        lines: list[str] = []
+        result, _clock = world.release(
+            timeout=10, poll_interval=1.0, wait_process=TRAY, report=lines.append
+        )
+        assert result.released
+        assert lines == [
+            "waiting 0.0s: the process that started the update did not exit",
+            "waiting 1.0s: the service port is still in use by a jacked service",
+            "released after 3.0s",
+        ]
+
     def test_the_default_port_is_the_service_default(self, tmp_path, monkeypatch):
         from jacked.service import DEFAULT_PORT
 
@@ -644,6 +681,7 @@ class TestReleaseInstallCommandOptions:
 
         def capture(**kwargs):
             seen.update(kwargs)
+            kwargs["report"]("waiting 1.0s: why")
             return ir.ReleaseResult(ir.EXIT_RELEASED, "free")
 
         monkeypatch.setattr(ir, "release_install", capture)
@@ -658,6 +696,8 @@ class TestReleaseInstallCommandOptions:
         assert result.exit_code == 0, result.output
         assert seen["port"] == 9123
         assert seen["wait_process"] == TRAY
+        # The batch log gets each wait line, tagged like the result line.
+        assert "[release-install] waiting 1.0s: why" in result.output
 
     def test_the_default_port_is_the_service_default(self, tmp_path, monkeypatch):
         from jacked.service import DEFAULT_PORT
@@ -798,6 +838,9 @@ class TestADifferentProgramOnThePort:
         assert result.exit_code == ir.EXIT_NOT_STOPPED
         assert clock.now >= 4
         assert "port is still in use" in result.message
+        # The log must say why the holder went unidentified (a timeout is not
+        # a refusal): the 39 s release of 2026-11-30 said only "in use".
+        assert "(/api/health " in result.message
         assert ir.FOREIGN_PORT_NOTE not in result.message
 
     def test_a_stopped_service_and_a_foreign_listener_is_released(
@@ -828,7 +871,7 @@ class TestADifferentProgramOnThePort:
             return updater.LISTENER_FOREIGN, "why"
 
         monkeypatch.setattr(updater, "classify_jacked_listener", classify)
-        assert _REAL_IDENTIFY(8321) == updater.LISTENER_FOREIGN
+        assert _REAL_IDENTIFY(8321) == (updater.LISTENER_FOREIGN, "why")
         assert seen == {"port": 8321, "budget": updater.IDENTIFY_TIMEOUT_SECONDS}
 
 
