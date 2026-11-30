@@ -187,7 +187,10 @@ def runs(tmp_path_factory):
                               {"do": "message", "overall": "succeeded"}, snap, down, snap]},
     }
     html = PAGE.read_text(encoding="utf-8")
-    script = re.search(r"<script>(.*?)</script>", html, re.DOTALL).group(1)
+    # The page's one inline script, cut out by position (a regex here reads
+    # as an HTML filter to CodeQL, and this is no filter: it is our own page).
+    start = html.index("<script>") + len("<script>")
+    script = html[start : html.index("</script>", start)]
     work = tmp_path_factory.mktemp("bootstrap")
     (work / "page.js").write_text(script, encoding="utf-8")
     (work / "scenarios.json").write_text(json.dumps(scenarios), encoding="utf-8")
