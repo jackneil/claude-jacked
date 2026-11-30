@@ -147,6 +147,8 @@ class Child:
                            "stop, and the record says that the user stopped it.")
     stdin: int | IO | None = None
     stdout: int | IO | None = None
+    #: The environment of the child; None inherits this process's.
+    env: dict[str, str] | None = None
 
 
 GATE = Child()
@@ -171,7 +173,8 @@ def start_and_wait(argv: list[str], cwd: Path, signals: Signals, child: Child = 
     name = os.path.basename(argv[0]) if argv else ""
     with _InterruptNote(signals, child) as note:
         try:
-            proc = subprocess.Popen(program_argv(argv), cwd=cwd, stdin=child.stdin, stdout=child.stdout)
+            proc = subprocess.Popen(program_argv(argv), cwd=cwd, stdin=child.stdin, stdout=child.stdout,
+                                    env=child.env)
         except (OSError, ValueError) as exc:
             signals.child_done = True
             if note.early:

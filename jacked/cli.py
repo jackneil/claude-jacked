@@ -31,6 +31,7 @@ from jacked.testdiet.commands import recorder_group
 from jacked.provider_cli import grok_group, provider_db as _codex_db
 from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnreadable
 from jacked.memory.settings_io import read_settings as _read_settings_strict
+from jacked.hook_entries import is_managed_hook_path as _is_jacked_managed_hook_path
 from jacked.service import REPLACEMENT_READY_TIMEOUT
 from jacked import retired_integrity  # the files of the retired settings integrity check (#99i)
 
@@ -2744,48 +2745,6 @@ def _jacked_home() -> Path:
     return Path(_os.getenv("JACKED_HOME") or Path.home())
 
 
-# Path markers identifying jacked-managed hook entries in settings.json.
-# Anchored to tokens we actually write — won't match a user's unrelated
-# script that happens to share a hook name.
-_JACKED_HOOK_PATH_MARKERS = (
-    # Package-relative hooks dir — location-INDEPENDENT so it matches the
-    # bare-path command form ({python} <...>/jacked/data/hooks/<hook>.py) the
-    # web API writes, wherever the package lives: site-packages, an editable
-    # clone, a git worktree, or a renamed checkout. (Subsumes the older
-    # /site-packages/... and /claude-jacked/... anchors, which missed any
-    # checkout dir not named `claude-jacked` — e.g. a worktree — and let the
-    # API-then-CLI install path append a DUPLICATE gatekeeper hook.) Still
-    # anchored to our package layout, so it won't match a user's own
-    # security_gatekeeper.py living outside a jacked/data/hooks/ directory.
-    "/jacked/data/hooks/",
-    "jacked\" _hook ",                      # shim form we write: "<path>/jacked" _hook <name>
-    "jacked.exe\" _hook ",                  # same shim on Windows, where find_bin returns jacked.EXE
-    "-m jacked _hook ",                     # fallback form (dev without PATH shim)
-)
-
-
-def _is_jacked_managed_hook_path(command: str) -> bool:
-    """True if this settings.json command value was installed by jacked.
-
-    Anchored to path substrings we write — won't falsely match a user's
-    own script named security_gatekeeper.py in an unrelated directory.
-    Case-insensitive: the Windows shim is written as ``jacked.EXE``, and a
-    case-sensitive match let every ``jacked install`` append one more
-    SessionStart entry instead of collapsing the ones it already owned.
-
-    >>> _is_jacked_managed_hook_path('"/home/u/.local/bin/jacked" _hook session_start')
-    True
-    >>> _is_jacked_managed_hook_path('"C:\\\\Users\\\\u\\\\.local\\\\bin\\\\jacked.EXE" _hook session_start')
-    True
-    >>> _is_jacked_managed_hook_path("/usr/local/bin/my-own-startup.sh")
-    False
-    """
-    if not command:
-        return False
-    lowered = command.lower()
-    return any(marker in lowered for marker in _JACKED_HOOK_PATH_MARKERS)
-
-
 def _build_hook_command(hook_name: str) -> str:
     """Build the settings.json command for a jacked hook.
 
@@ -3699,61 +3658,16 @@ def _install_session_tracker_hook(existing: dict, settings_path: Path):
         console.print("[yellow]Skipping session tracker installation[/yellow]")
         return
 
-    command_str = _build_hook_command("session_account_tracker")
+    from jacked.hook_entries import upsert_entry
 
+    command_str = _build_hook_command("session_account_tracker")
     modified = False
     for event_name, matcher in SESSION_TRACKER_EVENTS:
-        if event_name not in existing["hooks"]:
-            existing["hooks"][event_name] = []
-
-        # Find existing hook for this event+matcher.
-        # Match jacked-managed entries by anchored path markers OR the new shim form.
-        hook_index = None
-        needs_upgrade = False
-        for i, hook_entry in enumerate(existing["hooks"][event_name]):
-            entry_matcher = hook_entry.get("matcher", "")
-            if entry_matcher != matcher:
-                continue
-            entry_cmd = ""
-            for h in hook_entry.get("hooks", []):
-                entry_cmd = h.get("command", "")
-                break
-            hook_str = str(hook_entry)
-            is_ours = (
-                marker in hook_str
-                or _is_jacked_managed_hook_path(entry_cmd)
-                or (
-                    "session_account_tracker" in entry_cmd
-                    and _is_jacked_managed_hook_path(entry_cmd)
-                )
-            )
-            if is_ours:
-                hook_index = i
-                for h in hook_entry.get("hooks", []):
-                    if h.get("command", "") != command_str:
-                        needs_upgrade = True
-                break
-
-        if hook_index is not None and not needs_upgrade:
-            continue
-
-        hook_entry = {
-            "matcher": matcher,
-            "hooks": [
-                {
-                    "type": "command",
-                    "command": command_str,
-                    "async": True,
-                }
-            ],
-        }
-
-        if hook_index is not None and needs_upgrade:
-            existing["hooks"][event_name][hook_index] = hook_entry
-            modified = True
-        else:
-            existing["hooks"][event_name].append(hook_entry)
-            modified = True
+        # One entry per event: the copies that older installs left are dropped (#362).
+        entry = {"matcher": matcher, "hooks": [{"type": "command", "command": command_str, "async": True}]}
+        existing["hooks"][event_name], changed = upsert_entry(
+            existing["hooks"].get(event_name, []), entry, "session_account_tracker", marker)
+        modified = modified or changed
 
     if not modified:
         console.print("[yellow][-][/yellow] Session tracker hooks already configured")
@@ -4004,39 +3918,15 @@ def _install_qa_hook(existing: dict, settings_path: Path):
         )
         return
 
+    from jacked.hook_entries import upsert_entry
+
     command_str = _build_hook_command("qa_suggest")
-
-    if "Stop" not in existing["hooks"]:
-        existing["hooks"]["Stop"] = []
-
-    def _is_jacked_qa_entry(entry: dict) -> bool:
-        for h in entry.get("hooks", []):
-            if _is_jacked_managed_hook_path(h.get("command", "")):
-                if "qa_suggest" in h.get("command", ""):
-                    return True
-        return False
-
-    # Check if already installed; upgrade the command if path changed.
-    for entry in existing["hooks"]["Stop"]:
-        if _is_jacked_qa_entry(entry):
-            for h in entry.get("hooks", []):
-                if h.get("command", "") != command_str:
-                    h["command"] = command_str
-                    _write_settings_atomic(settings_path, existing)
-                    console.print(
-                        "[green][OK][/green] Updated QA suggest hook (path migrated to shim)"
-                    )
-                    return
-            console.print(
-                "[yellow][-][/yellow] QA suggest hook already configured"
-            )
-            return
-
-    existing["hooks"]["Stop"].append({
-        "matcher": "",
-        "hooks": [{"type": "command", "command": command_str, "async": True}],
-    })
-
+    entry = {"matcher": "", "hooks": [{"type": "command", "command": command_str, "async": True}]}
+    entries, changed = upsert_entry(existing["hooks"].get("Stop", []), entry, "qa_suggest")
+    if not changed:
+        console.print("[yellow][-][/yellow] QA suggest hook already configured")
+        return
+    existing["hooks"]["Stop"] = entries
     _write_settings_atomic(settings_path, existing)
     console.print("[green][OK][/green] Installed QA suggest hook (Stop event)")
 
@@ -6192,6 +6082,12 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     _remove_security_hook(settings_path)
     _remove_session_tracker_hooks(settings_path)
     _remove_qa_hook(settings_path)
+    try:
+        from jacked.testdiet.cap import release_cap
+
+        release_cap(settings_path)  # only the value that jacked tests cap on wrote
+    except _SettingsUnreadable:
+        console.print("[yellow]settings.json cannot be read: the pytest worker cap stays[/yellow]")
     _remove_chain_of_command_hook(settings_path)
     # Every feature the combined SessionStart entry serves is going away with
     # this uninstall, so this is the last-one-out case that may drop it.

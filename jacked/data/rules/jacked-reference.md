@@ -178,7 +178,7 @@ fi
 ### Commands
 
 ```
-jacked tests run [--kind full|targeted] [--junit GLOB] [--input GLOB] [--label TEXT] [--runner NAME] [--strict] -- CMD...
+jacked tests run [--kind full|targeted] [--junit GLOB] [--input GLOB] [--label TEXT] [--runner NAME] [--strict] [--wait SECONDS] -- CMD...
 jacked tests record --junit PATH [--exit-code N] [--wall SECONDS] [--commit SHA] [--machine LABEL] [--report-root PATH] [--started ISO] [--kind full|targeted] [--label TEXT] [--runner NAME]
 jacked tests seen [--input GLOB] [--any-machine] [--json] -- CMD...
 jacked tests profile [--run ID] [--machine LABEL] [--top N] [--json]
@@ -190,6 +190,8 @@ jacked tests collect --runner NAME -- LISTCMD...
 jacked tests ids --before REF --after REF --ledger PATH --batch N
 jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH [--before-report-root PATH] [--after-report-root PATH]
 jacked tests report --ledger PATH [--after RUN_ID] --out PATH
+jacked tests load [--since YYYY-MM-DD] [--projects PATH] [--longest N]
+jacked tests cap on|off|status [--workers N]
 ```
 
 - `jacked tests run` runs CMD, records the run, and returns the exit code of CMD. A recorder error never changes that code. The one exception is `--strict`: it gives exit 1 when the gate returns 0 and the report holds failures. `--strict` needs a git work tree: outside one, `run` reads no report and records nothing, so the exit code is the code of the gate. When CMD cannot start, the exit code is 127. When signal N stops CMD, the exit code is 128 plus N. A SIGTERM or a SIGHUP to `run` goes on to CMD. Under `nohup`, SIGHUP stays ignored for CMD, as with `nohup CMD`. Put the options before CMD. Put `--` between the options and CMD.
@@ -201,6 +203,9 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
   - When `run` cannot write the history store, it prints one line that names the store folder, and it does not record the run. The exit code is still the exit code of the gate. A sandbox that makes the `.git` folder read-only gives this result, for example the default sandbox of Codex.
   - `--junit GLOB`: use it for a runner that writes its report at a fixed path. Before the gate, `run` takes the SHA-256 of each file that matches. After the gate, it reads each match that is new or that has new content. It prints one line for each match that it did not read, so an old report never becomes this run. Two runs at the same time with one fixed `--junit` path can read the report of the other run. When two gates can run at the same time, use `{junit}`: each run gets its own private path.
   - `--kind full|targeted` is a label for `profile` and `history`. `jacked tests ids` accepts only a run of the kind `full` as a ref.
+  - One full gate runs at a time on a machine. A `run --kind full` takes the full-gate slot in `~/.claude/jacked-tests/` before CMD starts. When another full gate holds it, `run` gives exit 75 at once, and its line names the process, the folder and the age of that gate. `run --wait SECONDS` waits up to that long for the slot first, and says so when it starts to wait. The slot dies with its process, so a crash never leaves it taken.
+  - When other `run` commands are active on the machine, CMD gets `PYTEST_XDIST_AUTO_NUM_WORKERS`: the cores (the performance cores on Apple silicon) divided among the active runs, or the value already set (a cap) when that is lower, so `pytest -n auto` takes its share. A run alone keeps the runner's own worker count. CMD also gets `JACKED_TESTS_GATE=1`, and a `run` inside a gate takes no slot and sets no share.
+  - The slot and the share are bookkeeping in `~/.claude/jacked-tests/`. When that folder cannot be used (a sandbox that blocks writes to `~/.claude`), `run` prints one line and runs CMD without a turn.
   - The verdict of a run is one of five values. `passed`: exit code 0, a report with at least one test, and no failed or error test. `failed`: an exit code that is not 0. `conflict`: exit code 0 and a failed or an error test in the report, or a failure that only a suite counts (a `failures` or `errors` count of a suite that is more than its failed test cases, or a failure element of the suite itself). `no-data`: exit code 0 and no test data. `unknown`: no exit code. A pipe can turn a red gate into exit code 0, and then the verdict is `conflict`.
   - Two test cases with one ID in one report are two tests with one name: the ID fails when one of them failed. A test is flaky only through the rerun marks of its runner. The exception is go: when gotestsum runs the failed tests again, it writes each attempt as its own test case, so the last one decides, and a pass after a failure is flaky.
   - A conflict prints one line. Without `--strict`, the line says that `seen` does not accept the run, and that `--strict` gives exit 1.
@@ -378,6 +383,11 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
   - A change of the touched tests is a saving only when two rules hold. Its ratio is below the ratio of the control by more than the noise. The run total (the test seconds of the run) also falls by more than the noise, so a cost that moved to a kept test is not a saving. Else the report says "not measurable", with the reason. With no noise measure, a saving is not measurable.
   - `report` refuses a ledger with a problem of its fields, and a ledger or a report value that holds a private value of this machine. The line names the field. It also refuses a coverage block whose trees are not the trees of the chain: run `covdiff` again.
   - `report` refuses an `--out` in the folder of the ledger other than its `report.html`, because the ledger, `baseline.json` and the files of `proofs/` are the tracked evidence. It also refuses an existing file that `report` did not write. It gives exit 1, prints one line, and writes nothing.
+- `jacked tests load [--since YYYY-MM-DD] [--projects PATH] [--longest N]` shows where the test time of the Claude Code sessions on this machine goes, over the last 90 days unless `--since` gives the first day. It reads the session transcripts in `~/.claude/projects` (the sessions and their subagents), not the history store, so it also counts the runs that `jacked tests run` did not wrap.
+  - A command counts as a test run only when a runner is the program that one of its segments starts. A command that only names a runner (`grep pytest`, a commit message, `jacked tests seen`) is not a run.
+  - It prints the hours by who ran the tests (a session or a subagent) and by size (full or targeted), the full runs by length, the time outside the runner's own clock, how often two runs overlapped, and the projects with the most test time. A run is full when it ran at least half of the largest test count of its project and runner.
+  - It prints numbers only. `--longest N` adds the N longest runs with their commands, and a command can hold a path.
+- `jacked tests cap on|off|status [--workers N]` caps `pytest -n auto` in every Claude Code session on this machine. `on` sets `PYTEST_XDIST_AUTO_NUM_WORKERS` in the `env` of `~/.claude/settings.json`, which Claude Code passes to every shell command, so the cap reaches the runs that `jacked tests run` does not wrap. The default of `cap --workers` is half the logical cores (half the performance cores on Apple silicon); with psutil installed, `-n auto` already uses the physical cores, so on a machine with two threads per core give a lower `--workers`. `off` removes the value and touches no other `env` key. `jacked uninstall` removes the value that `cap on` wrote, and leaves a value you set yourself. It is off until you turn it on, and new sessions pick up a change.
 
 ### Where the history is
 
