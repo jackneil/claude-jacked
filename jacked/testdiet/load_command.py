@@ -6,6 +6,8 @@ from pathlib import Path
 
 import click
 
+from jacked.testdiet.load import DEFAULT_DAYS  # standard library only: cheap at import
+
 
 def _since_option(ctx, param, value):
     """Refuse a date that is not YYYY-MM-DD (usage error, exit 2): it would silently count no run."""
@@ -21,7 +23,7 @@ def _since_option(ctx, param, value):
 
 @click.command(name="load")
 @click.option("--since", default=None, callback=_since_option, metavar="YYYY-MM-DD",
-              help="Count the runs from this date. Default: the last 90 days.")
+              help=f"Count the runs from this date. Default: the last {DEFAULT_DAYS} days.")
 @click.option("--projects", "projects", type=click.Path(file_okay=False, path_type=Path), default=None,
               help="The transcript folder. Default: ~/.claude/projects.")
 @click.option("--longest", type=click.IntRange(min=0), default=0,

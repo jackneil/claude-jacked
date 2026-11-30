@@ -20,10 +20,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from jacked.testdiet import load  # noqa: E402  (the checkout goes on the path first)
 
 
+def _since(value: str) -> str:
+    try:
+        return load.check_since(value)
+    except ValueError as exc:  # argparse drops the message of a plain ValueError
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", nargs="?", default=str(load.default_projects_dir()))
-    parser.add_argument("--since", type=load.check_since, default=load.default_since(),
+    parser.add_argument("--since", type=_since, default=load.default_since(), metavar="YYYY-MM-DD",
                         help=f"default: {load.DEFAULT_DAYS} days ago")
     parser.add_argument("--longest", type=int, default=0, help="also list the N longest runs (commands can hold paths)")
     args = parser.parse_args()

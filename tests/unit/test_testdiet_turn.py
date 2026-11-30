@@ -10,6 +10,7 @@ lock folder is private.
 
 from __future__ import annotations
 
+import errno
 import json
 import sys
 
@@ -64,6 +65,25 @@ def test_a_stale_run_file_that_another_handle_holds_open_never_stops_the_count()
     stale.write_bytes(b"")
     with open(stale, "rb"):
         assert turn.active_runs(folder, None) == 0
+
+
+def test_a_filesystem_that_cannot_lock_runs_the_gate_and_leaves_no_run_file(monkeypatch):
+    # NFS without lockd: a lock error that is not "held by another" must not read as a taken slot.
+    def no_lock(*_args):
+        raise OSError(errno.ENOLCK, "no locks")
+
+    if sys.platform == "win32":
+        import msvcrt
+
+        monkeypatch.setattr(msvcrt, "locking", no_lock)
+    else:
+        import fcntl
+
+        monkeypatch.setattr(fcntl, "flock", no_lock)
+    for kind in ("full", None):
+        with turn.machine_turn(kind, 0, "repo") as env:
+            assert env[turn.NESTED] == "1"
+    assert not list(turn.turn_dir().glob("run-*.lock"))
 
 
 def test_a_gate_inside_a_gate_takes_no_turn(monkeypatch):

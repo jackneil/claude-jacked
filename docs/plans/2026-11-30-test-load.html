@@ -130,7 +130,7 @@
 <table>
   <thead><tr><th>Control</th><th>What it does</th><th>What it reaches</th></tr></thead>
   <tbody>
-    <tr><td><code>jacked tests cap on</code> (off by default)</td><td>Sets <code>PYTEST_XDIST_AUTO_NUM_WORKERS</code> in settings <code>env</code>: half the logical cores by default. <code>jacked uninstall</code> takes back the value it wrote.</td><td>Every <code>pytest -n auto</code> in every Claude Code session on the machine, wrapped or not.</td></tr>
+    <tr><td><code>jacked tests cap on</code> (off by default)</td><td>Sets <code>PYTEST_XDIST_AUTO_NUM_WORKERS</code> in settings <code>env</code>: half the logical cores by default (half the performance cores on Apple silicon). <code>jacked uninstall</code> takes back the value it wrote.</td><td>Every <code>pytest -n auto</code> in every Claude Code session on the machine, wrapped or not.</td></tr>
     <tr><td><code>jacked tests run</code> turn (always on)</td><td>One <code>--kind full</code> gate per machine: a second one fails at once with exit 75 and names the holder; <code>--wait</code> waits. When wrapped runs overlap, each gets the cores divided among them (or the cap, when lower); a run alone keeps the runner's default. A lock folder that cannot be used never stops the gate.</td><td>The wrapped runs only (3 of 9,084 so far).</td></tr>
     <tr><td><code>jacked tests load</code></td><td>This report, on any machine, over the last 90 days by default.</td><td>Measurement.</td></tr>
     <tr><td>/test-diet <code>slow-causes.md</code></td><td>The four database causes (schema per test, truncate per test, one shared database, no pool) and the git repository per test, each with its repair.</td><td>The suites, when Jack runs /test-diet.</td></tr>
@@ -159,7 +159,7 @@
 <ul>
   <li><strong>Subagents run targeted tests, not none.</strong> The governor and the rule enforce "the tests of your own change"; a subagent still proves its work.</li>
   <li><strong>A taken full-gate slot fails fast</strong> (exit 75, holder named), with <code>--wait SECONDS</code> to queue.</li>
-  <li><strong>The worker share of a wrapped run</strong> is the cores divided by the wrapped runs active at that moment, and only when runs overlap: a lone run keeps the runner's default, because pytest-xdist counts physical cores when psutil is installed, and the logical count would double it. The settings cap is a fixed half of the logical cores.</li>
+  <li><strong>The worker share of a wrapped run</strong> is the cores divided by the wrapped runs active at that moment, and only when runs overlap: a lone run keeps the runner's default, because pytest-xdist counts physical cores when psutil is installed, and the logical count would double it. The settings cap is a fixed half of the logical cores (of the performance cores on Apple silicon).</li>
   <li><strong>No lower priority for the gate.</strong> It was in the first build. Tests with timeouts starve below normal priority while other sessions keep the CPU busy, and the one full gate of a goal should not be the process that yields.</li>
   <li><strong>The governor and the cap are opt-in.</strong> The cap makes a lone full suite slower on a big box, and the governor changes what every subagent may do: both are the user's call.</li>
 </ul>

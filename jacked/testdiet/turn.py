@@ -24,6 +24,7 @@ without a turn and one line says so.
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import secrets
@@ -47,6 +48,9 @@ EXIT_BUSY = 75
 _POLL_SECONDS = 1.0
 #: The names a run tries for its own lock file before it runs uncounted.
 _OWN_TRIES = 3
+#: The errors of a lock that another handle holds (EACCES on Windows, EWOULDBLOCK for flock). Any other error
+#: is a filesystem that cannot lock (NFS without lockd): the turn then fails open instead of waiting forever.
+_HELD = frozenset({errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK})
 
 
 class SlotBusy(Exception):
@@ -97,7 +101,7 @@ def share(current: str | None, others: int) -> int:
     (1, True)
     """
     fair = fair_share(performance_cores(), others)
-    if current and current.strip().isdigit() and int(current) > 0:
+    if current and current.strip().isdecimal() and int(current) > 0:
         return min(fair, int(current))
     return fair
 
@@ -110,7 +114,7 @@ class _FileLock:
         self.handle = None
 
     def try_lock(self) -> bool:
-        """Lock without waiting: False when another handle holds the lock. A file that cannot be opened raises."""
+        """Lock without waiting: False when another handle holds the lock. Any other error raises."""
         handle = open(self.path, "a+b")  # noqa: SIM115 (held for the life of the lock)
         try:
             if sys.platform == "win32":
@@ -122,9 +126,11 @@ class _FileLock:
                 import fcntl
 
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
+        except OSError as exc:
             handle.close()
-            return False
+            if exc.errno in _HELD:
+                return False
+            raise
         self.handle = handle
         return True
 
@@ -160,7 +166,7 @@ def active_runs(folder: Path, own: Path | None) -> int:
         try:
             free = probe.try_lock()
         except OSError:
-            count += 1  # it cannot be opened now: another run is creating or removing it
+            count += 1  # it cannot be opened or locked now (Windows removes it; a file of another user): count it
             continue
         if not free:
             count += 1
@@ -207,21 +213,37 @@ def _release_full(folder: Path, lock: _FileLock) -> None:
 
 
 def _own_lock(folder: Path) -> _FileLock | None:
-    """This run's lock file. Another run's probe can lock a new file first: then a new name, a few times."""
+    """This run's lock file. Another run's probe can lock a new file first: then a new name, a few times.
+
+    A file this run could not lock is removed at once, so it is never counted as a run.
+    """
     for _ in range(_OWN_TRIES):
         lock = _FileLock(folder / f"run-{os.getpid()}-{secrets.token_hex(4)}.lock")
-        if lock.try_lock():
-            return lock
+        try:
+            if lock.try_lock():
+                return lock
+        except OSError:
+            _unlink(lock.path)
+            raise
+        _unlink(lock.path)
     return None
 
 
 def _enter(folder: Path, kind: str | None, wait: float, where: str) -> tuple[_FileLock | None, _FileLock | None, int]:
-    """Take the slot (a full run), then the run's own lock; count the others. Raises OSError or ``SlotBusy``."""
+    """Take the slot (a full run), then the run's own lock; count the others. Raises OSError or ``SlotBusy``.
+
+    Once the slot is held, an error of the count only leaves the run uncounted: the slot stays.
+    """
     folder.mkdir(parents=True, exist_ok=True)
     full = _take_full(folder, wait, where) if kind == "full" else None
     try:
         own = _own_lock(folder)
         others = active_runs(folder, own.path if own else None)
+    except OSError as exc:
+        if full is None:
+            raise
+        emit(f"the run is not counted among the runs of this machine ({describe(exc)}).")
+        return full, None, 0
     except BaseException:
         if full is not None:
             _release_full(folder, full)
@@ -250,9 +272,9 @@ def machine_turn(kind: str | None, wait: float, where: str) -> Iterator[dict[str
         emit(f"the run takes no machine turn: the folder {str(folder)!r} cannot be used ({describe(exc)}). "
              "The gate runs without one.")
         full, own, others = None, None, 0
-    if others:
-        env[WORKERS] = str(share(env.get(WORKERS), others))
     try:
+        if others:
+            env[WORKERS] = str(share(env.get(WORKERS), others))
         yield env
     finally:
         if full is not None:

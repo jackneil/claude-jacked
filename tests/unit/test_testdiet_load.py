@@ -72,7 +72,9 @@ def test_load_times_sizes_and_attributes_each_run(tmp_path):
 
 
 def test_load_command_prints_numbers_only(tmp_path):
-    result = CliRunner().invoke(main, ["tests", "load", "--projects", str(_tree(tmp_path))], catch_exceptions=False)
+    # A fixed --since: the default window moves with the calendar, and the fixture runs are of 2026-10-01.
+    result = CliRunner().invoke(main, ["tests", "load", "--since", "2026-09-01", "--projects", str(_tree(tmp_path))],
+                                catch_exceptions=False)
     assert result.exit_code == 0
     assert "timed test runs: 4;" in result.output
     assert "subagent/full" in result.output

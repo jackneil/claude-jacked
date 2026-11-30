@@ -75,8 +75,10 @@ def set_cap(settings_path: Path, workers: int | None) -> str | None:
         else:
             settings.pop("env", None)
         write_settings(settings_path, settings)
-    _record(workers)
-    return before
+        _record(workers)
+    elif workers is None:
+        _record(None)
+    return before  # a value the user set that equals the cap is not recorded: uninstall leaves it
 
 
 def release_cap(settings_path: Path) -> bool:

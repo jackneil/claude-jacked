@@ -120,7 +120,7 @@ def upsert_entry(entries: list, new: dict, hook: str, marker: str | None = None)
     [['/usr/bin/mine'], ['"/b/jacked" _hook tracker']]
     """
     matcher = new.get("matcher", "")
-    result, changed, placed = [], False, False
+    result, changed, placed, moved = [], False, False, []
     for entry in entries:
         handlers = entry.get("hooks") if isinstance(entry, dict) and entry.get("matcher", "") == matcher else None
         ours = [h for h in handlers if _mine(h, hook, marker)] if isinstance(handlers, list) else []
@@ -130,6 +130,7 @@ def upsert_entry(entries: list, new: dict, hook: str, marker: str | None = None)
         changed_here = True
         if len(ours) < len(handlers):
             result.append({**entry, "hooks": [h for h in handlers if not _mine(h, hook, marker)]})
+            moved = moved or ours  # their keys (a timeout) go with them into the entry of their own
         elif not placed:
             merged = _merge(entry, new)
             changed_here = merged != entry
@@ -137,6 +138,6 @@ def upsert_entry(entries: list, new: dict, hook: str, marker: str | None = None)
             placed = True
         changed = changed or changed_here
     if not placed:
-        result.append(new)
+        result.append(_merge({"hooks": moved}, new))
         changed = True
     return result, changed
