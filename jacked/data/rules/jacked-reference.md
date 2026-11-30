@@ -178,7 +178,7 @@ fi
 ### Commands
 
 ```
-jacked tests run [--kind full|targeted] [--junit GLOB] [--input GLOB] [--label TEXT] [--runner NAME] [--strict] -- CMD...
+jacked tests run [--kind full|targeted] [--junit GLOB] [--input GLOB] [--label TEXT] [--runner NAME] [--strict] [--wait SECONDS] -- CMD...
 jacked tests record --junit PATH [--exit-code N] [--wall SECONDS] [--commit SHA] [--machine LABEL] [--report-root PATH] [--started ISO] [--kind full|targeted] [--label TEXT] [--runner NAME]
 jacked tests seen [--input GLOB] [--any-machine] [--json] -- CMD...
 jacked tests profile [--run ID] [--machine LABEL] [--top N] [--json]
@@ -202,6 +202,8 @@ jacked tests load [--since YYYY-MM-DD] [--projects PATH] [--longest N]
   - When `run` cannot write the history store, it prints one line that names the store folder, and it does not record the run. The exit code is still the exit code of the gate. A sandbox that makes the `.git` folder read-only gives this result, for example the default sandbox of Codex.
   - `--junit GLOB`: use it for a runner that writes its report at a fixed path. Before the gate, `run` takes the SHA-256 of each file that matches. After the gate, it reads each match that is new or that has new content. It prints one line for each match that it did not read, so an old report never becomes this run. Two runs at the same time with one fixed `--junit` path can read the report of the other run. When two gates can run at the same time, use `{junit}`: each run gets its own private path.
   - `--kind full|targeted` is a label for `profile` and `history`. `jacked tests ids` accepts only a run of the kind `full` as a ref.
+  - One full gate runs at a time on a machine. A `run --kind full` takes the full-gate slot in `~/.claude/jacked-tests/` before CMD starts. When another full gate holds it, `run` gives exit 75 at once, and its line names the process, the folder and the age of that gate. `run --wait SECONDS` waits up to that long for the slot first. The slot dies with its process, so a crash never leaves it taken.
+  - Every `run` gives CMD a fair share of the cores and a low priority (below normal on Windows, nice 10 elsewhere). When `PYTEST_XDIST_AUTO_NUM_WORKERS` is not set, CMD gets it: the cores (the performance cores on Apple silicon) divided among the `run` commands active on the machine, so `pytest -n auto` takes its share. CMD also gets `JACKED_TESTS_GATE=1`, and a `run` inside a gate takes no slot and sets no share.
   - The verdict of a run is one of five values. `passed`: exit code 0, a report with at least one test, and no failed or error test. `failed`: an exit code that is not 0. `conflict`: exit code 0 and a failed or an error test in the report, or a failure that only a suite counts (a `failures` or `errors` count of a suite that is more than its failed test cases, or a failure element of the suite itself). `no-data`: exit code 0 and no test data. `unknown`: no exit code. A pipe can turn a red gate into exit code 0, and then the verdict is `conflict`.
   - Two test cases with one ID in one report are two tests with one name: the ID fails when one of them failed. A test is flaky only through the rerun marks of its runner. The exception is go: when gotestsum runs the failed tests again, it writes each attempt as its own test case, so the last one decides, and a pass after a failure is flaky.
   - A conflict prints one line. Without `--strict`, the line says that `seen` does not accept the run, and that `--strict` gives exit 1.

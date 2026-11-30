@@ -147,6 +147,10 @@ class Child:
                            "stop, and the record says that the user stopped it.")
     stdin: int | IO | None = None
     stdout: int | IO | None = None
+    #: The environment of the child; None inherits this process's.
+    env: dict[str, str] | None = None
+    #: Start the child below normal priority (Windows) or at nice 10 (POSIX); its own children inherit it.
+    low_priority: bool = False
 
 
 GATE = Child()
@@ -171,7 +175,8 @@ def start_and_wait(argv: list[str], cwd: Path, signals: Signals, child: Child = 
     name = os.path.basename(argv[0]) if argv else ""
     with _InterruptNote(signals, child) as note:
         try:
-            proc = subprocess.Popen(program_argv(argv), cwd=cwd, stdin=child.stdin, stdout=child.stdout)
+            proc = subprocess.Popen(program_argv(argv), cwd=cwd, stdin=child.stdin, stdout=child.stdout,
+                                    env=child.env, **_priority(child.low_priority))
         except (OSError, ValueError) as exc:
             signals.child_done = True
             if note.early:
@@ -189,6 +194,26 @@ def start_and_wait(argv: list[str], cwd: Path, signals: Signals, child: Child = 
     signals.child_done = True
     signals.code = _SIGNAL_BASE - code if code < 0 else code
     return signals.code
+
+
+def _priority(low: bool) -> dict:
+    """The Popen arguments of a low-priority child: below normal on Windows, nice 10 elsewhere.
+
+    >>> _priority(False)
+    {}
+    """
+    if not low:
+        return {}
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+    return {"preexec_fn": _nice}
+
+
+def _nice() -> None:
+    try:
+        os.nice(10)
+    except OSError:
+        pass
 
 
 class _InterruptNote:

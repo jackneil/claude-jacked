@@ -26,7 +26,7 @@ from jacked.testdiet import history, machine, pytest_rootdir, reports, run_tree,
 from jacked.testdiet.cleanup import remove_tree_quietly
 from jacked.testdiet.treelookup import TreeLookup
 from jacked.testdiet.model import SCHEMA, RunMeta, TreeId, emit
-from jacked.testdiet.process import EXIT_INTERRUPTED, Signals, Stopped, start_and_wait
+from jacked.testdiet.process import EXIT_INTERRUPTED, GATE, Child, Signals, Stopped, start_and_wait
 from jacked.testdiet.record import (INPUTS_UNAVAILABLE, LOCAL, NO_DATA_REPAIR, check_options, guard, now_utc,
                                     repeat_notice)
 from jacked.testdiet.treefiles import TreeView
@@ -69,11 +69,12 @@ class GateOptions:
     label: str | None = None
     runner: str | None = None
     strict: bool = False
+    child: Child = GATE
 
 
 def run_gate(argv: Sequence[str], *, cwd: Path, junit: Sequence[str] = (), inputs: Sequence[str] = (),
              kind: str | None = None, label: str | None = None, runner: str | None = None,
-             strict: bool = False) -> int:
+             strict: bool = False, child: Child = GATE) -> int:
     """Run the gate command ``argv`` in ``cwd``, record the run, and return the exit code of the gate.
 
     ``junit`` holds globs of reports at fixed paths. A match is read only when
@@ -89,13 +90,14 @@ def run_gate(argv: Sequence[str], *, cwd: Path, junit: Sequence[str] = (), input
     recorded. ``strict`` returns 1 for a conflict. A SIGTERM or a SIGHUP at
     any point goes to the gate while it runs; after it stops, the recorder
     skips its remaining steps, still writes the record, and removes its
-    temporary folders.
+    temporary folders. ``child`` sets the environment and the priority of
+    the gate (``jacked tests run`` passes its machine turn).
     """
     argv = [str(arg) for arg in argv]
     if not argv:
         raise ValueError("the gate command is empty")
     check_options(kind, label, runner)
-    options = GateOptions(tuple(junit), tuple(inputs), kind, label, runner, strict)
+    options = GateOptions(tuple(junit), tuple(inputs), kind, label, runner, strict, child)
     signals = Signals()
     signals.install()
     try:
@@ -142,7 +144,7 @@ def _run_unrecorded(state: _Run) -> int:
     """Run the gate with no record (no work tree, or no store)."""
     report_dir, _report, child_argv = _placeholder(state.argv)
     try:
-        return start_and_wait(child_argv, state.cwd, state.signals)
+        return start_and_wait(child_argv, state.cwd, state.signals, state.opt.child)
     finally:
         if report_dir is not None:
             remove_tree_quietly(report_dir)
@@ -203,7 +205,7 @@ class _Run:
         self.started, self.load_start = now_utc(), _load()
         self.cpu_start = guard("read the processor time", _child_cpu, None)
         clock = time.monotonic()
-        self.code = start_and_wait(self.child_argv, self.cwd, self.signals)
+        self.code = start_and_wait(self.child_argv, self.cwd, self.signals, self.opt.child)
         self.wall = time.monotonic() - clock
         self.cpu_end = guard("read the processor time", _child_cpu, None)
         self.load_end = _load()

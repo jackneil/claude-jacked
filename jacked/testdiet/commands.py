@@ -7,6 +7,7 @@ inside the function, so ``jacked --help`` does not load the recorder.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from pathlib import Path
 
@@ -69,22 +70,34 @@ def _started_option(ctx, param, value):
 @click.option("--runner", type=click.Choice(_RUNNERS), default=None,
               help="The runner of the report. Found from the report when not given.")
 @click.option("--strict", is_flag=True, help="Exit 1 when the gate returns 0 and the report holds failures.")
+@click.option("--wait", type=click.FloatRange(min=0), default=0, metavar="SECONDS",
+              help="With --kind full: wait this long for the machine's full-gate slot. Default: fail at once (75).")
 @click.argument("command", nargs=-1, type=click.UNPROCESSED)
 @click.pass_context
-def run_command(ctx, junit, inputs, kind, label, runner, strict, command):
+def run_command(ctx, junit, inputs, kind, label, runner, strict, wait, command):
     """Run a gate command, record the run, and return the exit code of the gate.
 
     Usage: jacked tests run [OPTIONS] -- CMD... An argument that holds {junit}
-    gets the path of a private report file.
+    gets the path of a private report file. One full gate runs at a time on a
+    machine; every gate gets a fair share of the cores and a low priority.
     """
     import os as _os
 
     from jacked.testdiet import run as _run
+    from jacked.testdiet import turn as _turn
+    from jacked.testdiet.process import GATE
 
     if not command:
         raise click.UsageError("give the gate command after --")
-    code = _run.run_gate(list(command), cwd=Path(_os.getcwd()), junit=junit, inputs=inputs,
-                            kind=kind, label=label, runner=runner, strict=strict)
+    cwd = Path(_os.getcwd())
+    try:
+        with _turn.machine_turn(kind, wait, cwd.name) as env:
+            child = dataclasses.replace(GATE, env=env, low_priority=True)
+            code = _run.run_gate(list(command), cwd=cwd, junit=junit, inputs=inputs,
+                                 kind=kind, label=label, runner=runner, strict=strict, child=child)
+    except _turn.SlotBusy as busy:
+        _model.emit(str(busy))
+        code = _turn.EXIT_BUSY
     ctx.exit(code)
 
 
