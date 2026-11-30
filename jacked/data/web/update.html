@@ -369,7 +369,8 @@
         await Promise.all([pollStatus(), pollVersion()]);
         render();
         // Surface state to a hosting bootstrap frame (harmless standalone:
-        // parent === window). The bootstrap reveals its success note on this.
+        // parent === window). The bootstrap hands its view to this frame once
+        // it posts; a bootstrap from another build reads it, so never rename it.
         try {
             window.parent.postMessage(
                 {jackedUpdateOverall: state.overall, jackedCurrentVersion: state.currentVersion},

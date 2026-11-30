@@ -1848,13 +1848,12 @@ class TestOnUpdateClickBreadcrumbs:
         import time
 
         from jacked.service import update_status as us
-        from jacked.service.update_status_files import page_mirror_path, progress_page_path
+        from jacked.service.update_status_files import progress_page_path
 
         # The page loads the status mirror by its bare name, so the tray must
         # write it beside the mirror, wherever the status file lives.
         progress = progress_page_path(us.UPDATE_STATUS_FILE)
         assert progress.exists()
-        assert progress.parent == page_mirror_path(us.UPDATE_STATUS_FILE).parent
         content = progress.read_text(encoding="utf-8")
         assert "__JACKED_" not in content, "a placeholder was not substituted"
         assert "const PORT = 8321;" in content

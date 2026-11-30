@@ -98,6 +98,11 @@ def test_update_html_posts_state_and_breaks_out_of_frame():
     escape the iframe on dashboard links (_top), and render the down state."""
     html = (_web_dir() / "update.html").read_text(encoding="utf-8")
     assert "postMessage" in html
+    # The bootstrap (any build) hands its view over on exactly this key; a
+    # rename leaves the local panel up for good and the success note hidden.
+    assert "jackedUpdateOverall: state.overall" in html
+    bootstrap = (_web_dir() / "update_bootstrap.html").read_text(encoding="utf-8")
+    assert "d.jackedUpdateOverall" in bootstrap
     assert "_top" in html
     assert "The service is restarting. Reconnecting" in html
 

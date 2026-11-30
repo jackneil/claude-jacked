@@ -146,11 +146,15 @@ class TestNothingHoldsTheInstall:
         self, tmp_path, monkeypatch
     ):
         world = World(tmp_path, monkeypatch)
-        result, _clock = world.release()
+        lines: list[str] = []
+        result, _clock = world.release(report=lines.append)
         assert result.exit_code == ir.EXIT_RELEASED
         assert result.released
         assert world.stop_calls == 0
         assert "No jacked service is running" in result.message
+        # A release with no wait still logs its line: in the batch log, a
+        # missing line then means the step never ran, not that it was quick.
+        assert lines == ["released after 0.0s"]
 
     def test_a_stale_manifest_with_a_free_port_is_released_without_a_stop(
         self, tmp_path, monkeypatch

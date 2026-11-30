@@ -105,6 +105,7 @@ async function run(sc) {
         statusClass: el("status").className,
         localShown: el("local").style.display === "block",
         failedShown: el("failed").style.display === "block",
+        successShown: el("success").style.display === "block",
         failed: el("failed").textContent,
         firstFailedNodeKept: Boolean(el("failed").children[0] && el("failed").children[0].marked),
         phases: el("local-phases").children.map(li => li.className.replace("phase ", "") + "|" + li.textContent),
@@ -157,6 +158,11 @@ def runs(tmp_path_factory):
     failed = page_mirror_text(_record(
         "failed", _phase("waiting_for_parent", "ok"), _phase("preflight", "failed"),
         _phase("rolling_back", "failed"), **FAILED))
+    # The tray's close of a dead update fails the record without ending the
+    # phase that was running.
+    abandoned = page_mirror_text(_record(
+        "failed", _phase("waiting_for_parent", "ok"), _phase("migrating_settings", "in_progress"),
+        error="the update stopped", recovery="jacked install --force"))
     down = {"do": "ping", "up": False}
     snap = {"do": "snap"}
     scenarios = {
@@ -172,10 +178,13 @@ def runs(tmp_path_factory):
         "failed": {"opened_at": _written_ms(failed) - 1_000,
                    "steps": [down, {"do": "mirror", "text": failed}, snap, {"do": "mark"},
                              {"do": "mirror", "text": failed}, down, snap]},
+        "abandoned": {"opened_at": _written_ms(abandoned) - 1_000,
+                      "steps": [down, {"do": "mirror", "text": abandoned}, snap]},
         "handoff": {"opened_at": _written_ms(healthy) - 1_000,
                     "steps": [down, {"do": "mirror", "text": healthy},
                               {"do": "ping", "up": True}, snap,
-                              {"do": "message", "overall": "in_progress"}, snap]},
+                              {"do": "message", "overall": "in_progress"}, snap,
+                              {"do": "message", "overall": "succeeded"}, snap, down, snap]},
     }
     html = PAGE.read_text(encoding="utf-8")
     script = re.search(r"<script>(.*?)</script>", html, re.DOTALL).group(1)
@@ -241,11 +250,22 @@ def test_a_failed_update_shows_its_recovery_and_keeps_a_selection(runs):
     assert again["firstFailedNodeKept"], "an unchanged mirror rebuilt the failed note"
 
 
+def test_a_phase_abandoned_by_the_tray_does_not_hide_the_recovery(runs):
+    """Only a rollback runs after a failure. Reading any open phase as running
+    told the user to wait for good and hid the one recovery command."""
+    (snap,) = runs["abandoned"]
+    assert "Recovery: jacked install --force" in snap["failed"]
+    assert "not running" in snap["status"]
+
+
 def test_the_live_page_takes_over_only_once_it_reports(runs):
     """An answering port alone may be a different program or a browser error
     page; the local panel gives way only when the restarted /update.html
-    reports in."""
-    answered, reported = runs["handoff"]
+    reports in. The success note belongs to that live page: it must not sit
+    beside the local panel once the service goes away again."""
+    answered, reported, succeeded, died = runs["handoff"]
     assert answered["localShown"] and not answered["iframeShown"]
     assert reported["iframeShown"] and not reported["localShown"]
     assert not reported["headingShown"]
+    assert succeeded["successShown"]
+    assert died["localShown"] and not died["successShown"]

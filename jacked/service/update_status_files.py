@@ -118,8 +118,6 @@ def write_status_files(path: Path, data: dict) -> None:
 
     A failure to write the record raises, as before. A failure to write the
     mirror logs one WARNING (the CLI steps log only warnings) and returns.
-    TypeError is caught too: an older atomic_io already loaded in the same
-    process has no ``retry_budget``.
     """
     atomic_write_text(path, json.dumps(data, indent=2))
     final = data.get("overall") != "in_progress"

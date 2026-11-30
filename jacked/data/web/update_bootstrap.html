@@ -131,7 +131,6 @@
     // survives and the pulse runs smoothly; the counters tick in place.
     let builtFrom = null;
     let counters = [];
-    let mirrorTimer = null;
 
     function makeEl(tag, className, text) {
         const el = document.createElement(tag);
@@ -157,8 +156,13 @@
         return mirror ? mirror.status : null;
     }
 
+    // A failed update still runs only while it rolls back. Any other phase
+    // left in progress was abandoned (the tray's close of a dead update does
+    // not end it) and must not hold back the recovery step for good.
     function isRunning(rec) {
-        return (rec.phases || []).some(p => p && p.status === "in_progress");
+        const live = p => p && p.status === "in_progress" &&
+            (rec.overall === "in_progress" || p.name === "rolling_back");
+        return rec.phases.some(live);
     }
 
     // The clocks stop when nothing runs any more, at the update's last write.
@@ -230,9 +234,9 @@
         failedEl.style.display = showLocal && rec.overall === "failed" ? "block" : "none";
         if (!showLocal) return;
         if (mirror.written_at !== builtFrom) {
-            builtFrom = mirror.written_at;
             buildPhaseList(rec);
             if (rec.overall === "failed") buildFailedNote(rec);
+            builtFrom = mirror.written_at;
         }
         for (const [span, startedAt] of counters) {
             const s = spanSeconds(startedAt, endMs(rec));
@@ -266,8 +270,9 @@
         }
         const age = mirrorAgeMs();
         if (age !== null && age > STALE_MS) {
-            return ["restarting", "No word from the update for " + Math.round(age / 1000) +
-                    "s. It may have stopped; see ~/.claude/jacked-update.log."];
+            // No ticking count: this line is a live region, read out on change.
+            return ["restarting", "No word from the update for over " + STALE_MS / 60000 +
+                    " minutes. It may have stopped; see ~/.claude/jacked-update.log."];
         }
         return ["restarting", "The service is down while the update replaces it. The steps below update live."];
     }
@@ -276,8 +281,9 @@
         const line = statusLine(live);
         statusEl.style.display = line ? "" : "none";
         if (!line) return;
-        statusEl.className = "status " + line[0];
-        statusEl.textContent = line[1];
+        // Write only a change: a screen reader announces every write here.
+        if (statusEl.className !== "status " + line[0]) statusEl.className = "status " + line[0];
+        if (statusEl.textContent !== line[1]) statusEl.textContent = line[1];
     }
 
     function renderHeading(live) {
@@ -308,6 +314,7 @@
         // The frame shows only once the restarted service's page reports in;
         // with no mirror at all, the old behavior: the frame shows on load.
         iframe.style.display = live || (!mirror && iframeLoaded) ? "block" : "none";
+        successEl.style.display = live && iframeReported === "succeeded" ? "block" : "none";
         try {
             renderLocal(live);
         } catch (_) {
@@ -341,7 +348,7 @@
     // written belongs to an earlier update and is ignored.
     window.__jackedUpdateStatus = function (payload) {
         if (!payload || !payload.status || typeof payload.status !== "object") return;
-        if (!Array.isArray(payload.phases)) return;
+        if (!Array.isArray(payload.phases) || !Array.isArray(payload.status.phases)) return;
         const written = Date.parse(payload.written_at);
         if (Number.isNaN(written) || written < OPENED_AT - SAME_UPDATE_SLACK_MS) return;
         mirror = payload;
@@ -349,6 +356,9 @@
 
     let mirrorTag = null;
     function loadMirror() {
+        // The live page owns the view while it reports; the mirror resumes if
+        // the service goes away again.
+        if (liveViewShown()) return;
         // A file:// page cannot fetch a file:// JSON file, but it can load a
         // file:// script. A fresh query each time skips any cached copy.
         if (mirrorTag) mirrorTag.remove();
@@ -385,17 +395,15 @@
         }
     }
 
+    // update.html posts {jackedUpdateOverall: state.overall} after each of
+    // its renders, and the hand-off waits for it. A page from another build
+    // sits in the frame, so the key is a contract between builds: never
+    // rename it (tests/unit/service/test_update_phases.py pins it).
     window.addEventListener("message", function (event) {
         if (event.origin !== BASE) return;
         const d = event.data;
         if (!d || typeof d.jackedUpdateOverall !== "string") return;
         iframeReported = d.jackedUpdateOverall;
-        if (d.jackedUpdateOverall === "succeeded") {
-            successEl.style.display = "block";
-            // The live page owns the end state; the mirror has nothing to add.
-            if (mirrorTimer !== null) clearInterval(mirrorTimer);
-            mirrorTimer = null;
-        }
         render();
     });
 
@@ -403,7 +411,7 @@
     ping();
     loadMirror();
     setInterval(ping, 1000);
-    mirrorTimer = setInterval(loadMirror, 1000);
+    setInterval(loadMirror, 1000);
     </script>
 </body>
 </html>
