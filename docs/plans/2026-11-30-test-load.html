@@ -69,9 +69,9 @@
 <h1>Test load: one full suite at a time, a fair share of cores, fewer and cheaper runs</h1>
 
 <div class="meta">
-  <div class="kv"><span class="k">Status:</span><span class="v"><span class="badge info">part built: the governor and affected are in the next PR</span></span></div>
+  <div class="kv"><span class="k">Status:</span><span class="v"><span class="badge info">built; the measuring and the switches are left to Jack</span></span></div>
   <div class="kv"><span class="k">Date:</span><span class="v">2026-11-30</span></div>
-  <div class="kv"><span class="k">Branch:</span><span class="v">jack_20261130_3, then jack_20261130_4 on top</span></div>
+  <div class="kv"><span class="k">Branch:</span><span class="v">jack_20261130_3 (turn, cap, load, #362), jack_20261130_4 on top (governor, affected)</span></div>
   <div class="kv"><span class="k">Type:</span><span class="v">plan</span></div>
 </div>
 
@@ -130,6 +130,8 @@
 <table>
   <thead><tr><th>Control</th><th>What it does</th><th>What it reaches</th></tr></thead>
   <tbody>
+    <tr><td><code>jacked tests governor on</code> (off by default)</td><td>A PreToolUse hook refuses a subagent's whole-suite run and any <code>--kind full</code> gate, with a fixed reason. Whole suite: the folders a run names, or the folder it starts in, hold at least half of the repository's test files for that runner. A list of files, a filtered run, a suite under 10 files, a network path and <code>jacked tests affected</code> are never refused. It reads heredocs, line continuations, PowerShell's <code>&amp;</code> and Git Bash <code>/c/</code> paths as a shell does. The main session is never refused, and any error allows the call.</td><td>Every subagent test run in Claude Code. Replayed before the review fixes: refuses 154 of 312 past full subagent runs; the review found 17 more that used <code>/c/</code> paths. Proved live on Claude Code 2.1.332.</td></tr>
+    <tr><td><code>jacked tests affected -- CMD</code></td><td>Runs CMD on the test files of its language that import or read the change, one level deep, or under a changed <code>conftest.py</code>. Exit 3 and nothing run when it cannot choose: no base, a changed test configuration or lock file, or half the suite or more.</td><td>Whoever the governor or the gate-cadence rule points at it.</td></tr>
     <tr><td><code>jacked tests cap on</code> (off by default)</td><td>Sets <code>PYTEST_XDIST_AUTO_NUM_WORKERS</code> in settings <code>env</code>: half the logical cores by default (half the performance cores on Apple silicon). <code>jacked uninstall</code> takes back the value it wrote.</td><td>Every <code>pytest -n auto</code> in every Claude Code session on the machine, wrapped or not.</td></tr>
     <tr><td><code>jacked tests run</code> turn (always on)</td><td>One <code>--kind full</code> gate per machine: a second one fails at once with exit 75 and names the holder; <code>--wait</code> waits. When wrapped runs overlap, each gets the cores divided among them (or the cap, when lower); a run alone keeps the runner's default. A lock folder that cannot be used never stops the gate.</td><td>The wrapped runs only (3 of 9,084 so far).</td></tr>
     <tr><td><code>jacked tests load</code></td><td>This report, on any machine, over the last 90 days by default.</td><td>Measurement.</td></tr>
@@ -140,9 +142,8 @@
 
 <h2 id="tasks">Tasks</h2>
 <ul class="tasks">
-  <li><input type="checkbox" disabled> The suite governor (<code>jacked tests governor on</code>, a PreToolUse hook that refuses a subagent's whole-suite run) and <code>jacked tests affected</code> land in the next PR, with the gate-cadence rule line that names them. Their review found shell forms the governor misreads (heredoc bodies, Git Bash <code>/c/</code> paths, PowerShell's <code>&amp;</code>) and an <code>affected -- CMD</code> that can run nothing and exit 0; that PR fixes them first.</li>
   <li><input type="checkbox" disabled> Jack runs <code>python3 scripts/load_replay.py</code> on the MacBook (or <code>jacked tests load</code> after an upgrade) and shares the numbers</li>
-  <li><input type="checkbox" disabled> Jack decides whether to turn on <code>jacked tests cap on</code> (and, after the next PR, the governor) on each machine</li>
+  <li><input type="checkbox" disabled> Jack decides whether to turn on <code>jacked tests cap on</code> and <code>jacked tests governor on</code> on each machine</li>
   <li><input type="checkbox" disabled> <code>/test-diet report</code> on the top project (16.3 h), then on jacked (#346 git spawns); Jack starts it</li>
   <li><input type="checkbox" disabled> A dashboard toggle for the governor and the cap, #363 (features.py is at its size ratchet, so it needs a split first)</li>
   <li><input type="checkbox" disabled> Start-up cost per repository: measure <code>python -X importtime -m pytest --collect-only</code>, then try fewer autoloaded plugins and the venv's Python instead of <code>uv run</code> for repeat targeted runs</li>
