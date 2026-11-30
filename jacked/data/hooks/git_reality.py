@@ -104,6 +104,7 @@ import sys
 
 from jacked.findbin import find_bin
 from jacked import git_guard
+from jacked.git_env import clean_git_env
 from jacked.git_guard import GIT_CONFIG_OVERRIDE_ARGS, guarded_git_env
 from jacked.git_reality_read import (  # RECORD_LIMIT: the docstring above names it here
     RECORD_LIMIT,  # noqa: F401
@@ -241,10 +242,12 @@ def _run(
     Return True. A non-zero exit raises ``GitRealityUnavailable``, or
     returns False when ``required`` is False. A consumer that stopped the
     read (output over its limit, or not in the expected shape) raises
-    ``GitRealityUnavailable``. ``env`` replaces ``os.environ``. A timeout or
-    an OS error goes up to ``emit_git_reality``, which turns it into "".
+    ``GitRealityUnavailable``. ``env`` replaces ``os.environ``; either one
+    loses the variables that select a repository (``jacked.git_env``), so
+    ``-C <cwd>`` selects it. A timeout or an OS error goes up to
+    ``emit_git_reality``, which turns it into "".
     """
-    env = dict(os.environ if env is None else env)
+    env = clean_git_env(env)
     env["GIT_OPTIONAL_LOCKS"] = "0"
     try:
         code = git_guard.run_git(

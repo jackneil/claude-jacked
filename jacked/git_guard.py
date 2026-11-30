@@ -20,9 +20,11 @@ Two parts close those paths:
 chunks, so a huge commit message or a huge config never sits in memory
 whole, and the whole call ends within its timeout.
 
-Calls into the jacked memory vault do not use this module: the vault is a
-repository that jacked owns, and its sync needs remote access, which
-``protocol.allow=never`` closes.
+Calls into the jacked memory vault do not use the ``-c`` overrides: the
+vault is a repository that jacked owns, and its sync needs remote access,
+which ``protocol.allow=never`` closes. Each git call, a vault call too,
+starts from ``jacked.git_env.clean_git_env``, so a variable that a git hook
+exports (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE) cannot select a repository.
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ import time
 from collections.abc import Mapping
 from typing import Protocol
 
+from jacked.git_env import clean_git_env
 from jacked.winproc import NO_WINDOW
 
 logger = logging.getLogger(__name__)
@@ -263,16 +266,17 @@ def guarded_git_env(
 ) -> dict[str, str] | None:
     """Return the environment for a git read in ``cwd``, or None.
 
-    The environment is ``base_env`` (default ``os.environ``) with
-    ``GIT_OPTIONAL_LOCKS=0`` and the overrides for every filter driver of the
-    config. The driver list comes from one ``git config`` call, with the
+    The environment is ``base_env`` (default ``os.environ``) without the
+    variables that select a repository (``jacked.git_env.clean_git_env``),
+    with ``GIT_OPTIONAL_LOCKS=0`` and the overrides for every filter driver
+    of the config. The driver list comes from one ``git config`` call, with the
     ``-c`` overrides and without the filter environment. None means that the
     drivers cannot be read (git failed, timed out, cannot start, or printed
     more than ``OUTPUT_LIMIT`` bytes, so the list can be incomplete). Then the
     caller must not run a read that can use a filter. This function never
     raises; the reason goes to the DEBUG log.
     """
-    env = dict(os.environ if base_env is None else base_env)
+    env = clean_git_env(base_env)
     env["GIT_OPTIONAL_LOCKS"] = "0"
     out = Capture()
     try:

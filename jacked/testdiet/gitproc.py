@@ -24,6 +24,7 @@ from pathlib import Path
 
 from jacked import git_guard
 from jacked.findbin import find_bin
+from jacked.git_env import clean_git_env
 from jacked.public_errors import describe
 from jacked.testdiet.model import git_name
 
@@ -78,7 +79,10 @@ def git(cwd: Path, *args: str, env: Mapping[str, str] | None = None,
     """Run git in ``cwd`` and return the exit code and the output.
 
     Each call has ``GIT_OPTIONAL_LOCKS=0``, so a read never writes the real
-    index. A git that cannot start raises ``TreeError``. ``stderr`` is a
+    index. The inherited environment loses the variables that select a
+    repository (``jacked.git_env``), so ``-C <cwd>`` selects it; ``env`` is
+    added after that, so a caller can still give an index or an object
+    folder for one call. A git that cannot start raises ``TreeError``. ``stderr`` is a
     binary file for the error text of git; with no value it is discarded.
     ``stdin`` is a binary file that git reads; with no value it is empty.
     """
@@ -134,7 +138,7 @@ def git_buffer(cwd: Path, *args: str, env: Mapping[str, str] | None = None,
     binary = git_program()
     if binary is None:
         raise GitMissing("git is not installed: no git program is on PATH")
-    full_env = dict(os.environ)
+    full_env = clean_git_env()
     full_env.update(env or {})
     full_env["GIT_OPTIONAL_LOCKS"] = "0"
     out = _All()

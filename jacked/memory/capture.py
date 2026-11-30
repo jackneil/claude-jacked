@@ -34,6 +34,7 @@ from datetime import datetime
 from pathlib import Path
 
 from jacked.findbin import find_bin, require_bin
+from jacked.git_env import clean_git_env
 from jacked.git_guard import GIT_CONFIG_OVERRIDE_ARGS
 from jacked.memory import vault as vault_mod
 from jacked.memory.sanitize import FENCE, fence_safe
@@ -765,14 +766,12 @@ def current_branch(cwd: str) -> str:
     try:
         proc = subprocess.run(
             [require_bin("git"), "-C", str(cwd), *GIT_CONFIG_OVERRIDE_ARGS, "branch", "--show-current"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            timeout=_GIT_TIMEOUT, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=_GIT_TIMEOUT,
+            stdin=subprocess.DEVNULL, env=clean_git_env(),  # -C selects the repo, not an inherited GIT_DIR
         )
     except (OSError, subprocess.SubprocessError):
         return "-"
-    if proc.returncode != 0:
-        return "-"
-    return vault_mod.one_line(proc.stdout) or "-"
+    return (vault_mod.one_line(proc.stdout) or "-") if proc.returncode == 0 else "-"
 
 
 # --------------------------------------------------------------------------- #

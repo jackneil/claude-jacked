@@ -1,7 +1,9 @@
 """The git reads of merge capture: the merge list, the changed files, the trailers.
 
 Every call runs ``git -C <repo>`` with the shared ``-c`` overrides
-(``jacked.git_guard``), because the repository config is not trusted. The
+(``jacked.git_guard``), because the repository config is not trusted, and
+with no inherited variable that selects a repository (``jacked.git_env``),
+because the post-merge hook that runs this code gets GIT_DIR from git. The
 output is bytes, decoded as UTF-8 with no newline translation, and records
 split at LF only, so a CR inside a commit subject or a trailer value stays
 in its value. A launch failure, a timeout or a non-zero exit gives None
@@ -10,12 +12,12 @@ in its value. A launch failure, a timeout or a non-zero exit gives None
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 from pathlib import Path
 
 from jacked import git_guard
 from jacked.findbin import require_bin
+from jacked.git_env import clean_git_env
 from jacked.memory.trailers import TRAILER_KEYS, cap_trailers, parse_trailers
 
 logger = logging.getLogger(__name__)
@@ -65,7 +67,7 @@ def git(repo: Path, args: list[str]) -> str | None:
     try:
         code = git_guard.run_git(
             [require_bin("git"), "-C", str(repo), *git_guard.GIT_CONFIG_OVERRIDE_ARGS, *args],
-            name=args[0], env=os.environ, timeout=GIT_TIMEOUT, consumer=out,
+            name=args[0], env=clean_git_env(), timeout=GIT_TIMEOUT, consumer=out,
         )
     except (OSError, subprocess.SubprocessError):
         return None

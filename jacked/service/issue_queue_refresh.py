@@ -62,6 +62,7 @@ from jacked.api.loop_switches import next_tick
 from jacked.atomic_io import atomic_write_text
 from jacked.data.hooks.issue_queue import STALE_AFTER, cache_path, kept_issue, repo_slug
 from jacked.findbin import find_bin
+from jacked.git_env import clean_git_env
 from jacked.git_guard import GIT_CONFIG_OVERRIDE_ARGS
 from jacked.issue_labels import QUEUE_LABEL_NAMES
 from jacked.memory.vault import one_line
@@ -208,10 +209,11 @@ def _origin_url(git: str, path: str) -> str:
     """The ``origin`` URL of the repo at ``path``.
 
     The call carries the shared ``-c`` overrides (``jacked.git_guard``) like
-    every git call in a checkout that can be untrusted, and takes no
-    optional lock.
+    every git call in a checkout that can be untrusted, takes no optional
+    lock, and has no inherited variable that selects a repository
+    (``jacked.git_env``), so ``-C path`` selects it.
     """
-    env = dict(os.environ)
+    env = clean_git_env()
     env["GIT_OPTIONAL_LOCKS"] = "0"
     proc = _run([git, "-C", path, *GIT_CONFIG_OVERRIDE_ARGS, "remote", "get-url", "origin"], env=env)
     if proc.returncode != 0:
