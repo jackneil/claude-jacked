@@ -74,12 +74,18 @@ def test_affected_lists_the_tests_that_import_or_read_a_change_since_the_base(re
     assert result.stderr.splitlines() == ["jacked tests: 4 changed files, 5 affected test files"]
 
 
-def test_affected_with_no_origin_head_counts_only_the_changes_since_head(repo):
+def test_affected_with_no_origin_head_uses_origin_main_else_only_the_changes_since_head(repo):
     result = _invoke()
     assert result.exit_code == 0, result.stderr
-    # The committed change of pkg/sub/mod.py is not seen, so its importers are not listed.
+    # No remote branch at all: the committed change of pkg/sub/mod.py is not seen, so its importers are not listed.
     assert result.stdout.splitlines() == ["tests/test_gone.py", "tests/test_new.py", "tests/test_reads.py"]
     assert "origin/HEAD does not exist" in result.stderr
+
+    # A clone with origin/main but no origin/HEAD (a clone made before the remote had a default branch).
+    git(repo, "update-ref", "refs/remotes/origin/main", "main")
+    result = _invoke()
+    assert len(result.stdout.splitlines()) == 5 and "tests/test_import.py" in result.stdout
+    assert "does not exist" not in result.stderr
 
 
 def test_affected_refuses_a_base_that_is_not_a_commit(repo):

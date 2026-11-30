@@ -3,8 +3,9 @@
 The change is every file that differs between the merge base of HEAD and a
 base ref and the work tree: commits, changes that are not committed (a
 deleted file too) and untracked files that git does not ignore. With no
-``--base`` the ref is ``origin/HEAD``; when it does not exist, the change is
-the work tree against HEAD only.
+``--base`` the ref is ``origin/HEAD``, else ``origin/main``, else
+``origin/master``; when none exists, the change is the work tree against
+HEAD only.
 
 A test file is affected when one of these holds, one level deep (a test of
 a module that imports a changed module is not listed):
@@ -38,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 #: The name of the default base in the output.
 DEFAULT_NAME = "origin/HEAD"
+#: The default bases to try, in order, when origin/HEAD does not exist.
+_FALLBACK_REFS = ("refs/remotes/origin/main", "refs/remotes/origin/master")
 _TEST_NAME_RE = re.compile(r"test_.*\.py|.*_test\.py|.+\.(?:test|spec)\.(?:js|jsx|ts|tsx|mjs|cjs)|.*_test\.go")
 _JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
 #: A dotted name that starts a run of name characters and dots (so ``x.pkg.mod`` never gives ``pkg.mod``).
@@ -252,7 +255,9 @@ def base_commit(top: Path, base: str | None) -> tuple[str, str | None]:
     head = tree.rev(top, "HEAD^{commit}")
     if head is None:
         raise AffectedError("the current branch has no commit, so every test file is new: run every test")
-    tip = tree.rev(top, f"{base or DEFAULT_BRANCH_REF}^{{commit}}")
+    # A clone made before its remote had a default branch has no origin/HEAD: try the usual names.
+    candidates = [base] if base is not None else [DEFAULT_BRANCH_REF, *_FALLBACK_REFS]
+    tip = next((found for found in (tree.rev(top, f"{ref}^{{commit}}") for ref in candidates) if found), None)
     if tip is None:
         if base is not None:
             raise AffectedError(f"the base {base!r} is not a commit of this repository")
