@@ -1,5 +1,5 @@
-"""The ``jacked tests`` command group: run, record, seen, profile, history, prune, loss, ledger, collect, ids, covdiff
-and report.
+"""The ``jacked tests`` command group: run, record, seen, profile, history, prune, loss, ledger, collect, ids, covdiff,
+report and load.
 
 ``jacked.cli`` adds this group to ``main``. Each command imports its module
 inside the function, so ``jacked --help`` does not load the recorder.
@@ -456,3 +456,8 @@ def report_command(ctx, ledger_path, after, out):
     from jacked.testdiet import diet_report_command as _report
 
     ctx.exit(_report.report_command(ledger_path, after, out))
+
+
+from jacked.testdiet.load_command import load_command  # noqa: E402  (a small module: click only)
+
+recorder_group.add_command(load_command)

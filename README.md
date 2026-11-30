@@ -754,6 +754,7 @@ jacked tests collect --runner pytest -- uv run python -m pytest --collect-only -
 jacked tests ids --before REF --after REF --ledger docs/test-diet/2026-11-27-trim/ledger.json --batch 1   # checks one batch
 jacked tests covdiff --before "$COV/base.xml" --before-commit REV --after "$COV/final.xml" --after-commit REV --ledger docs/test-diet/2026-11-27-trim/ledger.json   # writes the coverage block; COV is a folder outside the work tree
 jacked tests report --ledger docs/test-diet/2026-11-27-trim/ledger.json --after RUN_ID --out docs/test-diet/2026-11-27-trim/report.html   # writes the HTML report
+jacked tests load --since 2026-09-01   # where the test time of the agent sessions on this machine goes
 ```
 
 `jacked tests run` returns the exit code of the gate command. A recorder error never changes it. An argument that holds `{junit}` gets the path of a private report file. For a runner that writes its report at a fixed path, give that path with `run --junit GLOB`. A run with no report cannot prove a tree, and `run` says so before the gate starts. After each record, `run` prints the run ID, the verdict and the time of the recorder itself. `seen` matches the tree hash (with the changes that are not committed), the command as you typed it, the folder that the gate ran in and the machine. Run `seen` in the folder where the gate runs. It never compares the times of two machines. When no run proves the tree, `seen` names the nearest record and what to do. Ctrl-C before the gate starts gives exit 130, and jacked records nothing. A run that Ctrl-C stopped during or after the gate never proves a tree.
@@ -815,6 +816,8 @@ jacked tests report --ledger docs/test-diet/2026-11-27-trim/ledger.json --after 
 - `report --after RUN_ID` is the final gate: a run that proves its tree, with the gate command, the folder and the machine of the baseline run, on the after tree of the last batch. With no `report --after`, the report compares no times.
 - A saving counts only when the touched tests get faster than a control by more than the noise of the repeat runs, and the run total falls by more than the noise too. The control is each test in no row and in a file that the branch did not change. A cost that moved to a kept test is not a saving. Else the report says "not measurable".
 - `report` refuses a ledger or a value that holds a private value of this machine, and the line names the field.
+
+`jacked tests load [--since YYYY-MM-DD] [--longest N]` shows where the test time of the Claude Code sessions on this machine goes: hours by session or subagent and by full or targeted run, the time outside the runner's own clock, and how often runs overlapped. It reads the session transcripts, so it also counts the runs that `jacked tests run` did not wrap. It prints numbers only; `load --longest N` adds the longest runs with their commands.
 
 To use the recorder in a gate script and keep the script working with an older jacked, use this gate line. When the `tests` group is not there, it runs the bare command and prints one line:
 

@@ -190,6 +190,7 @@ jacked tests collect --runner NAME -- LISTCMD...
 jacked tests ids --before REF --after REF --ledger PATH --batch N
 jacked tests covdiff --before XML --before-commit REV --after XML --after-commit REV --ledger PATH [--before-report-root PATH] [--after-report-root PATH]
 jacked tests report --ledger PATH [--after RUN_ID] --out PATH
+jacked tests load [--since YYYY-MM-DD] [--projects PATH] [--longest N]
 ```
 
 - `jacked tests run` runs CMD, records the run, and returns the exit code of CMD. A recorder error never changes that code. The one exception is `--strict`: it gives exit 1 when the gate returns 0 and the report holds failures. `--strict` needs a git work tree: outside one, `run` reads no report and records nothing, so the exit code is the code of the gate. When CMD cannot start, the exit code is 127. When signal N stops CMD, the exit code is 128 plus N. A SIGTERM or a SIGHUP to `run` goes on to CMD. Under `nohup`, SIGHUP stays ignored for CMD, as with `nohup CMD`. Put the options before CMD. Put `--` between the options and CMD.
@@ -378,6 +379,10 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
   - A change of the touched tests is a saving only when two rules hold. Its ratio is below the ratio of the control by more than the noise. The run total (the test seconds of the run) also falls by more than the noise, so a cost that moved to a kept test is not a saving. Else the report says "not measurable", with the reason. With no noise measure, a saving is not measurable.
   - `report` refuses a ledger with a problem of its fields, and a ledger or a report value that holds a private value of this machine. The line names the field. It also refuses a coverage block whose trees are not the trees of the chain: run `covdiff` again.
   - `report` refuses an `--out` in the folder of the ledger other than its `report.html`, because the ledger, `baseline.json` and the files of `proofs/` are the tracked evidence. It also refuses an existing file that `report` did not write. It gives exit 1, prints one line, and writes nothing.
+- `jacked tests load [--since YYYY-MM-DD] [--projects PATH] [--longest N]` shows where the test time of the Claude Code sessions on this machine goes. It reads the session transcripts in `~/.claude/projects` (the sessions and their subagents), not the history store, so it also counts the runs that `jacked tests run` did not wrap.
+  - A command counts as a test run only when a runner is the program that one of its segments starts. A command that only names a runner (`grep pytest`, a commit message, `jacked tests seen`) is not a run.
+  - It prints the hours by who ran the tests (a session or a subagent) and by size (full or targeted), the full runs by length, the time outside the runner's own clock, how often two runs overlapped, and the projects with the most test time. A run is full when it ran at least half of the largest test count of its project and runner.
+  - It prints numbers only. `--longest N` adds the N longest runs with their commands, and a command can hold a path.
 
 ### Where the history is
 
