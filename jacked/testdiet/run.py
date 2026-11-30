@@ -90,8 +90,8 @@ def run_gate(argv: Sequence[str], *, cwd: Path, junit: Sequence[str] = (), input
     recorded. ``strict`` returns 1 for a conflict. A SIGTERM or a SIGHUP at
     any point goes to the gate while it runs; after it stops, the recorder
     skips its remaining steps, still writes the record, and removes its
-    temporary folders. ``child`` sets the environment and the priority of
-    the gate (``jacked tests run`` passes its machine turn).
+    temporary folders. ``child`` sets the environment of the gate
+    (``jacked tests run`` passes its machine turn).
     """
     argv = [str(arg) for arg in argv]
     if not argv:

@@ -6,7 +6,7 @@ the standard library and Python 3.10 or newer, so it runs from a plain clone.
 
 Usage::
 
-    python3 scripts/test_load_replay.py [projects dir] [--since YYYY-MM-DD] [--longest N]
+    python3 scripts/load_replay.py [projects dir] [--since YYYY-MM-DD] [--longest N]
 """
 
 from __future__ import annotations
@@ -23,7 +23,8 @@ from jacked.testdiet import load  # noqa: E402  (the checkout goes on the path f
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("root", nargs="?", default=str(load.default_projects_dir()))
-    parser.add_argument("--since", default="2026-09-01")
+    parser.add_argument("--since", type=load.check_since, default=load.default_since(),
+                        help=f"default: {load.DEFAULT_DAYS} days ago")
     parser.add_argument("--longest", type=int, default=0, help="also list the N longest runs (commands can hold paths)")
     args = parser.parse_args()
     for line in load.report_lines(load.collect(Path(args.root), args.since), args.longest):

@@ -1,22 +1,25 @@
-"""One full gate at a time on a machine, and a fair share of the cores for every wrapped run.
+"""One full gate at a time on a machine, and a fair share of the cores when wrapped runs overlap.
 
 ``jacked tests run`` takes a turn before it starts the gate:
 
-- Every run holds a lock file of its own in ``~/.claude/jacked-tests/`` while
-  it runs, so a run can count the others. A lock dies with its process, so a
-  crash never leaves a run counted.
-- A ``--kind full`` run also takes the machine's full-gate lock. When another
-  full gate holds it, the run waits up to ``wait`` seconds and then fails
-  fast (exit 75) with a line that names the holder. It never blocks past the
-  time limit of an agent's shell call, which would make agents retry in a
-  storm.
-- When ``PYTEST_XDIST_AUTO_NUM_WORKERS`` is not set, the gate gets it: the
-  performance cores divided by the wrapped runs active now. pytest-xdist
-  reads it for ``-n auto`` and ``-n logical``.
+- A ``--kind full`` run first takes the machine's full-gate lock. When
+  another full gate holds it, the run waits up to ``wait`` seconds and then
+  fails fast (exit 75) with a line that names the holder. It never blocks
+  past the time limit of an agent's shell call, which would make agents retry
+  in a storm.
+- Every run then holds a lock file of its own in ``~/.claude/jacked-tests/``
+  while it runs, so a run can count the others. A lock dies with its process,
+  so a crash never leaves a run counted, and the next run removes the file.
+- When other wrapped runs are active, the gate gets
+  ``PYTEST_XDIST_AUTO_NUM_WORKERS``: the cores divided among the active runs,
+  or the value already set when that is lower. pytest-xdist reads it for
+  ``-n auto`` and ``-n logical``. A run alone keeps the runner's own default.
 - The gate gets ``JACKED_TESTS_GATE=1``. A ``jacked tests run`` inside a gate
   (jacked's own tests do this) sees it and takes no turn: the outer run has.
 
-The gate also runs at a low priority (``process.Child.low_priority``).
+The turn is bookkeeping. When its folder or a lock file cannot be used (a
+sandbox that blocks writes to ``~/.claude``, a full disk), the gate runs
+without a turn and one line says so.
 """
 
 from __future__ import annotations
@@ -32,6 +35,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from jacked.public_errors import describe
+from jacked.testdiet.model import emit
+
 #: The marker that a gate is already running in a turn.
 NESTED = "JACKED_TESTS_GATE"
 #: The pytest-xdist variable that sets what ``-n auto`` means.
@@ -39,6 +45,8 @@ WORKERS = "PYTEST_XDIST_AUTO_NUM_WORKERS"
 #: The exit code of a full run that found the slot taken (EX_TEMPFAIL).
 EXIT_BUSY = 75
 _POLL_SECONDS = 1.0
+#: The names a run tries for its own lock file before it runs uncounted.
+_OWN_TRIES = 3
 
 
 class SlotBusy(Exception):
@@ -80,6 +88,20 @@ def fair_share(cores: int, others: int) -> int:
     return max(1, cores // (1 + others))
 
 
+def share(current: str | None, others: int) -> int:
+    """The workers of a run that overlaps ``others`` wrapped runs: its fair share, or ``current`` when lower.
+
+    ``current`` is the value already set (a cap in the settings env, or the user's own).
+
+    >>> share("1", 3), share("not a number", 3) == fair_share(performance_cores(), 3)
+    (1, True)
+    """
+    fair = fair_share(performance_cores(), others)
+    if current and current.strip().isdigit() and int(current) > 0:
+        return min(fair, int(current))
+    return fair
+
+
 class _FileLock:
     """An exclusive lock on byte 0 of a file, taken without waiting. It dies with the process."""
 
@@ -88,6 +110,7 @@ class _FileLock:
         self.handle = None
 
     def try_lock(self) -> bool:
+        """Lock without waiting: False when another handle holds the lock. A file that cannot be opened raises."""
         handle = open(self.path, "a+b")  # noqa: SIM115 (held for the life of the lock)
         try:
             if sys.platform == "win32":
@@ -120,18 +143,30 @@ class _FileLock:
         self.handle = None
 
 
-def active_runs(folder: Path, own: Path) -> int:
+def _unlink(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass  # another run has it open (Windows): a later run removes it
+
+
+def active_runs(folder: Path, own: Path | None) -> int:
     """The wrapped runs of other processes that are running now. A run file whose lock is free is stale and goes."""
     count = 0
     for path in folder.glob("run-*.lock"):
         if path == own:
             continue
         probe = _FileLock(path)
-        if probe.try_lock():
-            probe.release()
-            path.unlink(missing_ok=True)
-        else:
+        try:
+            free = probe.try_lock()
+        except OSError:
+            count += 1  # it cannot be opened now: another run is creating or removing it
+            continue
+        if not free:
             count += 1
+            continue
+        probe.release()
+        _unlink(path)
     return count
 
 
@@ -148,10 +183,15 @@ def _holder_line(folder: Path) -> str:
 def _take_full(folder: Path, wait: float, where: str) -> _FileLock:
     lock = _FileLock(folder / "full.lock")
     deadline = time.monotonic() + max(0.0, wait)
+    told = False
     while not lock.try_lock():
         if time.monotonic() >= deadline:
-            raise SlotBusy(f"the full-gate slot of this machine is taken by {_holder_line(folder)}. Run the "
-                           "tests of your change now (jacked tests affected -- CMD), or give --wait SECONDS.")
+            raise SlotBusy(f"the full-gate slot of this machine is taken by {_holder_line(folder)}. Run the gate "
+                           "again with --wait SECONDS to wait for it, and give the shell call that much more time.")
+        if not told:
+            emit(f"the full-gate slot of this machine is taken by {_holder_line(folder)}. The run waits up to "
+                 f"{wait:g} s for it.")
+            told = True
         time.sleep(_POLL_SECONDS)
     record = {"pid": os.getpid(), "folder": where, "started": datetime.now(timezone.utc).isoformat()}
     try:
@@ -161,12 +201,42 @@ def _take_full(folder: Path, wait: float, where: str) -> _FileLock:
     return lock
 
 
+def _release_full(folder: Path, lock: _FileLock) -> None:
+    _unlink(folder / "full.json")  # first, so a line never names a holder that is gone
+    lock.release()
+
+
+def _own_lock(folder: Path) -> _FileLock | None:
+    """This run's lock file. Another run's probe can lock a new file first: then a new name, a few times."""
+    for _ in range(_OWN_TRIES):
+        lock = _FileLock(folder / f"run-{os.getpid()}-{secrets.token_hex(4)}.lock")
+        if lock.try_lock():
+            return lock
+    return None
+
+
+def _enter(folder: Path, kind: str | None, wait: float, where: str) -> tuple[_FileLock | None, _FileLock | None, int]:
+    """Take the slot (a full run), then the run's own lock; count the others. Raises OSError or ``SlotBusy``."""
+    folder.mkdir(parents=True, exist_ok=True)
+    full = _take_full(folder, wait, where) if kind == "full" else None
+    try:
+        own = _own_lock(folder)
+        others = active_runs(folder, own.path if own else None)
+    except BaseException:
+        if full is not None:
+            _release_full(folder, full)
+        raise
+    return full, own, others
+
+
 @contextmanager
 def machine_turn(kind: str | None, wait: float, where: str) -> Iterator[dict[str, str]]:
     """Take this run's turn; yield the environment of the gate. Raises ``SlotBusy`` for a taken full slot.
 
     ``where`` names the run's folder in the holder record. Inside a gate
-    (``JACKED_TESTS_GATE`` set) nothing is taken and the environment is as it is.
+    (``JACKED_TESTS_GATE`` set) nothing is taken and the environment is as it
+    is. A turn that cannot be taken (an ``OSError``) yields the environment
+    with the marker set and nothing held.
     """
     env = dict(os.environ)
     if env.get(NESTED):
@@ -174,21 +244,19 @@ def machine_turn(kind: str | None, wait: float, where: str) -> Iterator[dict[str
         return
     env[NESTED] = "1"
     folder = turn_dir()
-    folder.mkdir(parents=True, exist_ok=True)
-    own = _FileLock(folder / f"run-{os.getpid()}-{secrets.token_hex(4)}.lock")
-    own.try_lock()
-    full = None
     try:
-        if kind == "full":
-            full = _take_full(folder, wait, where)
-        if WORKERS not in env:
-            env[WORKERS] = str(fair_share(performance_cores(), active_runs(folder, own.path)))
+        full, own, others = _enter(folder, kind, wait, where)
+    except OSError as exc:
+        emit(f"the run takes no machine turn: the folder {str(folder)!r} cannot be used ({describe(exc)}). "
+             "The gate runs without one.")
+        full, own, others = None, None, 0
+    if others:
+        env[WORKERS] = str(share(env.get(WORKERS), others))
+    try:
         yield env
     finally:
         if full is not None:
-            full.release()
-        own.release()
-        try:
-            own.path.unlink(missing_ok=True)
-        except OSError:
-            pass  # another run is probing it: it removes a free run file itself
+            _release_full(folder, full)
+        if own is not None:
+            own.release()
+            _unlink(own.path)

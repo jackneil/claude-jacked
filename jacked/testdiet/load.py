@@ -16,7 +16,7 @@ under ``~/.claude/projects`` (the main sessions and their subagents):
 
 The report holds numbers only. Commands appear only with ``longest``, and
 they can hold paths. The module uses the standard library only, so
-``scripts/test_load_replay.py`` can run it from a checkout.
+``scripts/load_replay.py`` can run it from a checkout.
 """
 
 from __future__ import annotations
@@ -25,10 +25,17 @@ import json
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from jacked.testdiet.runners import is_parallel, runs_in
+
+#: The window of the report when no --since is given.
+DEFAULT_DAYS = 90
+#: A run is full when it ran this share of the largest count of its project and runner...
+FULL_SHARE = 0.5
+#: ...and that largest count is at least this: a suite this small has no targeted runs worth telling apart.
+MIN_SUITE = 50
 
 _PYTEST = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)\b[^\n]*? in ([\d.]+)s")
 _COUNTS = re.compile(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)\b")
@@ -169,7 +176,7 @@ def _size(timed: list[dict]) -> None:
         if run["tests"] is None:
             run["size"] = "full?" if run["bg"] else "unknown"
         else:
-            run["size"] = "full" if top >= 50 and run["tests"] >= 0.5 * top else "targeted"
+            run["size"] = "full" if top >= MIN_SUITE and run["tests"] >= FULL_SHARE * top else "targeted"
 
 
 def hours(runs: list[dict]) -> float:
@@ -290,3 +297,29 @@ def _projects(timed: list[dict]) -> list[str]:
 def default_projects_dir() -> Path:
     """``~/.claude/projects``: where Claude Code keeps the session transcripts."""
     return Path.home() / ".claude" / "projects"
+
+
+def default_since(today: date | None = None) -> str:
+    """The first day of the default window: ``DEFAULT_DAYS`` before ``today``.
+
+    >>> default_since(date(2026, 11, 30))
+    '2026-09-01'
+    """
+    return ((today or date.today()) - timedelta(days=DEFAULT_DAYS)).isoformat()
+
+
+def check_since(value: str) -> str:
+    """``value`` when it is a date written YYYY-MM-DD; else ValueError, because a string compare would drop every run.
+
+    >>> check_since("2026-09-01")
+    '2026-09-01'
+    >>> check_since("2026-9-1")
+    Traceback (most recent call last):
+    ValueError: give the date as YYYY-MM-DD, not '2026-9-1'
+    """
+    try:
+        if date.fromisoformat(value).isoformat() == value:
+            return value
+    except ValueError:
+        pass
+    raise ValueError(f"give the date as YYYY-MM-DD, not {value!r}")

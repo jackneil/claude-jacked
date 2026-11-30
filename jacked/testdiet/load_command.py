@@ -7,9 +7,21 @@ from pathlib import Path
 import click
 
 
+def _since_option(ctx, param, value):
+    """Refuse a date that is not YYYY-MM-DD (usage error, exit 2): it would silently count no run."""
+    from jacked.testdiet import load as _load
+
+    if value is None:
+        return _load.default_since()
+    try:
+        return _load.check_since(value)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc)) from exc
+
+
 @click.command(name="load")
-@click.option("--since", default="2026-09-01", show_default=True, metavar="YYYY-MM-DD",
-              help="Count the runs from this date.")
+@click.option("--since", default=None, callback=_since_option, metavar="YYYY-MM-DD",
+              help="Count the runs from this date. Default: the last 90 days.")
 @click.option("--projects", "projects", type=click.Path(file_okay=False, path_type=Path), default=None,
               help="The transcript folder. Default: ~/.claude/projects.")
 @click.option("--longest", type=click.IntRange(min=0), default=0,

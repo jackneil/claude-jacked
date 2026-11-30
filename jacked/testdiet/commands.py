@@ -79,25 +79,30 @@ def run_command(ctx, junit, inputs, kind, label, runner, strict, wait, command):
 
     Usage: jacked tests run [OPTIONS] -- CMD... An argument that holds {junit}
     gets the path of a private report file. One full gate runs at a time on a
-    machine; every gate gets a fair share of the cores and a low priority.
+    machine; a gate gets a fair share of the cores when other wrapped runs are active.
     """
     import os as _os
 
     from jacked.testdiet import run as _run
     from jacked.testdiet import turn as _turn
-    from jacked.testdiet.process import GATE
+    from jacked.testdiet.process import EXIT_INTERRUPTED, GATE
 
     if not command:
         raise click.UsageError("give the gate command after --")
     cwd = Path(_os.getcwd())
+    code = None
     try:
         with _turn.machine_turn(kind, wait, cwd.name) as env:
-            child = dataclasses.replace(GATE, env=env, low_priority=True)
-            code = _run.run_gate(list(command), cwd=cwd, junit=junit, inputs=inputs,
-                                 kind=kind, label=label, runner=runner, strict=strict, child=child)
+            code = _run.run_gate(list(command), cwd=cwd, junit=junit, inputs=inputs, kind=kind, label=label,
+                                 runner=runner, strict=strict, child=dataclasses.replace(GATE, env=env))
     except _turn.SlotBusy as busy:
         _model.emit(str(busy))
         code = _turn.EXIT_BUSY
+    except KeyboardInterrupt:
+        if code is None:  # during the wait for the slot: run_gate handles an interrupt once it has started
+            _model.emit("the run got an interrupt before the gate started. The gate did not run, and the run "
+                        "is not recorded.")
+            code = EXIT_INTERRUPTED
     ctx.exit(code)
 
 
