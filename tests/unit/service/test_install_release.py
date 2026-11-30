@@ -436,9 +436,16 @@ class TestNoManifestIsNotProofOfRelease:
             return world.port_free
 
         monkeypatch.setattr(ir, "is_port_available", frees_on_third_probe)
-        result, clock = world.release(timeout=5)
+        lines: list[str] = []
+        result, clock = world.release(timeout=5, report=lines.append)
         assert result.exit_code == ir.EXIT_RELEASED
         assert clock.sleeps == 2
+        # A 39 s release logged nothing about what held it (2026-11-30): the
+        # wait names each new reason once, not once per poll, then the release.
+        assert lines == [
+            "waiting 0.0s: the service port is still in use by a jacked service",
+            "released after 0.5s",
+        ]
 
     def test_the_default_port_is_the_service_default(self, tmp_path, monkeypatch):
         from jacked.service import DEFAULT_PORT
@@ -658,6 +665,7 @@ class TestReleaseInstallCommandOptions:
         assert result.exit_code == 0, result.output
         assert seen["port"] == 9123
         assert seen["wait_process"] == TRAY
+        assert callable(seen["report"]), "the batch log would not name what holds the wait"
 
     def test_the_default_port_is_the_service_default(self, tmp_path, monkeypatch):
         from jacked.service import DEFAULT_PORT

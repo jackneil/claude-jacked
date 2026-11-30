@@ -29,10 +29,10 @@ from typing import Optional
 
 from packaging.version import InvalidVersion, Version
 
-from jacked.atomic_io import atomic_write_text
 from jacked.process_identity import creation_id as _creation_id
 from jacked.service import CLAUDE_DIR
 from jacked.service.update_noop import is_unclaimed_preinit
+from jacked.service.update_status_files import page_mirror_path, write_status_files
 
 logger = logging.getLogger(__name__)
 
@@ -171,7 +171,7 @@ def _now_iso() -> str:
 
 
 def _atomic_write(path: Path, data: dict) -> None:
-    atomic_write_text(path, json.dumps(data, indent=2))
+    write_status_files(path, data)
 
 
 def _read_raw(path: Path) -> Optional[dict]:
@@ -974,10 +974,9 @@ def mark_failed(
 
 
 def clear_status(path: Path) -> None:
-    """Delete the status file. Used by the tray's refusal path."""
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        pass
+    """Delete the status file and its page mirror. Used by the tray's refusal path."""
+    for target in (path, page_mirror_path(path)):
+        try:
+            target.unlink()
+        except OSError:
+            pass

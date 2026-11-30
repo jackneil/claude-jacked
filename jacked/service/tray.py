@@ -1493,9 +1493,9 @@ class ServiceRunner:
                 CLAUDE_DIR.mkdir(parents=True, exist_ok=True)
                 progress_path = CLAUDE_DIR / "jacked-update-progress.html"
                 progress_path.write_text(
-                    template.replace("__JACKED_PORT__", str(self.port)),
-                    encoding="utf-8",
-                )
+                    template.replace("__JACKED_PORT__", str(self.port)).replace(
+                        "__JACKED_OPENED_AT__", str(int(time.time() * 1000))),
+                    encoding="utf-8")
                 webbrowser.open(progress_path.as_uri())
             except Exception:
                 # Template missing or unwritable — fall back to the port

@@ -23,7 +23,8 @@ PHASES: list[dict] = [
     # service down (#178i). A failure here is a "warning": the upgrade itself
     # succeeded, and `jacked packs update` retries it.
     {"name": "refreshing_packs", "label": "Refreshing skill packs", "may_warn": True},
-    {"name": "rolling_back", "label": "Rolling back to the previous version"},
+    # Shown only once it happens: a healthy update never advertises a rollback.
+    {"name": "rolling_back", "label": "Rolling back to the previous version", "optional": True},
 ]
 
 PHASE_NAMES: list[str] = [p["name"] for p in PHASES]

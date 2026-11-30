@@ -383,6 +383,18 @@ def _owner_or_refusal(
     return None, None
 
 
+def _report(report: Callable[[str], None] | None, text: str) -> None:
+    """Hand ``text`` to ``report``. A failing report never fails the release.
+
+    >>> _report(lambda text: 1 / 0, "waiting 1.0s: the port is in use")
+    """
+    if report is not None:
+        try:
+            report(text)
+        except Exception:  # noqa: BLE001 - the log line is not the release
+            pass
+
+
 def release_install(
     paths: ServicePaths | None = None,
     *,
@@ -393,11 +405,17 @@ def release_install(
     poll_interval: float = 0.25,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    report: Callable[[str], None] | None = None,
 ) -> ReleaseResult:
     """Stop the owned service and wait until it releases the install.
 
     Use ``stop=False`` to check only: the function then refuses when a live
     service holds the install, and it sends no stop request.
+
+    ``report`` receives one line each time the reason for the wait changes,
+    and one line when the install is free after a wait, each with the
+    seconds waited. The batch logs them, so a slow release names what held
+    it. A ``report`` that raises is ignored.
 
     Use ``port`` for the service port that applies when no manifest exists.
     When a manifest exists, the function uses the port in the manifest.
@@ -445,15 +463,22 @@ def release_install(
         )
 
     failure_code = EXIT_STOPPED_NOT_RELEASED if stopped else EXIT_NOT_STOPPED
-    deadline = clock() + max(0.0, timeout)
+    started = clock()
+    deadline = started + max(0.0, timeout)
     reason: str | None = "the service did not exit"
+    reported: str | None = None
     try:
         while True:
             reason = check()
             if reason is None:
+                if reported is not None:
+                    _report(report, f"released after {clock() - started:.1f}s")
                 if port_check.foreign:
                     success = f"{success} {FOREIGN_PORT_NOTE}"
                 return ReleaseResult(EXIT_RELEASED, success)
+            if reason != reported:
+                _report(report, f"waiting {clock() - started:.1f}s: {reason}")
+                reported = reason
             if clock() >= deadline:
                 break
             sleep(poll_interval)

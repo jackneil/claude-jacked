@@ -7,7 +7,9 @@
     <style>
         /* Served from file:// so it cannot race the dying service; the live
            progress UI lives in the iframe below and self-heals across the
-           update's service downtime. Palette mirrors update.html. */
+           update's service downtime. While no server answers, the local panel
+           shows the phases from the status page mirror (a sibling script the
+           update rewrites on every status write). Palette mirrors update.html. */
         body { font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
                max-width: 900px; margin: 2em auto; padding: 0 1em; color: #e5e7eb;
                background: #0b1020; }
@@ -21,6 +23,27 @@
         .note.success { background: #064e3b; }
         .note.recovery { background: #7f1d1d; }
         .note .row { margin-top: 0.4em; }
+        #local { display: none; }
+        #local .meta { color: #9ca3af; font-size: 0.85em; margin-bottom: 1em; }
+        ol.phases { list-style: none; padding: 0; margin: 0; }
+        li.phase { padding: 0.6em 0.8em; margin: 0.3em 0; border-radius: 6px;
+                   background: #1f2937; display: flex; align-items: center;
+                   gap: 0.7em; }
+        li.phase.ok { background: #064e3b; }
+        li.phase.in_progress { background: #1e3a8a; }
+        li.phase.failed { background: #7f1d1d; }
+        li.phase.warning { background: #78350f; }
+        li.phase.pending { opacity: 0.55; }
+        .elapsed { margin-left: auto; color: #bfdbfe; font-variant-numeric: tabular-nums; }
+        .dot { width: 0.7em; height: 0.7em; border-radius: 50%; display: inline-block;
+               flex: none; }
+        .dot.ok { background: #10b981; }
+        .dot.in_progress { background: #3b82f6; animation: pulse 1s infinite; }
+        .dot.failed { background: #ef4444; }
+        .dot.warning { background: #f59e0b; }
+        .dot.pending { background: #6b7280; }
+        @keyframes pulse { 0%,100% { opacity: 1 } 50% { opacity: 0.3 } }
+        @media (prefers-reduced-motion: reduce) { .dot.in_progress { animation: none; } }
         a.button { display: inline-block; margin-top: 0.7em; padding: 0.5em 1em;
                    background: #2563eb; color: #fff; text-decoration: none;
                    border-radius: 4px; }
@@ -30,7 +53,7 @@
     </style>
 </head>
 <body>
-    <h1>Jacked is updating&hellip;</h1>
+    <h1 id="heading">Jacked is updating&hellip;</h1>
     <div class="status" id="status">Connecting to the update service&hellip;</div>
 
     <div class="note success" id="success">
@@ -38,10 +61,17 @@
         <a class="button" id="dash-link" href="#">Open dashboard</a>
     </div>
 
+    <div class="note recovery" id="failed"></div>
+
     <div class="note recovery" id="recovery">
         <div>The update service hasn't come back after several minutes.</div>
         <div class="row">Check the log at <code>~/.claude/jacked-update.log</code>.</div>
         <div class="row">Then start it manually: <code>jacked service start</code>.</div>
+    </div>
+
+    <div id="local">
+        <div class="meta" id="local-meta"></div>
+        <ol class="phases" id="local-phases"></ol>
     </div>
 
     <iframe id="progress" title="Update progress"></iframe>
@@ -53,11 +83,19 @@
     <script>
     const PORT = __JACKED_PORT__;
     const BASE = "http://127.0.0.1:" + PORT;
+    // When the tray wrote this page (epoch ms). A mirror record that started
+    // before it belongs to an earlier update and is ignored.
+    const OPENED_AT = __JACKED_OPENED_AT__;
+    // The status page mirror, next to this page. jacked.service.update_status_files
+    // writes it and calls the callback below; a test pins both names.
+    const MIRROR_FILE = "jacked-update-status.js";
 
     const statusEl = document.getElementById("status");
     const iframe = document.getElementById("progress");
     const successEl = document.getElementById("success");
+    const failedEl = document.getElementById("failed");
     const recoveryEl = document.getElementById("recovery");
+    const localEl = document.getElementById("local");
 
     document.getElementById("dash-link").href = BASE + "/";
     document.getElementById("direct-link").href = BASE + "/update.html";
@@ -67,8 +105,26 @@
     let iframeShown = false;
     let downSince = null;
     let recoveryShown = false;
+    // The latest mirror payload of THIS update, or null.
+    let mirror = null;
 
     const RECOVERY_AFTER_MS = 5 * 60 * 1000;
+
+    function makeEl(tag, className, text) {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        if (text !== undefined) el.textContent = text;
+        return el;
+    }
+
+    function clearChildren(el) {
+        while (el.firstChild) el.removeChild(el.firstChild);
+    }
+
+    function seconds(fromIso) {
+        const t = Date.parse(fromIso);
+        return Number.isNaN(t) ? null : Math.max(0, Math.round((Date.now() - t) / 1000));
+    }
 
     iframe.addEventListener("load", function () {
         // Only a real load past a set src counts; the blank initial frame
@@ -76,7 +132,7 @@
         if (!iframe.getAttribute("src")) return;
         iframeShown = true;
         iframe.style.display = "block";
-        updateStatus();
+        render();
     });
 
     function reloadIframe() {
@@ -85,20 +141,117 @@
         iframe.setAttribute("src", BASE + "/update.html?ts=" + Date.now());
     }
 
-    function updateStatus() {
-        if (iframeShown && up === true) {
+    // The iframe is the live view once the service answers; until then the
+    // local panel shows what the mirror says.
+    function liveViewShown() {
+        return iframeShown && up === true;
+    }
+
+    function renderStatusLine() {
+        if (liveViewShown()) {
             statusEl.style.display = "none";
             return;
         }
         statusEl.style.display = "";
         if (up === false) {
-            statusEl.textContent =
-                "The service is restarting. This page will reconnect automatically…";
+            statusEl.textContent = mirror
+                ? "The service is down while the update replaces it. The steps below update live."
+                : "The service is restarting. This page will reconnect automatically…";
             statusEl.className = "status restarting";
         } else {
             statusEl.textContent = "Connecting to the update service…";
             statusEl.className = "status";
         }
+    }
+
+    function renderLocal() {
+        const record = mirror && mirror.status;
+        if (!record || liveViewShown()) {
+            localEl.style.display = "none";
+            failedEl.style.display = "none";
+            return;
+        }
+        localEl.style.display = "block";
+
+        const total = seconds(record.started_at);
+        const from = record.from_version ? "v" + record.from_version : "?";
+        const to = record.to_version && record.to_version !== "next"
+            ? "v" + record.to_version : "the latest version";
+        document.getElementById("local-meta").textContent =
+            "From " + from + " → " + to +
+            (total === null ? "" : " • " + total + "s elapsed");
+
+        const byName = {};
+        for (const entry of record.phases || []) byName[entry.name] = entry;
+        const ol = document.getElementById("local-phases");
+        clearChildren(ol);
+        for (const phase of mirror.phases || []) {
+            const entry = byName[phase.name];
+            if (phase.optional && !entry) continue;
+            const status = entry ? entry.status : "pending";
+            const li = makeEl("li", "phase " + status);
+            li.appendChild(makeEl("span", "dot " + status));
+            li.appendChild(makeEl("span", null, phase.label));
+            if (status === "in_progress") {
+                const s = seconds(entry.started_at);
+                if (s !== null) li.appendChild(makeEl("span", "elapsed", s + "s"));
+            }
+            ol.appendChild(li);
+        }
+
+        clearChildren(failedEl);
+        if (record.overall === "failed") {
+            failedEl.appendChild(makeEl("div", null, "The update failed."));
+            if (record.error) {
+                const row = makeEl("div", "row");
+                row.appendChild(makeEl("b", null, "Error: "));
+                row.appendChild(document.createTextNode(record.error));
+                failedEl.appendChild(row);
+            }
+            if (record.recovery) {
+                const row = makeEl("div", "row");
+                row.appendChild(makeEl("b", null, "Recovery: "));
+                row.appendChild(makeEl("code", null, record.recovery));
+                failedEl.appendChild(row);
+            }
+            failedEl.style.display = "block";
+        } else {
+            failedEl.style.display = "none";
+        }
+    }
+
+    function renderHeading() {
+        const failed = !liveViewShown() && mirror && mirror.status &&
+            mirror.status.overall === "failed";
+        document.getElementById("heading").textContent =
+            failed ? "Jacked update failed" : "Jacked is updating…";
+    }
+
+    function render() {
+        renderStatusLine();
+        renderLocal();
+        renderHeading();
+    }
+
+    // The mirror script calls this. A record that started before this page
+    // was written is an earlier update's and is ignored.
+    window.__jackedUpdateStatus = function (payload) {
+        const record = payload && payload.status;
+        if (!record || typeof record !== "object") return;
+        const started = Date.parse(record.started_at);
+        if (Number.isNaN(started) || started < OPENED_AT - 5000) return;
+        mirror = payload;
+    };
+
+    let mirrorTag = null;
+    function loadMirror() {
+        // A file:// page cannot fetch a file:// JSON file, but it can load a
+        // file:// script. A fresh query each time skips any cached copy.
+        if (mirrorTag) mirrorTag.remove();
+        mirrorTag = document.createElement("script");
+        mirrorTag.src = MIRROR_FILE + "?ts=" + Date.now();
+        mirrorTag.onload = render;
+        document.head.appendChild(mirrorTag);
     }
 
     function handleUp() {
@@ -114,7 +267,7 @@
             up = true;
             reloadIframe();
         }
-        updateStatus();
+        render();
     }
 
     function handleDown() {
@@ -125,7 +278,7 @@
             recoveryShown = true;
             recoveryEl.style.display = "block";
         }
-        updateStatus();
+        render();
     }
 
     async function ping() {
@@ -146,9 +299,11 @@
         }
     });
 
-    updateStatus();
+    render();
     ping();
+    loadMirror();
     setInterval(ping, 1000);
+    setInterval(loadMirror, 1000);
     </script>
 </body>
 </html>

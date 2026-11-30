@@ -1844,7 +1844,9 @@ class TestOnUpdateClickBreadcrumbs:
         progress = tmp_path / "jacked-update-progress.html"
         assert progress.exists()
         content = progress.read_text(encoding="utf-8")
-        assert "__JACKED_PORT__" not in content, "port placeholder not substituted"
+        # A placeholder left in the script is a ReferenceError that stops the
+        # whole page, so every one must be substituted, not only the port.
+        assert "__JACKED_" not in content, "a placeholder was not substituted"
         assert "const PORT = 8321;" in content
         opened = mock_wb.call_args[0][0]
         assert opened.startswith("file:")
