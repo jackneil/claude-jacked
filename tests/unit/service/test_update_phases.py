@@ -118,6 +118,21 @@ def test_update_html_explains_every_warning_phase():
     assert keys == set(WARNING_PHASE_NAMES)
 
 
+def test_update_html_hides_the_same_optional_phases_as_the_mirror():
+    """The local page takes the optional flag from update_phases through the
+    mirror; update.html keeps its own set. When they differ, the phase list
+    changes shape the moment the live page takes over."""
+    import re
+
+    from jacked.service.update_phases import OPTIONAL_PHASE_NAMES
+
+    html = (_web_dir() / "update.html").read_text(encoding="utf-8")
+    block = re.search(r"const OPTIONAL_PHASES = new Set\(\[(.*?)\]\)", html)
+    assert block, "update.html has no OPTIONAL_PHASES set"
+    assert OPTIONAL_PHASE_NAMES, "expected at least one optional phase"
+    assert set(re.findall(r'"(\w+)"', block.group(1))) == set(OPTIONAL_PHASE_NAMES)
+
+
 def test_update_html_styles_the_warning_state():
     html = (_web_dir() / "update.html").read_text(encoding="utf-8")
     assert "li.phase.warning" in html

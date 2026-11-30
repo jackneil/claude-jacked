@@ -1485,13 +1485,13 @@ class ServiceRunner:
             # (re)loads the iframe once the new service binds.
             try:
                 from jacked.api.main import WEB_DIR
-                from jacked.service import CLAUDE_DIR
-
+                from jacked.service.update_status import UPDATE_STATUS_FILE
+                from jacked.service.update_status_files import progress_page_path
                 template = (WEB_DIR / "update_bootstrap.html").read_text(
                     encoding="utf-8"
                 )
-                CLAUDE_DIR.mkdir(parents=True, exist_ok=True)
-                progress_path = CLAUDE_DIR / "jacked-update-progress.html"
+                UPDATE_STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
+                progress_path = progress_page_path(UPDATE_STATUS_FILE)  # beside the mirror
                 progress_path.write_text(
                     template.replace("__JACKED_PORT__", str(self.port)).replace(
                         "__JACKED_OPENED_AT__", str(int(time.time() * 1000))),

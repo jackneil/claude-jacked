@@ -1820,7 +1820,10 @@ class TestOnUpdateClickBreadcrumbs:
                     with patch.object(runner, "_on_stop"):
                         runner._on_update_click()
 
-        content = (tmp_path / "jacked-update-progress.html").read_text(encoding="utf-8")
+        from jacked.service import update_status as us
+        from jacked.service.update_status_files import progress_page_path
+
+        content = progress_page_path(us.UPDATE_STATUS_FILE).read_text(encoding="utf-8")
         assert "127.0.0.1" in content
         assert "8321" in content
         assert "0.0.0.0" not in content
@@ -1841,13 +1844,24 @@ class TestOnUpdateClickBreadcrumbs:
                     with patch.object(runner, "_on_stop"):
                         runner._on_update_click()
 
-        progress = tmp_path / "jacked-update-progress.html"
+        import re
+        import time
+
+        from jacked.service import update_status as us
+        from jacked.service.update_status_files import page_mirror_path, progress_page_path
+
+        # The page loads the status mirror by its bare name, so the tray must
+        # write it beside the mirror, wherever the status file lives.
+        progress = progress_page_path(us.UPDATE_STATUS_FILE)
         assert progress.exists()
+        assert progress.parent == page_mirror_path(us.UPDATE_STATUS_FILE).parent
         content = progress.read_text(encoding="utf-8")
-        # A placeholder left in the script is a ReferenceError that stops the
-        # whole page, so every one must be substituted, not only the port.
         assert "__JACKED_" not in content, "a placeholder was not substituted"
         assert "const PORT = 8321;" in content
+        # Epoch milliseconds: seconds would switch the stale-mirror guard off,
+        # microseconds would reject every record of this update.
+        opened_at = int(re.search(r'Number\("(\d+)"\)', content).group(1))
+        assert abs(opened_at - time.time() * 1000) < 60_000
         opened = mock_wb.call_args[0][0]
         assert opened.startswith("file:")
         assert "jacked-update-progress.html" in opened
@@ -1870,7 +1884,10 @@ class TestOnUpdateClickBreadcrumbs:
                     with patch.object(runner, "_on_stop"):
                         runner._on_update_click()
 
-        assert not (tmp_path / "jacked-update-progress.html").exists()
+        from jacked.service import update_status as us
+        from jacked.service.update_status_files import progress_page_path
+
+        assert not progress_page_path(us.UPDATE_STATUS_FILE).exists()
         assert mock_wb.call_args[0][0] == "http://127.0.0.1:8321/update.html"
 
 

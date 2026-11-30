@@ -26,6 +26,7 @@ def test_every_status_write_leaves_a_page_mirror_and_clear_removes_it(tmp_path):
     page (2026-11-30), and a mirror left after clear_status shows an old
     update."""
     import json
+    from datetime import datetime
 
     from jacked.service.update_status import (
         _read_raw, begin_phase, clear_status, init_status,
@@ -33,11 +34,18 @@ def test_every_status_write_leaves_a_page_mirror_and_clear_removes_it(tmp_path):
     from jacked.service.update_status_files import page_mirror_path
 
     p = tmp_path / "status.json"
-    init_status(p, from_version="a", to_version="b", method="uv")
+    init_status(p, from_version="a", to_version="b", method="uv", log_path="/x/y.log")
     begin_phase(p, "installing_package")
     text = page_mirror_path(p).read_text(encoding="utf-8")
     payload = json.loads(text[text.index("(") + 1 : text.rindex(")")])
-    assert payload["status"] == _read_raw(p)
+    record = _read_raw(p)
+    assert payload["status"]["started_at"] == record["started_at"]
+    assert [ph["status"] for ph in payload["status"]["phases"]] == ["in_progress"]
+    # Any local HTML file can load the mirror: only what the page draws.
+    assert "log_path" not in payload["status"] and "updater_pid" not in payload["status"]
+    # The page compares instants; a timestamp with no offset reads as local time.
+    assert datetime.fromisoformat(payload["written_at"]).tzinfo is not None
+    assert datetime.fromisoformat(record["started_at"]).tzinfo is not None
     clear_status(p)
     assert not p.exists()
     assert not page_mirror_path(p).exists()
