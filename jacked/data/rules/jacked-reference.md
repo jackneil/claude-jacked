@@ -193,6 +193,7 @@ jacked tests report --ledger PATH [--after RUN_ID] --out PATH
 jacked tests load [--since YYYY-MM-DD] [--projects PATH] [--longest N]
 jacked tests cap on|off|status [--workers N]
 jacked tests governor on|off|status
+jacked tests affected [--base REF] [-- CMD...]
 ```
 
 - `jacked tests run` runs CMD, records the run, and returns the exit code of CMD. A recorder error never changes that code. The one exception is `--strict`: it gives exit 1 when the gate returns 0 and the report holds failures. `--strict` needs a git work tree: outside one, `run` reads no report and records nothing, so the exit code is the code of the gate. When CMD cannot start, the exit code is 127. When signal N stops CMD, the exit code is 128 plus N. A SIGTERM or a SIGHUP to `run` goes on to CMD. Under `nohup`, SIGHUP stays ignored for CMD, as with `nohup CMD`. Put the options before CMD. Put `--` between the options and CMD.
@@ -392,6 +393,9 @@ jacked tests governor on|off|status
 - `jacked tests governor on|off|status` turns the suite governor on or off, or shows which. It is off until you turn it on. When it is on, a PreToolUse hook refuses a subagent's Bash or PowerShell command that runs a whole test suite, with a reason that names `jacked tests affected`. The main session is never refused.
   - A run is a whole suite when it names no target, or when its folder targets hold at least half of the test files of the repository (counted on disk for the runner's language). A list of files is never a whole suite. A suite under 10 test files is never refused. A `jacked tests run --kind full` gate is always a whole suite. A run that selects tests with a runner option (pytest -k, -m or last-failed, jest -t) is never refused, and neither is a command that only lists or describes tests (collect-only, version).
   - `on` writes one PreToolUse entry for Bash and one for PowerShell into `~/.claude/settings.json`. Each handler has an `if` condition for one runner, so Claude Code starts the hook only for a command that names a test runner. Any error in the hook allows the command. `off` removes the entries, and `jacked uninstall` removes them too. Hooks load when a session starts: a running session keeps the hooks it started with.
+- `jacked tests affected [--base REF] [-- CMD...]` prints the test files that the change touches, one path per line, relative to the top of the work tree. The change is the work tree against the merge base of HEAD and `affected --base REF` (default `origin/HEAD`): commits, changes that are not committed, deleted files and untracked files that git does not ignore. With no `origin/HEAD`, only the changes since HEAD count, and a line on stderr says so. A line on stderr gives the counts.
+  - A test file is affected when it is a changed file, or when it imports or reads one: a Python import or string of the whole dotted module name (`pkg.mod` never matches `pkg.module`), a JavaScript or TypeScript specifier that ends in the file stem, a Go file in the same folder, or the path of a changed file (or a suffix of two segments or more) in its text. It looks one level deep: a test of a module that imports a changed module is not listed.
+  - `affected -- CMD` runs CMD in the top folder of the work tree with the affected paths as extra arguments, and returns the exit code of CMD. When no test file is affected, CMD does not run and the exit code is 0, so `jacked tests affected -- uv run python -m pytest -q` never runs the whole suite by accident.
 
 ### Where the history is
 

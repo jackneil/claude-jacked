@@ -1,0 +1,114 @@
+"""``jacked tests affected`` on a real git repository: what counts as changed, and the ``-- CMD`` run.
+
+The matching rules of one test file are doctests of ``jacked.testdiet.affected``.
+These tests prove what only git can: a commit since the base, a change that
+is not committed, a deletion and an untracked file all count, the missing
+``origin/HEAD`` falls back to HEAD, and ``-- CMD`` never runs with no path
+(a bare ``pytest`` runs the whole suite).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+
+from jacked.cli import main
+from tests._testdiet import git, hermetic_git, make_repo, skip_or_fail_in_ci
+
+_FILES = {
+    "pkg/__init__.py": "",
+    "pkg/old.py": "X = 1\n",
+    "pkg/sub/__init__.py": "",
+    "pkg/sub/mod.py": "A = 1\n",
+    "pkg/sub/module.py": "B = 1\n",
+    "data/web/update.html": "<p>one</p>\n",
+    "tests/test_import.py": "import pkg.sub.mod\n",
+    "tests/test_from_paren.py": "from pkg.sub import (\n    module,\n    mod,\n)\n",
+    "tests/test_reads.py": 'PAGE = ROOT / "data" / "web" / "update.html"\n',
+    "tests/test_module.py": "from pkg.sub.module import B\n",
+    "tests/test_gone.py": "from pkg import old\n",
+}
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """A base commit on main, then a feature branch: one commit, one edit, one deletion and one untracked test."""
+    if shutil.which("git") is None:
+        skip_or_fail_in_ci("this test drives the real git binary")
+    hermetic_git(tmp_path, monkeypatch)
+    path = make_repo(tmp_path / "repo")
+    for name, text in _FILES.items():
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        (path / name).write_bytes(text.encode())
+    git(path, "add", "-A")
+    git(path, "commit", "-q", "-m", "base")
+    git(path, "checkout", "-q", "-b", "feature")
+    (path / "pkg" / "sub" / "mod.py").write_bytes(b"A = 2\n")
+    git(path, "commit", "-q", "-am", "change mod")
+    (path / "data" / "web" / "update.html").write_bytes(b"<p>two</p>\n")
+    (path / "pkg" / "old.py").unlink()
+    (path / "tests" / "test_new.py").write_bytes(b"def test_new():\n    pass\n")
+    monkeypatch.chdir(path)
+    return path
+
+
+def _invoke(*args: str):
+    return CliRunner().invoke(main, ["tests", "affected", *args], catch_exceptions=False)
+
+
+def test_affected_lists_the_tests_that_import_or_read_a_change_since_the_base(repo):
+    result = _invoke("--base", "main")
+    assert result.exit_code == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "tests/test_from_paren.py",  # from pkg.sub import (module,\n mod): the committed change
+        "tests/test_gone.py",  # imports the deleted pkg/old.py
+        "tests/test_import.py",
+        "tests/test_new.py",  # untracked
+        "tests/test_reads.py",  # reads the edited data/web/update.html through a pathlib join
+    ]  # never tests/test_module.py: pkg.sub.module is not pkg.sub.mod
+    assert result.stderr.splitlines() == ["jacked tests: 4 changed files, 5 affected test files"]
+
+
+def test_affected_with_no_origin_head_counts_only_the_changes_since_head(repo):
+    result = _invoke()
+    assert result.exit_code == 0, result.stderr
+    # The committed change of pkg/sub/mod.py is not seen, so its importers are not listed.
+    assert result.stdout.splitlines() == ["tests/test_gone.py", "tests/test_new.py", "tests/test_reads.py"]
+    assert "origin/HEAD does not exist" in result.stderr
+
+
+def test_affected_refuses_a_base_that_is_not_a_commit(repo):
+    result = _invoke("--base", "no-such-branch")
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "no-such-branch" in result.stderr
+
+
+def test_affected_runs_the_command_on_the_paths_and_never_with_none(repo, tmp_path):
+    out = tmp_path / "argv.json"
+    echo = ("import json, os, sys; "
+            "open(sys.argv[1], 'w').write(json.dumps([os.getcwd(), sys.argv[2:]])); sys.exit(5)")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "keep.txt").write_bytes(b"x\n")  # an untracked file that no test reads
+    result = CliRunner().invoke(main, ["tests", "affected", "--base", "main", "--", sys.executable, "-c", echo,
+                                       str(out)], catch_exceptions=False)
+    assert result.exit_code == 5  # the exit code of CMD
+    cwd, paths = json.loads(out.read_bytes())
+    assert Path(cwd).resolve() == repo.resolve()
+    assert paths == ["tests/test_from_paren.py", "tests/test_gone.py", "tests/test_import.py", "tests/test_new.py",
+                     "tests/test_reads.py"]
+    out.unlink()
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "all in")
+    git(repo, "checkout", "-q", "-b", "next")
+    (repo / "sub" / "keep.txt").write_bytes(b"y\n")
+    result = CliRunner().invoke(main, ["tests", "affected", "--base", "feature", "--", sys.executable, "-c", echo,
+                                       str(out)], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert not out.exists()  # no affected test: the command never ran
+    assert "the command does not run" in result.stderr
