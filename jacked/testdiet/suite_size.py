@@ -86,10 +86,14 @@ def native(text: str) -> str:
 def is_remote(text: str) -> bool:
     """True for a path on another machine (``\\\\host\\share``, ``//host/share``), which the hook never reads.
 
+    Windows reads either slash as a separator, so ``/\\host`` is remote too.
+
     >>> is_remote("//host/share/tests"), is_remote("\\\\\\\\host\\\\share"), is_remote("tests"), is_remote("/r/x")
     (True, True, False, False)
+    >>> is_remote("/\\\\host\\\\share"), is_remote("\\\\/host/share")
+    (True, True)
     """
-    return text.startswith(("\\\\", "//"))
+    return text.replace("\\", "/").startswith("//")
 
 
 def repo_root(start: Path) -> Path | None:
@@ -192,6 +196,15 @@ def _targets(runner: str, args: list[str]) -> tuple[list[str], bool]:
     return targets, filtered
 
 
+def named_targets(runner: str, args: list[str]) -> list[str]:
+    """The test paths a run names itself (``go test ./...`` names every package).
+
+    >>> named_targets("pytest", ["-n", "auto", "-q"]), named_targets("go test", ["./..."])
+    ([], ['./...'])
+    """
+    return _targets(runner, args)[0]
+
+
 def _names_the_suite(target: str) -> bool:
     """With no folder to count in: True for the repository root or a top-level test folder, by name.
 
@@ -249,6 +262,8 @@ def is_full_suite(runner: str, args: list[str], cwd: Path | None = None) -> bool
 
 def _share_is_full(runner: str, targets: list[str], cwd: Path) -> bool:
     scope = [_join(cwd, t.split("::", 1)[0]) for t in targets]
+    if any(is_remote(str(path)) for path in scope):
+        return False  # judged on the path the disk call would use: the hook runs before the permission check
     if scope and not any(path.is_dir() for path in scope):
         return False  # a list of files is a choice, never the lazy whole suite
     scope = scope or [cwd]

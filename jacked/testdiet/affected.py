@@ -25,8 +25,9 @@ level deep (a test of a module that imports a changed module is not listed):
 
 A changed file that configures the tests or their dependencies
 (``pyproject.toml``, a lock file, ``vitest.config.ts``) names no test, so
-``config_files`` reports it: ``jacked tests affected -- CMD`` then refuses to
-choose, and so it does for a selection of half the suite or more.
+``config_files`` reports it for the language it configures. When no test file
+names the change, ``jacked tests affected -- CMD`` refuses to choose, and so it
+does for a selection of half the suite or more.
 """
 
 from __future__ import annotations
@@ -48,11 +49,14 @@ logger = logging.getLogger(__name__)
 #: The default bases, in order: the name in the output and the ref.
 DEFAULT_BASES = (("origin/HEAD", DEFAULT_BRANCH_REF), ("origin/main", "refs/remotes/origin/main"),
                  ("origin/master", "refs/remotes/origin/master"))
-#: Files that configure the tests or their dependencies: no test names them, and any test can depend on them.
-_CONFIG_NAMES = frozenset({"pytest.ini", "pyproject.toml", "setup.cfg", "setup.py", "tox.ini", "package.json",
-                           "tsconfig.json", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "uv.lock", "poetry.lock",
-                           "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"})
-_CONFIG_RE = re.compile(r"(?:vitest|jest|vite|playwright|babel)\.config\.[cm]?[jt]s|requirements[\w.-]*\.txt|\.babelrc")
+#: Files that configure the tests or their dependencies, with the language of the tests they configure: no test
+#: names them, and any test of that language can depend on them.
+_CONFIG_NAMES = {"pytest.ini": "py", "pyproject.toml": "py", "setup.cfg": "py", "setup.py": "py", "tox.ini": "py",
+                 "uv.lock": "py", "poetry.lock": "py", "package.json": "js", "tsconfig.json": "js",
+                 "package-lock.json": "js", "pnpm-lock.yaml": "js", "yarn.lock": "js", "bun.lock": "js",
+                 "bun.lockb": "js", "go.mod": "go", "go.sum": "go", "Cargo.toml": "rust", "Cargo.lock": "rust"}
+_CONFIG_RE = ((re.compile(r"(?:vitest|jest|vite|playwright|babel)\.config\.[cm]?[jt]s|\.babelrc"), "js"),
+              (re.compile(r"requirements[\w.-]*\.txt"), "py"))
 _JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
 #: A dotted name that starts a run of name characters and dots (so ``x.pkg.mod`` never gives ``pkg.mod``).
 _DOTTED_RE = re.compile(r"(?<![\w.])(?!\d)\w[\w.]*")
@@ -103,14 +107,22 @@ def is_test_name(path: str) -> bool:
     return file_language(path) is not None
 
 
-def config_files(changed: Iterable[str]) -> tuple[str, ...]:
-    """The changed files that configure the tests or their dependencies, sorted.
+def config_files(changed: Iterable[str], language: str | None = None) -> tuple[str, ...]:
+    """The changed files that configure the tests (of ``language``, or of any) or their dependencies, sorted.
 
     >>> config_files(["pyproject.toml", "web/vitest.config.mts", "jacked/a.py", "requirements-dev.txt"])
     ('pyproject.toml', 'requirements-dev.txt', 'web/vitest.config.mts')
+    >>> config_files(["web/package.json", "pyproject.toml"], "py")
+    ('pyproject.toml',)
     """
-    return tuple(sorted(p for p in changed if p.rpartition("/")[2] in _CONFIG_NAMES
-                        or _CONFIG_RE.fullmatch(p.rpartition("/")[2])))
+    kinds = {p: _config_language(p.rpartition("/")[2]) for p in changed}
+    return tuple(sorted(p for p, kind in kinds.items() if kind and language in (None, kind)))
+
+
+def _config_language(name: str) -> str | None:
+    if name in _CONFIG_NAMES:
+        return _CONFIG_NAMES[name]
+    return next((kind for pattern, kind in _CONFIG_RE if pattern.fullmatch(name)), None)
 
 
 def module_names(path: str) -> list[str]:
@@ -357,33 +369,52 @@ def select(cwd: Path, base: str | None = None, language: str | None = None) -> S
         text = "" if path in keys.changed else _read(top, path)
         if text is None or is_affected(path, text, keys):
             tests.append(path)
-    return Selection(changed=tuple(changed), tests=tuple(tests), note=note, config=config_files(changed),
+    return Selection(changed=tuple(changed), tests=tuple(tests), note=note, config=config_files(changed, language),
                      total=total)
 
 
 def refusal(found: Selection) -> str | None:
-    """Why ``affected -- CMD`` does not choose: no base, a changed test configuration, or the whole suite.
+    """Why ``affected -- CMD`` does not choose: no base, a changed test configuration that no test names, or at
+    least half the suite.
 
     >>> refusal(Selection(changed=("a.py",), tests=("t/test_a.py",), total=40)) is None
     True
     >>> refusal(Selection(changed=("uv.lock",), tests=(), config=("uv.lock",)))[:38]
     'a test configuration changed (uv.lock)'
+    >>> refusal(Selection(changed=("uv.lock", "a.py"), tests=("t/test_a.py",), config=("uv.lock",))) is None
+    True
     >>> refusal(Selection(changed=("a.py",), tests=tuple(f"t/test_{i}.py" for i in range(20)), total=30))[:34]
-    '20 of 30 test files are affected: '
+    '20 of 30 test files are affected, '
     """
     from jacked.testdiet.suite_size import MIN_FILES
 
     by_name = " Run the test files of your change by name."
     if found.note:
         return f"{found.note} affected does not choose without a base.{by_name}"
-    if found.config:
-        shown = ", ".join(found.config[:3]) + (", ..." if len(found.config) > 3 else "")
-        return (f"a test configuration changed ({shown}): every test can depend on it, so the main session runs "
-                f"the whole suite.{by_name}")
+    if found.config and not found.tests:
+        return (f"a test configuration changed ({_shown(found.config)}) and no test file names the change: every "
+                f"test can depend on it, so the main session runs the whole suite.{by_name}")
     if found.total >= MIN_FILES and len(found.tests) * 2 >= found.total:
-        return (f"{len(found.tests)} of {found.total} test files are affected: that is the whole suite, which the "
-                "main session runs once, at the end.")
+        return (f"{len(found.tests)} of {found.total} test files are affected, at least half the suite, which the "
+                f"main session runs once, at the end.{by_name} If the change needs the whole suite, say so in your "
+                "reply to the main session.")
     return None
+
+
+def config_warning(found: Selection) -> str | None:
+    """The line for a changed test configuration when affected still chooses: some test names the change.
+
+    >>> config_warning(Selection(changed=("uv.lock", "a.py"), tests=("t/test_a.py",), config=("uv.lock",)))[:38]
+    'a test configuration changed (uv.lock)'
+    """
+    if not found.config or not found.tests:
+        return None
+    return (f"a test configuration changed ({_shown(found.config)}): these tests cover the code of the change, and "
+            "the main session's full gate covers the configuration")
+
+
+def _shown(paths: tuple[str, ...]) -> str:
+    return ", ".join(paths[:3]) + (", ..." if len(paths) > 3 else "")
 
 
 def summary(found: Selection, *, command: bool) -> str:

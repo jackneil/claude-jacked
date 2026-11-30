@@ -12,12 +12,14 @@ It denies a Bash or PowerShell call only when all of these hold:
 - the call comes from a subagent (the hook input has ``agent_id``; the main
   session never has it, so the main loop is never blocked);
 - a command segment starts a test runner (``jacked.testdiet.runners``) whose
-  run, as typed, is the whole suite of its repository, or the segment is a
+  run, as typed, is the whole suite of its repository, or that runs as a
   ``jacked tests run --kind full`` gate.
 
-``jacked tests affected -- CMD`` is never denied: it chooses the files and
-refuses a whole suite itself. The hook only denies, with a fixed reason; no
-text of the command reaches the reason. It never rewrites a command. Every
+A command the hook cannot read is allowed: a miss costs one full suite that
+the main session's gate runs anyway, and a wrong refusal blocks real work.
+``jacked tests affected -- CMD`` is not a runner to the hook; it refuses a
+whole suite itself. The hook only denies, with a fixed reason; no text of the
+command reaches the reason. It never rewrites a command. Every
 error allows the call: a broken governor must never stop a subagent's tool
 calls. Keep the imports at the top to the standard library, because the hook
 shim refuses the call when this module cannot import. Turn it on and off
@@ -51,14 +53,17 @@ def decide(payload: dict) -> str | None:
     ...         "tool_input": {"command": "pytest tests/unit/test_a.py -q"}}) is None
     True
     >>> decide({"agent_id": "a1", "tool_name": "Bash",
-    ...         "tool_input": {"command": "jacked tests run --kind full -- make test"}}) == REASON
+    ...         "tool_input": {"command": "jacked tests run --kind full -- pytest tests/unit/test_a.py"}}) == REASON
+    True
+    >>> decide({"agent_id": "a1", "tool_name": "Bash",
+    ...         "tool_input": {"command": 'git commit -m "jacked tests run --kind full -- pytest"'}}) is None
     True
     >>> decide({"agent_id": "a1", "tool_name": "Read", "tool_input": {"file_path": "x"}}) is None
     True
     """
     if not payload.get("agent_id"):
         return None
-    from jacked.testdiet.runners import SHELL_TOOLS, runner_of, segments, wrapper_of
+    from jacked.testdiet.runners import SHELL_TOOLS, runner_of, segments, wrapper_kind
 
     command = (payload.get("tool_input") or {}).get("command")
     if payload.get("tool_name") not in SHELL_TOOLS or not isinstance(command, str):
@@ -68,13 +73,10 @@ def decide(payload: dict) -> str | None:
     cwd = Path(payload["cwd"]) if isinstance(payload.get("cwd"), str) else None
     for segment in segments(command):
         cwd = next_cwd(segment, cwd)
-        wrapper = wrapper_of(segment)
-        if wrapper == ("run", "full"):
-            return REASON
-        if wrapper and wrapper[0] == "affected":
-            continue
         found = runner_of(segment)
-        if found and is_full_suite(found[0], found[1], run_folder(segment, cwd)):
+        if not found:
+            continue
+        if wrapper_kind(segment) == "full" or is_full_suite(found[0], found[1], run_folder(segment, cwd)):
             return REASON
     return None
 

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import click
 
-#: The exit code of ``affected -- CMD`` when it does not choose (no base, a configuration change, the whole suite).
+#: The exit code of ``affected -- CMD`` when it does not choose (CMD names paths, no base, a configuration change,
+#: the whole suite).
 EXIT_REFUSED = 3
 #: Characters that cmd.exe reads in the arguments of a .cmd program (npx.cmd): a test path never needs them.
 _CMD_SPECIAL = frozenset('&|<>^%!"')
@@ -30,10 +31,11 @@ def affected_command(ctx, base, command):
 
     With CMD, it runs CMD in the top folder of the work tree with the paths
     of CMD's language as extra arguments, and gives the exit code of CMD.
-    With no affected test file, CMD does not run and the exit code is 0. It
-    gives exit 3 and does not run CMD when it cannot choose: no base, a
-    changed test configuration (pyproject.toml, a lock file, a runner
-    config), or half the suite or more.
+    Give CMD with no test paths: affected adds them. With no affected test
+    file, CMD does not run and the exit code is 0. It gives exit 3 and does
+    not run CMD when it cannot choose: CMD names its own test paths, no
+    base, a changed test configuration (pyproject.toml, a lock file, a
+    runner config) that no test names, or half the suite or more.
 
     \b
     A test file is affected when it is a changed file, or when its text
@@ -54,8 +56,12 @@ def affected_command(ctx, base, command):
     from jacked.testdiet import model as _model
     from jacked.testdiet import tree as _tree
 
+    language, why = _plan(command)
+    if why:
+        _model.emit(f"the command does not run: {why}")
+        ctx.exit(EXIT_REFUSED)
     try:
-        found = _affected.select(Path(_os.getcwd()), base, _language(command))
+        found = _affected.select(Path(_os.getcwd()), base, language)
         top = _tree.work_tree_top(Path(_os.getcwd()))  # the group's command scope kept it: no second git call
     except _tree.TreeError as exc:
         _model.emit(f"{exc}.")
@@ -66,48 +72,87 @@ def affected_command(ctx, base, command):
     if found.note:
         _model.emit(found.note)
     _model.emit(_affected.summary(found, command=bool(command)))
-    refused = _affected.refusal(found)
+    refused, warned = _affected.refusal(found), _affected.config_warning(found)
     if not command:
-        if refused:
-            _model.emit(refused)
+        for line in (refused, warned):
+            if line:
+                _model.emit(line)
         for path in found.tests:
             click.echo(path)
         return
     if refused:
         _model.emit(f"the command does not run: {refused}")
         ctx.exit(EXIT_REFUSED)
-    paths = _arguments(found.tests)
+    if warned:
+        _model.emit(warned)
+    _run_on(ctx, command, found.tests, top)
+
+
+def _run_on(ctx, command: tuple[str, ...], tests: tuple[str, ...], top: Path) -> None:
+    """Run CMD on the test paths, or exit 3 when a path cannot reach it; nothing runs with no path."""
+    from jacked.testdiet import model, process
+
+    paths, left = _arguments(tests, process.program_argv(list(command))[0])
+    if left:
+        shown = ", ".join(left[:3])
+        model.emit(f"the command does not run: CMD is a .cmd program, and cmd.exe would read a character in the "
+                   f"name of {shown}. Run those test files by name with the runner itself.")
+        ctx.exit(EXIT_REFUSED)
     if paths:
         ctx.exit(_run(list(command) + paths, top))
 
 
-def _language(command: tuple[str, ...]) -> str | None:
-    """The test language of CMD's runner (pytest takes .py files), or None to keep every language."""
+def _plan(command: tuple[str, ...]) -> tuple[str | None, str | None]:
+    """CMD's test language (None keeps every language), and why CMD must not run, or None.
+
+    A runner that names its own test paths would run them and the affected ones (``pytest tests`` runs the suite).
+
+    >>> _plan(("C:/Program Files/Python312/python.exe", "-m", "pytest", "-q"))
+    ('py', None)
+    >>> _plan(("uv", "run", "--project", "C:/My Repo", "vitest", "run"))
+    ('js', None)
+    >>> _plan(("uv", "run", "pytest", "tests", "-n", "auto"))[1][:35]
+    'CMD names its own test paths (tests'
+    >>> _plan(()), _plan(("make", "test"))
+    ((None, None), (None, None))
+    """
+    import subprocess
+
     from jacked.testdiet.runners import runner_of
+    from jacked.testdiet.suite_size import named_targets
     from jacked.testdiet.testfiles import language_of
 
-    found = runner_of(" ".join(command)) if command else None
-    return language_of(found[0]) if found else None
+    found = runner_of(subprocess.list2cmdline(command)) if command else None
+    if not found:
+        return None, None
+    targets = named_targets(found[0], found[1])
+    if targets:
+        return None, (f"CMD names its own test paths ({', '.join(targets[:3])}), and affected would add more: give "
+                      "the runner with no test paths, and affected adds the ones the change touches.")
+    return language_of(found[0]), None
 
 
-def _arguments(tests: tuple[str, ...]) -> list[str]:
-    """The test paths as arguments: ``./`` before a name that starts with ``-``, so a file is never an option.
+def _arguments(tests: tuple[str, ...], program: str) -> tuple[list[str], list[str]]:
+    """The test paths as arguments, and the paths left out.
 
-    On Windows a path that cmd.exe would read (``&``, ``|``) is left out with a line, because CMD can be a
-    ``.cmd`` program (``npx``) that cmd.exe starts.
+    ``./`` goes before a name that starts with ``-``, so a file is never an option. A ``.cmd`` or ``.bat``
+    program (``npx``) on Windows starts through cmd.exe, which reads ``&`` or ``|`` in an argument, so such a
+    path is left out.
 
-    >>> _arguments(("tests/test_a.py", "-p_test.py"))
-    ['tests/test_a.py', './-p_test.py']
+    >>> _arguments(("tests/test_a.py", "-p_test.py"), "pytest")
+    (['tests/test_a.py', './-p_test.py'], [])
+    >>> _arguments(("t/a&b.test.ts",), "C:/n/npx.cmd")[1] == (["t/a&b.test.ts"] if sys.platform == "win32" else [])
+    True
     """
-    from jacked.testdiet.model import emit
-
-    paths = []
+    shell_reads = sys.platform == "win32" and Path(program).suffix.lower() in (".cmd", ".bat")
+    paths: list[str] = []
+    left: list[str] = []
     for path in tests:
-        if sys.platform == "win32" and _CMD_SPECIAL.intersection(path):
-            emit(f"the test file {path!r} is left out: cmd.exe would read a character of its name")
-            continue
-        paths.append(f"./{path}" if path.startswith("-") else path)
-    return paths
+        if shell_reads and _CMD_SPECIAL.intersection(path):
+            left.append(path)
+        else:
+            paths.append(f"./{path}" if path.startswith("-") else path)
+    return paths, left
 
 
 def _run(argv: list[str], top: Path) -> int:

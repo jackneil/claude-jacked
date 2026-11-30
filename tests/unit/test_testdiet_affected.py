@@ -124,13 +124,41 @@ def test_affected_runs_the_command_on_the_paths_and_never_with_none(repo, tmp_pa
     assert "the command does not run" in result.stderr
 
 
-def test_a_changed_test_configuration_runs_nothing_and_exits_3(repo, tmp_path):
+def test_a_changed_test_configuration_refuses_only_when_no_test_of_its_language_names_the_change(repo, tmp_path):
     out = tmp_path / "ran"
-    (repo / "uv.lock").write_bytes(b"version = 1\n")  # a dependency change: any test can break
-    result = _invoke("--base", "main", "--", sys.executable, "-c", f"open({str(out)!r}, 'w')")
+    run = ("--base", "feature", "--", sys.executable, "-c", f"open({str(out)!r}, 'w')")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "all in")
+    git(repo, "checkout", "-q", "-b", "next")
+    (repo / "web").mkdir()
+    (repo / "web" / "package.json").write_bytes(b"{}\n")
+    result = _invoke("--base", "feature", "--", sys.executable, "-m", "pytest", "-q")
+    assert result.exit_code == 0 and "the command does not run" in result.stderr  # package.json is not pytest's
+    (repo / "uv.lock").write_bytes(b"version = 1\n")  # a dependency change: no test names it, any test can break
+    result = _invoke(*run)
+    assert result.exit_code == 3 and not out.exists()
+    assert "a test configuration changed (uv.lock" in result.stderr
+    (repo / "pkg" / "sub" / "mod.py").write_bytes(b"A = 3\n")  # now tests name the change: they run, with a line
+    result = _invoke(*run)
+    assert result.exit_code == 0 and out.exists()
+    assert "the main session's full gate covers the configuration" in result.stderr
+
+
+def test_a_command_that_names_its_own_test_paths_never_runs(repo):
+    # pytest tests runs the whole suite whatever affected adds: the governor sends subagents here, so it must refuse.
+    result = _invoke("--base", "main", "--", sys.executable, "-m", "pytest", "tests", "-n", "auto")
     assert result.exit_code == 3
-    assert not out.exists()
-    assert "a test configuration changed (uv.lock)" in result.stderr
+    assert "CMD names its own test paths (tests)" in result.stderr
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="cmd.exe starts a .cmd program on Windows only")
+def test_a_path_that_cmd_exe_would_read_refuses_instead_of_a_green_run(repo, tmp_path):
+    (repo / "tests" / "test_a&b.py").write_bytes(b"def test_x():\n    pass\n")
+    program = tmp_path / "runner.cmd"
+    program.write_bytes(b"@exit /b 0\r\n")
+    result = _invoke("--base", "main", "--", str(program))
+    assert result.exit_code == 3
+    assert "tests/test_a&b.py" in result.stderr
 
 
 def test_a_runner_gets_only_the_test_files_of_its_language(repo):

@@ -2,10 +2,10 @@
 
 Each case is a way the hook could hurt more than it helps: blocking the main
 session, failing closed on an error (every subagent Bash call would stop),
-refusing a deliberate list of files, a sub-package's own run, or a heredoc
-that only holds the word pytest, reading a network path before the
-permission check, or missing a whole suite that PowerShell or Git Bash
-spells its own way. The repository is built on disk because the rule counts
+refusing a deliberate list of files, a sub-package's own run, a heredoc or a
+commit message that only holds the word pytest or quotes a gate, reading a
+network path before the permission check, or missing a whole suite that
+PowerShell or Git Bash spells its own way. The repository is built on disk because the rule counts
 test files.
 """
 
@@ -16,6 +16,7 @@ import fnmatch
 import io
 import json
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -46,8 +47,7 @@ DENIED = [
     "uv run python -m pytest -n auto",
     "pytest tests/unit -q 2>&1 | tail -5",  # 10 of 15 files: most of the suite
     "cd tests && pytest unit",
-    "jacked tests run --kind full -- pytest tests/unit/test_0.py",
-    "jacked tests run --kind full -- make test",  # a full gate is a whole suite, whatever runs it
+    "jacked tests run --kind full -- pytest tests/unit/test_0.py",  # a full gate is a whole suite
     f'& "{sys.executable}" -m pytest -n auto',  # PowerShell's call operator and a quoted interpreter
 ]
 
@@ -75,6 +75,11 @@ def test_a_git_bash_path_is_read_as_windows_reads_it(repo):
     "git commit -m 'run pytest later'",
     "cat > notes.txt <<'EOF'\npytest -n auto\nEOF",
     "git commit -F - <<'EOF'\nfix the hook\n\nuv run python -m pytest tests\nEOF",
+    "cat <<\\EOF\npytest -n auto\nEOF",
+    'grep -rn "jacked tests run --kind full -- pytest" docs/',  # quoting a gate is not running one
+    # Claude Code's own commit form, with a code span that starts with a quote: escapes are never read.
+    'git commit -m "$(cat <<\'EOF\'\nfix: the `"auto"` value\n\nuv run python -m pytest -n auto\nEOF\n)"',
+    'echo "C:\\\\repo\\\\"; git commit -m "note; pytest -n auto"',
 ])
 def test_a_subagent_targeted_run_or_a_mention_is_allowed(repo, command):
     assert _ask(repo, command) is None
@@ -93,10 +98,20 @@ def test_a_network_path_is_never_read(repo, monkeypatch):
     def read(*_args):
         raise AssertionError("the hook read a network path")
 
+    def guarded(real):
+        def call(self, *args, **kwargs):
+            if suite_size.is_remote(str(self)):
+                raise AssertionError(f"the hook read {self}")
+            return real(self, *args, **kwargs)
+        return call
+
     monkeypatch.setattr(suite_size, "count_test_files", read)
     monkeypatch.setattr(suite_size, "repo_root", read)
+    monkeypatch.setattr(Path, "is_dir", guarded(Path.is_dir))
+    monkeypatch.setattr(Path, "exists", guarded(Path.exists))
     assert _ask(repo, "pytest //198.51.100.7/share/tests -n auto") is None
     assert _ask(repo, "cd //198.51.100.7/share && pytest") is None
+    assert _ask(repo, "pytest '/\\198.51.100.7\\share\\tests' -n auto") is None  # Windows reads /\ as \\
 
 
 def test_every_run_the_hook_judges_starts_the_hook():
