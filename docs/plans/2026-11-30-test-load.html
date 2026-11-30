@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Test load: one full suite at a time, a fair share of cores, fewer and cheaper runs</title>
+<meta name="jacked:type" content="plan">
+<meta name="jacked:status" content="draft">
+<meta name="jacked:branch" content="jack_20261130_2">
+<meta name="jacked:date" content="2026-11-30">
+<meta name="jacked:project" content="claude-jacked">
+<style>
+  :root {
+    --fg: #1a1a1a; --fg-muted: #555; --bg: #fafaf7; --bg-card: #fff;
+    --accent: #2266aa; --accent-bg: #e7f0fa; --warn: #b3681c; --warn-bg: #fcf3e7;
+    --danger: #b32424; --danger-bg: #fbe9e7; --ok: #1f7a3f; --ok-bg: #e8f4ec;
+    --border: #d8d4cc; --code-bg: #f3efe8; --shadow: 0 1px 3px rgba(0,0,0,.06); --radius: 6px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8e6e1; --fg-muted: #a8a5a0; --bg: #161616; --bg-card: #1f1f1f;
+      --accent: #6aa8e8; --accent-bg: #1a2935; --warn: #e0a85b; --warn-bg: #3a2d18;
+      --danger: #ea7670; --danger-bg: #3a1f1c; --ok: #6acd8e; --ok-bg: #1c3327;
+      --border: #2e2e2e; --code-bg: #232323; --shadow: 0 1px 3px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: var(--sans); font-size: 16px; line-height: 1.6; color: var(--fg); background: var(--bg); margin: 0; padding: 2rem 1rem; }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 2rem; margin: 0 0 .25rem; line-height: 1.2; }
+  h2 { font-size: 1.4rem; margin: 2.5rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; color: var(--fg-muted); }
+  p { margin: .5rem 0 1rem; }
+  a { color: var(--accent); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 2rem; padding: .75rem 1rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); font-size: .9rem; }
+  .meta .kv { display: flex; gap: .35rem; } .meta .k { color: var(--fg-muted); } .meta .v { font-family: var(--mono); }
+  .badge { display: inline-block; padding: .15rem .6rem; border-radius: 99px; font-size: .8rem; font-weight: 500; line-height: 1.4; }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); } .badge.warn { background: var(--warn-bg); color: var(--warn); }
+  .badge.info { background: var(--accent-bg); color: var(--accent); }
+  nav.toc { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.25rem; margin-bottom: 2rem; box-shadow: var(--shadow); }
+  nav.toc h2 { margin: 0 0 .5rem; font-size: .9rem; text-transform: uppercase; letter-spacing: .05em; color: var(--fg-muted); border: none; padding: 0; }
+  nav.toc ol { margin: 0; padding-left: 1.5rem; }
+  aside.callout { margin: 1rem 0; padding: .9rem 1.1rem; border-left: 4px solid var(--accent); background: var(--accent-bg); border-radius: 0 var(--radius) var(--radius) 0; }
+  aside.callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+  aside.callout.ok { border-color: var(--ok); background: var(--ok-bg); }
+  aside.callout > :first-child { margin-top: 0; } aside.callout > :last-child { margin-bottom: 0; }
+  code { font-family: var(--mono); font-size: .92em; background: var(--code-bg); padding: .12em .35em; border-radius: 3px; }
+  pre { font-family: var(--mono); font-size: .88rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: .9rem 1rem; overflow-x: auto; line-height: 1.45; }
+  pre code { background: transparent; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: var(--bg-card); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow); }
+  th, td { text-align: left; padding: .55rem .8rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-weight: 600; font-size: .9rem; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: none; }
+  ul.tasks { list-style: none; padding-left: 0; }
+  ul.tasks li { padding: .25rem 0; display: flex; align-items: flex-start; gap: .6rem; }
+  ul.tasks input[type="checkbox"] { margin-top: .4rem; }
+  .diagram { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem; margin: 1rem 0; text-align: center; overflow-x: auto; }
+  .diagram pre.mermaid-source { text-align: left; display: none; }
+  .diagram.failed pre.mermaid-source { display: block; } .diagram.failed svg { display: none; }
+  @media print { body { background: white; color: black; padding: 0; } .wrap { max-width: none; } pre, table, aside.callout, .diagram { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Test load: one full suite at a time, a fair share of cores, fewer and cheaper runs</h1>
+
+<div class="meta">
+  <div class="kv"><span class="k">Status:</span><span class="v"><span class="badge info">draft, nothing built</span></span></div>
+  <div class="kv"><span class="k">Date:</span><span class="v">2026-11-30</span></div>
+  <div class="kv"><span class="k">Branch:</span><span class="v">jack_20261130_2</span></div>
+  <div class="kv"><span class="k">Type:</span><span class="v">plan</span></div>
+</div>
+
+<nav class="toc">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#goal">Goal</a></li>
+    <li><a href="#data">What the transcripts show</a></li>
+    <li><a href="#others">What other people do</a></li>
+    <li><a href="#design">Design</a></li>
+    <li><a href="#tasks">Tasks</a></li>
+    <li><a href="#not">Not proposed</a></li>
+    <li><a href="#questions">Decisions for Jack</a></li>
+  </ol>
+</nav>
+
+<h2 id="goal">Goal</h2>
+<p>When several Claude Code sessions and their subagents work on one machine, their test runs stop fighting over the CPU:</p>
+<ul>
+  <li>only one full suite runs at a time on a machine;</li>
+  <li>each run takes a fair share of the cores, not all of them;</li>
+  <li>subagents run the tests of what they changed and leave the full suite to the end;</li>
+  <li>the suites themselves get cheaper, starting with the database setup each test repeats.</li>
+</ul>
+<p>The MacBook is where this hurts, and none of the numbers below come from it. Phase 0 measures it before anything is sized.</p>
+
+<h2 id="data">What the transcripts show</h2>
+<p>This comes from <code>scripts/test_load_replay.py</code> over the Windows desktop's transcripts since 2026-09-01: 5,262 session files, subagents included, 24 cores.</p>
+<ul>
+  <li>A run counts only when a test runner is the program invoked, so <code>grep pytest</code>, commit messages and <code>jacked tests seen</code> are left out.</li>
+  <li>Full versus targeted comes from the runner's own summary line (the test count), not from the arguments.</li>
+  <li>A foreground run starts no earlier than the result before it in its transcript, because calls written in one message run one after another.</li>
+  <li>A background run is timed from its launch to its task notification.</li>
+</ul>
+
+<table>
+  <thead><tr><th>Who / size</th><th>Runs</th><th>Hours</th><th>Mean seconds</th></tr></thead>
+  <tbody>
+    <tr><td>subagent / targeted</td><td class="n">4,331</td><td class="n">13.7</td><td class="n">11</td></tr>
+    <tr><td><strong>subagent / full</strong></td><td class="n">301</td><td class="n">7.4</td><td class="n">88</td></tr>
+    <tr><td>main / targeted</td><td class="n">2,004</td><td class="n">7.2</td><td class="n">13</td></tr>
+    <tr><td>main / full</td><td class="n">259</td><td class="n">4.8</td><td class="n">67</td></tr>
+    <tr><td>main / background, probably full (no summary in the transcript)</td><td class="n">95</td><td class="n">4.7</td><td class="n">178</td></tr>
+    <tr><td>no summary line (main and subagent)</td><td class="n">1,548</td><td class="n">6.9</td><td class="n">16</td></tr>
+    <tr><td><strong>All timed runs</strong></td><td class="n">8,538</td><td class="n">44.6</td><td class="n"></td></tr>
+  </tbody>
+</table>
+
+<ul>
+  <li><strong>Full suites that take a minute or more:</strong> 349 runs and 14.6 h, about a third of the time. 176 of those runs, 6.6 h, came from subagents, so "the full suite once, at the end" is not what subagents do. Another 306 full runs under a minute are small repositories' whole suites, 2.3 h in total.</li>
+  <li><strong>Outside the runner's own clock:</strong> 7.2 h of the 33.0 h that have a runner summary, a median of 3.4 s per run. That is the interpreter, <code>uv run</code>, and plugin and conftest imports, plus any permission wait or command chained in the same call, so it is an upper bound on start-up. pytest's own clock already includes collection.</li>
+  <li><strong>The hours are in runs of 10 s to 5 min</strong> (31.7 h). The 5,686 runs under 10 s add up to 8.1 h.</li>
+  <li><strong>Overlap on this box is small:</strong>
+    <ul>
+      <li>A test is running for 41.9 h, and two or more run at once for 2.5 h of that (6%), peaking at 4.</li>
+      <li>Runs that spread over every core (747 runs with <code>-n</code>, or a runner that does so by default) essentially never overlapped each other: a peak of 2, and under 0.1 h together.</li>
+      <li>CPU contention is therefore not what costs time on this 24-core box. Whether it is on the MacBook is the first thing to measure.</li>
+    </ul>
+  </li>
+  <li><strong>pytest is 83% of runs.</strong> vitest and bun share most of the rest. jest, vitest, go and cargo spread over every core by default, without any <code>-n</code>.</li>
+  <li><strong>The top project (a private SQLAlchemy and Postgres service) took 15.3 h,</strong> with 2,616 runs from subagents.
+    <ul>
+      <li>Its conftest builds the schema once per session, which is good.</li>
+      <li>Every test that takes a database fixture empties every table twice, before and after, with <code>TRUNCATE ... RESTART IDENTITY CASCADE</code>. It does this over a <code>NullPool</code>, a new connection on each use.</li>
+      <li>Everything runs against one Postgres test database per machine, and the conftest refuses a database that is already shared, so two agents testing at once collide.</li>
+    </ul>
+  </li>
+  <li><strong>jacked's own suite:</strong>
+    <ul>
+      <li>8,563 test-seconds per full run, and 20 of 469 files hold half of it. The /test-diet and memory-hook files that spawn real git repositories lead (#346).</li>
+      <li>A fresh <code>Database()</code> costs 103 ms here; copying a built file and opening it costs 19 ms. Real, but small next to the git spawns.</li>
+    </ul>
+  </li>
+</ul>
+
+<aside class="callout warn">
+  <p><strong>The run behind the "full" label:</strong> a run is full when it ran at least half of the largest test count seen for that project and runner. Runs with no summary line in the transcript (the runner output was cut or piped through <code>tail</code>) are counted, but not sized.</p>
+</aside>
+
+<h2 id="others">What other people do</h2>
+<p><strong>Sources:</strong></p>
+<ul>
+  <li><strong>Read, the relevant sections:</strong> the Claude Code hooks reference (hook input, <code>agent_id</code>, decision control, how handlers run) and the pytest-xdist distribution docs (<code>-n auto</code>, <code>PYTEST_XDIST_AUTO_NUM_WORKERS</code>).</li>
+  <li><strong>Read in part:</strong> the opening and comparison table of the pytest-impact page.</li>
+  <li><strong>Search excerpts only:</strong> the testmon posts, the per-worker Postgres post on dev.to, the seedfa.st fixture post, and the Reddit threads, which firecrawl does not fetch.</li>
+</ul>
+<p>None of the tools has been tried on these repositories.</p>
+<table>
+  <thead><tr><th>Approach</th><th>What it does</th><th>Fit here</th></tr></thead>
+  <tbody>
+    <tr><td>Hooks plus CLAUDE.md to block full suites in agents (Reddit snippet)</td><td>A PreToolUse hook denies a full-suite command with a reason that points at targeted tests.</td><td>The docs confirm a hook sees <code>agent_id</code> and <code>agent_type</code> inside a subagent and can <code>deny</code> with a reason. That is the 6.6 h of subagent full suites over a minute.</td></tr>
+    <tr><td>Lower the priority of agent-started tests (Reddit snippet: "it sees what the agents start and lowers the priority of their tests and builds")</td><td>Renice the test processes, so the editor and the agents stay responsive.</td><td>Cheap inside <code>jacked tests run</code>: <code>nice</code> on macOS and Linux, below-normal priority on Windows.</td></tr>
+    <tr><td>A fair worker count</td><td>xdist reads <code>PYTEST_XDIST_AUTO_NUM_WORKERS</code>, or a <code>pytest_xdist_auto_num_workers</code> hook, for what <code>-n auto</code> means (xdist docs).</td><td>One environment variable caps every pytest run that asks for <code>auto</code>. JS runners take <code>--maxWorkers</code>-style flags, to be checked per runner.</td></tr>
+    <tr><td>Test impact analysis</td><td>testmon records line coverage per test (<code>.testmondata</code>) and reruns only the tests that touch changed blocks. pytest-impact selects from the git diff and pytest's fixture graph, with no tracing and no database.</td><td>A candidate for "which tests did my change touch". Unproven here: testmon needs coverage tracing and a data file per environment, and pytest-impact is version 0.1.0.</td></tr>
+    <tr><td>One database per xdist worker, cloned from a migrated template, with a rollback per test</td><td><code>CREATE DATABASE app_test_gw0 TEMPLATE app_test_template</code> once per worker, then a transaction per test that is rolled back (SQLAlchemy <code>join_transaction_mode="create_savepoint"</code>, so the code under test can still commit).</td><td>Matches the top project's setup and its shared-database collisions. Sequences are not transactional, so a test that asserts an id value needs care.</td></tr>
+    <tr><td>Run the full suite on the merged result (Reddit snippet)</td><td>Worktree agents test their slice, and the integrator runs the full suite once on the merge.</td><td>This is the gate-cadence rule jacked already ships. The data says subagents break it.</td></tr>
+    <tr><td>Prune agent-written test bloat (daily.dev snippet, mutation testing posts)</td><td>Find tests that duplicate others or cannot fail, and judge with mutation score rather than coverage.</td><td>/test-diet already does this with evidence and a ledger. It is a skill that only the user starts.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="design">Design</h2>
+<p>The cap and the slot live below the agent layer, in <code>jacked tests run</code> and the environment, so Codex and the local lane get them too: a hook only sees Claude Code. The hook (phase 2) only denies, with a reason. It never rewrites a command.</p>
+
+<div class="diagram">
+  <pre class="mermaid">
+flowchart LR
+    A[agent or session starts a test] --> H{phase 2 hook: subagent and full suite?}
+    H -->|yes| D[deny: run the tests of the files you changed]
+    H -->|no| R[jacked tests run]
+    R --> S{full run and the machine slot is taken?}
+    S -->|yes| F[fail fast: who holds it, for how long; run targeted]
+    S -->|no| C[cap workers to a fair share, lower priority]
+    C --> T[run, record history]
+  </pre>
+  <pre class="mermaid-source">
+agent or session starts a test
+  -> (phase 2 hook) subagent and full suite? -> deny with a reason
+  -> jacked tests run
+     -> full run and the machine slot is taken? -> fail fast: holder, age; run targeted
+     -> else cap workers to a fair share, lower priority, run, record history
+  </pre>
+</div>
+
+<h3>Phase 0: measure the MacBook (today)</h3>
+<p>Run the replay there and size everything from its output:</p>
+<pre><code>git fetch origin jack_20261130_2
+git checkout jack_20261130_2
+python3 scripts/test_load_replay.py --since 2026-09-01</code></pre>
+<p>It prints numbers only. <code>--longest 15</code> adds the commands of the longest runs, and those can contain paths.</p>
+
+<h3>Phase 1: safe whatever the MacBook says</h3>
+<p>Items 2 and 3 are insurance against contention. On this box, the runs that take every core almost never overlapped, so if the MacBook shows the same, they drop below the others.</p>
+<ol>
+  <li><strong><code>jacked tests load</code>:</strong> the replay as a command, so any machine can be measured and the dashboard can show it later. Numbers by default. Commands only on request.</li>
+  <li><strong>One full gate per machine:</strong> <code>jacked tests run --kind full</code> takes an OS file lock in <code>~/.claude/</code>.
+    <ul>
+      <li>The lock is per machine, not per clone, and it dies with its process, so a crash never leaves it held.</li>
+      <li>When the lock is held, the run fails fast with a distinct exit code and names the holder (session, PID, age). It does not wait past the Bash time limit, because a run that blocks silently makes agents retry in a storm.</li>
+      <li><code>--wait SECONDS</code> allows a bounded wait.</li>
+    </ul>
+  </li>
+  <li><strong>A fair share of the cores:</strong> when <code>PYTEST_XDIST_AUTO_NUM_WORKERS</code> is unset, <code>jacked tests run</code> sets it for its child.
+    <ul>
+      <li>The share is the performance cores (on Apple Silicon, <code>sysctl hw.perflevel0.physicalcpu</code>) divided among the test runs active on the machine.</li>
+      <li>The run gets <code>nice 10</code> on macOS and Linux, and below-normal priority on Windows. Not <code>taskpolicy -b</code>, which pins a process to the efficiency cores.</li>
+      <li><code>jacked install</code> can also put the same variable in the <code>env</code> of <code>~/.claude/settings.json</code>, so every Claude Code run of <code>pytest -n auto</code> gets the cap. Check that settings <code>env</code> reaches Bash tool processes before relying on it.</li>
+    </ul>
+  </li>
+  <li><strong>/test-diet learns the database causes.</strong> Add to <code>references/slow-causes.md</code>:
+    <ul>
+      <li>a schema built per test: build it once per session or per worker, from a template;</li>
+      <li>a <code>TRUNCATE</code> per test: use a transaction per test with a savepoint rollback;</li>
+      <li>one shared test database under xdist or several agents: use one database per worker or per run, cloned from a template;</li>
+      <li>a <code>NullPool</code> in tests: use a pooled engine.</li>
+    </ul>
+    Each fix gets a planted-defect proof, like every speed row.</li>
+  <li><strong>Hooks that collapse their duplicates</strong> (#362): settings.json holds 8 tracker entries per event and 7 <code>qa_suggest</code> entries on Stop, and the installer never removes them.</li>
+</ol>
+
+<h3>Phase 2: only if the MacBook data backs it</h3>
+<ol>
+  <li><strong>The subagent full-suite hook.</strong> A PreToolUse hook on Bash commands that start a test runner:
+    <ul>
+      <li>It denies a full suite only when <code>agent_id</code> is present (a subagent). The main loop is never blocked.</li>
+      <li><strong>What counts as a full suite is undecided.</strong> The hook has to decide before the run, from the command alone. An argument test is exactly what misread absolute test-root paths in the replay. The predicate has to resolve each path against the repository's test root (and its configured <code>testpaths</code>), and be replayed against the transcripts before it ships.</li>
+      <li>The reason names the alternative: <code>jacked tests affected</code>, or the test files of the changed modules.</li>
+      <li>It has a toggle in the dashboard's Features.</li>
+      <li>Measure its cold start first. A <code>jacked _hook</code> process on every Bash call has a cost, so the matcher must skip everything that is not a test command.</li>
+      <li>Replay its predicate over the transcripts before shipping, and count how often it would fire.</li>
+    </ul>
+  </li>
+  <li><strong><code>jacked tests affected</code>:</strong> changed files to test files. It greps imports and readers, the rule CLAUDE.md already gives by hand, and uses pytest-impact or testmon when the repository has one. This gives agents one deterministic command instead of a guess, and instead of falling back to the full suite.</li>
+  <li><strong>Start-up cost:</strong> per repository, measure <code>python -X importtime -m pytest --collect-only</code>. Then try <code>PYTEST_DISABLE_PLUGIN_AUTOLOAD</code> with explicit <code>-p</code> plugins, and the venv's python instead of <code>uv run</code> for repeat targeted runs. /test-diet step 3 already measures collection and import time.</li>
+</ol>
+
+<h2 id="tasks">Tasks</h2>
+<h3>Phase 0</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Jack runs <code>scripts/test_load_replay.py</code> on the MacBook and shares the numbers</li>
+</ul>
+<h3>Phase 1 (each its own milestone, targeted tests per milestone, one full gate at the end)</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> <code>jacked tests load</code>: move the replay into <code>jacked/testgate/</code>, and keep the doctests of <code>runner_of</code> and <code>summary</code></li>
+  <li><input type="checkbox" disabled> Machine slot for <code>--kind full</code>: lock, holder record, fail-fast exit code, <code>--wait</code></li>
+  <li><input type="checkbox" disabled> Worker share and priority in <code>jacked tests run</code>; verify that settings <code>env</code> reaches Bash, then add the opt-in install step</li>
+  <li><input type="checkbox" disabled> /test-diet <code>slow-causes.md</code>: the four database causes and their repairs</li>
+  <li><input type="checkbox" disabled> Hook installer: collapse duplicate tracker and qa_suggest entries the way the SessionStart installer does</li>
+</ul>
+<h3>Then</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> <code>/test-diet report</code> on the top project (15.3 h), then on jacked (#346 git spawns); Jack starts it</li>
+  <li><input type="checkbox" disabled> Phase 2, item by item, gated on the MacBook numbers</li>
+</ul>
+
+<h2 id="not">Not proposed</h2>
+<ul>
+  <li><strong>Rewriting test commands in a hook</strong> (<code>updatedInput</code>). It breaks on pipes and quoting, can bring back permission prompts, and shares PreToolUse with two existing hooks.</li>
+  <li><strong>Selling <code>jacked tests seen</code> as a lever.</strong> The history here holds no tree that ran the same gate twice, and it matches per folder.</li>
+  <li><strong>Deleting slow tests for being slow.</strong> /test-diet's rule stays: a slow test gets a speed repair, never a cut for its time.</li>
+</ul>
+
+<h2 id="questions">Decisions for Jack</h2>
+<ul>
+  <li><strong>Should subagents run tests at all?</strong>
+    <ul>
+      <li><em>Targeted only</em> (today's rule, enforced in phase 2): fast feedback for the subagent, at the cost of many small runs.</li>
+      <li><em>None</em>: the main loop runs targeted tests once on the combined result. Fewer runs, but a subagent hands back code it never ran, and the CLAUDE.md rules "never mark work complete without proving it works" and TDD say otherwise.</li>
+    </ul>
+  </li>
+  <li><strong>Gate slot when busy:</strong> fail fast (proposed), or queue with a bounded wait?</li>
+  <li><strong>Worker share:</strong> a fixed fraction of the performance cores, or divided by the runs active at that moment?</li>
+  <li><strong>The settings <code>env</code> cap:</strong> on by default in <code>jacked install</code>, or opt-in?</li>
+</ul>
+
+<hr>
+<p style="color: var(--fg-muted); font-size: .85rem; text-align: center;">Generated with the <a href="https://github.com/jackneil/claude-jacked">jacked</a> HTML artifact template.</p>
+</div>
+<script type="module">
+  try {
+    const mermaid = (await import("https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs")).default;
+    mermaid.initialize({ startOnLoad: false, theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default", flowchart: { curve: "basis" }, securityLevel: "loose" });
+    await mermaid.run({ querySelector: ".diagram pre.mermaid" });
+  } catch (err) {
+    document.querySelectorAll(".diagram").forEach(d => d.classList.add("failed"));
+  }
+</script>
+</body>
+</html>
