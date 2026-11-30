@@ -11,6 +11,8 @@
 # then runs scripts/upgrade_gate/upgrade_gate.sh for that path. Exit code is
 # the number of paths that failed. Run it for every previous version you
 # still expect in the field (at least the one before the new release).
+# This matrix runs the PREVIOUS release's code in the old process of each
+# upgrade; forward.sh runs the new release's code there. Run both.
 set -u
 PREV="${1:-}"; NEW="${2:-}"; DIST="${3:-}"
 if [ -z "$PREV" ] || [ -z "$NEW" ] || [ -z "$DIST" ]; then

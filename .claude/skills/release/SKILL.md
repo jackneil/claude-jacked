@@ -11,13 +11,20 @@ description: "Cut a release the way this repo actually ships: detects PyPI/npm/c
 - **Base Branch**: master
 - **Shipping Model**: pypi
 - **Version Source**: `jacked/__init__.py` `__version__` (hatch dynamic version: pyproject.toml declares `dynamic = ["version"]` with `[tool.hatch.version] path = "jacked/__init__.py"`; do NOT add a static version to pyproject.toml)
-- **Gate Commands**: mirror `.github/workflows/tests.yml`, then the release build of `.github/workflows/build-dist.yml` (the job publish.yml runs; `--no-config` keeps the project `exclude-newer` out of a pip-equivalent install). Run them from the repo root in this order, each as `cmd > log 2>&1; echo EXIT:$?`, and quote pytest's own summary line; never trust a piped exit code. CI runs pytest on ubuntu, macos and windows; the ruff rule set is pinned in `[tool.ruff.lint]`. The two audit tools come from the hash-locked `.github/requirements/ci-audit.txt`, not from the dev group.
+- **Gate Commands**: mirror `.github/workflows/tests.yml`, then the release build of `.github/workflows/build-dist.yml` (the job publish.yml runs; `--no-config` keeps the project `exclude-newer` out of a pip-equivalent install), then the two upgrade gates. Run them on the release branch (HEAD is the release commit), from the repo root, in bash (not zsh), in this order, each as `cmd > log 2>&1; echo EXIT:$?`, and quote pytest's own summary line; never trust a piped exit code. CI runs pytest on ubuntu, macos and windows; the ruff rule set is pinned in `[tool.ruff.lint]`. The two audit tools come from the hash-locked `.github/requirements/ci-audit.txt`, not from the dev group.
+  - **uv**: every `uv` step before the upgrade gates runs on CI's hash-locked uv (`.github/requirements/ci-uv.txt`). An older uv (before 0.13) gives a wrong `uv lock --check` answer.
+  - **Upgrade gates** (macOS): they install releases with this machine's own uv (the uv that the product's updater finds) and restart the live service on :8321, so they run last. `matrix.sh` runs both upgrade paths (tray and cli) from the PyPI release to the new wheel. `forward.sh` installs the release commit as `<PyPI release>.dev1` and runs both paths to the PyPI release, so the new code that runs in the OLD process of an upgrade runs too. Run both for every release: the old process holds every module of the preload walk in `jacked/mixed_generation.py`, not only the `UPGRADE_MODULES` roots, so a check of the diff against the roots misses old-side changes. `forward.sh` runs second, so the machine ends on the PyPI release.
   ```bash
+  GATE_TMP="$(mktemp -d)"
+  MACHINE_PATH="$PATH"
+  uv venv -q -p 3.11 --seed "$GATE_TMP/uv"
+  "$GATE_TMP/uv/bin/python" -m pip install -q --require-hashes --only-binary=:all: -r .github/requirements/ci-uv.txt
+  export PATH="$GATE_TMP/uv/bin:$PATH"
+  [ "$(uv --version | cut -d' ' -f2)" = "$(sed -nE 's/^uv==([^ ]+).*/\1/p' .github/requirements/ci-uv.txt)" ]
   uv lock --check
   uv run --frozen ruff check .
   uv run --frozen python -m pytest -n auto --durations=30
   uv run --frozen python scripts/ci/check_pin_age.py --min-days 7 uv.lock .github/requirements/*.txt
-  GATE_TMP="$(mktemp -d)"
   uv export --frozen --format requirements-txt --no-emit-project --no-hashes --no-annotate --no-header -o "$GATE_TMP/export.txt"
   sed -E 's/ *;.*$//' "$GATE_TMP/export.txt" | sort -u > "$GATE_TMP/locked.txt"
   uv run --frozen python - "$GATE_TMP/locked.txt" <<'PY'
@@ -35,9 +42,19 @@ description: "Cut a release the way this repo actually ships: detects PyPI/npm/c
   uv run --no-project --no-config -p "$GATE_TMP/pub" python -m build --no-isolation --outdir "$GATE_TMP/dist"
   uv run --no-project --no-config -p "$GATE_TMP/pub" twine check "$GATE_TMP"/dist/*
   uv run --no-project --no-config -p "$GATE_TMP/pub" cyclonedx-py environment -o "$GATE_TMP/sbom.cdx.json"
+  PREV="$(curl -fsS https://pypi.org/pypi/claude-jacked/json | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')"
+  NEW="$(sed -nE 's/^__version__ = "([^"]+)"$/\1/p' jacked/__init__.py)"
+  PATH="$MACHINE_PATH" bash scripts/upgrade_gate/matrix.sh "$PREV" "$NEW" "$GATE_TMP/dist"
+  PATH="$MACHINE_PATH" bash scripts/upgrade_gate/forward.sh "$PREV" HEAD "$GATE_TMP/pub/bin/python"
   ```
-- **Publish Mechanism**: GitHub Release published on `master` -> `.github/workflows/publish.yml` (build job = `.github/workflows/build-dist.yml`: hash-locked `python -m build --no-isolation`, `twine check dist/*`, CycloneDX SBOM; publish job in the `pypi` environment) -> PyPI Trusted Publisher (OIDC, `pypa/gh-action-pypi-publish`) -> https://pypi.org/p/claude-jacked. Cutting the GitHub Release (e.g. `gh release create vX.Y.Z`) IS the publish trigger: treat it as the irreversible step.
-- **Verify**: poll `https://pypi.org/pypi/claude-jacked/json` until the new version appears; confirm the publish.yml run succeeded (`gh run list --workflow=publish.yml`); optionally `uv tool install --upgrade claude-jacked` and check `jacked --version`. Before tagging, confirm README's "Version History" table carries the new version's row, and that the merged PR's Tests run shows a real "N passed" line on each OS leg (a green check alone has hidden a pytest that died early with exit 0).
+- **Publish Mechanism**: a release PR, then a GitHub Release. This flow replaces engine steps 5 and 6: do not commit or tag on `master`, and do not push `master`.
+  1. On a new branch from `master`, commit the version bump and the new row of the README "Version History" table as `chore: release vX.Y.Z`. Run the Gate Commands on that branch.
+  2. Push the branch and open a PR with the same title. Wait for hosted CI, and quote the "N passed" line of each OS leg of the Tests run (a green check alone has hidden a pytest that died early with exit 0).
+  3. Merge only with the owner's grant: `gh pr merge <N> --merge --match-head-commit <full sha of the gated commit>`.
+  4. Fetch, then compare trees: `git rev-parse "origin/master^{tree}"` must equal `git rev-parse "<gated commit>^{tree}"`. If they are different, `master` has commits that the gate did not see: run the Gate Commands on `origin/master` before you tag.
+  5. Tag the merge commit and push the tag: `git tag vX.Y.Z <merge commit>`, then `git push origin vX.Y.Z`.
+  6. `gh release create vX.Y.Z --title vX.Y.Z --generate-notes --latest --verify-tag`. This step is irreversible: the GitHub Release triggers `.github/workflows/publish.yml` (build job = `.github/workflows/build-dist.yml`: hash-locked `python -m build --no-isolation`, `twine check dist/*`, CycloneDX SBOM; publish job in the `pypi` environment) -> PyPI Trusted Publisher (OIDC, `pypa/gh-action-pypi-publish`) -> https://pypi.org/p/claude-jacked.
+- **Verify**: confirm that the publish.yml run for the tag succeeded (`gh run list --workflow=publish.yml`, the run whose `headBranch` is `vX.Y.Z`), and poll `https://pypi.org/pypi/claude-jacked/json` until `info.version` is the new version. Then, with the owner's go-ahead, upgrade this machine through the real CLI path and check the live service: `bash scripts/upgrade_gate/upgrade_gate.sh cli X.Y.Z` (no find-links directory, so the upgrade comes from PyPI). `jacked check-version` must print `Up to date: X.Y.Z`.
 
 <!-- Staleness fingerprint - the engine compares these against the live repo on each run -->
 - **Generated at commit**: b3c14640091e7653e438cfcb1c2254f610c29550

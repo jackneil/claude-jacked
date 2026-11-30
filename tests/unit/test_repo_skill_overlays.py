@@ -174,6 +174,25 @@ def test_release_gate_builds_like_the_release_job():
     ).read_text(encoding="utf-8")
 
 
+def test_release_gate_uses_the_ci_uv_and_runs_both_upgrade_gates():
+    """#352i: the gate ran `uv lock --check` on the machine's own uv, and an
+    older uv gives a different answer than CI's pinned one. The forward upgrade
+    gate was a recipe written again by hand at each release. CI installs uv
+    from the hash-locked ci-uv.txt before the lock check, so the gate must do
+    the same, then call both upgrade gate scripts, the forward one last."""
+    workflow = TESTS_YML.read_text(encoding="utf-8")
+    gate = _gate_commands()
+    block = gate[gate.index("```bash") :]
+    install = "--require-hashes --only-binary=:all: -r .github/requirements/ci-uv.txt"
+    assert install in workflow
+    assert block.index(install) < block.index("uv lock --check")
+    calls = []
+    for script in ("matrix.sh", "forward.sh"):
+        assert (REPO_ROOT / "scripts" / "upgrade_gate" / script).exists(), script
+        calls.append(block.index(f"bash scripts/upgrade_gate/{script} "))
+    assert calls == sorted(calls)
+
+
 def test_dcr_wild_card_scopes_data_framing_to_the_context_data_steps():
     """The chain-of-command step prints instructions by design, so a wild card
     that demands data framing on every step reports a false finding."""
