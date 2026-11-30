@@ -36,7 +36,8 @@ REASON = (
     "jacked test governor: a subagent runs the tests of its own change, not the whole suite. The main session "
     "runs the full suite once, at the end, so parallel agents do not tie up the machine. Run the test files of "
     "the code you changed by name, and the doctests of the modules you changed. jacked tests affected lists the "
-    "test files that import or read your change, and jacked tests affected -- CMD runs CMD on just those. If "
+    "test files that import or read your change, and jacked tests affected -- CMD (a runner with no test paths) "
+    "runs CMD on just those. If "
     "the change needs the whole suite (a test configuration, a conftest or a dependency changed), say so in "
     "your reply to the main session instead of running it."
 )

@@ -56,13 +56,13 @@ def affected_command(ctx, base, command):
     from jacked.testdiet import model as _model
     from jacked.testdiet import tree as _tree
 
-    language, why = _plan(command)
-    if why:
-        _model.emit(f"the command does not run: {why}")
-        ctx.exit(EXIT_REFUSED)
     try:
+        top = _tree.work_tree_top(Path(_os.getcwd()))  # the group's command scope keeps it: select asks again for free
+        language, why = _plan(command, top)
+        if why:
+            _model.emit(f"the command does not run: {why}")
+            ctx.exit(EXIT_REFUSED)
         found = _affected.select(Path(_os.getcwd()), base, language)
-        top = _tree.work_tree_top(Path(_os.getcwd()))  # the group's command scope kept it: no second git call
     except _tree.TreeError as exc:
         _model.emit(f"{exc}.")
         raise SystemExit(1)
@@ -102,18 +102,25 @@ def _run_on(ctx, command: tuple[str, ...], tests: tuple[str, ...], top: Path) ->
         ctx.exit(_run(list(command) + paths, top))
 
 
-def _plan(command: tuple[str, ...]) -> tuple[str | None, str | None]:
+def _plan(command: tuple[str, ...], top: Path) -> tuple[str | None, str | None]:
     """CMD's test language (None keeps every language), and why CMD must not run, or None.
 
     A runner that names its own test paths would run them and the affected ones (``pytest tests`` runs the suite).
+    Only a path that exists under ``top``, or a Go ``...`` pattern, counts: the value of an option the parser does
+    not know (``go test -run TestX``, ``pytest -r a``) must never refuse the command.
 
-    >>> _plan(("C:/Program Files/Python312/python.exe", "-m", "pytest", "-q"))
+    >>> here = Path(__file__).resolve().parent
+    >>> _plan(("C:/Program Files/Python312/python.exe", "-m", "pytest", "-q"), here)
     ('py', None)
-    >>> _plan(("uv", "run", "--project", "C:/My Repo", "vitest", "run"))
+    >>> _plan(("uv", "run", "--project", "C:/My Repo", "vitest", "run"), here)
     ('js', None)
-    >>> _plan(("uv", "run", "pytest", "tests", "-n", "auto"))[1][:35]
-    'CMD names its own test paths (tests'
-    >>> _plan(()), _plan(("make", "test"))
+    >>> _plan(("go", "test", "-run", "TestX", "-count", "1"), here), _plan(("pytest", "-r", "a", "--color", "yes"), here)
+    (('go', None), ('py', None))
+    >>> _plan(("uv", "run", "pytest", "testdiet", "-n", "auto"), here.parent)[1][:38]
+    'CMD names its own test paths (testdiet'
+    >>> _plan(("go", "test", "./..."), here)[1][:35]
+    'CMD names its own test paths (./...'
+    >>> _plan((), here), _plan(("make", "test"), here)
     ((None, None), (None, None))
     """
     import subprocess
@@ -125,11 +132,18 @@ def _plan(command: tuple[str, ...]) -> tuple[str | None, str | None]:
     found = runner_of(subprocess.list2cmdline(command)) if command else None
     if not found:
         return None, None
-    targets = named_targets(found[0], found[1])
+    targets = [t for t in named_targets(found[0], found[1]) if t.endswith("...") or _exists(top, t)]
     if targets:
         return None, (f"CMD names its own test paths ({', '.join(targets[:3])}), and affected would add more: give "
                       "the runner with no test paths, and affected adds the ones the change touches.")
     return language_of(found[0]), None
+
+
+def _exists(top: Path, target: str) -> bool:
+    try:
+        return (top / target.split("::", 1)[0]).exists()
+    except (OSError, ValueError):
+        return False
 
 
 def _arguments(tests: tuple[str, ...], program: str) -> tuple[list[str], list[str]]:
