@@ -7,10 +7,12 @@ deleted file too) and untracked files that git does not ignore. With no
 ``origin/master``; when none exists, the change is the work tree against
 HEAD only.
 
-A test file is affected when one of these holds, one level deep (a test of
-a module that imports a changed module is not listed):
+A test file is a file that ``testfiles.file_language`` names, the rule the
+suite governor counts with. It is affected when one of these holds, one
+level deep (a test of a module that imports a changed module is not listed):
 
 - it is a changed file itself;
+- Python: a changed ``conftest.py`` is in its folder or above it;
 - Python: it names a changed module as a whole dotted name (``import``,
   ``from ... import``, or a string such as ``"pkg.mod.attr"``), or imports
   it with ``from pkg import mod``. A module of one segment counts only in
@@ -20,6 +22,11 @@ a module that imports a changed module is not listed):
 - Go: a changed ``.go`` file is in its folder;
 - any file: its text holds the path of a changed file, or a suffix of that
   path with at least two segments (``"web" / "page.html"`` joins count).
+
+A changed file that configures the tests or their dependencies
+(``pyproject.toml``, a lock file, ``vitest.config.ts``) names no test, so
+``config_files`` reports it: ``jacked tests affected -- CMD`` then refuses to
+choose, and so it does for a selection of half the suite or more.
 """
 
 from __future__ import annotations
@@ -34,14 +41,18 @@ from jacked import git_guard
 from jacked.public_errors import describe
 from jacked.testdiet import tree
 from jacked.testdiet.model import DEFAULT_BRANCH_REF, git_name
+from jacked.testdiet.testfiles import file_language
 
 logger = logging.getLogger(__name__)
 
-#: The name of the default base in the output.
-DEFAULT_NAME = "origin/HEAD"
-#: The default bases to try, in order, when origin/HEAD does not exist.
-_FALLBACK_REFS = ("refs/remotes/origin/main", "refs/remotes/origin/master")
-_TEST_NAME_RE = re.compile(r"test_.*\.py|.*_test\.py|.+\.(?:test|spec)\.(?:js|jsx|ts|tsx|mjs|cjs)|.*_test\.go")
+#: The default bases, in order: the name in the output and the ref.
+DEFAULT_BASES = (("origin/HEAD", DEFAULT_BRANCH_REF), ("origin/main", "refs/remotes/origin/main"),
+                 ("origin/master", "refs/remotes/origin/master"))
+#: Files that configure the tests or their dependencies: no test names them, and any test can depend on them.
+_CONFIG_NAMES = frozenset({"pytest.ini", "pyproject.toml", "setup.cfg", "setup.py", "tox.ini", "package.json",
+                           "tsconfig.json", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock", "uv.lock", "poetry.lock",
+                           "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"})
+_CONFIG_RE = re.compile(r"(?:vitest|jest|vite|playwright|babel)\.config\.[cm]?[jt]s|requirements[\w.-]*\.txt|\.babelrc")
 _JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
 #: A dotted name that starts a run of name characters and dots (so ``x.pkg.mod`` never gives ``pkg.mod``).
 _DOTTED_RE = re.compile(r"(?<![\w.])(?!\d)\w[\w.]*")
@@ -59,11 +70,14 @@ class AffectedError(RuntimeError):
 
 @dataclass(frozen=True)
 class Selection:
-    """The changed files, the affected test files (sorted), and a note on the base, or None."""
+    """The changed files, the affected test files (sorted), a note on the base, the changed configuration
+    files, and the count of test files that were judged (the suite of the language)."""
 
     changed: tuple[str, ...]
     tests: tuple[str, ...]
     note: str | None = None
+    config: tuple[str, ...] = ()
+    total: int = 0
 
 
 @dataclass(frozen=True)
@@ -77,15 +91,26 @@ class ChangeKeys:
     module_heads: frozenset[str]
     js: frozenset[str]
     go_dirs: frozenset[str]
+    conftest_dirs: frozenset[str] = frozenset()
 
 
 def is_test_name(path: str) -> bool:
-    """True when the file name of ``path`` looks like a test file.
+    """True when ``path`` is a test file of any language (``testfiles.file_language``).
 
-    >>> [is_test_name(p) for p in ("tests/test_a.py", "a_test.py", "web/a.spec.tsx", "x_test.go", "tests/util.py")]
-    [True, True, True, True, False]
+    >>> [is_test_name(p) for p in ("tests/test_a.py", "web/a.test.mts", "src/__tests__/a.ts", "tests/util.py")]
+    [True, True, True, False]
     """
-    return bool(_TEST_NAME_RE.fullmatch(path.rpartition("/")[2]))
+    return file_language(path) is not None
+
+
+def config_files(changed: Iterable[str]) -> tuple[str, ...]:
+    """The changed files that configure the tests or their dependencies, sorted.
+
+    >>> config_files(["pyproject.toml", "web/vitest.config.mts", "jacked/a.py", "requirements-dev.txt"])
+    ('pyproject.toml', 'requirements-dev.txt', 'web/vitest.config.mts')
+    """
+    return tuple(sorted(p for p in changed if p.rpartition("/")[2] in _CONFIG_NAMES
+                        or _CONFIG_RE.fullmatch(p.rpartition("/")[2])))
 
 
 def module_names(path: str) -> list[str]:
@@ -190,7 +215,9 @@ def change_keys(changed: Iterable[str]) -> ChangeKeys:
     return ChangeKeys(
         changed=changed, paths=frozenset(paths), basenames=frozenset(key.rpartition("/")[2] for key in paths),
         modules=frozenset(modules), module_heads=frozenset(name.split(".")[0] for name in modules),
-        js=frozenset(js), go_dirs=frozenset(path.rpartition("/")[0] for path in changed if path.endswith(".go")))
+        js=frozenset(js), go_dirs=frozenset(path.rpartition("/")[0] for path in changed if path.endswith(".go")),
+        conftest_dirs=frozenset(path.rpartition("/")[0] for path in changed
+                                if path.rpartition("/")[2] == "conftest.py"))
 
 
 def is_affected(path: str, text: str, keys: ChangeKeys) -> bool:
@@ -207,8 +234,12 @@ def is_affected(path: str, text: str, keys: ChangeKeys) -> bool:
     True
     >>> is_affected("tests/test_p.py", 'ROOT / "web" / "page.html"', keys)
     True
+    >>> is_affected("tests/unit/test_q.py", "", change_keys(["tests/conftest.py"]))
+    True
     """
     if path in keys.changed:
+        return True
+    if path.endswith(".py") and any(d == "" or path.startswith(f"{d}/") for d in keys.conftest_dirs):
         return True
     if path.endswith("_test.go") and path.rpartition("/")[0] in keys.go_dirs:
         return True
@@ -256,20 +287,22 @@ def base_commit(top: Path, base: str | None) -> tuple[str, str | None]:
     if head is None:
         raise AffectedError("the current branch has no commit, so every test file is new: run every test")
     # A clone made before its remote had a default branch has no origin/HEAD: try the usual names.
-    candidates = [base] if base is not None else [DEFAULT_BRANCH_REF, *_FALLBACK_REFS]
-    tip = next((found for found in (tree.rev(top, f"{ref}^{{commit}}") for ref in candidates) if found), None)
-    if tip is None:
+    candidates = [(base, base)] if base is not None else list(DEFAULT_BASES)
+    found = next(((name, tip) for name, tip in ((n, tree.rev(top, f"{ref}^{{commit}}")) for n, ref in candidates)
+                  if tip), None)
+    if found is None:
         if base is not None:
             raise AffectedError(f"the base {base!r} is not a commit of this repository")
-        return head, (f"{DEFAULT_NAME} does not exist, so only the changes since HEAD count "
-                      "(not committed and untracked). Give --base REF to count the commits of a branch.")
+        return head, ("none of origin/HEAD, origin/main and origin/master exists, so only the changes since HEAD "
+                      "count (not committed and untracked). Give --base REF to count the commits of a branch.")
+    name, tip = found
     code, out = tree.git(top, "merge-base", "--end-of-options", "HEAD", tip)
     lines = tree.output_lines(out)
     if code == 0 and len(lines) == 1:
         return lines[0], None
     if base is not None:
         raise AffectedError(f"HEAD and {base!r} have no merge base. Give a --base that shares history with HEAD.")
-    return head, f"HEAD and {DEFAULT_NAME} have no merge base, so only the changes since HEAD count."
+    return head, f"HEAD and {name} have no merge base, so only the changes since HEAD count."
 
 
 def _names(top: Path, *args: str, env: dict[str, str] | None = None) -> list[str]:
@@ -303,25 +336,54 @@ def _read(top: Path, path: str) -> str | None:
         return None
 
 
-def select(cwd: Path, base: str | None = None) -> Selection:
+def select(cwd: Path, base: str | None = None, language: str | None = None) -> Selection:
     """The changed files and the affected test files of the work tree that holds ``cwd``.
 
-    Paths are relative to the top of the work tree, with ``/``. Outside a
-    work tree this raises ``tree.NotAWorkTree``; a ref or a git call that
-    fails raises ``AffectedError``.
+    Paths are relative to the top of the work tree, with ``/``. ``language``
+    ("py", "js", "go") keeps the test files of one runner's language. A test
+    file that cannot be read counts as affected. Outside a work tree this
+    raises ``tree.NotAWorkTree``; a ref or a git call that fails raises
+    ``AffectedError``.
     """
     top = tree.work_tree_top(cwd)
     changed, untracked, note = changed_files(top, base)
     keys = change_keys(changed)
     tracked = _names(top, "ls-files", "-z", "--cached")
-    tests = []
+    tests, total = [], 0
     for path in sorted({p for p in (*tracked, *untracked) if is_test_name(p)}):
-        if not (top / path).is_file():
+        if (language and file_language(path) != language) or not (top / path).is_file():
             continue
+        total += 1
         text = "" if path in keys.changed else _read(top, path)
-        if text is not None and is_affected(path, text, keys):
+        if text is None or is_affected(path, text, keys):
             tests.append(path)
-    return Selection(changed=tuple(changed), tests=tuple(tests), note=note)
+    return Selection(changed=tuple(changed), tests=tuple(tests), note=note, config=config_files(changed),
+                     total=total)
+
+
+def refusal(found: Selection) -> str | None:
+    """Why ``affected -- CMD`` does not choose: no base, a changed test configuration, or the whole suite.
+
+    >>> refusal(Selection(changed=("a.py",), tests=("t/test_a.py",), total=40)) is None
+    True
+    >>> refusal(Selection(changed=("uv.lock",), tests=(), config=("uv.lock",)))[:38]
+    'a test configuration changed (uv.lock)'
+    >>> refusal(Selection(changed=("a.py",), tests=tuple(f"t/test_{i}.py" for i in range(20)), total=30))[:34]
+    '20 of 30 test files are affected: '
+    """
+    from jacked.testdiet.suite_size import MIN_FILES
+
+    by_name = " Run the test files of your change by name."
+    if found.note:
+        return f"{found.note} affected does not choose without a base.{by_name}"
+    if found.config:
+        shown = ", ".join(found.config[:3]) + (", ..." if len(found.config) > 3 else "")
+        return (f"a test configuration changed ({shown}): every test can depend on it, so the main session runs "
+                f"the whole suite.{by_name}")
+    if found.total >= MIN_FILES and len(found.tests) * 2 >= found.total:
+        return (f"{len(found.tests)} of {found.total} test files are affected: that is the whole suite, which the "
+                "main session runs once, at the end.")
+    return None
 
 
 def summary(found: Selection, *, command: bool) -> str:

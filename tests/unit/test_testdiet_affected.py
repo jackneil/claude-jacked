@@ -4,7 +4,9 @@ The matching rules of one test file are doctests of ``jacked.testdiet.affected``
 These tests prove what only git can: a commit since the base, a change that
 is not committed, a deletion and an untracked file all count, the missing
 ``origin/HEAD`` falls back to HEAD, and ``-- CMD`` never runs with no path
-(a bare ``pytest`` runs the whole suite).
+(a bare ``pytest`` runs the whole suite) or when affected cannot choose (no
+base, a changed test configuration): a subagent must never see a green exit
+for tests that did not run.
 """
 
 from __future__ import annotations
@@ -79,13 +81,15 @@ def test_affected_with_no_origin_head_uses_origin_main_else_only_the_changes_sin
     assert result.exit_code == 0, result.stderr
     # No remote branch at all: the committed change of pkg/sub/mod.py is not seen, so its importers are not listed.
     assert result.stdout.splitlines() == ["tests/test_gone.py", "tests/test_new.py", "tests/test_reads.py"]
-    assert "origin/HEAD does not exist" in result.stderr
+    assert "none of origin/HEAD, origin/main and origin/master exists" in result.stderr
+    result = _invoke("--", sys.executable, "-c", "raise SystemExit(9)")
+    assert result.exit_code == 3  # with no base, -- CMD does not choose a partial list for a subagent
 
     # A clone with origin/main but no origin/HEAD (a clone made before the remote had a default branch).
     git(repo, "update-ref", "refs/remotes/origin/main", "main")
     result = _invoke()
     assert len(result.stdout.splitlines()) == 5 and "tests/test_import.py" in result.stdout
-    assert "does not exist" not in result.stderr
+    assert "none of" not in result.stderr
 
 
 def test_affected_refuses_a_base_that_is_not_a_commit(repo):
@@ -118,3 +122,23 @@ def test_affected_runs_the_command_on_the_paths_and_never_with_none(repo, tmp_pa
     assert result.exit_code == 0
     assert not out.exists()  # no affected test: the command never ran
     assert "the command does not run" in result.stderr
+
+
+def test_a_changed_test_configuration_runs_nothing_and_exits_3(repo, tmp_path):
+    out = tmp_path / "ran"
+    (repo / "uv.lock").write_bytes(b"version = 1\n")  # a dependency change: any test can break
+    result = _invoke("--base", "main", "--", sys.executable, "-c", f"open({str(out)!r}, 'w')")
+    assert result.exit_code == 3
+    assert not out.exists()
+    assert "a test configuration changed (uv.lock)" in result.stderr
+
+
+def test_a_runner_gets_only_the_test_files_of_its_language(repo):
+    from jacked.testdiet import affected
+
+    (repo / "web").mkdir()
+    (repo / "web" / "update.test.mts").write_bytes(b'const page = "data/web/update.html";\n')
+    everything = affected.select(repo, "main")
+    assert "web/update.test.mts" in everything.tests
+    python_only = affected.select(repo, "main", "py")
+    assert "web/update.test.mts" not in python_only.tests and "tests/test_reads.py" in python_only.tests

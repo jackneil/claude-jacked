@@ -3,12 +3,18 @@
 The ``suite_governor`` hook asks this before a subagent's test command runs,
 so it has only the command and the folder it runs in. Naming the suite is not
 enough: ``pytest tests/unit`` can be nine tenths of a suite, and ``bun test``
-with every library listed is all of it. So a run counts as full when it names
-no target (the runner's default is the whole suite), or when it names a
-folder and its targets hold at least half of the test files of their
-repository, counted on disk for the runner's own language. A list of files
-only is a deliberate choice and never counts. A tiny suite (under
-``MIN_FILES`` test files) is cheap and never counts.
+with every library listed is all of it. So a run counts as full when its
+scope holds at least half of the test files of its repository, counted on
+disk for the runner's own language (``testfiles``). The scope is the folders
+it names, or, with no target, the folder it starts in: a bare ``pytest`` in a
+sub-package runs that sub-package. A list of files only is a deliberate
+choice and never counts. A tiny suite (under ``MIN_FILES`` test files) is
+cheap and never counts.
+
+The hook runs before Claude Code's permission check, so this module never
+reads a path on another machine (a UNC share): such a run is judged not
+whole. A walk that passes ``WALK_DIRS`` folders or ``WALK_SECONDS`` gives up,
+and the run is judged not whole, so a huge tree never stalls a tool call.
 
 Replayed over three months of subagent runs on one machine, the folder-name
 rule caught 76 of 312 full runs; this rule replaced it. Standard library only:
@@ -19,20 +25,21 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+import time
 from functools import lru_cache
 from pathlib import Path
 
+from jacked.testdiet.testfiles import file_language, language_of
+
 #: A suite with fewer test files is cheap, and a run of all of it is not refused.
 MIN_FILES = 10
-#: A walk stops counting here, so a huge tree cannot stall the hook.
-WALK_CAP = 50_000
+#: A walk gives up past this many folders, or this many seconds: the run is then judged not whole.
+WALK_DIRS = 20_000
+WALK_SECONDS = 3.0
 _SKIP_DIRS = frozenset({".git", "node_modules", ".venv", "venv", "env", "__pycache__", "dist", "build", ".tox",
                         ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages", ".next", "coverage",
                         "target", ".turbo", ".cache"})
-_PY = re.compile(r"^(?:test_.*|.*_test)\.py$")
-_JS = re.compile(r"^.*\.(?:test|spec)\.[cm]?[jt]sx?$")
-_GO = re.compile(r"^.*_test\.go$")
-_LANGUAGE = {"pytest": _PY, "go test": _GO}
 #: pytest options whose value is the next argument, so it is not a target.
 _PYTEST_OPTS_WITH_VALUE = frozenset({
     "-n", "-k", "-m", "-p", "-c", "-o", "-W", "--dist", "--maxfail", "--deselect", "--ignore", "--ignore-glob",
@@ -53,8 +60,36 @@ _SUITE_ROOT_NAMES = frozenset({"tests", "test", "spec", "specs", "__tests__"})
 #: Options that make the runner list, describe or report, not run tests.
 _NOT_A_RUN = frozenset({"--version", "-V", "--help", "-h", "--collect-only", "--co", "--fixtures", "--markers",
                         "--listTests", "--list", "-list"})
-_FOLDER_OPTION = re.compile(r"(?:^|\s)(?:--directory|--cwd|--prefix)(?:=|\s+)(\"[^\"]+\"|'[^']+'|\S+)")
+#: The options that move the folder a runner starts in (uv, bun, npm, vitest, jest).
+_FOLDER_OPTION = re.compile(
+    r"(?:^|\s)(?:--directory|--cwd|--prefix|--root|--rootDir|--dir)(?:=|\s+)(\"[^\"]+\"|'[^']+'|\S+)")
 _CD = re.compile(r"^\s*(?:cd|Set-Location|pushd|sl)\s+(?:-Path\s+|-LiteralPath\s+)?(\"[^\"]+\"|'[^']+'|\S+)\s*$", re.I)
+_MSYS = re.compile(r"^/([a-zA-Z])(?=/|$)")
+
+
+class TooBig(Exception):
+    """A folder that is too big or too slow to count: the run is judged not whole."""
+
+
+def native(text: str) -> str:
+    """A Git Bash path (``/c/x``) as Windows reads it (``C:/x``); on other systems, or for other text, as it is.
+
+    >>> native("/c/Github/repo/tests") == ("C:/Github/repo/tests" if sys.platform == "win32" else "/c/Github/repo/tests")
+    True
+    >>> native("tests/unit")
+    'tests/unit'
+    """
+    found = _MSYS.match(text) if sys.platform == "win32" else None
+    return f"{found.group(1).upper()}:/{text[found.end():].lstrip('/')}" if found else text
+
+
+def is_remote(text: str) -> bool:
+    """True for a path on another machine (``\\\\host\\share``, ``//host/share``), which the hook never reads.
+
+    >>> is_remote("//host/share/tests"), is_remote("\\\\\\\\host\\\\share"), is_remote("tests"), is_remote("/r/x")
+    (True, True, False, False)
+    """
+    return text.startswith(("\\\\", "//"))
 
 
 def repo_root(start: Path) -> Path | None:
@@ -71,19 +106,30 @@ def repo_root(start: Path) -> Path | None:
 
 @lru_cache(maxsize=256)
 def count_test_files(folder: Path, runner: str) -> int:
-    """The test files of ``runner``'s language under ``folder``, skipping vendored and build folders."""
-    pattern = _LANGUAGE.get(runner, _JS)
-    count = 0
-    for _here, dirs, files in os.walk(folder):
+    """The test files of ``runner``'s language under ``folder``, skipping vendored and build folders.
+
+    Raises ``TooBig`` past ``WALK_DIRS`` folders or ``WALK_SECONDS``.
+    """
+    language = language_of(runner)
+    deadline = time.monotonic() + WALK_SECONDS
+    count = seen = 0
+    for here, dirs, files in os.walk(folder):
+        seen += 1
+        if seen > WALK_DIRS or time.monotonic() > deadline:
+            raise TooBig(str(folder))
         dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".")]
-        count += sum(1 for name in files if pattern.match(name))
-        if count >= WALK_CAP:
-            break
+        base = here.replace(os.sep, "/")
+        count += sum(1 for name in files if file_language(f"{base}/{name}") == language)
     return count
 
 
 def _unquote(text: str) -> str:
     return text.strip("\"'")
+
+
+def _join(base: Path | None, text: str) -> Path:
+    path = Path(native(_unquote(text)))
+    return path if path.is_absolute() or base is None else base / path
 
 
 def next_cwd(segment: str, cwd: Path | None) -> Path | None:
@@ -97,25 +143,19 @@ def next_cwd(segment: str, cwd: Path | None) -> Path | None:
     '/r'
     """
     found = _CD.match(segment)
-    if not found:
-        return cwd
-    target = Path(_unquote(found.group(1)))
-    return target if target.is_absolute() or cwd is None else cwd / target
+    return _join(cwd, found.group(1)) if found else cwd
 
 
 def run_folder(segment: str, cwd: Path | None) -> Path | None:
-    """The folder a runner starts in: ``uv run --directory X``, ``bun test --cwd X`` or ``npm --prefix X``.
+    """The folder a runner starts in: ``uv run --directory X``, ``bun test --cwd X``, ``vitest --root X``.
 
     >>> run_folder("uv run --directory apps/export pytest tests", Path("/r")).as_posix()
     '/r/apps/export'
-    >>> run_folder("pytest tests", Path("/r")).as_posix()
+    >>> run_folder("pytest tests --rootdir=x", Path("/r")).as_posix()
     '/r'
     """
     found = _FOLDER_OPTION.search(segment)
-    if not found:
-        return cwd
-    folder = Path(_unquote(found.group(1)))
-    return folder if folder.is_absolute() or cwd is None else cwd / folder
+    return _join(cwd, found.group(1)) if found else cwd
 
 
 def _targets(runner: str, args: list[str]) -> tuple[list[str], bool]:
@@ -164,20 +204,12 @@ def _names_the_suite(target: str) -> bool:
     return not parts or (len(parts) == 1 and parts[0].lower() in _SUITE_ROOT_NAMES)
 
 
-def _named_files(target: str, base: Path, runner: str) -> int:
-    path = _resolve(target, base)
-    if path.is_dir():
-        return count_test_files(path.resolve(), runner)
-    return 1 if path.exists() else 0
-
-
-def is_full_suite(runner: str, args: list[str], cwd: Path | None = None, *, kind: str | None = None) -> bool:
+def is_full_suite(runner: str, args: list[str], cwd: Path | None = None) -> bool:
     """True when the run, as typed, runs at least half of its repository's suite.
 
     ``cwd`` is the folder the runner starts in (see ``run_folder`` and
     ``next_cwd``). With no ``cwd``, only names are judged: no target, the
-    repository root, or a top-level test folder. ``kind`` is the ``--kind``
-    of a ``jacked tests run`` wrapper, and ``full`` always counts.
+    repository root, or a top-level test folder.
 
     >>> is_full_suite("pytest", ["-q", "-n", "auto"])
     True
@@ -187,45 +219,49 @@ def is_full_suite(runner: str, args: list[str], cwd: Path | None = None, *, kind
     False
     >>> is_full_suite("vitest", ["run"])
     True
-    >>> is_full_suite("go test", ["./..."])
-    True
-    >>> is_full_suite("pytest", ["tests/unit/test_a.py"], kind="full")
-    True
+    >>> is_full_suite("go test", ["./..."]), is_full_suite("go test", ["./pkg/a"])
+    (True, False)
     >>> is_full_suite("pytest", ["--version"]) or is_full_suite("pytest", ["--collect-only", "-q"])
     False
+    >>> is_full_suite("pytest", ["tests"], Path("//host/share/repo"))
+    False
     """
-    if kind == "full":
-        return True
     if _NOT_A_RUN.intersection(args):
         return False
     targets, filtered = _targets(runner, args)
     if filtered:
         return False
     if runner == "go test":
-        return targets == ["./..."]
-    if runner.startswith("cargo"):
+        if targets != ["./..."]:
+            return False
+        targets = []  # every package under the folder it starts in
+    elif runner.startswith("cargo"):
         return not targets
     if cwd is None:
         return not targets or all(_names_the_suite(t) for t in targets)
-    return _share_is_full(runner, targets, cwd)
+    if is_remote(str(cwd)) or any(is_remote(native(t)) for t in targets):
+        return False
+    try:
+        return _share_is_full(runner, targets, cwd)
+    except TooBig:
+        return False
 
 
 def _share_is_full(runner: str, targets: list[str], cwd: Path) -> bool:
-    first = Path(targets[0].split("::", 1)[0]) if targets else cwd
-    root = repo_root(first if first.is_absolute() else cwd / first) or repo_root(cwd)
+    scope = [_join(cwd, t.split("::", 1)[0]) for t in targets]
+    if scope and not any(path.is_dir() for path in scope):
+        return False  # a list of files is a choice, never the lazy whole suite
+    scope = scope or [cwd]
+    root = repo_root(scope[0]) or repo_root(cwd)
     if root is None:
         return not targets or all(_names_the_suite(t) for t in targets)
     total = count_test_files(root, runner)
     if total < MIN_FILES:
         return False
-    if not targets:
-        return True
-    folders = [t for t in targets if _resolve(t, cwd).is_dir()]
-    if not folders:
-        return False  # a list of files is a choice, never the lazy whole suite
-    return sum(_named_files(t, cwd, runner) for t in targets) * 2 >= total
+    return sum(_files_in(path, runner) for path in scope) * 2 >= total
 
 
-def _resolve(target: str, base: Path) -> Path:
-    path = Path(target.split("::", 1)[0])
-    return path if path.is_absolute() else base / path
+def _files_in(path: Path, runner: str) -> int:
+    if path.is_dir():
+        return count_test_files(path.resolve(), runner)
+    return 1 if path.exists() else 0

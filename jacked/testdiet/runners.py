@@ -3,57 +3,116 @@
 ``jacked tests load`` reads the commands of past sessions with these rules,
 and the ``suite_governor`` hook reads the command of a subagent before it runs
 (``suite_size`` then judges whether the run is a whole suite). Both need the
-same answers, so the rules live here once. The module uses the
-standard library only: the hook loads it on each matching Bash call, and the
-replay script loads it from a checkout with nothing installed.
+same answers, so the rules live here once, and so do the words that the
+governor's ``if`` conditions are built from. The module uses the standard
+library only: the hook loads it on each matching shell call, and the replay
+script loads it from a checkout with nothing installed.
 
 A command counts as a test run only when a runner is the program that a
 segment of it invokes. A command that only mentions one (``grep pytest``, a
-commit message, ``jacked tests seen -- pytest``) is not a run.
+commit message, the body of a heredoc, ``jacked tests seen -- pytest``) is
+not a run.
 """
 
 from __future__ import annotations
 
 import re
+import shlex
 
-#: The separators between the commands of one shell line, outside quotes.
-_SEPARATOR = re.compile(r"&&|\|\||;|\||\n")
+#: The tools whose commands hold test runs.
+SHELL_TOOLS = ("Bash", "PowerShell")
+#: Every command that ``runner_of`` accepts, or that is a full gate, holds one of these words: the governor's
+#: ``if`` conditions are built from them, so Claude Code starts the hook for each such command.
+HOOK_WORDS = ("pytest", "py.test", "vitest", "jest", "npm test", "npm run test", "pnpm test", "pnpm run test",
+              "yarn test", "yarn run test", "bun test", "bun run test", "go test", "cargo test", "cargo nextest",
+              "playwright test", "--kind full", "--kind=full")
+
+#: The separators between the commands of one shell line, outside quotes. A lone ``&`` (bash's background
+#: operator, PowerShell's call operator) is one; ``2>&1`` and ``&>`` are redirections, not separators.
+_SEPARATOR = re.compile(r"&&|\|\||;|\||\n|&(?![&>])")
+_CONTINUATION = re.compile(r"(?:\\|`)\r?\n")
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
 
 
 def segments(command: str) -> list[str]:
-    """The commands of one shell line: split at ``&&``, ``||``, ``;``, ``|`` and line breaks outside quotes.
+    """The commands of one shell line: split at ``&&``, ``||``, ``;``, ``|``, ``&`` and line breaks outside quotes.
 
-    A separator inside quotes is text (``grep -E "a|pytest |b"`` is one grep).
+    A separator inside quotes is text (``grep -E "a|pytest |b"`` is one grep), a
+    backslash or a backtick before a line break joins the lines, and the body
+    of a heredoc is text, not commands.
 
     >>> segments('cd x && pytest tests | tail -5; echo done')
     ['cd x', 'pytest tests', 'tail -5', 'echo done']
     >>> segments('grep -E "FAIL|pytest |ok" log.txt')
     ['grep -E "FAIL|pytest |ok" log.txt']
+    >>> segments("cat > notes.txt <<'EOF'\\npytest -n auto\\nEOF\\necho done")
+    ["cat > notes.txt <<'EOF'", 'echo done']
+    >>> segments('& "C:/py/python.exe" -m pytest 2>&1 &')
+    ['"C:/py/python.exe" -m pytest 2>&1']
+    >>> [part.split() for part in segments('pytest \\\\\\n  tests/unit')]
+    [['pytest', 'tests/unit']]
     """
+    command = _CONTINUATION.sub(" ", command)
     parts: list[str] = []
+    heredocs: list[str] = []
     start = index = 0
     quote = ""
     while index < len(command):
         char = command[index]
+        if char in "\\`" and quote != "'" and command[index + 1:index + 2] in ("\"", "'", "&", "|", ";"):
+            index += 2  # an escaped quote or separator is text
+            continue
         if quote:
             quote = "" if char == quote else quote
         elif char in "\"'":
             quote = char
         else:
+            heredoc = _HEREDOC.match(command, index) if command.startswith("<<", index) else None
+            if heredoc and not command.startswith("<<<", index):
+                heredocs.append(heredoc.group(2))
+                index = heredoc.end()
+                continue
             found = _SEPARATOR.match(command, index)
-            if found:
+            if found and not (found.group() == "&" and command[index - 1:index] in ("<", ">")):
                 parts.append(command[start:index].strip())
-                start = index = found.end()
+                start = index = _skip_bodies(command, found.end(), heredocs) if found.group() == "\n" else found.end()
                 continue
         index += 1
     parts.append(command[start:].strip())
     return [part for part in parts if part]
 
+
+def _skip_bodies(command: str, index: int, heredocs: list[str]) -> int:
+    """The index after the bodies of the open heredocs (each ends at a line that holds only its word)."""
+    while heredocs:
+        end = re.compile(rf"^[ \t]*{re.escape(heredocs.pop(0))}[ \t]*\r?$", re.M).search(command, index)
+        if end is None:
+            heredocs.clear()
+            return len(command)  # an unterminated body runs to the end
+        index = end.end() + 1
+    return index
+
+
 #: Runners that spread over every core unless told otherwise.
 PARALLEL_BY_DEFAULT = frozenset({"jest", "vitest", "go test", "cargo test", "cargo nextest", "playwright test"})
 
-_WRAPPER_OPTS_WITH_VALUE = frozenset({"--project", "--directory", "--with", "--python", "--package", "--group", "-p"})
-_PREFIX_PROGRAMS = frozenset({"npx", "pnpx", "bunx", "timeout", "nice", "env", "command", "exec", "time"})
+_WRAPPER_OPTS_WITH_VALUE = frozenset({"--project", "--directory", "--with", "--python", "--package", "--group", "-p",
+                                      "--env-file", "--extra", "--index", "--index-url"})
+_PREFIX_PROGRAMS = frozenset({"npx", "pnpx", "bunx", "timeout", "nice", "env", "command", "exec", "time", "&"})
+_PYTHON_OPTS_WITH_VALUE = frozenset({"-X", "-W"})
+_WRAPPER = re.compile(r"\bjacked(?:\.exe)?[\"']?\s+tests\s+(run|affected)\b(.*?)\s--(?:\s|$)", re.I)
+
+
+def _tokens(segment: str) -> list[str]:
+    """The words of one segment. A quoted path with spaces stays one word, with its quotes.
+
+    >>> _tokens('"C:/Program Files/py/python.exe" -m pytest -q')
+    ['"C:/Program Files/py/python.exe"', '-m', 'pytest', '-q']
+    """
+    try:
+        return shlex.split(segment, posix=False)
+    except ValueError:  # an unclosed quote
+        return segment.split()
 
 
 def _base(token: str) -> str:
@@ -68,15 +127,23 @@ def _base(token: str) -> str:
     return name[:-4] if name.endswith((".exe", ".cmd", ".bat")) else name
 
 
+def _after_python(toks: list[str]) -> list[str] | None:
+    """The words after ``python [options] -m``, or None when the interpreter runs no module."""
+    rest = toks[1:]
+    while rest and rest[0].startswith("-") and rest[0] not in ("-m", "-c"):
+        rest = rest[2:] if rest[0] in _PYTHON_OPTS_WITH_VALUE else rest[1:]
+    return rest[1:] if len(rest) > 1 and rest[0] == "-m" else None
+
+
 def _unwrap(toks: list[str]) -> list[str]:
-    """Drop what starts the runner: env assignments, ``uv run``, ``npx``, ``python -m``, ``jacked tests run --``."""
+    """Drop what starts the runner: env assignments, ``uv run``, ``npx``, ``python -m``, a jacked wrapper."""
     while toks and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", toks[0]):
         toks = toks[1:]
     changed = True
     while toks and changed:
         changed = False
         first = _base(toks[0])
-        if first == "jacked" and toks[1:3] == ["tests", "run"] and "--" in toks:
+        if first == "jacked" and toks[1:2] == ["tests"] and toks[2:3] in (["run"], ["affected"]) and "--" in toks:
             toks, changed = toks[toks.index("--") + 1:], True
         elif first in ("uv", "poetry", "pdm", "hatch", "rye") and len(toks) > 1 and toks[1] == "run":
             toks, changed = toks[2:], True
@@ -88,10 +155,10 @@ def _unwrap(toks: list[str]) -> list[str]:
             toks, changed = toks[1:], True
             while toks and (toks[0].startswith("-") or re.match(r"^\d+[smh]?$", toks[0])):
                 toks = toks[1:]
-        elif first.startswith("python") and len(toks) > 2 and toks[1] == "-m":
-            toks, changed = toks[2:], True
-        elif first.startswith("python") and len(toks) > 1 and toks[1] in ("-I", "-u", "-B", "-X"):
-            toks, changed = [toks[0]] + toks[2 + (toks[1] == "-X"):], True
+        elif first.startswith("python") or first == "py":
+            module = _after_python(toks)
+            if module is not None:
+                toks, changed = module, True
     return toks
 
 
@@ -108,12 +175,16 @@ def runner_of(segment: str) -> tuple[str, list[str]] | None:
     True
     >>> runner_of("jacked tests run --kind full -- uv run python -m pytest tests")
     ('pytest', ['tests'])
-    >>> runner_of("bun test libs/a.spec.ts")
-    ('bun test', ['libs/a.spec.ts'])
+    >>> runner_of("bun test libs/a.spec.ts"), runner_of("yarn run test:unit")
+    (('bun test', ['libs/a.spec.ts']), ('yarn test', []))
     >>> runner_of("FOO=1 go test ./...")
     ('go test', ['./...'])
+    >>> runner_of('"C:/Program Files/py/python.exe" -X utf8 -m pytest -q')
+    ('pytest', ['-q'])
+    >>> runner_of("py -3.12 -m pytest tests")
+    ('pytest', ['tests'])
     """
-    toks = _unwrap(segment.split())
+    toks = _unwrap(_tokens(segment))
     if not toks:
         return None
     first, rest = _base(toks[0]), toks[1:]
@@ -137,21 +208,21 @@ def runner_of(segment: str) -> tuple[str, list[str]] | None:
     return None
 
 
-def wrapper_kind(segment: str) -> str | None:
-    """The ``--kind`` of a ``jacked tests run`` wrapper in one segment, or None.
+def wrapper_of(segment: str) -> tuple[str, str | None] | None:
+    """The jacked wrapper of one segment: ("run", its ``--kind``) or ("affected", None); None for none.
 
-    >>> wrapper_kind("jacked tests run --kind full -- pytest tests/unit/test_a.py")
-    'full'
-    >>> wrapper_kind("jacked tests run --kind=targeted -- pytest tests") is None
-    False
-    >>> wrapper_kind("pytest --kind full") is None
+    >>> wrapper_of("jacked tests run --kind full -- pytest tests/unit/test_a.py")
+    ('run', 'full')
+    >>> wrapper_of('"C:/b/jacked.exe" tests affected -- uv run python -m pytest -q')
+    ('affected', None)
+    >>> wrapper_of("pytest --kind full") is None
     True
     """
-    found = re.search(r"\bjacked(?:\.exe)?\"?\s+tests\s+run\b(.*?)\s--(?:\s|$)", segment, re.I)
+    found = _WRAPPER.search(segment)
     if not found:
         return None
-    kind = re.search(r"--kind[\s=]+(\w+)", found.group(1))
-    return kind.group(1) if kind else None
+    kind = re.search(r"--kind[\s=]+(\w+)", found.group(2))
+    return found.group(1).lower(), kind.group(1) if kind and found.group(1).lower() == "run" else None
 
 
 def runs_in(command: str) -> list[tuple[str, list[str]]]:

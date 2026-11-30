@@ -4,21 +4,24 @@
 Several sessions and their subagents on one machine each start a full test
 suite, and the machine stalls. The behavior rule already says that a subagent
 runs targeted tests and the main session runs the full suite once, at the
-end; on one machine, subagents still ran about 6.5 hours of full suites over
-a minute in three months. This hook enforces the rule in one place.
+end; on one machine, subagents still ran about 7 hours of full suites over a
+minute in three months. This hook enforces the rule in one place.
 
 It denies a Bash or PowerShell call only when all of these hold:
 
 - the call comes from a subagent (the hook input has ``agent_id``; the main
   session never has it, so the main loop is never blocked);
-- a command segment starts a test runner (``jacked.testdiet.runners``);
-- that run, as typed, is the whole suite of its repository, or a
+- a command segment starts a test runner (``jacked.testdiet.runners``) whose
+  run, as typed, is the whole suite of its repository, or the segment is a
   ``jacked tests run --kind full`` gate.
 
-It only denies, with a reason that names the targeted alternative. It never
-rewrites a command. Every error allows the call: a broken governor must never
-stop a subagent's tool calls. Turn it on and off with
-``jacked tests governor on|off``.
+``jacked tests affected -- CMD`` is never denied: it chooses the files and
+refuses a whole suite itself. The hook only denies, with a fixed reason; no
+text of the command reaches the reason. It never rewrites a command. Every
+error allows the call: a broken governor must never stop a subagent's tool
+calls. Keep the imports at the top to the standard library, because the hook
+shim refuses the call when this module cannot import. Turn it on and off
+with ``jacked tests governor on|off``.
 """
 
 from __future__ import annotations
@@ -28,13 +31,13 @@ import sys
 from pathlib import Path
 
 REASON = (
-    "jacked test governor: a subagent runs the tests of its own change, not the whole suite. The main "
-    "session runs the full suite once, at the end, so parallel agents do not tie up the machine. Run "
-    "only the test files that import or read the files you changed, for example: "
-    "jacked tests affected -- {example}. If this change truly needs the whole suite, say so in your "
-    "reply to the main session instead of running it."
+    "jacked test governor: a subagent runs the tests of its own change, not the whole suite. The main session "
+    "runs the full suite once, at the end, so parallel agents do not tie up the machine. Run the test files of "
+    "the code you changed by name, and the doctests of the modules you changed. jacked tests affected lists the "
+    "test files that import or read your change, and jacked tests affected -- CMD runs CMD on just those. If "
+    "the change needs the whole suite (a test configuration, a conftest or a dependency changed), say so in "
+    "your reply to the main session instead of running it."
 )
-_TOOLS = ("Bash", "PowerShell")
 
 
 def decide(payload: dict) -> str | None:
@@ -47,36 +50,33 @@ def decide(payload: dict) -> str | None:
     >>> decide({"agent_id": "a1", "tool_name": "Bash",
     ...         "tool_input": {"command": "pytest tests/unit/test_a.py -q"}}) is None
     True
+    >>> decide({"agent_id": "a1", "tool_name": "Bash",
+    ...         "tool_input": {"command": "jacked tests run --kind full -- make test"}}) == REASON
+    True
     >>> decide({"agent_id": "a1", "tool_name": "Read", "tool_input": {"file_path": "x"}}) is None
     True
     """
-    if not payload.get("agent_id") or payload.get("tool_name") not in _TOOLS:
+    if not payload.get("agent_id"):
         return None
+    from jacked.testdiet.runners import SHELL_TOOLS, runner_of, segments, wrapper_of
+
     command = (payload.get("tool_input") or {}).get("command")
-    if not isinstance(command, str):
+    if payload.get("tool_name") not in SHELL_TOOLS or not isinstance(command, str):
         return None
-    from jacked.testdiet.runners import runner_of, segments, wrapper_kind
     from jacked.testdiet.suite_size import is_full_suite, next_cwd, run_folder
 
     cwd = Path(payload["cwd"]) if isinstance(payload.get("cwd"), str) else None
     for segment in segments(command):
         cwd = next_cwd(segment, cwd)
+        wrapper = wrapper_of(segment)
+        if wrapper == ("run", "full"):
+            return REASON
+        if wrapper and wrapper[0] == "affected":
+            continue
         found = runner_of(segment)
-        if found and is_full_suite(found[0], found[1], run_folder(segment, cwd), kind=wrapper_kind(segment)):
-            return REASON.format(example=_example(found[0]))
+        if found and is_full_suite(found[0], found[1], run_folder(segment, cwd)):
+            return REASON
     return None
-
-
-def _example(runner: str) -> str:
-    """A targeted command for the deny reason, in the runner's own words.
-
-    >>> _example("pytest")
-    'uv run python -m pytest -q'
-    >>> _example("vitest")
-    'npx vitest run'
-    """
-    return {"pytest": "uv run python -m pytest -q", "vitest": "npx vitest run", "jest": "npx jest",
-            "go test": "go test"}.get(runner, runner)
 
 
 def main() -> None:
