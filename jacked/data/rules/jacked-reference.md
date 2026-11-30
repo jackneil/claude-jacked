@@ -192,6 +192,7 @@ jacked tests covdiff --before XML --before-commit REV --after XML --after-commit
 jacked tests report --ledger PATH [--after RUN_ID] --out PATH
 jacked tests load [--since YYYY-MM-DD] [--projects PATH] [--longest N]
 jacked tests cap on|off|status [--workers N]
+jacked tests governor on|off|status
 ```
 
 - `jacked tests run` runs CMD, records the run, and returns the exit code of CMD. A recorder error never changes that code. The one exception is `--strict`: it gives exit 1 when the gate returns 0 and the report holds failures. `--strict` needs a git work tree: outside one, `run` reads no report and records nothing, so the exit code is the code of the gate. When CMD cannot start, the exit code is 127. When signal N stops CMD, the exit code is 128 plus N. A SIGTERM or a SIGHUP to `run` goes on to CMD. Under `nohup`, SIGHUP stays ignored for CMD, as with `nohup CMD`. Put the options before CMD. Put `--` between the options and CMD.
@@ -388,6 +389,9 @@ jacked tests cap on|off|status [--workers N]
   - It prints the hours by who ran the tests (a session or a subagent) and by size (full or targeted), the full runs by length, the time outside the runner's own clock, how often two runs overlapped, and the projects with the most test time. A run is full when it ran at least half of the largest test count of its project and runner.
   - It prints numbers only. `--longest N` adds the N longest runs with their commands, and a command can hold a path.
 - `jacked tests cap on|off|status [--workers N]` caps `pytest -n auto` in every Claude Code session on this machine. `on` sets `PYTEST_XDIST_AUTO_NUM_WORKERS` in the `env` of `~/.claude/settings.json`, which Claude Code passes to every shell command, so the cap reaches the runs that `jacked tests run` does not wrap. The default of `cap --workers` is half the logical cores (half the performance cores on Apple silicon); with psutil installed, `-n auto` already uses the physical cores, so on a machine with two threads per core give a lower `--workers`. `off` removes the value and touches no other `env` key. `jacked uninstall` removes the value that `cap on` wrote, and leaves a value you set yourself. It is off until you turn it on, and new sessions pick up a change.
+- `jacked tests governor on|off|status` turns the suite governor on or off, or shows which. It is off until you turn it on. When it is on, a PreToolUse hook refuses a subagent's Bash or PowerShell command that runs a whole test suite, with a reason that names `jacked tests affected`. The main session is never refused.
+  - A run is a whole suite when it names no target, or when its folder targets hold at least half of the test files of the repository (counted on disk for the runner's language). A list of files is never a whole suite. A suite under 10 test files is never refused. A `jacked tests run --kind full` gate is always a whole suite. A run that selects tests with a runner option (pytest -k, -m or last-failed, jest -t) is never refused, and neither is a command that only lists or describes tests (collect-only, version).
+  - `on` writes one PreToolUse entry for Bash and one for PowerShell into `~/.claude/settings.json`. Each handler has an `if` condition for one runner, so Claude Code starts the hook only for a command that names a test runner. Any error in the hook allows the command. `off` removes the entries, and `jacked uninstall` removes them too. Hooks load when a session starts: a running session keeps the hooks it started with.
 
 ### Where the history is
 

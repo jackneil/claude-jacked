@@ -1,8 +1,9 @@
-"""Which test runner a shell command starts, and whether it runs a whole suite.
+"""Which test runner a shell command starts.
 
 ``jacked tests load`` reads the commands of past sessions with these rules,
-and the ``test_governor`` hook reads the command of a subagent before it runs.
-Both need the same answers, so the rules live here once. The module uses the
+and the ``suite_governor`` hook reads the command of a subagent before it runs
+(``suite_size`` then judges whether the run is a whole suite). Both need the
+same answers, so the rules live here once. The module uses the
 standard library only: the hook loads it on each matching Bash call, and the
 replay script loads it from a checkout with nothing installed.
 
@@ -14,26 +15,45 @@ commit message, ``jacked tests seen -- pytest``) is not a run.
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-#: The separators between the commands of one shell line.
-SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
+#: The separators between the commands of one shell line, outside quotes.
+_SEPARATOR = re.compile(r"&&|\|\||;|\||\n")
+
+
+def segments(command: str) -> list[str]:
+    """The commands of one shell line: split at ``&&``, ``||``, ``;``, ``|`` and line breaks outside quotes.
+
+    A separator inside quotes is text (``grep -E "a|pytest |b"`` is one grep).
+
+    >>> segments('cd x && pytest tests | tail -5; echo done')
+    ['cd x', 'pytest tests', 'tail -5', 'echo done']
+    >>> segments('grep -E "FAIL|pytest |ok" log.txt')
+    ['grep -E "FAIL|pytest |ok" log.txt']
+    """
+    parts: list[str] = []
+    start = index = 0
+    quote = ""
+    while index < len(command):
+        char = command[index]
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "\"'":
+            quote = char
+        else:
+            found = _SEPARATOR.match(command, index)
+            if found:
+                parts.append(command[start:index].strip())
+                start = index = found.end()
+                continue
+        index += 1
+    parts.append(command[start:].strip())
+    return [part for part in parts if part]
 
 #: Runners that spread over every core unless told otherwise.
 PARALLEL_BY_DEFAULT = frozenset({"jest", "vitest", "go test", "cargo test", "cargo nextest", "playwright test"})
 
 _WRAPPER_OPTS_WITH_VALUE = frozenset({"--project", "--directory", "--with", "--python", "--package", "--group", "-p"})
 _PREFIX_PROGRAMS = frozenset({"npx", "pnpx", "bunx", "timeout", "nice", "env", "command", "exec", "time"})
-#: pytest options whose value is the next argument, so it is not a target.
-_PYTEST_OPTS_WITH_VALUE = frozenset({
-    "-n", "-k", "-m", "-p", "-c", "-o", "-W", "--dist", "--maxfail", "--deselect", "--ignore", "--ignore-glob",
-    "--rootdir", "--basetemp", "--junitxml", "--junit-xml", "--confcutdir", "--timeout", "--durations",
-    "--tb", "--maxprocesses", "--import-mode", "--log-level", "--cov", "--cov-report", "--testmon-env",
-})
-#: pytest options that select a part of the suite.
-_PYTEST_FILTERS = frozenset({"-k", "-m", "--lf", "--last-failed", "--deselect", "--sw", "--stepwise"})
-#: Folders whose whole content is "the suite" when a run names them.
-_SUITE_ROOT_NAMES = frozenset({"tests", "test", "spec", "specs", "__tests__"})
 
 
 def _base(token: str) -> str:
@@ -117,13 +137,30 @@ def runner_of(segment: str) -> tuple[str, list[str]] | None:
     return None
 
 
+def wrapper_kind(segment: str) -> str | None:
+    """The ``--kind`` of a ``jacked tests run`` wrapper in one segment, or None.
+
+    >>> wrapper_kind("jacked tests run --kind full -- pytest tests/unit/test_a.py")
+    'full'
+    >>> wrapper_kind("jacked tests run --kind=targeted -- pytest tests") is None
+    False
+    >>> wrapper_kind("pytest --kind full") is None
+    True
+    """
+    found = re.search(r"\bjacked(?:\.exe)?\"?\s+tests\s+run\b(.*?)\s--(?:\s|$)", segment, re.I)
+    if not found:
+        return None
+    kind = re.search(r"--kind[\s=]+(\w+)", found.group(1))
+    return kind.group(1) if kind else None
+
+
 def runs_in(command: str) -> list[tuple[str, list[str]]]:
     """Every test run that a shell line starts, in order.
 
     >>> [r for r, _ in runs_in("cd x && pytest tests/a.py; npm test")]
     ['pytest', 'npm test']
     """
-    return [found for found in (runner_of(seg) for seg in SPLIT.split(command)) if found]
+    return [found for found in (runner_of(seg) for seg in segments(command)) if found]
 
 
 def is_parallel(runner: str, args: list[str]) -> bool:
@@ -140,120 +177,3 @@ def is_parallel(runner: str, args: list[str]) -> bool:
         return True
     joined = " ".join(args)
     return bool(re.search(r"(?:^|\s)-n\s*(?:auto|logical|[2-9]|\d\d)\b", joined) or re.search(r"-n(?:auto|\d\d|[2-9])\b", joined))
-
-
-def _pytest_targets(args: list[str]) -> tuple[list[str], bool]:
-    """The positional targets of a pytest run, and whether an option filters the suite."""
-    targets: list[str] = []
-    filtered = False
-    skip = False
-    for arg in args:
-        if skip:
-            skip = False
-            continue
-        if arg in _PYTEST_FILTERS or arg.split("=", 1)[0] in _PYTEST_FILTERS:
-            filtered = True
-        if arg.startswith("-"):
-            skip = arg in _PYTEST_OPTS_WITH_VALUE
-            continue
-        targets.append(arg.strip("\"'"))
-    return targets, filtered
-
-
-def repo_root(cwd: Path) -> Path | None:
-    """The nearest folder at or above ``cwd`` that holds ``.git``, or None.
-
-    >>> repo_root(Path("/")) is None or isinstance(repo_root(Path("/")), Path)
-    True
-    """
-    try:
-        here = cwd.resolve()
-    except OSError:
-        return None
-    for folder in (here, *here.parents):
-        if (folder / ".git").exists():
-            return folder
-    return None
-
-
-def _names_the_suite(target: str, cwd: Path | None) -> bool:
-    """True when a folder target is the repository root or a top-level test folder.
-
-    A file, a node ID (``::``), or a folder deeper than one level below the
-    repository is a part of the suite, not the suite.
-
-    >>> _names_the_suite("tests/unit/test_a.py", None)
-    False
-    >>> _names_the_suite("tests", None)
-    True
-    >>> _names_the_suite("tests/unit", None)
-    False
-    >>> _names_the_suite(".", None)
-    True
-    """
-    if "::" in target or re.search(r"\.(py|[jt]sx?|mjs|cjs)$", target):
-        return False
-    cleaned = target.replace("\\", "/").rstrip("/") or "/"
-    if cwd is None:
-        parts = [p for p in cleaned.split("/") if p not in ("", ".")]
-        return not parts or (len(parts) == 1 and parts[0].lower() in _SUITE_ROOT_NAMES)
-    path = Path(cleaned)
-    path = path if path.is_absolute() else cwd / path
-    root = repo_root(cwd)
-    try:
-        resolved = path.resolve()
-    except OSError:
-        return False
-    if root is None:
-        return resolved.name.lower() in _SUITE_ROOT_NAMES or resolved == cwd.resolve()
-    if resolved == root:
-        return True
-    try:
-        rel = resolved.relative_to(root)
-    except ValueError:
-        return False
-    return len(rel.parts) == 1 and rel.parts[0].lower() in _SUITE_ROOT_NAMES
-
-
-def is_full_suite(runner: str, args: list[str], cwd: Path | None = None, *, kind: str | None = None) -> bool:
-    """True when the run, as typed, runs the whole suite of its repository.
-
-    ``cwd`` is the folder the command runs in; with it, an absolute path to
-    the repository's ``tests`` folder counts as the suite (the form a session
-    uses when it may not change folder). Without it, only relative names are
-    judged. ``kind`` is the ``--kind`` of a ``jacked tests run`` wrapper.
-
-    >>> is_full_suite("pytest", ["-q", "-n", "auto"])
-    True
-    >>> is_full_suite("pytest", ["tests"])
-    True
-    >>> is_full_suite("pytest", ["tests/unit/test_a.py", "-q"])
-    False
-    >>> is_full_suite("pytest", ["tests", "-k", "slot"])
-    False
-    >>> is_full_suite("pytest", ["tests/unit"])
-    False
-    >>> is_full_suite("vitest", ["run"])
-    True
-    >>> is_full_suite("vitest", ["run", "src/a.test.ts"])
-    False
-    >>> is_full_suite("go test", ["./..."])
-    True
-    >>> is_full_suite("pytest", ["tests/unit/test_a.py"], kind="full")
-    True
-    """
-    if kind == "full":
-        return True
-    if runner == "pytest":
-        targets, filtered = _pytest_targets(args)
-        if filtered:
-            return False
-        return not targets or all(_names_the_suite(t, cwd) for t in targets)
-    positional = [a for a in args if not a.startswith("-") and a not in ("run", "watch", "--")]
-    if any(a in ("-t", "--testNamePattern", "--grep", "-g", "--run") for a in args):
-        return False
-    if runner == "go test":
-        return any(a.endswith("/...") for a in positional) and len(positional) == 1
-    if runner.startswith("cargo"):
-        return not positional
-    return not positional or all(_names_the_suite(p, cwd) for p in positional)

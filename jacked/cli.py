@@ -3621,7 +3621,6 @@ def _remove_behavioral_rules(claude_md_path: Path) -> bool:
     return True
 
 
-
 def _session_tracker_marker() -> str:
     """Marker to identify jacked session-account tracker hooks."""
     return "# jacked-session-tracker"
@@ -6077,7 +6076,8 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
 
     console.print("[bold]Uninstalling Jacked...[/bold]\n")
 
-    # Also remove sound, security, session tracker hooks, and behavioral rules during full uninstall
+    from jacked.testdiet.governor import set_governor
+    set_governor(settings_path, False)
     _remove_sound_hooks(settings_path)
     _remove_security_hook(settings_path)
     _remove_session_tracker_hooks(settings_path)

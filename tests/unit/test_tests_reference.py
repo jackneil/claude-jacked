@@ -246,7 +246,7 @@ def test_each_command_of_the_group_is_in_the_reference(name):
     section = "\n".join(_code_text(_section(name)))
     _, commands = _group()
     assert set(commands) == {"run", "record", "seen", "profile", "history", "prune", "loss", "ledger", "collect",
-                             "ids", "covdiff", "report", "load", "cap"}
+                             "ids", "covdiff", "report", "load", "cap", "governor"}
     for sub in commands:
         assert f"jacked tests {sub}" in section, f"{name}: jacked tests {sub}"
 
