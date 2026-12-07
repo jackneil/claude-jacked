@@ -222,6 +222,7 @@ def test_pre_mortem_is_large_tier_only(large_tier: str):
     assert "It does NOT re-spawn in later waves" in large_tier
     assert "Do not fold it into another reviewer's prompt" in large_tier
     assert '`model: "opus"` on a Fable-class session' in large_tier
+    assert "the one-finding-per-bug-class instruction (item 14)" in large_tier
 
 
 def test_recheck_waves_verify_fixes_not_fresh_review(dcr: str):
@@ -317,6 +318,12 @@ def test_every_finding_carries_scope_provenance(dcr: str, codex_engine: str):
         "and `introduced_by_branch` (true when the defect lives in lines or behavior this diff changed)"
         in codex_engine
     )
+    # one finding per bug class, every instance listed (Anthropic, Oct 15 2026)
+    assert "14. **One finding per bug class (always)**" in dcr
+    assert "Never split one defect pattern across two findings" in dcr
+    assert "On a fix-verification wave, sweep only the fix diff" in dcr
+    assert "SPAWNING INSTRUCTIONS items 1-14" in codex_engine
+    assert "List every other instance of the same defect in `other_locations`" in codex_engine
 
 
 def test_fix_phase_buckets_findings_by_provenance(dcr: str):
