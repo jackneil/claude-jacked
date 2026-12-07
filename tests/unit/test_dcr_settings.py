@@ -564,11 +564,13 @@ def test_schema_path_exists_and_parses():
     assert others["items"] == {"$ref": "#/$defs/location"}
     location = schema["$defs"]["location"]
     assert set(location["required"]) == {"file", "line_start", "line_end", "introduced_by_branch"}
-    assert location["additionalProperties"] is False
     assert location["properties"]["introduced_by_branch"]["type"] == "boolean"
     assert finding["properties"]["introduced_by_branch"]["type"] == "boolean"
     assert finding["properties"]["severity"]["enum"] == ["CRITICAL", "MEDIUM", "LOW"]
-    assert finding["additionalProperties"] is False
+    # codex exec --output-schema is strict: every object requires all its properties, allows no others
+    for name, node in [("root", schema), *schema["$defs"].items()]:
+        assert set(node["required"]) == set(node["properties"]), name
+        assert node["additionalProperties"] is False, name
 
 
 # --------------------------------------------------------------------------- #

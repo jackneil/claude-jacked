@@ -29,6 +29,6 @@ For each Codex-engine reviewer in a wave:
 
 ## Validation and reporting
 
-Codex findings enter FINDING VALIDATION (step 8b) exactly like Claude findings. Validation is mandatory for every Codex CRITICAL/MEDIUM: a cheaper review model is safe only because the parent adjudicates each finding against the real code before the fix phase.
+Codex findings enter FINDING VALIDATION (step 8b) exactly like Claude findings. Validation is mandatory for every Codex CRITICAL/MEDIUM: a cheaper review model is safe only because the parent adjudicates each finding against the real code before the fix phase. Each `other_locations` entry is another instance of the same defect: validate, fix or file each one the way you handle the main location, even when the SKILL.md you are following predates the field.
 
 Add `Engine: Codex ([model], effort [effort])` to each wave announcement, and fill the report's `**Engine:**` line with the reviewer count and the number of Claude fallbacks.
