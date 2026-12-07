@@ -108,7 +108,7 @@
         },
         "other_locations": {
           "type": "array",
-          "description": "Every other place in the change's reach (code it changes or directly calls) where the same defect occurs, so one fix closes the whole class. Empty when this is the only instance.",
+          "description": "Every other place where the same defect occurs, so one fix closes the whole class. Empty when this is the only instance.",
           "items": { "$ref": "#/$defs/location" }
         }
       }

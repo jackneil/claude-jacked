@@ -233,10 +233,11 @@ def test_recheck_waves_verify_fixes_not_fresh_review(dcr: str):
     # no repeats: every later wave gets what this run already ruled on
     assert "`ruled_on = []`" in dcr
     assert "ALREADY RULED ON" in dcr
-    assert "append each to `ruled_on` with that reason" in dcr
+    assert "append each of its instances to `ruled_on` with that reason" in dcr
     assert "append every fixed and every filed instance to `ruled_on`, each with its own ruling" in dcr
-    assert "append each to `ruled_on` (ruling: reported, not actioned)" in dcr
-    assert "match each location against `ruled_on` by file and enclosing function" in dcr
+    assert "append each instance to `ruled_on` (ruling: reported, not actioned)" in dcr
+    assert "match each location against `ruled_on` by file, enclosing function or section, and defect" in dcr
+    assert "they still get the already-ruled-on check" in dcr
     # ...but a half-fix and a returning class are still reported (they feed /redo)
     assert "a listed instance the fix did not actually close (half-fix)" in dcr
     assert "the class is coming back" in dcr

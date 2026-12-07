@@ -139,7 +139,7 @@ def test_chain_of_command_scopes_reviews_and_converges():
     assert "The full suite runs ONCE per goal, at the very end" in text
     assert "LOW findings go to the main loop unverified" in text
     assert "only at CRITICAL/MEDIUM and only inside the diff's reach" in text
-    assert "One finding per bug class" in text
+    assert "One finding per bug class, every instance listed" in text
 
 
 
