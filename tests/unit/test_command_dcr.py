@@ -230,6 +230,14 @@ def test_recheck_waves_verify_fixes_not_fresh_review(dcr: str):
     assert "Do NOT re-review the rest of the code from scratch" in dcr
     # the old doctrine must be gone
     assert "Do NOT limit your review to verifying prior fixes" not in dcr
+    # no repeats: every later wave gets what this run already ruled on
+    assert "`ruled_on = []`" in dcr
+    assert "ALREADY RULED ON" in dcr
+    assert "append each to `ruled_on` with that reason" in dcr
+    assert "append every fixed and every filed finding to `ruled_on`" in dcr
+    # ...but a half-fix and a returning class are still reported (they feed /redo)
+    assert "a listed instance the fix did not actually close (half-fix)" in dcr
+    assert "the class is coming back" in dcr
 
 
 def test_default_wave_cap_is_two_and_the_loop_converges(dcr: str):
@@ -334,6 +342,10 @@ def test_fix_phase_buckets_findings_by_provenance(dcr: str):
     assert "A project or global CLAUDE.md that says otherwise wins over this default." in dcr
     assert "the full-suite gate is per GOAL, at the very end" in dcr
     assert "**Pre-existing findings filed, not fixed here:**" in dcr
+    # a class finding is validated and bucketed instance by instance
+    assert "**Every instance of a class**" in dcr
+    assert "location by location for a class finding" in dcr
+    assert "Fix a class in one pass" in dcr
 
 
 def test_one_pre_existing_rule_in_every_prompt(dcr: str):
