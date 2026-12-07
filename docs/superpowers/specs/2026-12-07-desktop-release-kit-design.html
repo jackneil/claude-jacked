@@ -43,7 +43,7 @@
 
 <h1>Desktop release kit: one standard for shipping signed Python desktop apps</h1>
 <div class="meta">
-  <div><span class="k">Status:</span> <span class="v">draft, waiting on Jack's sign-off and decision D4</span></div>
+  <div><span class="k">Status:</span> <span class="v">draft, decisions D9 and the publisher made 2026-12-07</span></div>
   <div><span class="k">Branch:</span> <span class="v">jack_20261207_4</span></div>
   <div><span class="k">Type:</span> <span class="v">spec</span></div>
 </div>
@@ -90,7 +90,7 @@ Today the Mac half runs in a Terminal window on the MacBook, reached over Tailsc
   </tbody>
 </table>
 
-<h3>D9: where Mac signing runs (Jack's call)</h3>
+<h3>D9: where Mac signing runs. Jack chose A on 2026-12-07.</h3>
 <table>
   <thead><tr><th>Option</th><th>How</th><th>Cost and risk</th></tr></thead>
   <tbody>
@@ -101,7 +101,7 @@ Today the Mac half runs in a Terminal window on the MacBook, reached over Tailsc
 </table>
 
 <aside class="callout warn">
-<strong>Signing is blocked outside this repo, and the kit does not wait on it.</strong> Jack's Azure subscriptions sit in a directory he is locked out of. Support request 2612070040000015 asks Microsoft to reset his sign-in method. The other route is a new subscription in the empty <code>imedifitf.onmicrosoft.com</code> directory. Artifact Signing accepts an individual developer in the US or Canada on a paid subscription, or an organization such as JackMD LLC after organization validation. That choice decides the publisher name Windows shows: "Jack Neil" or "JackMD LLC". Until an account exists, everything builds, tests and verifies unsigned, and D6 keeps a release from shipping unsigned by accident.
+<strong>Signing is blocked outside this repo, and the kit does not wait on it.</strong> Jack's Azure subscriptions sit in a directory he is locked out of. Support request 2612070040000015 asks Microsoft to reset his sign-in method. The other route is a new subscription in the empty <code>imedifitf.onmicrosoft.com</code> directory. Artifact Signing accepts an individual developer in the US or Canada on a paid subscription, or an organization such as JackMD LLC after organization validation. Jack chose JackMD LLC as the publisher (2026-12-07), so the account needs organization validation with the LLC's business documents, and Windows will show "JackMD LLC" on every signed file. Until an account exists, everything builds, tests and verifies unsigned, and D6 keeps a release from shipping unsigned by accident.
 </aside>
 
 <h2 id="ac">3. Acceptance criteria</h2>
@@ -138,11 +138,11 @@ Today the Mac half runs in a Terminal window on the MacBook, reached over Tailsc
   </tbody>
 </table>
 
-<h2 id="open">6. Open questions for Jack</h2>
-<ol>
-  <li><strong>D9:</strong> where Mac signing runs. Option A is recommended.</li>
-  <li><strong>The Azure route:</strong> get the locked directory back, or open a new subscription in <code>imedifitf</code>. Also whether you sign as yourself or as JackMD LLC, which sets the publisher name on every Windows signature.</li>
-</ol>
+<h2 id="open">6. Decided, and still open</h2>
+<ul>
+  <li><strong>Decided:</strong> Mac signing runs on a GitHub-hosted macOS runner (D9, option A). Windows signatures name JackMD LLC.</li>
+  <li><strong>Open, outside this repo:</strong> which Azure directory holds the Artifact Signing account (the locked one once it is back, or a new subscription in <code>imedifitf</code>), and JackMD LLC's organization validation. The kit builds and verifies unsigned until then.</li>
+</ul>
 
 </div>
 </body>
