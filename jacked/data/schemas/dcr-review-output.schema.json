@@ -53,7 +53,8 @@
         "why",
         "confidence",
         "recommendation",
-        "introduced_by_branch"
+        "introduced_by_branch",
+        "other_locations"
       ],
       "properties": {
         "severity": {
@@ -104,6 +105,37 @@
         "introduced_by_branch": {
           "type": "boolean",
           "description": "True when the defect is in lines or behavior that this change added or modified. False when the defect existed before this change."
+        },
+        "other_locations": {
+          "type": "array",
+          "description": "Every other place in the change's reach (code it changes or directly calls) where the same defect occurs, so one fix closes the whole class. Empty when this is the only instance.",
+          "items": { "$ref": "#/$defs/location" }
+        }
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "line_start", "line_end", "introduced_by_branch"],
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "Path of the file that contains this instance, relative to the repository root.",
+          "minLength": 1
+        },
+        "line_start": {
+          "type": "integer",
+          "description": "First line of this instance. Lines start at 1.",
+          "minimum": 1
+        },
+        "line_end": {
+          "type": "integer",
+          "description": "Last line of this instance. Lines start at 1.",
+          "minimum": 1
+        },
+        "introduced_by_branch": {
+          "type": "boolean",
+          "description": "True when this instance is in lines or behavior that this change added or modified. False when it existed before this change."
         }
       }
     }

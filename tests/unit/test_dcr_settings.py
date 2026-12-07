@@ -556,8 +556,16 @@ def test_schema_path_exists_and_parses():
     assert set(finding["required"]) == {
         "severity", "title", "file", "line_start", "line_end",
         "trigger", "why", "confidence", "recommendation",
-        "introduced_by_branch",
+        "introduced_by_branch", "other_locations",
     }
+    # One finding per bug class: every other instance, each with its own provenance.
+    others = finding["properties"]["other_locations"]
+    assert others["type"] == "array"
+    assert others["items"] == {"$ref": "#/$defs/location"}
+    location = schema["$defs"]["location"]
+    assert set(location["required"]) == {"file", "line_start", "line_end", "introduced_by_branch"}
+    assert location["additionalProperties"] is False
+    assert location["properties"]["introduced_by_branch"]["type"] == "boolean"
     assert finding["properties"]["introduced_by_branch"]["type"] == "boolean"
     assert finding["properties"]["severity"]["enum"] == ["CRITICAL", "MEDIUM", "LOW"]
     assert finding["additionalProperties"] is False
