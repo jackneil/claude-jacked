@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Desktop release kit: one standard for shipping signed Python desktop apps</title>
+<meta name="jacked:type" content="spec">
+<meta name="jacked:status" content="draft">
+<meta name="jacked:branch" content="jack_20261207_4">
+<meta name="jacked:date" content="2026-12-07">
+<meta name="jacked:project" content="claude-jacked">
+<style>
+  :root { --fg:#1a1a1a; --fg-muted:#555; --bg:#fafaf7; --bg-card:#fff; --accent:#2266aa; --accent-bg:#e7f0fa;
+    --warn:#b3681c; --warn-bg:#fcf3e7; --ok:#1f7a3f; --ok-bg:#e8f4ec; --border:#d8d4cc; --code-bg:#f3efe8;
+    --radius:6px; --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e8e6e1; --fg-muted:#a8a5a0; --bg:#161616; --bg-card:#1f1f1f;
+    --accent:#6aa8e8; --accent-bg:#1a2935; --warn:#e0a85b; --warn-bg:#3a2d18; --ok:#6acd8e; --ok-bg:#1c3327;
+    --border:#2e2e2e; --code-bg:#232323; } }
+  * { box-sizing: border-box; }
+  body { font-family: var(--sans); font-size: 16px; line-height: 1.6; color: var(--fg); background: var(--bg); margin: 0; padding: 2rem 1rem; }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.9rem; margin: 0 0 .25rem; line-height: 1.2; }
+  h2 { font-size: 1.35rem; margin: 2.2rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.05rem; margin: 1.4rem 0 .5rem; color: var(--fg-muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 2rem; padding: .75rem 1rem; background: var(--bg-card);
+    border: 1px solid var(--border); border-radius: var(--radius); font-size: .9rem; }
+  .meta .k { color: var(--fg-muted); } .meta .v { font-family: var(--mono); }
+  aside.callout { margin: 1rem 0; padding: .9rem 1.1rem; border-left: 4px solid var(--accent); background: var(--accent-bg); border-radius: 0 var(--radius) var(--radius) 0; }
+  aside.callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+  aside.callout.ok { border-color: var(--ok); background: var(--ok-bg); }
+  code { font-family: var(--mono); font-size: .92em; background: var(--code-bg); padding: .12em .35em; border-radius: 3px; }
+  pre { font-family: var(--mono); font-size: .86rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: .9rem 1rem; overflow-x: auto; }
+  pre code { background: transparent; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: var(--bg-card); }
+  th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-size: .9rem; }
+  li { margin: .3rem 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Desktop release kit: one standard for shipping signed Python desktop apps</h1>
+<div class="meta">
+  <div><span class="k">Status:</span> <span class="v">draft, waiting on Jack's sign-off and decision D4</span></div>
+  <div><span class="k">Branch:</span> <span class="v">jack_20261207_4</span></div>
+  <div><span class="k">Type:</span> <span class="v">spec</span></div>
+</div>
+
+<h2 id="goal">1. User-facing goal</h2>
+<p>Any of Jack's Python desktop apps ships the same way SnipJack does today, without the hand work. A version tag builds a Windows installer and zip and a Mac disk image in CI. It signs them, proves the update path works from an older build to the new files, posts a prerelease, checks the real downloads, and only then marks the release latest. Installed copies update themselves from fixed file names, and they install nothing whose SHA-256 does not match the release's <code>SHA256SUMS.txt</code>.</p>
+<p>The kit is the standard every later lane builds on: package managers, iOS, browser extensions and Linux. Each of those consumes signed, fixed-name artifacts, so this lane has to be stable first.</p>
+
+<aside class="callout">
+<strong>Source of truth: SnipJack, which already does all of this by hand.</strong>
+<ul>
+<li><code>packaging/windows</code>: a PyInstaller spec, an Inno Setup per-user installer and <code>names.py</code>, so the installer and the app never type a name twice.</li>
+<li><code>packaging/mac</code>: a PyInstaller <code>.app</code>, Developer ID signing, notarize, staple, the DMG, then <code>spctl</code> and <code>stapler validate</code>.</li>
+<li>Hash-pinned build locks.</li>
+<li><code>scripts/sign_windows.ps1</code>: Azure Artifact Signing through signtool and the dlib, skipped when not set up.</li>
+<li><code>scripts/release_sums.py</code>: the only writer of <code>SHA256SUMS.txt</code>.</li>
+<li><code>snipper/update.py</code>: downloads <code>SnipJack-Setup.exe</code> or <code>SnipJack-mac.dmg</code>, checks it against the sums, an allowed-host list and size caps.</li>
+<li>The release harness (<code>C:\Github\snipjack-release-harness</code>, not in any repo): self-tests on both machines, an update from a build stamped 1.0.99 to the exact release files served from a local stand-in for GitHub, a prerelease, a real-download check on each OS, and promotion to latest.</li>
+</ul>
+Today the Mac half runs in a Terminal window on the MacBook, reached over Tailscale, and the Windows half signs with <code>az login</code> on this PC.
+</aside>
+
+<h2 id="decisions">2. Decisions</h2>
+<table>
+  <thead><tr><th>#</th><th>Decision</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td>D1</td><td><strong>Scope:</strong> the release standard plus the desktop Python lane, meaning a Windows installer and zip and a Mac disk image. It is proven on two apps: roku-audio-hub adopts it new, then SnipJack migrates onto it last. Later lanes each get their own spec, in this order: package managers (winget, Homebrew, Scoop), iOS (PasserJack's <code>ios/</code>), then browser extensions (PasserJack's <code>extensions/</code>, hank-chrome-extension).</td><td>Jack asked for the most proper and stable path, not the quickest. Every later lane consumes this lane's signed, fixed-name artifacts.</td></tr>
+    <tr><td>D2</td><td><strong>No Linux in this lane.</strong> Linux packaging (AppImage, deb, systemd) goes with the apps that run there, such as jackmediaman and jacked's CLI, in a later lane.</td><td>SnipJack supports Windows 10/11 and Apple-silicon macOS only. Building a Linux artifact for it would be a port, not packaging.</td></tr>
+    <tr><td>D3</td><td><strong>jacked's tray stays off this lane.</strong> jacked keeps shipping through PyPI and <code>uv tool</code>.</td><td>jacked installs and updates itself through uv. A bundled app would fork its updater, and the updater and installer are listed sensitive areas. Whether jacked gets a bundled app is a separate decision.</td></tr>
+    <tr><td>D4</td><td><strong>The kit lives in the existing <code>release</code> skill:</strong> a new <code>desktop-app</code> shipping model, its steps in <code>references/desktop-app.md</code>, and templates under <code>jacked/data/templates/release/desktop-python/</code>. <code>/jacked-setup release</code> scaffolds <code>packaging/</code>, the workflow and the names module into an adopting repo, and writes the repo's release config.</td><td>The release skill already reads a per-repo config (shipping model, version source, gate, publish, verify) and keeps reversible steps before irreversible ones. A parallel skill would duplicate that and drift.</td></tr>
+    <tr><td>D5</td><td><strong>Windows signing in CI: Azure Artifact Signing.</strong> <code>azure/login@v3</code> signs in over OpenID Connect (<code>id-token: write</code>, no stored password), then <code>azure/artifact-signing-action@v2</code> signs. Its inputs are the endpoint, signing account, certificate profile, SHA256 and <code>http://timestamp.acs.microsoft.com</code>. It runs in a protected <code>release</code> environment that only tag builds can use. SnipJack's <code>sign_windows.ps1</code> stays as the local fallback.</td><td>Verified against the action's README on 2026-12-07. The client, tenant and subscription IDs are identifiers, not secrets. Nothing long-lived sits in GitHub.</td></tr>
+    <tr><td>D6</td><td><strong>Unsigned builds are explicit.</strong> PR and branch builds are unsigned. A tag build fails unless every shipped file carries a valid signature, or the run was started with <code>allow-unsigned</code>. That labels the release UNSIGNED in its title and notes, and keeps it a prerelease.</td><td>This is SnipJack's <code>-Release</code> and <code>-AllowUnsigned</code> rule moved into CI. Skipping signing quietly is right for a PR build and wrong for a release.</td></tr>
+    <tr><td>D7</td><td><strong>One contract per app.</strong> The fixed asset names, data folder, mutex, bundle id and version come from one names module in the app, the way SnipJack's <code>names.py</code> works. The build, the installer, the sums writer and the updater all read it. <code>SHA256SUMS.txt</code> has one writer. An asset name never changes once a release has shipped.</td><td>An installed copy's updater downloads exactly these names. Renaming one strands every user on the old version.</td></tr>
+    <tr><td>D8</td><td><strong>Verification is a stage of the release, not a manual step.</strong> It runs, in order:
+      <ol>
+        <li>the smoke start;</li>
+        <li>signature checks: <code>signtool verify /pa</code>, <code>codesign --verify --deep --strict</code>, <code>spctl -a</code> and <code>stapler validate</code>;</li>
+        <li>the update test, from an old build to the new files served on loopback;</li>
+        <li>the prerelease;</li>
+        <li>the real-download check on each OS;</li>
+        <li>promotion to latest.</li>
+      </ol>
+      The harness scripts move into the kit with the machine paths taken out.</td><td>A green build job is not a working release. The update path is what every existing user actually runs.</td></tr>
+  </tbody>
+</table>
+
+<h3>D9: where Mac signing runs (Jack's call)</h3>
+<table>
+  <thead><tr><th>Option</th><th>How</th><th>Cost and risk</th></tr></thead>
+  <tbody>
+    <tr><td><strong>A. GitHub-hosted macOS runner (recommended)</strong></td><td>The Developer ID Application certificate (<code>.p12</code> and its password) and a notarytool App Store Connect API key are stored as secrets of the <code>release</code> environment. Jack is the required reviewer, and only <code>v*</code> tags can deploy to it. The workflow imports the certificate into a temporary keychain that is deleted at the end of the job.</td><td>The release is fully hands-off. The cost is that a Developer ID certificate, valid for 5 years, leaves the MacBook's keychain. If it leaked, anyone could sign as Jack until he revokes it. The reviewer gate, the tag-only rule, pinned action SHAs and harden-runner limit that. This is credential handling, so it gets a <code>/cso</code> review.</td></tr>
+    <tr><td>B. Keep Mac signing on the MacBook</td><td>CI builds and tests an unsigned Mac app. The release job waits while Jack runs <code>release.command</code> in Terminal on the MacBook, which signs, notarizes and uploads the disk image to the draft release.</td><td>The certificate never leaves the keychain. Every release still needs Jack at the Mac.</td></tr>
+    <tr><td>C. Self-hosted runner on the MacBook</td><td>A GitHub Actions runner on the MacBook uses the keychain directly.</td><td>Rejected for public repos: a self-hosted runner can run code from any workflow that reaches it. SnipJack's repo is public.</td></tr>
+  </tbody>
+</table>
+
+<aside class="callout warn">
+<strong>Signing is blocked outside this repo, and the kit does not wait on it.</strong> Jack's Azure subscriptions sit in a directory he is locked out of. Support request 2612070040000015 asks Microsoft to reset his sign-in method. The other route is a new subscription in the empty <code>imedifitf.onmicrosoft.com</code> directory. Artifact Signing accepts an individual developer in the US or Canada on a paid subscription, or an organization such as JackMD LLC after organization validation. That choice decides the publisher name Windows shows: "Jack Neil" or "JackMD LLC". Until an account exists, everything builds, tests and verifies unsigned, and D6 keeps a release from shipping unsigned by accident.
+</aside>
+
+<h2 id="ac">3. Acceptance criteria</h2>
+<ol>
+  <li><strong>AC1 Scaffold.</strong> Given an app repo with a Python package and a <code>python -m app</code> entry point, <code>/jacked-setup release</code> with the <code>desktop-app</code> model writes <code>packaging/windows</code>, <code>packaging/mac</code>, the names module, hash-pinned build locks, <code>.github/workflows/release.yml</code> and the release config. It overwrites nothing the repo already has without saying so.</li>
+  <li><strong>AC2 PR build.</strong> On a pull request, CI builds the Windows app, zip and installer and the Mac app and disk image. It runs the smoke start on each, uploads the artifacts unsigned, and touches no signing secret. A fork's PR cannot reach the <code>release</code> environment.</li>
+  <li><strong>AC3 Tag build, signed.</strong> On a <code>v*</code> tag with signing set up, every shipped <code>.exe</code> and <code>.dll</code> and the installer pass <code>signtool verify /pa</code>. The Mac app passes <code>codesign --verify --deep --strict</code>, and the disk image passes <code>spctl -a -t open --context context:primary-signature</code> and <code>stapler validate</code>. Any failure stops the run before anything is posted.</li>
+  <li><strong>AC4 Tag build, not set up.</strong> On a <code>v*</code> tag with signing not set up, the run fails with a message that names what is missing. Started with <code>allow-unsigned</code>, it posts a prerelease titled UNSIGNED that is never promoted to latest.</li>
+  <li><strong>AC5 Sums.</strong> <code>SHA256SUMS.txt</code> lists every asset by its fixed name. The run fails if a name the updater downloads is missing, or if the names module and the built files disagree.</li>
+  <li><strong>AC6 Update test.</strong> On Windows and macOS, a build stamped older than the release updates itself to the release files, served on loopback by a stand-in for GitHub. Its settings and sign-in entry are unchanged afterwards, and it reports the new version.</li>
+  <li><strong>AC7 Promotion.</strong> The release goes up as a prerelease. It is marked latest only after a real download from github.com on each OS matches the sums, and on the Mac after <code>stapler validate</code> on the downloaded disk image.</li>
+  <li><strong>AC8 Two adopters.</strong> roku-audio-hub ships its first release through the kit. Then SnipJack moves onto the kit in a worktree, and its next release passes AC6 from the public SnipJack release before it is posted.</li>
+</ol>
+
+<h2 id="non-goals">4. Non-goals</h2>
+<ul>
+  <li>Linux packaging, package managers, the iOS App Store, Google Play and browser extension stores. Each gets its own spec on this standard.</li>
+  <li>A bundled installer for jacked (D3).</li>
+  <li>Creating the Azure Artifact Signing account or getting back into the locked directory. That is Jack's, with Microsoft.</li>
+  <li>Changing what SnipJack does for its users. Its asset names, data folder and updater behavior stay as they are.</li>
+  <li>Auto-update frameworks (Sparkle, Squirrel, MSIX App Installer). The kit keeps SnipJack's own checked-download updater as the template.</li>
+</ul>
+
+<h2 id="files">5. Files and interfaces</h2>
+<table>
+  <thead><tr><th>Where</th><th>What</th></tr></thead>
+  <tbody>
+    <tr><td><code>jacked/data/skills/release/SKILL.md</code></td><td>The <code>desktop-app</code> shipping model in Auto-detect, Determine version, Gate, Publish and Verify. It points at the reference file.</td></tr>
+    <tr><td><code>jacked/data/skills/release/references/desktop-app.md</code> (new)</td><td>The release runbook (D8 order), the signing rules (D5, D6, D9), and the contract rules (D7).</td></tr>
+    <tr><td><code>jacked/data/templates/release/desktop-python/</code> (new)</td><td><code>packaging/windows/{app.spec, installer.iss, launch.py, build_windows.ps1, sign_windows.ps1}</code>, <code>packaging/mac/{app.spec, build_mac.sh, entitlements.plist, release.command}</code>, <code>names.py</code>, <code>release_sums.py</code>, <code>verify/</code> (update test, real-download check), <code>.github/workflows/release.yml</code>, and an <code>update.py</code> template for apps that do not have an updater yet.</td></tr>
+    <tr><td><code>jacked/data/commands/jacked-setup.md</code></td><td><code>desktop-app</code> in the release model list, plus the scaffold step for AC1.</td></tr>
+    <tr><td><code>tests/unit/</code></td><td>Template render tests (the names stay consistent across the spec, installer, sums writer and updater), workflow lint (pinned SHAs, <code>id-token</code> only on the signing job, environment gating), and the sums writer's refusal cases.</td></tr>
+    <tr><td><code>roku-audio-hub</code>, then <code>jacked-magic-snipper</code></td><td>The adopters (AC8). Each goes in its own PR in its own repo. SnipJack changes go in a worktree, because a live session is working in that checkout.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="open">6. Open questions for Jack</h2>
+<ol>
+  <li><strong>D9:</strong> where Mac signing runs. Option A is recommended.</li>
+  <li><strong>The Azure route:</strong> get the locked directory back, or open a new subscription in <code>imedifitf</code>. Also whether you sign as yourself or as JackMD LLC, which sets the publisher name on every Windows signature.</li>
+</ol>
+
+</div>
+</body>
+</html>
