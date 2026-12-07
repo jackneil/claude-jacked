@@ -336,6 +336,17 @@ def test_fix_phase_buckets_findings_by_provenance(dcr: str):
     assert "**Pre-existing findings filed, not fixed here:**" in dcr
 
 
+def test_one_pre_existing_rule_in_every_prompt(dcr: str):
+    """DO NOT FLAG and item 13 both ride in every reviewer prompt; on master
+    (50519ab9) the first said never report pre-existing issues and the second
+    said report them tagged. Both now state one rule: CRITICAL/MEDIUM only,
+    inside the diff's reach."""
+    assert "**Pre-existing issues outside the diff's reach**" in dcr
+    assert "Report a pre-existing defect only when it is CRITICAL or MEDIUM" in dcr
+    assert "Never report a pre-existing LOW" in dcr
+    assert "A pre-existing suspicion you cannot pin is dropped, not downgraded" in dcr
+
+
 def test_diagnostics_run_as_pre_gate_before_wave_one(dcr: str):
     assert "### DIAGNOSTIC PRE-GATE (POST-IMPLEMENTATION only — runs BEFORE Wave 1)" in dcr
     assert "do not spawn reviewers onto a tree that lint or tests already condemn" in dcr
