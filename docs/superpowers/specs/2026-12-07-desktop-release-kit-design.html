@@ -130,7 +130,7 @@ Today the Mac half runs in a Terminal window on the MacBook, reached over Tailsc
   <li><strong>AC6 Update test.</strong> On Windows and macOS, a build stamped older than the release updates itself to the release files, served on loopback by a stand-in for GitHub, before anything is posted. The older build is the previous release made with the kit, or this commit stamped older when there is none. The test checks four things afterwards:
     <ul>
       <li>the files the app wrote in its data folder, and a marker file the test put there, are unchanged;</li>
-      <li>its sign-in entry is unchanged;</li>
+      <li>its sign-in entry, turned on through the app before the update, still exists and starts the installed app;</li>
       <li>it reports the new version;</li>
       <li>it logged <code>updated to &lt;version&gt;</code>.</li>
     </ul>
