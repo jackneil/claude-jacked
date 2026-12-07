@@ -81,7 +81,7 @@ At the LARGE tier, spawn one additional, dedicated reviewer as the pre-mortem an
 - Use `subagent_type: "double-check-reviewer"` (or general-purpose with pre-mortem instructions).
 - Pass the model explicitly: `model: "opus"` on a Fable-class session; on an Opus-or-below session, the session's model (never below Opus).
 - Assign 2-3 shuffled failure scenarios from the PRE-MORTEM FAILURE SCENARIOS pool.
-- Include the analyst prompt below (SPAWNING INSTRUCTIONS item 10), plus the PROJECT_CONTEXT block, the phase context, the evidence requirement, the DO NOT FLAG list, and the scope/provenance instruction.
+- Include the analyst prompt below (SPAWNING INSTRUCTIONS item 10), plus the PROJECT_CONTEXT block, the phase context, the evidence requirement, the DO NOT FLAG list, the scope/provenance instruction, and the one-finding-per-bug-class instruction (item 14).
 - It reports in the standard CRITICAL/MEDIUM/LOW format. Its findings go through FINDING VALIDATION and the normal fix phase.
 - It does NOT re-spawn in later waves. It is one-shot in Wave 1: its value is the initial perspective shift, not iterative verification.
 - With the Codex engine active, it runs as a Codex job like the other non-carve-out reviewers (see references/codex-engine.md).

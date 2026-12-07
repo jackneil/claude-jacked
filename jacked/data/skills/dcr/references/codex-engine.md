@@ -14,7 +14,7 @@ Carve-outs stay as Claude Task dispatches regardless of engine: every lens liste
 
 For each Codex-engine reviewer in a wave:
 
-1. **Write the complete reviewer brief to a scratchpad file** (e.g. `<scratchpad>/dcr-wave1-reviewer-A.md`). Identical content to the Task prompt you would have written (SPAWNING INSTRUCTIONS items 1-13 as applicable: READ-ONLY, the assigned lenses + lens details, phase, persona/wild card at the LARGE tier, PROJECT_CONTEXT, evidence requirement, the full DO NOT FLAG list, scope and provenance, re-check context on wave 2+, pre-mortem instructions for the pre-mortem analyst). Append this output instruction: "Your final message MUST be only the JSON required by the output schema: one lens_report per assigned lens (the pre-mortem analyst emits a single lens_report named 'Pre-Mortem'). Put each finding's concrete trigger — the specific input, state, or call path — in `trigger`, the exact location in `file`/`line_start`/`line_end`, and `introduced_by_branch` (true when the defect lives in lines or behavior this diff changed)."
+1. **Write the complete reviewer brief to a scratchpad file** (e.g. `<scratchpad>/dcr-wave1-reviewer-A.md`). Identical content to the Task prompt you would have written (SPAWNING INSTRUCTIONS items 1-14 as applicable: READ-ONLY, the assigned lenses + lens details, phase, persona/wild card at the LARGE tier, PROJECT_CONTEXT, evidence requirement, the full DO NOT FLAG list, scope and provenance, one finding per bug class, re-check context on wave 2+, pre-mortem instructions for the pre-mortem analyst). Append this output instruction: "Your final message MUST be only the JSON required by the output schema: one lens_report per assigned lens (the pre-mortem analyst emits a single lens_report named 'Pre-Mortem'). Put each finding's concrete trigger — the specific input, state, or call path — in `trigger`, the exact location in `file`/`line_start`/`line_end`, and `introduced_by_branch` (true when the defect lives in lines or behavior this diff changed). List every other instance of the same defect in `other_locations`, each with its own `file`/`line_start`/`line_end`/`introduced_by_branch`; leave it empty when there is one instance."
 2. **Launch the job** with Bash `run_in_background: true` (these are CLI processes, not subagents):
    ```
    codex exec --sandbox read-only --ephemeral --cd "<repo root>" \
@@ -29,6 +29,6 @@ For each Codex-engine reviewer in a wave:
 
 ## Validation and reporting
 
-Codex findings enter FINDING VALIDATION (step 8b) exactly like Claude findings. Validation is mandatory for every Codex CRITICAL/MEDIUM: a cheaper review model is safe only because the parent adjudicates each finding against the real code before the fix phase.
+Codex findings enter FINDING VALIDATION (step 8b) exactly like Claude findings. Validation is mandatory for every Codex CRITICAL/MEDIUM: a cheaper review model is safe only because the parent adjudicates each finding against the real code before the fix phase. Each `other_locations` entry is another instance of the same defect: validate, fix or file each one the way you handle the main location, even when the SKILL.md you are following predates the field.
 
 Add `Engine: Codex ([model], effort [effort])` to each wave announcement, and fill the report's `**Engine:**` line with the reviewer count and the number of Claude fallbacks.

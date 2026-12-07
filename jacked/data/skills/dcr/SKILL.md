@@ -35,7 +35,7 @@ If the **Security** or **Access Control** lens ends up selected, the tier is LAR
 
 **The agent budget** counts every agent the run spawns, in every wave: reviewers on either engine (Task or Codex job), the Security and Frontend Design reviewers, the pre-mortem analyst, validators, re-check reviewers, and Claude fallbacks. When the next spawn would exceed it, do not spawn: announce the overrun in one line and finish that work inline.
 
-**Two waves by default:** Wave 1, then at most one fix-verification wave. The loop converges when a wave yields no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one; file the rest and stop. A third wave runs only at LARGE with a confirmed CRITICAL still open; if it still finds branch-introduced defects, split the PR, never a fourth wave (step 13).
+**Two waves by default:** Wave 1, then at most one fix-verification wave. The loop converges when a wave yields no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one; file the rest and stop. A third wave runs only at LARGE with a confirmed CRITICAL still open; if it still finds branch-introduced defects, split the PR, never a fourth wave (step 13). A fixed bug class that comes back at a new location means /redo, at any cap (step 17).
 
 **Incomplete is not clean.** A wave in which any reviewer returned nothing (rate limit, login expiry, crash, user skip, a failed Codex job not yet re-run) is INCOMPLETE: re-run the missing reviewers before counting it clean or reporting a verdict.
 
@@ -50,7 +50,7 @@ Announce the tier with a one-line justification. An explicit "full dcr" / "max r
 ## Config Override
 
 If this command was invoked via a local config wrapper (you see a `## Repo Config` section earlier in the prompt), use that config to accelerate review:
-- **PROJECT_CONTEXT Paths** listed? → Skip step 3a context discovery scan, read those paths directly (validate with `ls` first, skip missing)
+- **PROJECT_CONTEXT Paths** listed? → Skip step 3a context discovery scan, read those paths directly (validate with `ls` first, skip missing). Also read `REVIEW.md` and `.claude/REVIEW.md` when present, even if the list omits them.
 - **Default Lens Selection** specified? → For IMPLEMENTATION/POST-IMPLEMENTATION phases: use as starting point in step 3d instead of full heuristic analysis. Still override if the actual changes clearly need an "off" lens. **For PLANNING phase: ignore this field entirely** — apply planning-appropriate lenses instead (see `## Planning Phase Lenses` if present in config, otherwise default to: Guardrails + Logic & Edge Cases + Maintainability + Simplicity & Reuse).
 - **Planning Phase Lenses** specified? → When phase is PLANNING, use these lenses instead of the defaults above.
 - **Domain Wild Cards** listed? → Add to the standard wild card shuffle pool (LARGE tier, references/large-tier.md)
@@ -132,7 +132,7 @@ When spawning each reviewer in a wave, include ALL of the following in the Task 
 4. **Phase context**: "Phase: [PHASE]. Skip sub-areas within your lenses that don't apply."
 5. **Persona bias** (LARGE tier, Wave 1 only): the persona line from references/large-tier.md.
 6. **Wild card** (LARGE tier, Wave 1 only): the wild-card line from references/large-tier.md.
-7. **Re-check context** (wave 2+ only): "These lenses found issues in wave [N] that were fixed: [LENS: issue → fix]. Verify each fix is correct and complete — no regressions, no half-fixes — by reviewing the fix diff plus the code it directly touches (the changed functions and their immediate callers). Do NOT re-review the rest of the code from scratch; earlier waves covered it. Report only problems introduced by the fixes or sitting immediately adjacent to them."
+7. **Re-check context** (wave 2+ only): "These lenses found issues in wave [N] that were fixed: [LENS: issue → fix]. Verify each fix is correct and complete — no regressions, no half-fixes — by reviewing the fix diff plus the code it directly touches (the changed functions and their immediate callers). Do NOT re-review the rest of the code from scratch; earlier waves covered it. Report only problems introduced by the fixes or sitting immediately adjacent to them. ALREADY RULED ON: do not re-raise these as new findings, in any wording: [the `ruled_on` list, one line per instance: title, file:line and enclosing function, and that instance's ruling (fixed / dropped: reason / filed: issue link / LOW: reported, not actioned); a filed instance is expected to stay as it was]. Still report, and say which: a listed instance the fix did not actually close (half-fix), a regression the fix introduced, or a new instance of a listed class at a location the list does not name (the class is coming back)."
 8. **Ralph Wiggum style**: Innocent curiosity that catches what others miss. Ask "why does this work?" not "this works."
 9. **Project context** (always): Include the PROJECT_CONTEXT block from step 3a as a clearly delimited section:
    `"## PROJECT CONTEXT — Review against these standards\n[contents of discovered files, summarized if very long]"`
@@ -140,18 +140,19 @@ When spawning each reviewer in a wave, include ALL of the following in the Task 
    For the **Guardrails** lens reviewer specifically, add: "Your primary job is verifying compliance
    with these documents. Cite specific rule violations with the rule text and file:line of the violation."
 10. **Pre-mortem agent** (LARGE tier, Wave 1 only): the dedicated PRE-MORTEM ANALYST prompt from references/large-tier.md.
-11. **Evidence requirement** (always): "Every CRITICAL or MEDIUM finding you report MUST include (a) the exact `file:line`, (b) the concrete trigger — the specific input, state, or call path that produces the failure — and (c) one sentence on why it is wrong. If you cannot point to the specific code path that exhibits the problem, do NOT report it as CRITICAL/MEDIUM — downgrade it to LOW or drop it. No evidence, no report."
+11. **Evidence requirement** (always): "Every CRITICAL or MEDIUM finding you report MUST include (a) the exact `file:line` (for a class finding, of every listed instance), (b) the concrete trigger — the specific input, state, or call path that produces the failure — and (c) one sentence on why it is wrong. If you cannot point to the specific code path that exhibits the problem, do NOT report it as CRITICAL/MEDIUM — downgrade it to LOW or drop it. No evidence, no report."
 12. **Exclusions (always)**: Include the full `## DO NOT FLAG` list (below) verbatim in every reviewer prompt. Those items are out of scope at every severity.
-13. **Scope and provenance (always)**: "This branch's stated scope is: [SCOPE]. Tag EVERY finding with `introduced_by_branch: true|false` — true when the defect lives in lines this diff added or changed, or in behavior this diff changed; false when the defect was already present before the branch. Say which in one clause (e.g. `introduced_by_branch: false — this branch only reads the helper, the bug predates it`). Pre-existing defects are still worth reporting with full evidence; the tag decides whether this PR fixes them or files them."
+13. **Scope and provenance (always)**: "This branch's stated scope is: [SCOPE]. Tag EVERY finding, and every entry in its `other_locations`, with `introduced_by_branch: true|false` — true when the defect lives in lines this diff added or changed, or in behavior this diff changed; false when the defect was already present before the branch. Say which in one clause (e.g. `introduced_by_branch: false — this branch now calls the helper, the bug predates it`). Report a pre-existing defect only when it is CRITICAL or MEDIUM and lies in the diff's reach: the code this diff changes or directly calls. Never report a pre-existing LOW, and never a pre-existing defect outside that reach. A pre-existing suspicion you cannot pin is dropped, not downgraded. The tag decides whether this PR fixes it or files it."
+14. **One finding per bug class (always)**: "When you find a defect, sweep the code this diff changes or directly calls for the same defect pattern before you report it, and the direct callers of anything whose behavior it changed for instances this change broke. Report the class once: `file`/`line_start`/`line_end` hold the first instance (a branch-introduced one when there is one), and `other_locations` lists every other instance, each with its own `introduced_by_branch`. Write the title and the recommendation for the class (e.g. 'outbound HTTP calls in these 3 handlers have no timeout'), not for one line. Never split one defect pattern across two findings, and never merge two different defects into one. Leave `other_locations` empty when there is one instance. At LOW, list only branch-introduced instances. On a fix-verification wave, sweep only the fix diff and the code it directly touches."
 
 ## DO NOT FLAG
 
 Inject this exclusion list into every reviewer prompt (item 12 above). It is the primary signal-to-noise control — **false positives erode trust and trigger wasted fix waves**. Do NOT report, at any severity:
 
-- **Pre-existing issues** not introduced or touched by the change under review. Review the delta, not the whole codebase.
+- **Pre-existing issues outside the diff's reach** (code this diff neither changes nor directly calls), and **any pre-existing issue at LOW**. Review the delta, not the whole codebase. A pre-existing CRITICAL/MEDIUM inside that reach is still reported, tagged `introduced_by_branch: false`.
 - **Formatting / style a linter or formatter already catches** (indentation, import order, quote style, line length).
 - **Pedantic nitpicks** a senior engineer would wave through in review.
-- **Patterns used consistently elsewhere in the codebase** — if the change matches the established convention, it is not a finding (LOW *advisory* at most, never CRITICAL/MEDIUM).
+- **Patterns used consistently elsewhere in the codebase** — if the change matches the established convention, it is not a finding (LOW *advisory* at most, never CRITICAL/MEDIUM). A defect repeated in several places is a bug class, not a convention.
 - **Rules explicitly silenced inline** (e.g. `# noqa`, `eslint-disable`, `type: ignore`, an inline "intentional" comment) — the author opted out on purpose.
 - **Purely subjective preferences** with no correctness, security, or maintainability impact.
 
@@ -168,6 +169,7 @@ Beyond this list, report with confidence discipline: raise a CRITICAL/MEDIUM onl
    - `needs_recheck = Set()` — lenses that found issues, fix applied, must verify
    - `wave = 0`
    - `resolved_issues = []`
+   - `ruled_on = []` — every finding this run has ruled on (fixed, dropped as unconfirmed, filed, reported LOW), handed to every later wave so none is raised twice (item 7)
    - `agents_spawned = 0` — checked against the tier's agent budget before every spawn
    - LARGE tier only: Read references/large-tier.md and shuffle its persona and wild card pools
 
@@ -178,6 +180,7 @@ Before spawning Wave 1, discover project context that ALL reviewers need.
 3a. **Scan for project convention and design files.** Use Glob/Read to check for:
 
     - **Agent instructions:** `CLAUDE.md`, `.claude/CLAUDE.md`, `**/CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `.github/copilot-instructions.md`, `.windsurfrules`
+    - **Review instructions:** `REVIEW.md`, `.claude/REVIEW.md` (the code owners' notes on what a reviewer must care about in this repo: what failure looks like, paths to skip, limits on nits)
     - **Guardrails and conventions:** `*GUARDRAILS*`, `*guardrails*`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, `CODING_STANDARDS.md`, `.editorconfig`, `biome.json`, `.eslintrc*`, `.prettierrc*`, `ruff.toml`
     - **Design docs and decisions:** `docs/`, `design/`, `doc/`, `architecture/` (both `*.md` and `*.html`; jacked plans are HTML), `adr/`, `adrs/`, `decisions/`, `architecture-decisions/`, `docs/plans/`, `docs/superpowers/plans/`, and root-level `RFC*`, `DESIGN*`, `ARCHITECTURE*` (`.md` or `.html`)
 
@@ -198,6 +201,7 @@ Before spawning Wave 1, discover project context that ALL reviewers need.
     **Context discovered:**
     - Guardrails: [filename] ([N] lines) / none found
     - Agent instructions: [filenames found] / none found
+    - Review instructions: [REVIEW.md, .claude/REVIEW.md if found] / none found
     - Design docs: [filenames found] / none found
     - ADRs: [filenames found] / none found
     - Frontend review: Yes ([N] frontend files changed, [skill] available) / No
@@ -290,24 +294,26 @@ Each condition below triggers ONE read of `references/conditional.md`; skip the 
    - **Cited location exists** — open the claimed `file:line`; the code it describes is actually there.
    - **Trigger path is real** — the input/state/call path the reviewer cited actually occurs (the "undefined variable" is genuinely undefined here; the race window genuinely exists; the N+1 genuinely fires).
    - **Rule is in-scope and violated** — for a Guardrails/CLAUDE.md finding, the cited rule actually applies to this file and is genuinely broken, not silenced inline.
+   - **Every instance of a class** — run the three checks above on each `other_locations` entry and confirm it is the same defect, not a look-alike (a call site that already gets the fix from a wrapper is a look-alike). Remove an entry that fails and append it to `ruled_on` as dropped with the reason; the finding survives on its confirmed instances. A finding with no confirmed instance is dropped.
+   - **Already ruled on** — match each location against `ruled_on` by file, enclosing function or section, and defect (line numbers move after a fix). Drop a re-raise unless the reviewer declared it a half-fix, a regression from the fix, or a new location of a listed class, and never file an instance that is already filed.
    - The evidence each reviewer already attached (item 11) makes this fast. Validate findings YOURSELF in the parent loop by default; adjudication is where the top model earns its price. Only at the LARGE tier, and only when a wave produced many findings, MAY you dispatch ONE READ-ONLY validation subagent per CLUSTER of related findings (`model: "opus"` on a Fable-class session, counted against the agent budget), prompted to strengthen or refute each with evidence; never one validator per raw finding, never N identical refuters. Keep writing and validation separate (don't let the reviewer that raised it grade its own finding).
    - Validation is MANDATORY for every Codex CRITICAL/MEDIUM: a cheaper review model is safe only because you adjudicate each finding against the real code.
-   - **Drop any finding you cannot confirm.** Record dropped findings in the final report as "unconfirmed — not actioned" with the reason. Never fix a finding you could not validate.
-   - LOW findings skip validation (they don't trigger fixes anyway).
+   - **Drop any finding you cannot confirm.** Record dropped findings in the final report as "unconfirmed — not actioned" with the reason, and append each of its instances to `ruled_on` with that reason. Never fix a finding you could not validate.
+   - LOW findings skip validation (they don't trigger fixes anyway); they still get the already-ruled-on check.
 
 ### FIX PHASE (sequential, you the parent)
 
 9. **Read** all reports (lens reviewers + pre-mortem analyst at the LARGE tier + frontend if applicable). For each lens across all reports, using only the findings that survived FINDING VALIDATION (step 8b):
    - **Clean** (no *validated* CRITICAL/MEDIUM — a lens whose only findings were dropped as unconfirmed counts as clean) → move lens to `covered`
    - **Validated CRITICAL/MEDIUM** → add findings to list
-   - **LOW issues** → report them but do NOT block progress
-10. **If findings exist**, sort the validated CRITICAL/MEDIUM findings into two buckets by `introduced_by_branch` (verify the tag during validation; a reviewer that got it wrong is corrected, not trusted):
+   - **LOW issues** → report them but do NOT block progress, and append each instance to `ruled_on` (ruling: reported, not actioned) so a later wave does not raise it again
+10. **If findings exist**, sort the validated CRITICAL/MEDIUM findings into two buckets by `introduced_by_branch`, location by location for a class finding (verify the tag during validation; a reviewer that got it wrong is corrected, not trusted):
     - **Introduced by this branch** → fixed in this PR, always.
-    - **Pre-existing, discovered adjacent to the branch** → fixed in this PR only when it is security-, data-integrity-, or billing-critical, or when the fix is a one-line change. Otherwise FILE it: open an issue (`gh issue create`) whose body is the reviewer's evidence verbatim (file:line, trigger, why, recommendation), link the issue in the PR body and in the final report, and move on. Filing with evidence is not punting; growing a PR past its stated scope is its own review risk. A project or global CLAUDE.md that says otherwise wins over this default.
-    - Apply the in-PR fixes holistically (you see the full picture across all reports)
+    - **Pre-existing, discovered adjacent to the branch** (inside the diff's reach, CRITICAL/MEDIUM only; item 13) → fixed in this PR only when it is security-, data-integrity-, or billing-critical, or when the fix is a one-line change. Otherwise FILE it: open an issue (`gh issue create`) whose body is the reviewer's evidence verbatim (file:line, trigger, why, recommendation), link the issue in the PR body and in the final report, and move on. Filing with evidence is not punting; growing a PR past its stated scope is its own review risk. A project or global CLAUDE.md that says otherwise wins over this default.
+    - Apply the in-PR fixes holistically (you see the full picture across all reports). Fix a class in one pass: every branch-introduced instance of it together, never one line at a time.
     - Run the targeted tests for what changed (the FULL suite runs once, on a frozen tree, as the final gate of the goal or batch before its final push; the full-suite gate is per GOAL, at the very end, never per fix batch and never per milestone; the end-of-goal review runs beside that gate, not before it, and a review fix that changes code costs one re-gate)
     - Move each fixed lens to `needs_recheck`
-    - Add to `resolved_issues` with description of what was found and how it was fixed
+    - Add to `resolved_issues` with description of what was found and how it was fixed, and append every fixed and every filed instance to `ruled_on`, each with its own ruling (filed ones with the issue link)
 11. `wave++`
 
 ### SUBSEQUENT WAVES — Fix Verification
@@ -315,7 +321,7 @@ Each condition below triggers ONE read of `references/conditional.md`; skip the 
 Re-check waves VERIFY FIXES; they do not re-review from scratch. Wave 1 already covered the code, and a fresh full review almost always dredges up some new marginal item, which stops the loop from converging.
 
 12. **Check stop**: If `needs_recheck` is empty → **ALL COVERED** → go to step 16.
-13. **Check convergence, then the cap**: a review loop CONVERGES; it does not run until nothing new appears (a fresh pass always finds something new by construction). The loop has converged when the last wave yielded no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one; everything else it found is filed per step 10, and the run reports clean (step 16) even if `needs_recheck` is not empty for filed items. Default wave cap is **2** (Wave 1 + one fix-verification wave). A third wave is allowed only at the LARGE tier with a confirmed CRITICAL still open; if that third wave STILL finds branch-introduced defects, the fixes are too broad and the answer is to split the PR, not to review again — go to step 17 with that next step. A project or global CLAUDE.md may override the cap in either direction (including "no cap"). If `wave >= cap`, go to step 17. Re-check waves review the fix DELTA only (item 7); a fresh whole-branch completeness pass happens at most once, as the final wave of a LARGE review, never every round. Do NOT ask "should I continue?" between waves: the convergence rule and the cap decide.
+13. **Check convergence, then the cap**: a review loop CONVERGES; it does not run until nothing new appears (a fresh pass always finds something new by construction). The loop has converged when the last wave yielded no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one; everything else it found is filed per step 10, and the run reports clean (step 16) even if `needs_recheck` is not empty for filed items. Default wave cap is **2** (Wave 1 + one fix-verification wave). A third wave is allowed only at the LARGE tier with a confirmed CRITICAL still open; if that third wave STILL finds branch-introduced defects, the fixes are too broad and the answer is to split the PR, not to review again — go to step 17 with that next step. A project or global CLAUDE.md may override the cap in either direction (including "no cap"). If `wave >= cap`, or a fixed bug class came back (step 17's /redo condition), go to step 17. Re-check waves review the fix DELTA only (item 7); a fresh whole-branch completeness pass happens at most once, as the final wave of a LARGE review, never every round. Do NOT ask "should I continue?" between waves: the convergence rule and the cap decide.
 14. **Build re-check wave**:
     - Group ALL `needs_recheck` lenses into ONE verification reviewer (two if more than 5 lenses need re-check). Fix verification is narrow — it does not need the Wave-1 fan-out.
     - No personas, no wild cards, any tier.
@@ -359,7 +365,7 @@ An INCOMPLETE wave never produces a verdict: re-run its missing reviewers first.
 
     **Memory vault (guarded, judgment-based):** on a clean final pass ONLY, if the memory vault is enabled (`jacked memory status --quiet` exits 0; skip silently otherwise), record any notable ARCHITECTURAL decision the review surfaced as a decision note: `jacked memory add --type decision --title "<decision>" --body "<the decision + the reasoning that settled it>"`. This is a rare, high-signal capture: most clean passes surface no such decision and record nothing. Never store a routine fix or a finding. If the vault is off, do nothing.
 
-17. **Report cap reached** (wave cap hit — default 2, LARGE-tier third wave, or the user-configured cap):
+17. **Report cap reached** (wave cap hit — default 2, LARGE-tier third wave, or the user-configured cap — or a fixed bug class came back):
     ```
     ## DCR Cap Reached ([N] waves)
 
@@ -370,13 +376,13 @@ An INCOMPLETE wave never produces a verdict: re-run its missing reviewers first.
     **Summary:** [what was fixed vs what remains]
     **Pre-existing findings filed, not fixed here:** [issue links, or "none"]
     **Verdict:** Needs Work — wave cap reached with confirmed CRITICAL/MEDIUM still open.
-    **Next step:** [If a third wave still found branch-introduced defects: "Split the PR — the fixes outgrew the stated scope." Otherwise: "Fix the listed issues, then re-run /dcr."]
+    **Next step:** [If an open finding is a class an earlier wave fixed, now found branch-introduced at a location no earlier wave listed (not a half-fix of a listed instance): "Rethink the approach: run /redo. The same bug keeps coming back." If a third wave still found other branch-introduced defects: "Split the PR — the fixes outgrew the stated scope." Otherwise: "Fix the listed issues, then re-run /dcr."]
     ```
 
 ## HARD RULES
 
 - Depth follows the RISK TIER and stays inside its agent budget: never spawn the LARGE fan-out for a SMALL change, and never skip the Security carve-out (or the LARGE tier) when a sensitive area is touched.
-- Do NOT stop the wave loop before it converges, and do NOT skip re-verification of a fixed lens. A third wave that still finds branch-introduced defects means split the PR, never a fourth wave.
+- Do NOT stop the wave loop before it converges, and do NOT skip re-verification of a fixed lens. A third wave that still finds branch-introduced defects means split the PR, never a fourth wave; a fixed bug class that comes back at a new location means /redo, at any cap.
 - Reviewers are READ-ONLY. Only you (the parent dispatcher) edit files.
 - Spawn all reviewers in a wave in ONE message (parallel Task calls; with the Codex engine, all Codex jobs plus carve-out Task calls together).
 - The engine never moves judgment: lens selection, finding validation, fixes, and the verdict always run in the parent session regardless of engine.

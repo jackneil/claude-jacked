@@ -222,6 +222,7 @@ def test_pre_mortem_is_large_tier_only(large_tier: str):
     assert "It does NOT re-spawn in later waves" in large_tier
     assert "Do not fold it into another reviewer's prompt" in large_tier
     assert '`model: "opus"` on a Fable-class session' in large_tier
+    assert "the one-finding-per-bug-class instruction (item 14)" in large_tier
 
 
 def test_recheck_waves_verify_fixes_not_fresh_review(dcr: str):
@@ -229,6 +230,17 @@ def test_recheck_waves_verify_fixes_not_fresh_review(dcr: str):
     assert "Do NOT re-review the rest of the code from scratch" in dcr
     # the old doctrine must be gone
     assert "Do NOT limit your review to verifying prior fixes" not in dcr
+    # no repeats: every later wave gets what this run already ruled on
+    assert "`ruled_on = []`" in dcr
+    assert "ALREADY RULED ON" in dcr
+    assert "append each of its instances to `ruled_on` with that reason" in dcr
+    assert "append every fixed and every filed instance to `ruled_on`, each with its own ruling" in dcr
+    assert "append each instance to `ruled_on` (ruling: reported, not actioned)" in dcr
+    assert "match each location against `ruled_on` by file, enclosing function or section, and defect" in dcr
+    assert "they still get the already-ruled-on check" in dcr
+    # ...but a half-fix and a returning class are still reported (they feed /redo)
+    assert "a listed instance the fix did not actually close (half-fix)" in dcr
+    assert "the class is coming back" in dcr
 
 
 def test_default_wave_cap_is_two_and_the_loop_converges(dcr: str):
@@ -239,6 +251,10 @@ def test_default_wave_cap_is_two_and_the_loop_converges(dcr: str):
     assert "split the PR, not to review again" in dcr
     assert "the answer is always yes" not in dcr
     assert "never a fourth wave" in dcr
+    # the same class coming back means the approach is wrong (Anthropic: step back at the cap)
+    assert "Rethink the approach: run /redo" in dcr
+    assert "A fixed bug class that comes back at a new location means /redo, at any cap" in dcr
+    assert "(not a half-fix of a listed instance)" in dcr
 
 
 # ---------------------------------------------------------------------------
@@ -317,6 +333,12 @@ def test_every_finding_carries_scope_provenance(dcr: str, codex_engine: str):
         "and `introduced_by_branch` (true when the defect lives in lines or behavior this diff changed)"
         in codex_engine
     )
+    # one finding per bug class, every instance listed (Anthropic, Oct 15 2026)
+    assert "14. **One finding per bug class (always)**" in dcr
+    assert "Never split one defect pattern across two findings" in dcr
+    assert "On a fix-verification wave, sweep only the fix diff" in dcr
+    assert "SPAWNING INSTRUCTIONS items 1-14" in codex_engine
+    assert "List every other instance of the same defect in `other_locations`" in codex_engine
 
 
 def test_fix_phase_buckets_findings_by_provenance(dcr: str):
@@ -327,6 +349,28 @@ def test_fix_phase_buckets_findings_by_provenance(dcr: str):
     assert "A project or global CLAUDE.md that says otherwise wins over this default." in dcr
     assert "the full-suite gate is per GOAL, at the very end" in dcr
     assert "**Pre-existing findings filed, not fixed here:**" in dcr
+    # a class finding is validated and bucketed instance by instance
+    assert "**Every instance of a class**" in dcr
+    assert "location by location for a class finding" in dcr
+    assert "Fix a class in one pass" in dcr
+
+
+def test_one_pre_existing_rule_in_every_prompt(dcr: str):
+    """DO NOT FLAG and item 13 both ride in every reviewer prompt; on master
+    (50519ab9) the first said never report pre-existing issues and the second
+    said report them tagged. Both now state one rule: CRITICAL/MEDIUM only,
+    inside the diff's reach."""
+    assert "**Pre-existing issues outside the diff's reach**" in dcr
+    assert "Report a pre-existing defect only when it is CRITICAL or MEDIUM" in dcr
+    assert "Never report a pre-existing LOW" in dcr
+    assert "A pre-existing suspicion you cannot pin is dropped, not downgraded" in dcr
+
+
+def test_review_md_loads_with_or_without_a_repo_config(dcr: str):
+    """A repo's REVIEW.md tells the reviewer what failure looks like there. A
+    /jacked-setup repo config skips step 3a, so the config path names it too."""
+    assert "**Review instructions:** `REVIEW.md`, `.claude/REVIEW.md`" in dcr
+    assert "Also read `REVIEW.md` and `.claude/REVIEW.md` when present" in dcr
 
 
 def test_diagnostics_run_as_pre_gate_before_wave_one(dcr: str):

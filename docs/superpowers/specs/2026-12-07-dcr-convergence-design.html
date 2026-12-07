@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>/dcr convergence: bug classes, no repeats, one pre-existing rule</title>
+<meta name="jacked:type" content="spec">
+<meta name="jacked:status" content="draft">
+<meta name="jacked:branch" content="jack_20261207_2">
+<meta name="jacked:date" content="2026-12-07">
+<meta name="jacked:project" content="claude-jacked">
+<style>
+  :root { --fg:#1a1a1a; --fg-muted:#555; --bg:#fafaf7; --bg-card:#fff; --accent:#2266aa; --accent-bg:#e7f0fa;
+    --warn:#b3681c; --warn-bg:#fcf3e7; --ok:#1f7a3f; --ok-bg:#e8f4ec; --border:#d8d4cc; --code-bg:#f3efe8;
+    --radius:6px; --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e8e6e1; --fg-muted:#a8a5a0; --bg:#161616; --bg-card:#1f1f1f;
+    --accent:#6aa8e8; --accent-bg:#1a2935; --warn:#e0a85b; --warn-bg:#3a2d18; --ok:#6acd8e; --ok-bg:#1c3327;
+    --border:#2e2e2e; --code-bg:#232323; } }
+  * { box-sizing: border-box; }
+  body { font-family: var(--sans); font-size: 16px; line-height: 1.6; color: var(--fg); background: var(--bg); margin: 0; padding: 2rem 1rem; }
+  .wrap { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 1.9rem; margin: 0 0 .25rem; line-height: 1.2; }
+  h2 { font-size: 1.35rem; margin: 2.2rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.05rem; margin: 1.4rem 0 .5rem; color: var(--fg-muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 2rem; padding: .75rem 1rem; background: var(--bg-card);
+    border: 1px solid var(--border); border-radius: var(--radius); font-size: .9rem; }
+  .meta .k { color: var(--fg-muted); } .meta .v { font-family: var(--mono); }
+  aside.callout { margin: 1rem 0; padding: .9rem 1.1rem; border-left: 4px solid var(--accent); background: var(--accent-bg); border-radius: 0 var(--radius) var(--radius) 0; }
+  aside.callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+  aside.callout.ok { border-color: var(--ok); background: var(--ok-bg); }
+  code { font-family: var(--mono); font-size: .92em; background: var(--code-bg); padding: .12em .35em; border-radius: 3px; }
+  pre { font-family: var(--mono); font-size: .86rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: .9rem 1rem; overflow-x: auto; }
+  pre code { background: transparent; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: var(--bg-card); }
+  th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-size: .9rem; }
+  li { margin: .3rem 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>/dcr convergence: bug classes, no repeats, one pre-existing rule</h1>
+<div class="meta">
+  <div><span class="k">Status:</span> <span class="v">draft, design approved 2026-12-07</span></div>
+  <div><span class="k">Branch:</span> <span class="v">jack_20261207_2</span></div>
+  <div><span class="k">Type:</span> <span class="v">spec</span></div>
+</div>
+
+<h2 id="goal">1. User-facing goal</h2>
+<p>A /dcr run reports each bug once, as a class with every instance listed, never raises again what it already ruled on, and stops chasing code the branch did not write. The fixer then fixes a whole class in one pass, the second wave verifies fixes instead of rediscovering siblings, and Jack stops seeing findings about code nobody touched.</p>
+
+<aside class="callout">
+<strong>Source.</strong> Anthropic, "How the Claude Code team does code review" (Addy Osmani, Morgan Westlee Lunt, Qing Wang; claude.dev/blog/solving-code-review-at-anthropic, Oct 15 2026). One PR ran more than fifty review-and-fix rounds overnight. About 59% of what the reviewer kept flagging was code that had been there since its first pass. Their four changes: a round cap after which the author reconsiders the approach; diff-only re-review after the first passes; flag the class of bug so every instance is fixed at once; no repeats of findings already posted. Mean reviews-to-pass went from 2.08 to 1.32, and PRs needing five or more rounds from 8.9% to 1.5%.
+</aside>
+
+<h3>Where /dcr stands today</h3>
+<table>
+  <thead><tr><th>Anthropic change</th><th>/dcr on master (50519ab9)</th></tr></thead>
+  <tbody>
+    <tr><td>Round cap, then rethink</td><td>Cap 2; a third LARGE wave that still finds branch defects means split the PR (<code>dcr/SKILL.md:38</code>, <code>:318</code>, <code>:373</code>). "Rethink the approach" is never offered.</td></tr>
+    <tr><td>Diff-only re-review</td><td>Present: item 7 (<code>:135</code>) and step 13 (<code>:318</code>).</td></tr>
+    <tr><td>Flag the bug class</td><td>Absent. A finding holds one <code>file</code> and line range (<code>dcr-review-output.schema.json:43-108</code>); no instruction to sweep for siblings.</td></tr>
+    <tr><td>No repeats</td><td>Absent. Item 7 hands later waves only the fixed findings; dropped and filed findings are never passed on.</td></tr>
+    <tr><td>Pre-existing tagged, not the author's fault</td><td>Contradictory. DO NOT FLAG (<code>:151</code>, added 2026-06-26 in bac28d3c) says never report pre-existing issues; item 13 (<code>:145</code>, added 2026-09-05 in 5dc014da, v0.103.0) says report them tagged, with an example the DO NOT FLAG line forbids. Both go into every reviewer prompt.</td></tr>
+    <tr><td><code>REVIEW.md</code> per repo</td><td>Absent from step 3a discovery (<code>:180-182</code>) and from the Repo Config path (<code>:53</code>).</td></tr>
+  </tbody>
+</table>
+
+<h2 id="decisions">2. Decisions</h2>
+<ul>
+  <li><strong>Pre-existing scope (Jack, 2026-12-07: "Report narrow").</strong> A reviewer reports a pre-existing defect only when it is CRITICAL or MEDIUM and lies in the diff's reach: code the diff changes or directly calls. Never at LOW, never outside that reach. It is tagged <code>introduced_by_branch: false</code> and handled by step 10 as today. The v0.103.0 intent wins; the June DO NOT FLAG line is narrowed to match.</li>
+  <li><strong>No-repeat memory (Jack, 2026-12-07: "Within one run").</strong> The parent keeps a ruled-on list for the run (fixed, dropped as unconfirmed with the reason, filed with the issue link) and hands it to every later wave with an instruction not to re-raise any of them. Separate /dcr runs start fresh.</li>
+  <li><strong>Bug class shape: approach A.</strong> Every finding gains a required <code>other_locations</code> array (empty for a single instance). Each entry is <code>{file, line_start, line_end, introduced_by_branch}</code>. Rejected: B, a <code>class_id</code> with one finding per instance (still N validations and N fix bullets); C, siblings named in prose inside <code>why</code> (validation cannot walk it and Codex output loses the structure). Required rather than optional because OpenAI strict structured output wants every property listed in <code>required</code>; a live <code>codex exec</code> run proves the new schema before it ships.</li>
+  <li><strong>Rethink the approach.</strong> Keep cap 2 and the three verdict names (/bhag and /goal-maker branch on them). Only the cap-reached next step changes: when the open findings are the same bug class coming back across waves, the approach is wrong, run <code>/redo</code>; otherwise split the PR.</li>
+</ul>
+
+<h2 id="acceptance">3. Acceptance criteria</h2>
+<ol>
+  <li><strong>AC1 Class findings.</strong> The schema's finding requires <code>other_locations</code>; the spawning instructions tell every reviewer to sweep the diff's reach for the same pattern and report one finding per class with every instance; the Codex output instruction names the field. Given a reviewer that sees the same missing check at three call sites, when it reports, then it emits one finding with two <code>other_locations</code> entries.</li>
+  <li><strong>AC2 Validation walks every location.</strong> Step 8b confirms each listed location; a location that does not hold is removed and the finding survives on the rest; a finding with no confirmed location is dropped as today.</li>
+  <li><strong>AC3 Fix by class, bucket by location.</strong> Step 10 fixes every branch-introduced location of a class in one pass; pre-existing locations follow the existing critical-or-one-line rule, otherwise they are filed.</li>
+  <li><strong>AC4 One pre-existing rule.</strong> DO NOT FLAG, item 13 and step 10 state the same rule (CRITICAL/MEDIUM only, inside the diff's reach). The old DO NOT FLAG sentence "Pre-existing issues not introduced or touched by the change under review" is gone, and no text tells a reviewer to report a pre-existing LOW.</li>
+  <li><strong>AC5 Ruled-on list.</strong> Step 3 initializes <code>ruled_on = []</code>; 8b appends each dropped finding and each removed instance with its reason; step 9 appends each LOW; step 10 appends each fixed and filed finding; item 7 passes the whole list to every later wave with "do not re-raise these as new findings", while still requiring a report of a half-fix (a listed instance the fix did not close), a regression the fix introduced, and a new instance of a listed class at an unlisted location (the class is coming back, which is the /redo signal).</li>
+  <li><strong>AC6 Rethink next step.</strong> The cap-reached report's next step names <code>/redo</code> when the same class recurs across waves, and split-the-PR otherwise. The verdict strings are unchanged.</li>
+  <li><strong>AC7 REVIEW.md.</strong> Step 3a looks for <code>REVIEW.md</code> and <code>.claude/REVIEW.md</code>; the Repo Config bullet says a configured path list is read plus <code>REVIEW.md</code> when present.</li>
+  <li><strong>AC8 Restatements in step.</strong> <code>.claude/skills/dcr/SKILL.md</code> embeds the new engine body verbatim (<code>test_repo_wrapper_embeds_engine_body_verbatim</code>); <code>references/codex-engine.md</code> and <code>chain-of-command/SKILL.md</code> item 10 carry the class and pre-existing rules; <code>jacked_behaviors.md</code> line 18 needs no change because it defers to "the /dcr rule".</li>
+  <li><strong>AC9 Proof at the live surface.</strong> One replay: the old and the new Wave-1 reviewer brief, each run once against the same real merged jacked diff, with counts reported side by side (findings, pre-existing findings, findings that are another instance of an earlier finding). Plus one live <code>codex exec --output-schema</code> run that returns valid JSON with <code>other_locations</code>.</li>
+</ol>
+
+<h2 id="non-goals">4. Non-goals</h2>
+<ul>
+  <li>A per-branch ledger that carries ruled-on findings across separate /dcr runs. Filed as an issue.</li>
+  <li>Changing the wave cap, the tier table, the agent budget, or the verdict names.</li>
+  <li>/dc's own reviewer text (it has no DO NOT FLAG list and runs inline at SMALL). Filed as an issue if the replay shows /dc needs the class rule too.</li>
+  <li>Nightly review of existing code, an incidents-as-eval set for the reviewer, and outcome metrics (fixed, wrong, intentional, didn't matter; rounds-to-pass). Each filed as an issue.</li>
+  <li>CI test selection on pull requests. Separate PR.</li>
+</ul>
+
+<h2 id="files">5. Files and interfaces</h2>
+<table>
+  <thead><tr><th>File</th><th>Change</th></tr></thead>
+  <tbody>
+    <tr><td><code>jacked/data/schemas/dcr-review-output.schema.json</code></td><td>Finding gains required <code>other_locations</code>: array of <code>{file, line_start, line_end, introduced_by_branch}</code>, all required, <code>additionalProperties: false</code>.</td></tr>
+    <tr><td><code>jacked/data/skills/dcr/SKILL.md</code></td><td>Item 7 (ruled-on list), item 11 (evidence per location), item 13 (pre-existing scope), new item 14 (report the class), DO NOT FLAG bullet, step 3 init, step 3a and Config Override (REVIEW.md), 8b (validate every location, record drops), step 10 (bucket by location, record rulings), report 17 next step (/redo or split), HARD RULES line 379.</td></tr>
+    <tr><td><code>jacked/data/skills/dcr/references/codex-engine.md</code></td><td>Output instruction names <code>other_locations</code>; "items 1-13" becomes "items 1-14".</td></tr>
+    <tr><td><code>jacked/data/skills/chain-of-command/SKILL.md</code></td><td>Item 10 gains the class rule and the narrow pre-existing scope, inside the 9500-character cap the SessionStart hook's injection test enforces (9479 on master).</td></tr>
+    <tr><td><code>jacked/data/skills/dcr/references/large-tier.md</code></td><td>Line 84: the pre-mortem analyst's prompt carries item 14 too.</td></tr>
+    <tr><td><code>.claude/skills/dcr/SKILL.md</code></td><td>Repo wrapper: header kept, engine body replaced with the new shipped body.</td></tr>
+    <tr><td><code>tests/unit/test_command_dcr.py</code>, <code>tests/unit/test_dispatch_shape_guidance.py</code></td><td>Pin the new contract where these files already pin the old one; replace the assertions the change retires.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="proof">6. Proof</h2>
+<p>Text assertions show the words are present, not that a reviewer behaves differently. The replay in AC9 is the evidence: same diff, same model, old brief against new brief, counts side by side in the PR body. The Codex run proves the schema loads in strict mode before any user's /dcr depends on it.</p>
+
+</div>
+</body>
+</html>
