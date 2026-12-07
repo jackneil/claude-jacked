@@ -153,7 +153,8 @@ Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code></pre>
 </ul>
 <pre><code>    # one finding per bug class, every instance listed (Anthropic, Oct 15 2026)
     assert "14. **One finding per bug class (always)**" in dcr
-    assert "Never report two findings that one fix would close" in dcr
+    assert "Never split one defect pattern across two findings" in dcr
+    assert "On a fix-verification wave, sweep only the fix diff" in dcr
     assert "SPAWNING INSTRUCTIONS items 1-14" in codex_engine
     assert "List every other instance of the same defect in `other_locations`" in codex_engine</code></pre>
 <ul class="tasks">
@@ -166,14 +167,15 @@ Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code></pre>
 ## DO NOT FLAG</code></pre>
 <div class="lbl">NEW</div>
 <pre><code>Pre-existing defects are still worth reporting with full evidence; the tag decides whether this PR fixes them or files them."
-14. **One finding per bug class (always)**: "When you find a defect, sweep the diff's reach (the code this diff changes or directly calls) for the same pattern before you report it. Report the class once: `file`/`line_start`/`line_end` hold the first instance, and `other_locations` lists every other instance, each with its own `introduced_by_branch`. Write the title and the recommendation for the class (e.g. 'outbound HTTP calls in these 3 handlers have no timeout'), not for one line. Never report two findings that one fix would close. Leave `other_locations` empty when there is one instance."
+14. **One finding per bug class (always)**: "When you find a defect, sweep the diff's reach (the code this diff changes or directly calls) for the same defect pattern before you report it. Report the class once: `file`/`line_start`/`line_end` hold the first instance (a branch-introduced one when there is one), and `other_locations` lists every other instance, each with its own `introduced_by_branch`. Write the title and the recommendation for the class (e.g. 'outbound HTTP calls in these 3 handlers have no timeout'), not for one line. Never split one defect pattern across two findings, and never merge two different defects into one. Leave `other_locations` empty when there is one instance. At LOW, list only branch-introduced instances. On a fix-verification wave, sweep only the fix diff and the code it directly touches."
 
 ## DO NOT FLAG</code></pre>
 <ul class="tasks">
   <li><input type="checkbox" disabled> 2.5 <code>dcr/SKILL.md</code>, step 7 spawn note, if it says "items 1-13" anywhere, grep: <code>rg -n "1-13" C:/Github/claude-jacked-dcr/jacked/data</code>. Change each hit that counts the spawning items to <code>1-14</code>. Expected hit: <code>references/codex-engine.md:17</code> only.</li>
   <li><input type="checkbox" disabled> 2.6 <code>jacked/data/skills/dcr/references/codex-engine.md</code> line 17. OLD: <code>(SPAWNING INSTRUCTIONS items 1-13 as applicable: READ-ONLY, the assigned lenses + lens details, phase, persona/wild card at the LARGE tier, PROJECT_CONTEXT, evidence requirement, the full DO NOT FLAG list, scope and provenance, re-check context on wave 2+,</code> NEW: <code>(SPAWNING INSTRUCTIONS items 1-14 as applicable: READ-ONLY, the assigned lenses + lens details, phase, persona/wild card at the LARGE tier, PROJECT_CONTEXT, evidence requirement, the full DO NOT FLAG list, scope and provenance, one finding per bug class, re-check context on wave 2+,</code></li>
   <li><input type="checkbox" disabled> 2.7 Same line. OLD: <code>and `introduced_by_branch` (true when the defect lives in lines or behavior this diff changed)."</code> NEW: <code>and `introduced_by_branch` (true when the defect lives in lines or behavior this diff changed). List every other instance of the same defect in `other_locations`, each with its own `file`/`line_start`/`line_end`/`introduced_by_branch`; leave it empty when there is one instance."</code></li>
-  <li><input type="checkbox" disabled> 2.8 Re-run 2.2. Expected: PASS. Commit: <code>feat(dcr): reviewers sweep for siblings and report one finding per bug class</code>.</li>
+  <li><input type="checkbox" disabled> 2.7b <code>jacked/data/skills/dcr/references/large-tier.md:84</code> (what the pre-mortem analyst's prompt carries). OLD: <code>the DO NOT FLAG list, and the scope/provenance instruction.</code> NEW: <code>the DO NOT FLAG list, the scope/provenance instruction, and the one-finding-per-bug-class instruction (item 14).</code> Test: append to <code>test_pre_mortem_is_large_tier_only</code> in <code>test_command_dcr.py</code>: <code>assert "the one-finding-per-bug-class instruction (item 14)" in large_tier</code>, and run it red before the edit (<code>-k pre_mortem_is_large</code>).</li>
+  <li><input type="checkbox" disabled> 2.8 Re-run 2.2 and <code>-k pre_mortem_is_large</code>. Expected: PASS. Commit: <code>feat(dcr): reviewers sweep for siblings and report one finding per bug class</code>.</li>
 </ul>
 
 <h3>Task 3: One pre-existing rule (AC4)</h3>
@@ -186,22 +188,21 @@ Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code></pre>
     (50519ab9) the first said never report pre-existing issues and the second
     said report them tagged. Both now state one rule: CRITICAL/MEDIUM only,
     inside the diff's reach."""
-    assert "Pre-existing issues** not introduced or touched by the change under review" not in dcr
     assert "**Pre-existing issues outside the diff's reach**" in dcr
     assert "Report a pre-existing defect only when it is CRITICAL or MEDIUM" in dcr
     assert "Never report a pre-existing LOW" in dcr
-    assert "Pre-existing defects are still worth reporting with full evidence" not in dcr</code></pre>
+    assert "A pre-existing suspicion you cannot pin is dropped, not downgraded" in dcr</code></pre>
 <ul class="tasks">
   <li><input type="checkbox" disabled> 3.2 Run <code>...pytest .../test_command_dcr.py -q -k one_pre_existing_rule</code>. Expected: FAIL.</li>
   <li><input type="checkbox" disabled> 3.3 <code>dcr/SKILL.md</code>, item 13. OLD:</li>
 </ul>
 <pre><code>Tag EVERY finding with `introduced_by_branch: true|false` — true when the defect lives in lines this diff added or changed, or in behavior this diff changed; false when the defect was already present before the branch. Say which in one clause (e.g. `introduced_by_branch: false — this branch only reads the helper, the bug predates it`). Pre-existing defects are still worth reporting with full evidence; the tag decides whether this PR fixes them or files them."</code></pre>
 <div class="lbl">NEW</div>
-<pre><code>Tag EVERY finding, and every entry in its `other_locations`, with `introduced_by_branch: true|false` — true when the defect lives in lines this diff added or changed, or in behavior this diff changed; false when the defect was already present before the branch. Say which in one clause (e.g. `introduced_by_branch: false — this branch now calls the helper, the bug predates it`). Report a pre-existing defect only when it is CRITICAL or MEDIUM and lies in the diff's reach: the code this diff changes or directly calls. Never report a pre-existing LOW, and never a pre-existing defect outside that reach. The tag decides whether this PR fixes it or files it."</code></pre>
+<pre><code>Tag EVERY finding, and every entry in its `other_locations`, with `introduced_by_branch: true|false` — true when the defect lives in lines this diff added or changed, or in behavior this diff changed; false when the defect was already present before the branch. Say which in one clause (e.g. `introduced_by_branch: false — this branch now calls the helper, the bug predates it`). Report a pre-existing defect only when it is CRITICAL or MEDIUM and lies in the diff's reach: the code this diff changes or directly calls. Never report a pre-existing LOW, and never a pre-existing defect outside that reach. A pre-existing suspicion you cannot pin is dropped, not downgraded. The tag decides whether this PR fixes it or files it."</code></pre>
 <ul class="tasks">
-  <li><input type="checkbox" disabled> 3.4 <code>dcr/SKILL.md</code>, DO NOT FLAG first bullet. OLD: <code>- **Pre-existing issues** not introduced or touched by the change under review. Review the delta, not the whole codebase.</code> NEW: <code>- **Pre-existing issues outside the diff's reach** (code this diff neither changes nor directly calls), and **any pre-existing issue at LOW**. Review the delta, not the whole codebase. A pre-existing CRITICAL/MEDIUM inside that reach is reported per item 13.</code></li>
+  <li><input type="checkbox" disabled> 3.4 <code>dcr/SKILL.md</code>, DO NOT FLAG first bullet. OLD: <code>- **Pre-existing issues** not introduced or touched by the change under review. Review the delta, not the whole codebase.</code> NEW: <code>- **Pre-existing issues outside the diff's reach** (code this diff neither changes nor directly calls), and **any pre-existing issue at LOW**. Review the delta, not the whole codebase. A pre-existing CRITICAL/MEDIUM inside that reach is still reported, tagged `introduced_by_branch: false`.</code></li>
   <li><input type="checkbox" disabled> 3.5 <code>dcr/SKILL.md</code>, step 10 second bucket. OLD: <code>- **Pre-existing, discovered adjacent to the branch** → fixed in this PR only when</code> NEW: <code>- **Pre-existing, discovered adjacent to the branch** (inside the diff's reach, CRITICAL/MEDIUM only; item 13) → fixed in this PR only when</code></li>
-  <li><input type="checkbox" disabled> 3.6 Re-run 3.2 and the whole file: <code>...pytest .../test_command_dcr.py -q</code>. Expected: PASS. Commit: <code>fix(dcr): one pre-existing rule instead of two that contradict each other</code>.</li>
+  <li><input type="checkbox" disabled> 3.6 Re-run 3.2 and the whole file: <code>...pytest .../test_command_dcr.py -q</code>. Expected: PASS except <code>test_repo_wrapper_embeds_engine_body_verbatim[dcr]</code>, red from Task 2 until Task 7 rebuilds the wrapper. Commit: <code>fix(dcr): one pre-existing rule instead of two that contradict each other</code>.</li>
 </ul>
 
 <h3>Task 4: No repeats, and validation walks every instance (AC2, AC3, AC5)</h3>
@@ -213,7 +214,10 @@ Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code></pre>
     assert "`ruled_on = []`" in dcr
     assert "ALREADY RULED ON" in dcr
     assert "append each to `ruled_on` with that reason" in dcr
-    assert "append every fixed and every filed finding to `ruled_on`" in dcr</code></pre>
+    assert "append every fixed and every filed finding to `ruled_on`" in dcr
+    # ...but a half-fix and a returning class are still reported (they feed /redo)
+    assert "a listed instance the fix did not actually close (half-fix)" in dcr
+    assert "the class is coming back" in dcr</code></pre>
 <ul class="tasks">
   <li><input type="checkbox" disabled> 4.2 In <code>test_fix_phase_buckets_findings_by_provenance</code> append:</li>
 </ul>
@@ -228,16 +232,17 @@ Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code></pre>
 <pre><code>   - `resolved_issues = []`
    - `ruled_on = []` — every finding this run has ruled on (fixed, dropped as unconfirmed, filed), handed to every later wave so none is raised twice (item 7)</code></pre>
 <ul class="tasks">
-  <li><input type="checkbox" disabled> 4.5 Item 7. OLD: <code>Report only problems introduced by the fixes or sitting immediately adjacent to them."</code> NEW: <code>Report only problems introduced by the fixes or sitting immediately adjacent to them. ALREADY RULED ON, do not re-raise any of these in any wording: [the `ruled_on` list, one line each: title, file:line of every instance, ruling (fixed / dropped as unconfirmed: reason / filed: issue link)]. The one exception is a regression the fix itself introduced at one of those locations; say so explicitly."</code></li>
-  <li><input type="checkbox" disabled> 4.6 Step 8b. OLD: <code>   - **Cited location exists** — open the claimed `file:line`; the code it describes is actually there.</code> NEW (two lines):</li>
+  <li><input type="checkbox" disabled> 4.5 Item 7. OLD: <code>Report only problems introduced by the fixes or sitting immediately adjacent to them."</code> NEW: <code>Report only problems introduced by the fixes or sitting immediately adjacent to them. ALREADY RULED ON: do not re-raise these as new findings, in any wording: [the `ruled_on` list, one line each: title, file:line of every instance, ruling (fixed / dropped: reason / filed: issue link / LOW: reported, not actioned)]. Still report, and say which: a listed instance the fix did not actually close (half-fix), a regression the fix introduced, or a new instance of a listed class at a location the list does not name (the class is coming back)."</code></li>
+  <li><input type="checkbox" disabled> 4.6 Step 8b. OLD: <code>   - **Rule is in-scope and violated** — for a Guardrails/CLAUDE.md finding, the cited rule actually applies to this file and is genuinely broken, not silenced inline.</code> NEW (two lines):</li>
 </ul>
-<pre><code>   - **Cited location exists** — open the claimed `file:line`; the code it describes is actually there.
-   - **Every instance of a class** — check each `other_locations` entry the same way. Remove an entry that does not hold up; the finding survives on its confirmed instances. A finding with no confirmed instance is dropped.</code></pre>
+<pre><code>   - **Rule is in-scope and violated** — for a Guardrails/CLAUDE.md finding, the cited rule actually applies to this file and is genuinely broken, not silenced inline.
+   - **Every instance of a class** — run the three checks above on each `other_locations` entry and confirm it is the same defect, not a look-alike (a call site that already gets the fix from a wrapper is a look-alike). Remove an entry that fails and append it to `ruled_on` as dropped with the reason; the finding survives on its confirmed instances. A finding with no confirmed instance is dropped.</code></pre>
 <ul class="tasks">
   <li><input type="checkbox" disabled> 4.7 Step 8b. OLD: <code>Record dropped findings in the final report as "unconfirmed — not actioned" with the reason. Never fix a finding you could not validate.</code> NEW: <code>Record dropped findings in the final report as "unconfirmed — not actioned" with the reason, and append each to `ruled_on` with that reason. Never fix a finding you could not validate.</code></li>
   <li><input type="checkbox" disabled> 4.8 Step 10. OLD: <code>sort the validated CRITICAL/MEDIUM findings into two buckets by `introduced_by_branch` (verify</code> NEW: <code>sort the validated CRITICAL/MEDIUM findings into two buckets by `introduced_by_branch`, location by location for a class finding (verify</code></li>
   <li><input type="checkbox" disabled> 4.9 Step 10. OLD: <code>    - Apply the in-PR fixes holistically (you see the full picture across all reports)</code> NEW: <code>    - Apply the in-PR fixes holistically (you see the full picture across all reports). Fix a class in one pass: every branch-introduced instance of it together, never one line at a time.</code></li>
   <li><input type="checkbox" disabled> 4.10 Step 10. OLD: <code>    - Add to `resolved_issues` with description of what was found and how it was fixed</code> NEW: <code>    - Add to `resolved_issues` with description of what was found and how it was fixed, and append every fixed and every filed finding to `ruled_on` (filed ones with the issue link)</code></li>
+  <li><input type="checkbox" disabled> 4.10b Step 9. OLD: <code>   - **LOW issues** → report them but do NOT block progress</code> NEW: <code>   - **LOW issues** → report them but do NOT block progress, and append each to `ruled_on` (ruling: reported, not actioned) so a later wave does not raise it again</code></li>
   <li><input type="checkbox" disabled> 4.11 Re-run 4.3. Expected: PASS. Commit: <code>feat(dcr): later waves get the ruled-on list; validation and fixes go instance by instance</code>.</li>
 </ul>
 
@@ -268,6 +273,8 @@ Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code></pre>
     - **Guardrails and conventions:** `*GUARDRAILS*`</code></pre>
 <ul class="tasks">
   <li><input type="checkbox" disabled> 5.8 Config Override. OLD: <code>- **PROJECT_CONTEXT Paths** listed? → Skip step 3a context discovery scan, read those paths directly (validate with `ls` first, skip missing)</code> NEW: <code>- **PROJECT_CONTEXT Paths** listed? → Skip step 3a context discovery scan, read those paths directly (validate with `ls` first, skip missing). Also read `REVIEW.md` and `.claude/REVIEW.md` when present, even if the list omits them.</code></li>
+  <li><input type="checkbox" disabled> 5.8b BUDGET FIRST. OLD: <code>if it still finds branch-introduced defects, split the PR, never a fourth wave (step 13).</code> NEW: <code>if it still finds branch-introduced defects, split the PR (or /redo when the same bug class keeps coming back), never a fourth wave (step 13).</code></li>
+  <li><input type="checkbox" disabled> 5.8c Step 3c announce block. OLD: <code>    - Agent instructions: [filenames found] / none found</code> NEW (two lines): <code>    - Agent instructions: [filenames found] / none found</code> then <code>    - Review instructions: [REVIEW.md, .claude/REVIEW.md if found] / none found</code></li>
   <li><input type="checkbox" disabled> 5.9 Re-run 5.3, then the whole of <code>test_command_dcr.py</code>. Expected: PASS except <code>test_repo_wrapper_embeds_engine_body_verbatim[dcr]</code>, which Task 7 fixes. Commit: <code>feat(dcr): /redo when one bug class keeps coming back; REVIEW.md is part of the context</code>.</li>
 </ul>
 
@@ -279,8 +286,8 @@ Co-Authored-By: Claude Opus 5.5 &lt;noreply@anthropic.com&gt;</code></pre>
     assert "One finding per bug class" in text</code></pre>
 <ul class="tasks">
   <li><input type="checkbox" disabled> 6.2 Run it (<code>-k chain_of_command_scopes</code>). Expected: FAIL.</li>
-  <li><input type="checkbox" disabled> 6.3 <code>jacked/data/skills/chain-of-command/SKILL.md</code> item 10. OLD: <code>otherwise filed as an issue with the file:line evidence and linked from the PR. A user's CLAUDE.md that says otherwise wins.</code> NEW: <code>otherwise filed as an issue with the file:line evidence and linked from the PR. Pre-existing defects are reported only at CRITICAL/MEDIUM and only inside the diff's reach (code it changes or directly calls). One finding per bug class: the reviewer sweeps for the same pattern and lists every instance, so one fix closes it, and later waves get the list of findings already ruled on. A user's CLAUDE.md that says otherwise wins.</code></li>
-  <li><input type="checkbox" disabled> 6.4 Re-run 6.2. Expected: PASS. Commit: <code>docs(chain-of-command): restate the /dcr class and pre-existing rules</code>.</li>
+  <li><input type="checkbox" disabled> 6.3 <code>jacked/data/skills/chain-of-command/SKILL.md</code> item 10. The SessionStart hook injects this whole body into every session and <code>test_chain_of_command_stays_compact</code> caps it under 9500 characters (9479 on master), so this edit must stay within +20 characters. OLD: <code>Pre-existing ones are fixed in the PR only when security-, data-integrity-, or billing-critical, or a one-line change; otherwise filed as an issue with the file:line evidence and linked from the PR.</code> NEW: <code>Pre-existing ones: only at CRITICAL/MEDIUM and only inside the diff's reach; fixed here if security-, data- or billing-critical or one line, else filed with evidence. One finding per bug class, every instance listed.</code></li>
+  <li><input type="checkbox" disabled> 6.4 Re-run 6.2 and <code>-k chain_of_command_stays_compact</code>. Expected: PASS (body under 9500). Commit: <code>docs(chain-of-command): restate the /dcr class and pre-existing rules</code>.</li>
 </ul>
 
 <h3>Task 7: Rebuild the repo wrapper (AC8)</h3>
@@ -327,7 +334,7 @@ print("wrapper rebuilt:", new_body in wrapper_path.read_text(encoding="utf-8"))<
 <h3>Task 8: Targeted gate (implementer stops after this task)</h3>
 <ul class="tasks">
   <li><input type="checkbox" disabled> 8.1 Ask the selector: <code>jacked tests affected -- uv run --project C:/Github/claude-jacked-dcr python -m pytest</code> run from the worktree (pass the base if it asks). Exit 3 means it cannot choose: then run the list below.</li>
-  <li><input type="checkbox" disabled> 8.2 Run serially: <code>tests/unit/test_command_dcr.py tests/unit/test_dcr_settings.py tests/unit/test_dispatch_shape_guidance.py tests/unit/test_codex_installer.py tests/unit/test_claude_skill_preservation.py tests/unit/test_load_budget.py tests/unit/test_skill_listing.py</code> plus the package scanners: <code>rg -lE 'rglob\("\*\.py"\)|parents\[2\] / "jacked"|Path\(jacked\.__file__\)' C:/Github/claude-jacked-dcr/tests/unit</code>. Report the exact pass/fail line.</li>
+  <li><input type="checkbox" disabled> 8.2 Run serially: <code>tests/unit/test_command_dcr.py tests/unit/test_dcr_settings.py tests/unit/test_dispatch_shape_guidance.py tests/unit/test_codex_installer.py tests/unit/test_claude_skill_preservation.py tests/unit/test_load_budget.py tests/unit/test_skill_listing.py</code> plus the package scanners: <code>rg -l -e 'rglob\("\*\.py"\)|parents\[2\] / "jacked"|Path\(jacked\.__file__\)' C:/Github/claude-jacked-dcr/tests/unit</code> (<code>-E</code> is ripgrep's encoding flag, not extended regex). Report the exact pass/fail line.</li>
   <li><input type="checkbox" disabled> 8.3 Report back: commits made, each OLD string that matched, the test output lines. Do not push.</li>
 </ul>
 
@@ -335,8 +342,9 @@ print("wrapper rebuilt:", new_body in wrapper_path.read_text(encoding="utf-8"))<
 <ul class="tasks">
   <li><input type="checkbox" disabled> 9.1 Detached worktree at PR #348's merge commit (263 added, 46 removed lines, 10 files) in the scratchpad.</li>
   <li><input type="checkbox" disabled> 9.2 Build two Wave-1 consolidated reviewer briefs (lenses: Guardrails, Logic &amp; Edge Cases, Testing, Simplicity &amp; Reuse) from the SPAWNING INSTRUCTIONS, DO NOT FLAG and confidence paragraph of the old (<code>50519ab9</code>) and the new <code>SKILL.md</code>, with the same scope line and the same diff command (<code>git diff &lt;merge&gt;^1 &lt;merge&gt;</code>).</li>
-  <li><input type="checkbox" disabled> 9.3 Run each twice through <code>codex exec --sandbox read-only --ephemeral -m gpt-6-astra -c model_reasoning_effort="medium" --output-schema &lt;old or new schema&gt;</code> (subscription billing). Four runs, in parallel.</li>
-  <li><input type="checkbox" disabled> 9.4 Tabulate per run: findings, CRITICAL/MEDIUM, pre-existing findings and pre-existing LOWs, instances (1 + other_locations), and findings that one fix would close together (read by hand). Two samples per brief: say so in the PR, no claims past that.</li>
+  <li><input type="checkbox" disabled> 9.3 Run each twice through <code>codex exec --sandbox read-only --ephemeral --cd &lt;the PR #348 scratch worktree&gt; -m gpt-6-astra -c model_reasoning_effort="xhigh" --output-schema &lt;old or new schema&gt; -o &lt;scratchpad&gt;/replay-&lt;arm&gt;-&lt;n&gt;.json "Read &lt;scratchpad&gt;/brief-&lt;arm&gt;.md and follow it exactly."</code> (subscription billing; <code>--cd</code> so provenance and line numbers are judged against the PR tree; xhigh because that is the configured default). Four runs, in parallel.</li>
+  <li><input type="checkbox" disabled> 9.4 Validate blind: pool every finding from the four runs, strip the arm label, shuffle, and confirm or reject each against the PR #348 tree with the 8b checks (instances included) before unblinding.</li>
+  <li><input type="checkbox" disabled> 9.5 Tabulate per run: findings, confirmed and unconfirmed CRITICAL/MEDIUM, pre-existing findings and pre-existing LOWs, instances (1 + other_locations), confirmed instances, and confirmed findings that share one defect pattern. Two samples per arm, one diff, wave 1 only: say in the PR that recall is unmeasured, that the consolidated shape was used on a MEDIUM-size diff for both arms, and that the AC2, AC3, AC5 and AC6 paths (validation of instances, fix by class, ruled-on list, /redo) were not exercised by the replay.</li>
 </ul>
 
 <h3>Task 10: Close out (main loop)</h3>
