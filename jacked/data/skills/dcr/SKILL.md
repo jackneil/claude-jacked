@@ -35,7 +35,7 @@ If the **Security** or **Access Control** lens ends up selected, the tier is LAR
 
 **The agent budget** counts every agent the run spawns, in every wave: reviewers on either engine (Task or Codex job), the Security and Frontend Design reviewers, the pre-mortem analyst, validators, re-check reviewers, and Claude fallbacks. When the next spawn would exceed it, do not spawn: announce the overrun in one line and finish that work inline.
 
-**Two waves by default:** Wave 1, then at most one fix-verification wave. The loop converges when a wave yields no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one; file the rest and stop. A third wave runs only at LARGE with a confirmed CRITICAL still open; if it still finds branch-introduced defects, split the PR, never a fourth wave (step 13).
+**Two waves by default:** Wave 1, then at most one fix-verification wave. The loop converges when a wave yields no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one; file the rest and stop. A third wave runs only at LARGE with a confirmed CRITICAL still open; if it still finds branch-introduced defects, split the PR (or /redo when the same bug class keeps coming back), never a fourth wave (step 13).
 
 **Incomplete is not clean.** A wave in which any reviewer returned nothing (rate limit, login expiry, crash, user skip, a failed Codex job not yet re-run) is INCOMPLETE: re-run the missing reviewers before counting it clean or reporting a verdict.
 
@@ -50,7 +50,7 @@ Announce the tier with a one-line justification. An explicit "full dcr" / "max r
 ## Config Override
 
 If this command was invoked via a local config wrapper (you see a `## Repo Config` section earlier in the prompt), use that config to accelerate review:
-- **PROJECT_CONTEXT Paths** listed? → Skip step 3a context discovery scan, read those paths directly (validate with `ls` first, skip missing)
+- **PROJECT_CONTEXT Paths** listed? → Skip step 3a context discovery scan, read those paths directly (validate with `ls` first, skip missing). Also read `REVIEW.md` and `.claude/REVIEW.md` when present, even if the list omits them.
 - **Default Lens Selection** specified? → For IMPLEMENTATION/POST-IMPLEMENTATION phases: use as starting point in step 3d instead of full heuristic analysis. Still override if the actual changes clearly need an "off" lens. **For PLANNING phase: ignore this field entirely** — apply planning-appropriate lenses instead (see `## Planning Phase Lenses` if present in config, otherwise default to: Guardrails + Logic & Edge Cases + Maintainability + Simplicity & Reuse).
 - **Planning Phase Lenses** specified? → When phase is PLANNING, use these lenses instead of the defaults above.
 - **Domain Wild Cards** listed? → Add to the standard wild card shuffle pool (LARGE tier, references/large-tier.md)
@@ -180,6 +180,7 @@ Before spawning Wave 1, discover project context that ALL reviewers need.
 3a. **Scan for project convention and design files.** Use Glob/Read to check for:
 
     - **Agent instructions:** `CLAUDE.md`, `.claude/CLAUDE.md`, `**/CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `.github/copilot-instructions.md`, `.windsurfrules`
+    - **Review instructions:** `REVIEW.md`, `.claude/REVIEW.md` (the code owners' notes on what a reviewer must care about in this repo: what failure looks like, paths to skip, limits on nits)
     - **Guardrails and conventions:** `*GUARDRAILS*`, `*guardrails*`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, `CODING_STANDARDS.md`, `.editorconfig`, `biome.json`, `.eslintrc*`, `.prettierrc*`, `ruff.toml`
     - **Design docs and decisions:** `docs/`, `design/`, `doc/`, `architecture/` (both `*.md` and `*.html`; jacked plans are HTML), `adr/`, `adrs/`, `decisions/`, `architecture-decisions/`, `docs/plans/`, `docs/superpowers/plans/`, and root-level `RFC*`, `DESIGN*`, `ARCHITECTURE*` (`.md` or `.html`)
 
@@ -200,6 +201,7 @@ Before spawning Wave 1, discover project context that ALL reviewers need.
     **Context discovered:**
     - Guardrails: [filename] ([N] lines) / none found
     - Agent instructions: [filenames found] / none found
+    - Review instructions: [REVIEW.md, .claude/REVIEW.md if found] / none found
     - Design docs: [filenames found] / none found
     - ADRs: [filenames found] / none found
     - Frontend review: Yes ([N] frontend files changed, [skill] available) / No
@@ -318,7 +320,7 @@ Each condition below triggers ONE read of `references/conditional.md`; skip the 
 Re-check waves VERIFY FIXES; they do not re-review from scratch. Wave 1 already covered the code, and a fresh full review almost always dredges up some new marginal item, which stops the loop from converging.
 
 12. **Check stop**: If `needs_recheck` is empty → **ALL COVERED** → go to step 16.
-13. **Check convergence, then the cap**: a review loop CONVERGES; it does not run until nothing new appears (a fresh pass always finds something new by construction). The loop has converged when the last wave yielded no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one; everything else it found is filed per step 10, and the run reports clean (step 16) even if `needs_recheck` is not empty for filed items. Default wave cap is **2** (Wave 1 + one fix-verification wave). A third wave is allowed only at the LARGE tier with a confirmed CRITICAL still open; if that third wave STILL finds branch-introduced defects, the fixes are too broad and the answer is to split the PR, not to review again — go to step 17 with that next step. A project or global CLAUDE.md may override the cap in either direction (including "no cap"). If `wave >= cap`, go to step 17. Re-check waves review the fix DELTA only (item 7); a fresh whole-branch completeness pass happens at most once, as the final wave of a LARGE review, never every round. Do NOT ask "should I continue?" between waves: the convergence rule and the cap decide.
+13. **Check convergence, then the cap**: a review loop CONVERGES; it does not run until nothing new appears (a fresh pass always finds something new by construction). The loop has converged when the last wave yielded no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one; everything else it found is filed per step 10, and the run reports clean (step 16) even if `needs_recheck` is not empty for filed items. Default wave cap is **2** (Wave 1 + one fix-verification wave). A third wave is allowed only at the LARGE tier with a confirmed CRITICAL still open; if that third wave STILL finds branch-introduced defects, the fixes are too broad and the answer is to split the PR, not to review again (when the open findings are the same bug class coming back wave after wave, the approach itself is wrong: /redo) — go to step 17 with that next step. A project or global CLAUDE.md may override the cap in either direction (including "no cap"). If `wave >= cap`, go to step 17. Re-check waves review the fix DELTA only (item 7); a fresh whole-branch completeness pass happens at most once, as the final wave of a LARGE review, never every round. Do NOT ask "should I continue?" between waves: the convergence rule and the cap decide.
 14. **Build re-check wave**:
     - Group ALL `needs_recheck` lenses into ONE verification reviewer (two if more than 5 lenses need re-check). Fix verification is narrow — it does not need the Wave-1 fan-out.
     - No personas, no wild cards, any tier.
@@ -373,13 +375,13 @@ An INCOMPLETE wave never produces a verdict: re-run its missing reviewers first.
     **Summary:** [what was fixed vs what remains]
     **Pre-existing findings filed, not fixed here:** [issue links, or "none"]
     **Verdict:** Needs Work — wave cap reached with confirmed CRITICAL/MEDIUM still open.
-    **Next step:** [If a third wave still found branch-introduced defects: "Split the PR — the fixes outgrew the stated scope." Otherwise: "Fix the listed issues, then re-run /dcr."]
+    **Next step:** [If the open findings are the same bug class that earlier waves already fixed elsewhere: "Rethink the approach: run /redo. The same bug keeps coming back." If a third wave still found branch-introduced defects: "Split the PR — the fixes outgrew the stated scope." Otherwise: "Fix the listed issues, then re-run /dcr."]
     ```
 
 ## HARD RULES
 
 - Depth follows the RISK TIER and stays inside its agent budget: never spawn the LARGE fan-out for a SMALL change, and never skip the Security carve-out (or the LARGE tier) when a sensitive area is touched.
-- Do NOT stop the wave loop before it converges, and do NOT skip re-verification of a fixed lens. A third wave that still finds branch-introduced defects means split the PR, never a fourth wave.
+- Do NOT stop the wave loop before it converges, and do NOT skip re-verification of a fixed lens. A third wave that still finds branch-introduced defects means split the PR (or /redo when the same bug class keeps coming back), never a fourth wave.
 - Reviewers are READ-ONLY. Only you (the parent dispatcher) edit files.
 - Spawn all reviewers in a wave in ONE message (parallel Task calls; with the Codex engine, all Codex jobs plus carve-out Task calls together).
 - The engine never moves judgment: lens selection, finding validation, fixes, and the verdict always run in the parent session regardless of engine.

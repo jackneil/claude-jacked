@@ -248,6 +248,9 @@ def test_default_wave_cap_is_two_and_the_loop_converges(dcr: str):
     assert "split the PR, not to review again" in dcr
     assert "the answer is always yes" not in dcr
     assert "never a fourth wave" in dcr
+    # the same class coming back means the approach is wrong (Anthropic: step back at the cap)
+    assert "Rethink the approach: run /redo" in dcr
+    assert "or /redo when the same bug class keeps coming back" in dcr
 
 
 # ---------------------------------------------------------------------------
@@ -357,6 +360,13 @@ def test_one_pre_existing_rule_in_every_prompt(dcr: str):
     assert "Report a pre-existing defect only when it is CRITICAL or MEDIUM" in dcr
     assert "Never report a pre-existing LOW" in dcr
     assert "A pre-existing suspicion you cannot pin is dropped, not downgraded" in dcr
+
+
+def test_review_md_loads_with_or_without_a_repo_config(dcr: str):
+    """A repo's REVIEW.md tells the reviewer what failure looks like there. A
+    /jacked-setup repo config skips step 3a, so the config path names it too."""
+    assert "**Review instructions:** `REVIEW.md`, `.claude/REVIEW.md`" in dcr
+    assert "Also read `REVIEW.md` and `.claude/REVIEW.md` when present" in dcr
 
 
 def test_diagnostics_run_as_pre_gate_before_wave_one(dcr: str):
