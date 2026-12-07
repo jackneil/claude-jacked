@@ -455,16 +455,17 @@ ignore = ["*.log", "updates/"]            # left out of the before-and-after fin
       <li>Poll, for up to 120 s, for one process at the install path reporting the new version, and for <code>updated to &lt;version&gt;</code> in <code>update.log</code>. Then poll up to 30 s for <code>updates/</code> to be gone.</li>
       <li>Require the fingerprint and the marker unchanged, and the sign-in entry still present and still pointing at the installed app.</li>
     </ol>
-    The scripts print <code>E2E_PASS</code> or <code>E2E_FAIL: &lt;reason&gt;</code>. There are no machine paths.</li>
+    The scripts print <code>E2E_PASS</code> or <code>E2E_FAIL: &lt;reason&gt;</code>. There are no machine paths. <code>-Cleanup</code> (<code>--cleanup</code> on the Mac) uninstalls the app, removes the sign-in entry and deletes the data folder at the end, on pass and on fail. It is for local runs; a CI runner is thrown away.</li>
   <li>10.4 <code>verify/real_fetch.py VERSION [--expect-signed]</code> calls the vendored <code>_appupdate.fetch</code> against github.com into a temp folder, then the platform's <code>prepare_update</code>. That runs the same trust checks an installed copy runs: the version, the publisher pin when it is on, and the Mac code requirement. With <code>--expect-signed</code>, the Windows Setup must also be Authenticode <code>Valid</code> and signed by the publisher, whatever <code>require_signature</code> says, and the Mac disk image must pass <code>stapler validate</code>. It prints <code>REAL_FETCH_OK</code> and installs nothing.</li>
-  <li>10.5 <code>verify/old_tree.py VERSION</code> picks the update test's old tree.
+  <li>10.5 <code>verify/old_tree.py VERSION RELEASES_JSON</code> picks the update test's old tree.
     <ul>
-      <li>It reads the repo's releases (<code>gh release list --json tagName</code>) and the local tags. A checkout with <code>fetch-depth: 0</code> has them.</li>
-      <li>It picks the newest tag older than <code>VERSION</code> by <code>version_key</code> whose tree has <code>packaging/kit/kit.lock</code>.</li>
-      <li>It fails when a release's tag is missing from the local tags, which is the sign of a shallow checkout.</li>
-      <li>It prints <code>none</code> only when no earlier kit release exists.</li>
+      <li>It fails on a shallow checkout (<code>git rev-parse --is-shallow-repository</code>).</li>
+      <li>It picks only from published releases (prerelease or not): the tags in <code>RELEASES_JSON</code>, the output of <code>gh release list --json tagName,isDraft</code> with drafts left out. A tag whose run failed before anything was posted is never picked. No user has that build, and a broken first attempt would otherwise block every later release.</li>
+      <li>From those, it picks the newest tag older than <code>VERSION</code> by <code>version_key</code> whose tree has <code>packaging/kit/kit.lock</code>.</li>
+      <li>It fails when a picked release's tag is missing locally.</li>
+      <li>It prints <code>none</code> only when no earlier published kit release exists.</li>
     </ul>
-    Doctests use a temp repo with tags.</li>
+    The workflow runs <code>gh release list</code> in its own step, the only step given <code>GH_TOKEN: ${{ github.token }}</code>, and passes the file to <code>old_tree.py</code>, so the token is never in the environment of the steps that run build code. Doctests use a temp repo with tags and a releases file that leaves one tag out.</li>
   <li>10.6 Doctests:
     <ul>
       <li><code>serve.py</code> against a temp folder on an ephemeral port;</li>
@@ -698,9 +699,15 @@ ignore = ["*.log", "updates/"]            # left out of the before-and-after fin
     <ol>
       <li><code>build_windows.ps1 -Stage app</code>. The smoke JSON must list the five imports, and <code>smokecheck.py</code> must pass.</li>
       <li><code>-Stage package</code>, then <code>sums.py --platform win32</code> on the output.</li>
-      <li>Run <code>e2e_windows.ps1</code>, with this tree as the old tree (stamped 0.0.1) and that output as the release. It must print <code>E2E_PASS</code>.</li>
+      <li>Run <code>e2e_windows.ps1 -Cleanup</code>, with this tree as the old tree (stamped 0.0.1) and that output as the release. It must print <code>E2E_PASS</code>.</li>
     </ol>
-    This proves the update path, and the lifted updater's names, before the PR merges.</li>
+    This proves the update path, and the lifted updater's names, before the PR merges. The run happens on Jack's own PC, so it must not touch his real roku data:
+    <ul>
+      <li>Set <code>APPDATA</code> to a temp folder for the whole run. roku's <code>config_dir</code> and its Startup folder both read it, so the data folder and the sign-in shortcut land there.</li>
+      <li>Inno Setup still installs into the real <code>%LOCALAPPDATA%\Programs</code> and writes its HKCU uninstall key. <code>-Cleanup</code> (added to the e2e scripts in Task 10.3, and never passed in CI) uninstalls the app, removes the sign-in entry, and deletes the temp data folder, on pass and on fail.</li>
+      <li>Before the run, check that roku is not already installed from a Setup on this PC. If it is, stop and ask Jack.</li>
+    </ul>
+  </li>
   <li>16.5 Run roku's tests and <code>tests/unit/test_packaging_kit.py</code>. Push and open the PR. The <code>build</code> job must pass on both OSes, smoke included. Each kit defect found here is fixed in claude-jacked, with a test, and roku re-syncs with <code>jacked kit init --force</code>. Do not merge yet.</li>
 </ul>
 
