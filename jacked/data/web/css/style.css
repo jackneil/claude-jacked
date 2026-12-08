@@ -674,6 +674,7 @@ thead, tfoot {
 
 .usage-dot.is-critical { background-color: #f87171; }
 .usage-dot.is-warning { background-color: #fbbf24; }
+.usage-dot.is-ok { background-color: #2dd4bf; }
 
 .usage-chip {
     padding: 2px 8px;
