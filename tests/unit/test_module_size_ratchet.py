@@ -97,7 +97,7 @@ SCRIPT_BASELINE: dict[str, int] = {
     "jacked/data/web/js/components/auto-swap.js": 763,
     "jacked/data/web/js/components/installations.js": 527,
     "jacked/data/web/js/components/oauth-flows.js": 677,
-    "jacked/data/web/js/components/settings.js": 2751,
+    "jacked/data/web/js/components/settings.js": 2715,
     "jacked/data/web/js/websocket.js": 688,
 }
 

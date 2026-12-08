@@ -492,6 +492,79 @@ thead, tfoot {
     opacity: 0.5;
 }
 
+/* Feature table (Settings: Agents, Commands). Rows alternate and light up on
+   hover so a wide row's name and toggle read as one line; the width cap keeps
+   the toggle near the name. */
+.feature-table {
+    max-width: 72rem;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    overflow: hidden;
+    background-color: #0f172a;
+}
+
+.feature-table-head,
+.feature-table-row {
+    display: grid;
+    grid-template-columns: minmax(11rem, 16rem) minmax(0, 1fr) 3.5rem;
+    gap: 16px;
+    align-items: center;
+    padding: 10px 16px;
+}
+
+.feature-table.with-model .feature-table-head,
+.feature-table.with-model .feature-table-row {
+    grid-template-columns: minmax(11rem, 16rem) 5.5rem minmax(0, 1fr) 3.5rem;
+}
+
+.feature-table-head {
+    padding-top: 8px;
+    padding-bottom: 8px;
+    background-color: #1e293b;
+    border-bottom: 1px solid #334155;
+    color: #94a3b8;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.feature-table-row {
+    border-top: 1px solid rgba(51, 65, 85, 0.6);
+    transition: background-color 120ms ease;
+}
+
+.feature-table-head + .feature-table-row { border-top: 0; }
+.feature-table-row:nth-child(odd) { background-color: rgba(30, 41, 59, 0.55); }
+.feature-table-row:hover { background-color: #263450; box-shadow: inset 0 0 0 1px #3b4f6b; }
+.feature-table-row.disabled { opacity: 0.5; }
+.feature-table-row.hidden { display: none; }
+
+.feature-table-name {
+    overflow: hidden;
+    color: #f1f5f9;
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.feature-table-desc {
+    margin: 0;
+    color: #94a3b8;
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.feature-table-status { justify-self: end; }
+
+@media (max-width: 640px) {
+    .feature-table-head { display: none; }
+    .feature-table-row,
+    .feature-table.with-model .feature-table-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+    .feature-table-desc { grid-column: 1 / -1; grid-row: 2; }
+}
+
 /* Version status badge */
 .version-badge {
     display: inline-flex;

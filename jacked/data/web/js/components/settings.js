@@ -491,32 +491,10 @@ async function renderAgentsTab(container) {
             return;
         }
 
-        const cardsHtml = agents.map(a => {
-            const modelBadge = a.model && a.model !== 'haiku'
-                ? `<span class="badge badge-info ml-2">${escapeHtml(a.model)}</span>`
-                : '';
-            return `
-                <div class="feature-card ${a.installed ? '' : 'disabled'}" data-feature-row data-display-name="${escapeHtml(a.display_name || a.name)}">
-                    <div class="flex items-start justify-between gap-3">
-                        <div class="min-w-0 flex-1">
-                            <div class="flex items-center">
-                                <span class="text-sm font-medium text-white truncate">${escapeHtml(a.display_name || a.name)}</span>
-                                ${modelBadge}
-                            </div>
-                            <p class="text-xs text-slate-400 mt-1 line-clamp-2">${escapeHtml(a.description || '')}</p>
-                        </div>
-                        ${renderToggle(a.name, 'agents', a.installed, a.source_available)}
-                    </div>
-                </div>
-            `;
-        }).join('');
-
         container.innerHTML = `
             <p class="text-xs text-slate-500 mb-4 text-pretty">Specialized agents installed to <code class="text-slate-300">~/.claude/agents/</code>. Toggle to enable or disable individual agents.</p>
             ${_renderFeatureFilter('Filter agents...')}
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                ${cardsHtml}
-            </div>
+            ${renderFeatureTable(agents, 'agents', { nameHeader: 'Agent', showModel: true })}
         `;
 
         bindToggleEvents(container);
@@ -550,24 +528,10 @@ async function renderCommandsTab(container) {
             return;
         }
 
-        const cardsHtml = commands.map(c => `
-            <div class="feature-card ${c.installed ? '' : 'disabled'}" data-feature-row data-display-name="${escapeHtml(c.display_name || c.name)}">
-                <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0 flex-1">
-                        <span class="text-sm font-medium text-white font-mono">${escapeHtml(c.display_name || c.name)}</span>
-                        <p class="text-xs text-slate-400 mt-1 line-clamp-2">${escapeHtml(c.description || '')}</p>
-                    </div>
-                    ${renderToggle(c.name, 'commands', c.installed, c.source_available)}
-                </div>
-            </div>
-        `).join('');
-
         container.innerHTML = `
             <p class="text-xs text-slate-500 mb-4 text-pretty">Slash commands installed to <code class="text-slate-300">~/.claude/commands/</code>. Use these with <code class="text-slate-300">/command-name</code> in Claude Code. Skills are slash-invocable too and live under Features.</p>
             ${_renderFeatureFilter('Filter commands...')}
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                ${cardsHtml}
-            </div>
+            ${renderFeatureTable(commands, 'commands', { nameHeader: 'Command' })}
         `;
 
         bindToggleEvents(container);
