@@ -29,10 +29,12 @@ async function renderUsageOverview(container) {
 
     // 3. Render
     container.innerHTML = `
-        ${_renderHealthBanner(overview)}
+        <div class="usage-top">
+            ${_renderHealthBanner(overview)}
+            ${_renderTodaySummary(overview)}
+        </div>
         ${_renderFlags(flags)}
         ${_renderProjectBreakdown(overview.project_breakdown || [])}
-        ${_renderTodaySummary(overview)}
     `;
 
     // Bind flag dismiss/snooze buttons
@@ -52,13 +54,16 @@ function _renderHealthBanner(overview) {
     const costStr = '$' + (overview.total_cost_usd || 0).toFixed(2);
 
     return `
-        <div class="flex items-center gap-4 p-4 ${bgColor} border rounded-lg mb-4">
-            <div class="text-4xl font-black ${gradeColor}">${grade}</div>
-            <div class="flex-1">
-                <div class="text-sm font-medium text-slate-200">Cache health: <span class="tabular-nums">${cacheRatio.toFixed(0)}%</span> hit rate</div>
-                <div class="text-xs text-slate-400 text-pretty"><span class="tabular-nums">${tokenStr}</span> tokens today &middot; <span class="tabular-nums">${costStr}</span> estimated &middot; <span class="tabular-nums">${overview.session_count || 0}</span> sessions</div>
+        <div class="usage-health ${bgColor} border rounded-lg">
+            <div class="usage-section-label">Cache health (today)</div>
+            <div class="usage-health-body flex items-center gap-4">
+                <div class="usage-grade ${gradeColor}" aria-label="Cache health grade ${grade}">${grade}</div>
+                <div class="min-w-0 flex-1">
+                    <div class="text-lg font-semibold text-slate-100">Cache health: <span class="tabular-nums">${cacheRatio.toFixed(0)}%</span> hit rate</div>
+                    <div class="text-sm text-slate-400 text-pretty"><span class="tabular-nums">${tokenStr}</span> tokens today &middot; <span class="tabular-nums">${costStr}</span> estimated &middot; <span class="tabular-nums">${overview.session_count || 0}</span> sessions</div>
+                </div>
+                <div id="usage-live-pulse"></div>
             </div>
-            <div id="usage-live-pulse"></div>
         </div>`;
 }
 
@@ -70,23 +75,30 @@ function _renderFlags(flags) {
     }
 
     const flagHtml = flags.map(f => {
-        const icon = f.severity === 'critical' ? '&#x1F534;' : '&#x1F7E1;';
+        const critical = f.severity === 'critical';
+        const dotClass = critical ? 'usage-dot is-critical' : 'usage-dot is-warning';
         return `
-            <div class="flex items-center gap-3 p-3 bg-slate-800/50 rounded-lg mb-2">
-                <span class="text-lg">${icon}</span>
-                <div class="flex-1">
-                    <div class="text-sm text-slate-200">${escapeHtml(f.message)}</div>
-                    <div class="text-xs text-slate-500">${escapeHtml(f.flag_type || '')} &middot; ${_usageTimeAgo(f.created_at)}</div>
-                </div>
-                <button class="text-xs text-slate-400 hover:text-white px-2 py-1 transition active:scale-[0.96]" data-dismiss-flag="${escapeHtml(String(f.id))}">dismiss</button>
-                <button class="text-xs text-slate-400 hover:text-white px-2 py-1 transition active:scale-[0.96]" data-snooze-flag="${escapeHtml(f.flag_type || '')}">snooze 24h</button>
+            <div class="usage-flag-row" role="row">
+                <span class="${dotClass}" role="img" aria-label="${critical ? 'Critical' : 'Warning'}"></span>
+                <span class="text-sm text-slate-200 min-w-0">${escapeHtml(f.message)}</span>
+                <span><span class="usage-chip">${escapeHtml(f.flag_type || '')}</span></span>
+                <span class="text-sm text-slate-400 tabular-nums">${_usageTimeAgo(f.created_at)}</span>
+                <span class="usage-flag-actions">
+                    <button class="usage-btn" data-dismiss-flag="${escapeHtml(String(f.id))}">dismiss</button>
+                    <button class="usage-btn" data-snooze-flag="${escapeHtml(f.flag_type || '')}">snooze 24h</button>
+                </span>
             </div>`;
     }).join('');
 
     return `
         <div class="mb-4">
-            <div class="text-xs text-slate-500 uppercase tracking-wider mb-2">Flags (${flags.length})</div>
-            ${flagHtml}
+            <div class="usage-section-label">Flags <span class="usage-count">${flags.length}</span></div>
+            <div class="usage-flags" role="table">
+                <div class="usage-flag-row usage-flag-head" role="row">
+                    <span>Severity</span><span>Flagged issue</span><span>Category</span><span>Occurred</span><span class="usage-flag-actions">Actions</span>
+                </div>
+                ${flagHtml}
+            </div>
         </div>`;
 }
 
@@ -117,7 +129,7 @@ function _renderProjectBreakdown(projects) {
 
     return `
         <div class="mb-4">
-            <div class="text-xs text-slate-500 uppercase tracking-wider mb-2">By Project (today)</div>
+            <div class="usage-section-label">By project (today)</div>
             <div class="bg-slate-800/30 rounded-lg overflow-hidden">
                 <div class="grid grid-cols-[2fr_1fr_1fr_0.5fr] gap-2 py-1.5 px-3 text-xs text-slate-500">
                     <span>Project</span><span class="text-right">Cost</span><span></span><span class="text-right">Messages</span>
@@ -136,23 +148,20 @@ function _renderTodaySummary(overview) {
     const cacheCreate = overview.total_cache_create_tokens || 0;
     const fmt = (n) => n > 1000000 ? (n / 1000000).toFixed(1) + 'M' : n > 1000 ? (n / 1000).toFixed(0) + 'K' : String(n);
 
+    const tile = (label, value) => `
+            <div class="usage-total">
+                <div class="usage-section-label">${label}</div>
+                <div class="text-xl font-semibold text-slate-100 tabular-nums">${fmt(value)}</div>
+            </div>`;
+
     return `
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div class="stat-card">
-                <div class="text-lg font-bold text-blue-400 tabular-nums">${fmt(input)}</div>
-                <div class="text-xs text-slate-400 mt-1">Input Tokens</div>
-            </div>
-            <div class="stat-card">
-                <div class="text-lg font-bold text-purple-400 tabular-nums">${fmt(output)}</div>
-                <div class="text-xs text-slate-400 mt-1">Output Tokens</div>
-            </div>
-            <div class="stat-card">
-                <div class="text-lg font-bold text-teal-400 tabular-nums">${fmt(cacheRead)}</div>
-                <div class="text-xs text-slate-400 mt-1">Cache Read</div>
-            </div>
-            <div class="stat-card">
-                <div class="text-lg font-bold text-amber-400 tabular-nums">${fmt(cacheCreate)}</div>
-                <div class="text-xs text-slate-400 mt-1">Cache Create</div>
+        <div class="usage-totals">
+            <div class="usage-section-label">Token totals</div>
+            <div class="grid grid-cols-2 gap-3">
+                ${tile('Input tokens', input)}
+                ${tile('Output tokens', output)}
+                ${tile('Cache read', cacheRead)}
+                ${tile('Cache create', cacheCreate)}
             </div>
         </div>`;
 }
@@ -161,8 +170,10 @@ function _renderTodaySummary(overview) {
 
 function _decodeProjectName(hash) {
     if (!hash) return 'Unknown';
-    // Strip leading dash, split, skip common prefixes, take last 2-3 segments
-    const segments = hash.replace(/^-/, '').split('-');
+    // Split, drop empty parts and a Windows drive letter ("C--Github-x" is
+    // C:\Github\x), skip common prefixes, take the last 2-3 segments
+    const segments = hash.split('-').filter(Boolean);
+    if (segments.length > 1 && /^[A-Za-z]$/.test(segments[0])) segments.shift();
     const skip = new Set(['users', 'home', 'documents', 'desktop', 'github', 'repos', 'projects', 'code', 'dev', 'src', 'conductor', 'workspaces']);
     let start = 0;
     for (let i = 0; i < segments.length; i++) {
