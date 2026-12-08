@@ -31,7 +31,7 @@ async function renderUsageOverview(container) {
     container.innerHTML = `
         ${_renderHealthBanner(overview)}
         ${_renderFlags(flags)}
-        ${_renderProjectBreakdown(overview.projects || [])}
+        ${_renderProjectBreakdown(overview.project_breakdown || [])}
         ${_renderTodaySummary(overview)}
     `;
 
@@ -42,14 +42,14 @@ async function renderUsageOverview(container) {
 // --- Health Banner ---
 
 function _renderHealthBanner(overview) {
-    const cacheRatio = overview.cache_hit_ratio || 0;
+    const cacheRatio = _usagePct(overview.cache_hit_ratio);
     const grade = cacheRatio >= 90 ? 'A' : cacheRatio >= 80 ? 'B' : cacheRatio >= 70 ? 'C' : cacheRatio >= 50 ? 'D' : 'F';
     const gradeColor = grade <= 'B' ? 'text-teal-400' : grade <= 'C' ? 'text-yellow-400' : 'text-red-400';
     const bgColor = grade <= 'B' ? 'bg-teal-900/30 border-teal-800' : grade <= 'C' ? 'bg-yellow-900/30 border-yellow-800' : 'bg-red-900/30 border-red-800';
 
     const totalTokens = overview.total_tokens || 0;
     const tokenStr = totalTokens > 1000000 ? (totalTokens / 1000000).toFixed(1) + 'M' : totalTokens > 1000 ? (totalTokens / 1000).toFixed(0) + 'K' : totalTokens;
-    const costStr = '$' + (overview.total_cost || 0).toFixed(2);
+    const costStr = '$' + (overview.total_cost_usd || 0).toFixed(2);
 
     return `
         <div class="flex items-center gap-4 p-4 ${bgColor} border rounded-lg mb-4">
@@ -95,26 +95,23 @@ function _renderFlags(flags) {
 function _renderProjectBreakdown(projects) {
     if (!projects || projects.length === 0) return '';
 
-    // Sort by tokens descending
-    const sorted = [...projects].sort((a, b) => (b.total_tokens || 0) - (a.total_tokens || 0));
-    const maxTokens = Math.max(...sorted.map(p => p.total_tokens || 0));
+    // project_breakdown carries cost, sessions and messages per project (no tokens)
+    const sorted = [...projects].sort((a, b) => (b.cost_usd || 0) - (a.cost_usd || 0));
+    const maxCost = Math.max(...sorted.map(p => p.cost_usd || 0));
 
     const rows = sorted.map(p => {
         const name = _decodeProjectName(p.project_hash);
-        const tokens = p.total_tokens || 0;
-        const pct = maxTokens > 0 ? (tokens / maxTokens * 100) : 0;
-        const cacheStr = (p.cache_hit_ratio || 0).toFixed(0) + '%';
-        const cacheColor = p.cache_hit_ratio >= 90 ? 'text-teal-400' : p.cache_hit_ratio >= 70 ? 'text-yellow-400' : 'text-red-400';
-        const tokenStr = tokens > 1000000 ? (tokens / 1000000).toFixed(1) + 'M' : (tokens / 1000).toFixed(0) + 'K';
+        const cost = p.cost_usd || 0;
+        const pct = maxCost > 0 ? (cost / maxCost * 100) : 0;
 
         return `
             <div class="grid grid-cols-[2fr_1fr_1fr_0.5fr] gap-2 py-2 px-3 border-t border-slate-700/30 items-center">
                 <span class="text-sm text-slate-200 truncate">${escapeHtml(name)}</span>
-                <span class="text-xs text-slate-400 text-right tabular-nums">${tokenStr}</span>
+                <span class="text-xs text-slate-400 text-right tabular-nums">$${cost.toFixed(2)}</span>
                 <div class="h-1.5 bg-slate-700 rounded-full overflow-hidden">
                     <div class="h-full bg-teal-500 rounded-full" style="width:${pct}%"></div>
                 </div>
-                <span class="text-xs ${cacheColor} text-right tabular-nums">${cacheStr}</span>
+                <span class="text-xs text-slate-400 text-right tabular-nums">${p.messages || 0}</span>
             </div>`;
     }).join('');
 
@@ -123,7 +120,7 @@ function _renderProjectBreakdown(projects) {
             <div class="text-xs text-slate-500 uppercase tracking-wider mb-2">By Project (today)</div>
             <div class="bg-slate-800/30 rounded-lg overflow-hidden">
                 <div class="grid grid-cols-[2fr_1fr_1fr_0.5fr] gap-2 py-1.5 px-3 text-xs text-slate-500">
-                    <span>Project</span><span class="text-right">Tokens</span><span></span><span class="text-right">Cache</span>
+                    <span>Project</span><span class="text-right">Cost</span><span></span><span class="text-right">Messages</span>
                 </div>
                 ${rows}
             </div>
@@ -133,10 +130,10 @@ function _renderProjectBreakdown(projects) {
 // --- Today Summary (simple stats row) ---
 
 function _renderTodaySummary(overview) {
-    const input = overview.total_input || 0;
-    const output = overview.total_output || 0;
-    const cacheRead = overview.total_cache_read || 0;
-    const cacheCreate = overview.total_cache_create || 0;
+    const input = overview.total_input_tokens || 0;
+    const output = overview.total_output_tokens || 0;
+    const cacheRead = overview.total_cache_read_tokens || 0;
+    const cacheCreate = overview.total_cache_create_tokens || 0;
     const fmt = (n) => n > 1000000 ? (n / 1000000).toFixed(1) + 'M' : n > 1000 ? (n / 1000).toFixed(0) + 'K' : String(n);
 
     return `
@@ -175,6 +172,12 @@ function _decodeProjectName(hash) {
     // Also skip username (segment after 'users')
     const meaningful = segments.slice(Math.max(start, segments.length - 3));
     return meaningful.join('-') || hash.slice(0, 20);
+}
+
+// Every analytics endpoint sends cache_hit_ratio as a 0-1 fraction; this is
+// the one place it becomes a percent for display.
+function _usagePct(ratio) {
+    return (Number(ratio) || 0) * 100;
 }
 
 function _usageTimeAgo(isoStr) {

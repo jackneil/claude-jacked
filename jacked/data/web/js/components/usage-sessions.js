@@ -26,8 +26,9 @@ async function renderUsageSessions(container) {
         const tokens = (s.total_tokens || 0);
         const tokenStr = tokens > 1000000 ? (tokens / 1000000).toFixed(1) + 'M' : (tokens / 1000).toFixed(0) + 'K';
         const cost = '$' + (s.total_cost || 0).toFixed(2);
-        const cache = (s.cache_hit_ratio || 0).toFixed(0) + '%';
-        const cacheColor = s.cache_hit_ratio >= 90 ? 'text-teal-400' : s.cache_hit_ratio >= 70 ? 'text-yellow-400' : 'text-red-400';
+        const cachePct = _usagePct(s.cache_hit_ratio);
+        const cache = cachePct.toFixed(0) + '%';
+        const cacheColor = cachePct >= 90 ? 'text-teal-400' : cachePct >= 70 ? 'text-yellow-400' : 'text-red-400';
         const flagCount = s.flag_count || 0;
         const dot = flagCount > 0 ? (s.has_critical ? '&#x1F534;' : '&#x1F7E1;') : '&#x1F7E2;';
         const duration = s.duration_minutes ? Math.round(s.duration_minutes) + 'min' : '-';

@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
+from jacked.web.analytics_metrics import cache_hit_ratio, minutes_between
+
 
 logger = logging.getLogger(__name__)
 
@@ -350,9 +352,7 @@ class AnalyticsDB:
                 "WHERE timestamp >= ?", (cutoff,)
             ).fetchone()["total"]
 
-            # Cache hit ratio
-            total_all_input = total_input + total_cache_read + total_cache_create
-            cache_ratio = (total_cache_read / total_all_input) if total_all_input > 0 else 0.0
+            cache_ratio = cache_hit_ratio(total_cache_read, total_input, total_cache_create)
 
             # Project breakdown
             project_rows = conn.execute(
@@ -372,7 +372,7 @@ class AnalyticsDB:
             "total_cache_read_tokens": total_cache_read,
             "total_cache_create_tokens": total_cache_create,
             "total_cost_usd": row["total_cost"],
-            "cache_hit_ratio": round(cache_ratio, 4),
+            "cache_hit_ratio": cache_ratio,
             "session_count": row["session_count"],
             "message_count": row["message_count"],
             "project_breakdown": [
@@ -392,7 +392,7 @@ class AnalyticsDB:
 
     def get_session_list(self, days: int = 1, project_hash: str | None = None,
                          flagged_only: bool = False) -> list[dict]:
-        """Sessions ranked by cost."""
+        """Sessions ranked by cost, with the fields the Sessions tab shows."""
         cutoff = _cutoff_iso(days)
         params: list = [cutoff]
         where_clauses = ["m.timestamp >= ?"]
@@ -402,42 +402,42 @@ class AnalyticsDB:
             params.append(project_hash)
 
         where_sql = " AND ".join(where_clauses)
-
-        if flagged_only:
-            query = (
-                "SELECT m.session_id, "
-                "  m.project_hash, "
-                "  COUNT(*) AS message_count, "
-                "  COALESCE(SUM(m.input_tokens), 0) AS input_tokens, "
-                "  COALESCE(SUM(m.output_tokens), 0) AS output_tokens, "
-                "  COALESCE(SUM(COALESCE(m.cost_usd, m.estimated_cost_usd)), 0) AS total_cost, "
-                "  MIN(m.timestamp) AS first_message, "
-                "  MAX(m.timestamp) AS last_message "
-                f"FROM messages m INNER JOIN flags f ON f.session_id = m.session_id AND f.resolved_at IS NULL "
-                f"WHERE {where_sql} "
-                "GROUP BY m.session_id "
-                "ORDER BY total_cost DESC"
-            )
-        else:
-            query = (
-                "SELECT m.session_id, "
-                "  m.project_hash, "
-                "  COUNT(*) AS message_count, "
-                "  COALESCE(SUM(m.input_tokens), 0) AS input_tokens, "
-                "  COALESCE(SUM(m.output_tokens), 0) AS output_tokens, "
-                "  COALESCE(SUM(COALESCE(m.cost_usd, m.estimated_cost_usd)), 0) AS total_cost, "
-                "  MIN(m.timestamp) AS first_message, "
-                "  MAX(m.timestamp) AS last_message "
-                f"FROM messages m "
-                f"WHERE {where_sql} "
-                "GROUP BY m.session_id "
-                "ORDER BY total_cost DESC"
-            )
+        # Flags are pre-aggregated to one row per session, so joining them never
+        # multiplies the message rows the sums run over.
+        join = "INNER JOIN" if flagged_only else "LEFT JOIN"
+        query = (
+            "SELECT m.session_id, "
+            "  m.project_hash, "
+            "  COUNT(*) AS message_count, "
+            "  COALESCE(SUM(m.input_tokens), 0) AS input_tokens, "
+            "  COALESCE(SUM(m.output_tokens), 0) AS output_tokens, "
+            "  COALESCE(SUM(m.cache_read_tokens), 0) AS cache_read_tokens, "
+            "  COALESCE(SUM(m.cache_create_tokens), 0) AS cache_create_tokens, "
+            "  COALESCE(SUM(m.total_tokens), 0) AS total_tokens, "
+            "  COALESCE(SUM(COALESCE(m.cost_usd, m.estimated_cost_usd)), 0) AS total_cost, "
+            "  MIN(m.timestamp) AS first_message, "
+            "  MAX(m.timestamp) AS last_message, "
+            "  COALESCE(MAX(f.flag_count), 0) AS flag_count, "
+            "  COALESCE(MAX(f.has_critical), 0) AS has_critical "
+            "FROM messages m "
+            f"{join} ("
+            "  SELECT session_id, COUNT(*) AS flag_count, "
+            "    MAX(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END) AS has_critical "
+            "  FROM flags WHERE resolved_at IS NULL AND session_id IS NOT NULL "
+            "  GROUP BY session_id"
+            ") f ON f.session_id = m.session_id "
+            f"WHERE {where_sql} "
+            "GROUP BY m.session_id "
+            "ORDER BY total_cost DESC"
+        )
 
         with self._reader() as conn:
             rows = conn.execute(query, params).fetchall()
 
-        return [dict(r) for r in rows]
+        return [dict(r, has_critical=bool(r["has_critical"]),
+                     cache_hit_ratio=cache_hit_ratio(r["cache_read_tokens"], r["input_tokens"], r["cache_create_tokens"]),
+                     duration_minutes=minutes_between(r["first_message"], r["last_message"]))
+                for r in rows]
 
     # ------------------------------------------------------------------
     # Daily summaries
