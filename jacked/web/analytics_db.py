@@ -360,7 +360,7 @@ class AnalyticsDB:
                 "  COUNT(*) AS messages, "
                 "  COUNT(DISTINCT session_id) AS sessions, "
                 "  COALESCE(SUM(COALESCE(cost_usd, estimated_cost_usd)), 0) AS cost "
-                "FROM messages WHERE timestamp >= ? "
+                "FROM messages INDEXED BY idx_messages_ts WHERE timestamp >= ? "  # see get_session_list
                 "GROUP BY project_hash ORDER BY cost DESC",
                 (cutoff,),
             ).fetchall()
@@ -402,8 +402,8 @@ class AnalyticsDB:
             params.append(project_hash)
 
         where_sql = " AND ".join(where_clauses)
-        # Flags are pre-aggregated to one row per session, so joining them never
-        # multiplies the message rows the sums run over.
+        # Flags are pre-aggregated per session, so the join never multiplies the summed rows. INDEXED BY:
+        # without stats SQLite scans all history by the GROUP BY index (1s live) instead of the window (10ms).
         join = "INNER JOIN" if flagged_only else "LEFT JOIN"
         query = (
             "SELECT m.session_id, "
@@ -419,7 +419,7 @@ class AnalyticsDB:
             "  MAX(m.timestamp) AS last_message, "
             "  COALESCE(MAX(f.flag_count), 0) AS flag_count, "
             "  COALESCE(MAX(f.has_critical), 0) AS has_critical "
-            "FROM messages m "
+            "FROM messages m INDEXED BY idx_messages_ts "
             f"{join} ("
             "  SELECT session_id, COUNT(*) AS flag_count, "
             "    MAX(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END) AS has_critical "

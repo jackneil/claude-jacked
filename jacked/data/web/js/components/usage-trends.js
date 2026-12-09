@@ -27,10 +27,10 @@ async function renderUsageTrends(container) {
     // Group by date
     const byDate = {};
     for (const s of summaries) {
-        if (!byDate[s.date]) byDate[s.date] = { tokens: 0, cost: 0, cacheRead: 0, inputAll: 0 };
+        if (!byDate[s.date]) byDate[s.date] = { tokens: 0, cacheRead: 0, inputAll: 0 };
         const d = byDate[s.date];
-        d.tokens += s.total_tokens ?? ((s.input_tokens || 0) + (s.output_tokens || 0) + (s.cache_read_tokens || 0) + (s.cache_create_tokens || 0));
-        d.cost += (s.cost_usd ?? s.estimated_cost_usd) || 0;
+        // daily_summaries.total_tokens is never written by the rollup (it stays 0), so sum the parts
+        d.tokens += (s.input_tokens || 0) + (s.output_tokens || 0) + (s.cache_read_tokens || 0) + (s.cache_create_tokens || 0);
         // weight by tokens: a 3-message row must not count as much as a 3000-message one
         d.cacheRead += s.cache_read_tokens || 0;
         d.inputAll += (s.input_tokens || 0) + (s.cache_read_tokens || 0) + (s.cache_create_tokens || 0);

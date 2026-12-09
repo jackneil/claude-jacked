@@ -1,6 +1,6 @@
 """Small derived metrics the analytics endpoints compute from summed columns."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 def cache_hit_ratio(cache_read: int, uncached_input: int, cache_create: int) -> float:
@@ -27,12 +27,17 @@ def minutes_between(first: str | None, last: str | None) -> float | None:
     True
     >>> minutes_between("garbage", "2026-12-08T21:30:00Z") is None
     True
+
+    A timestamp with no offset counts as UTC, so one odd row cannot 500 the list:
+
+    >>> minutes_between("2026-12-08T20:00:00", "2026-12-08T21:30:00Z")
+    90.0
     """
     if not first or not last:
         return None
     try:
-        start = datetime.fromisoformat(first.replace("Z", "+00:00"))
-        end = datetime.fromisoformat(last.replace("Z", "+00:00"))
+        start, end = (datetime.fromisoformat(str(t).replace("Z", "+00:00")) for t in (first, last))
     except ValueError:
         return None
+    start, end = (t if t.tzinfo else t.replace(tzinfo=timezone.utc) for t in (start, end))
     return round((end - start).total_seconds() / 60, 1)

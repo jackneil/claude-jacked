@@ -398,11 +398,11 @@ async function refreshClaudeSettings() {
 
 function renderToggle(name, category, checked, sourceAvailable) {
     if (!sourceAvailable) {
-        return `<span class="text-xs text-yellow-400">Source missing</span>`;
+        return `<span class="text-xs text-yellow-400 whitespace-nowrap" title="Its source files are not installed">Source missing</span>`;
     }
     return `
         <label class="toggle-switch" data-name="${escapeHtml(name)}" data-category="${escapeHtml(category)}">
-            <input type="checkbox" ${checked ? 'checked' : ''}>
+            <input type="checkbox" aria-label="Enable ${escapeHtml(name)}" ${checked ? 'checked' : ''}>
             <span class="toggle-slider"></span>
         </label>
     `;
