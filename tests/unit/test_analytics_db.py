@@ -231,6 +231,19 @@ class TestSessionList:
         assert result[0]["session_id"] == "s1"
         db.close()
 
+    def test_flagged_session_totals_are_not_multiplied_by_its_flags(self):
+        """Joining flags row-by-row counted every message once per open flag."""
+        db = _make_db()
+        db.insert_messages([_msg("m1", session_id="s1", estimated_cost_usd=1.0)])
+        db.insert_flag("cost_spike", "warning", "s1", "p1", "one")
+        db.insert_flag("subagent_explosion", "critical", "s1", "p1", "two")
+        flagged = db.get_session_list(days=1, flagged_only=True)[0]
+        assert flagged["total_cost"] == pytest.approx(1.0)
+        assert flagged["message_count"] == 1
+        assert flagged["flag_count"] == 2
+        assert flagged["has_critical"] is True
+        db.close()
+
 
 # ---------------------------------------------------------------------------
 # Daily summaries
