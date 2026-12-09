@@ -535,8 +535,9 @@ thead, tfoot {
 }
 
 .feature-table-head + .feature-table-row { border-top: 0; }
-/* Count visible rows only, so filtering keeps the stripes alternating */
-.feature-table-row:nth-child(odd of :not(.hidden)) { background-color: #18243a; }
+/* Count visible rows only, so filtering keeps the stripes alternating. :where()
+   keeps the `of` selector's weight off, so the hover rule below still wins. */
+.feature-table-row:where(:nth-child(odd of :not(.hidden))) { background-color: #18243a; }
 .feature-table-row:hover { background-color: #263450; box-shadow: inset 0 0 0 1px #3b4f6b; }
 .feature-table-row.disabled { opacity: 0.5; }
 .feature-table-row.hidden { display: none; }

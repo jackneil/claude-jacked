@@ -16,7 +16,7 @@ async function renderUsageSessions(container) {
     const sessions = data?.sessions || [];
 
     if (sessions.length === 0) {
-        container.innerHTML = '<p class="text-slate-500 text-sm py-8 text-center">No sessions recorded today.</p>';
+        container.innerHTML = '<p class="text-slate-500 text-sm py-8 text-center">No sessions in the last 24 hours.</p>';
         return;
     }
 
@@ -56,10 +56,10 @@ async function renderUsageSessions(container) {
         + '</div>';
 }
 
-// "<1m", "45m", "23h 21m"; "-" when the timestamps could not be read
+// "<1m" (escaped: it goes into innerHTML), "45m", "23h 21m"; "-" when the timestamps could not be read
 function _usageDuration(minutes) {
     if (minutes == null) return '-';
     const m = Math.round(minutes);
-    if (m < 1) return '<1m';
+    if (m < 1) return '&lt;1m';
     return m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + (m % 60) + 'm';
 }

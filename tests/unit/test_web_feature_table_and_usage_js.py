@@ -17,7 +17,10 @@ from tests.unit.test_web_js_swap_ui import WEB_JS
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
-_SCRIPTS = ("utils.js", "components/settings.js", "components/feature-table.js", "components/usage-overview.js")
+_SCRIPTS = (
+    "utils.js", "components/settings.js", "components/feature-table.js",
+    "components/usage-overview.js", "components/usage-sessions.js",
+)
 
 
 def _run_js(tmp_path, expression_js):
@@ -52,15 +55,18 @@ def test_feature_table_rows_keep_the_hooks_the_filter_and_toast_read(tmp_path):
     assert 'data-display-name="Fancy &quot;A&quot;"' in rows[0]
     assert rows[1].lstrip().startswith("disabled")
     assert 'data-category="agent"' in rows[0] and "inherit" in rows[0]
+    # the toggle is named by the label the row shows, not the internal id (WCAG 2.5.3)
+    assert 'aria-label="Enable Fancy &quot;A&quot;"' in rows[0]
     assert "feature-table with-model" in html
     plain = _run_js(tmp_path, f"renderFeatureTable({json.dumps(items)}, 'command')")
     assert "with-model" not in plain and "feature-table-model" not in plain
 
 
-def test_usage_helpers_name_projects_and_size_token_counts(tmp_path):
+def test_usage_helpers_name_projects_and_size_counts(tmp_path):
     got = _run_js(tmp_path, "[_decodeProjectName('C--Github-claimmaker'), _decodeProjectName('-home-user-x'),"
-                            " _usageTokens(1321500000), _usageTokens(412000000), _usageTokens(96000), _usageTokens(750)]")
-    assert got == ["claimmaker", "user-x", "1.3B", "412.0M", "96K", "750"]
+                            " _usageTokens(1321500000), _usageTokens(412000000), _usageTokens(96000), _usageTokens(750),"
+                            " _usageDuration(1401), _usageDuration(45), _usageDuration(0), _usageDuration(null)]")
+    assert got == ["claimmaker", "user-x", "1.3B", "412.0M", "96K", "750", "23h 21m", "45m", "&lt;1m", "-"]
 
 
 def test_an_empty_day_is_not_graded_a_failing_cache(tmp_path):

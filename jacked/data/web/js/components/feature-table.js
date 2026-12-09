@@ -28,7 +28,7 @@ function renderFeatureTable(items, category, opts = {}) {
                 <span class="feature-table-name font-mono" role="cell" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
                 ${showModel ? '<span class="feature-table-model" role="cell">' + badge + '</span>' : ''}
                 <p class="feature-table-desc line-clamp-2" role="cell" title="${escapeHtml(description)}">${escapeHtml(description)}</p>
-                <span class="feature-table-status" role="cell">${renderToggle(it.name, category, it.installed, it.source_available)}</span>
+                <span class="feature-table-status" role="cell">${renderToggle(it.name, category, it.installed, it.source_available, name)}</span>
             </div>`;
     }).join('');
     const tableClass = showModel ? 'feature-table with-model' : 'feature-table';

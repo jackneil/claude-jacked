@@ -140,7 +140,7 @@ function _renderProjectBreakdown(projects) {
 
     return `
         <div class="mb-4">
-            <div class="usage-section-label">By project (today)</div>
+            <div class="usage-section-label">By project (last 24 hours)</div>
             <div class="bg-slate-800/30 rounded-lg overflow-hidden">
                 <div class="grid grid-cols-[2fr_1fr_1fr_0.5fr] gap-2 py-1.5 px-3 text-xs text-slate-500">
                     <span>Project</span><span class="text-right">Cost</span><span></span><span class="text-right">Messages</span>

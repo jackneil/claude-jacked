@@ -394,15 +394,15 @@ async function refreshClaudeSettings() {
     return await loadClaudeSettings();
 }
 
-// --- Toggle helper ---
+// --- Toggle helper --- (label: the name the row shows, so a voice user can say it; WCAG 2.5.3)
 
-function renderToggle(name, category, checked, sourceAvailable) {
+function renderToggle(name, category, checked, sourceAvailable, label = name) {
     if (!sourceAvailable) {
         return `<span class="text-xs text-yellow-400 whitespace-nowrap" title="Its source files are not installed">Source missing</span>`;
     }
     return `
         <label class="toggle-switch" data-name="${escapeHtml(name)}" data-category="${escapeHtml(category)}">
-            <input type="checkbox" aria-label="Enable ${escapeHtml(name)}" ${checked ? 'checked' : ''}>
+            <input type="checkbox" aria-label="Enable ${escapeHtml(label)}" ${checked ? 'checked' : ''}>
             <span class="toggle-slider"></span>
         </label>
     `;
@@ -698,7 +698,7 @@ async function renderFeaturesTab(container) {
                     ${healthNote}
                     ${loadNotes}
                 </div>
-                ${renderToggle(h.name, 'hooks', h.installed, h.source_available)}
+                ${renderToggle(h.name, 'hooks', h.installed, h.source_available, h.display_name || h.name)}
             </div>
         `;
         }).join('');
@@ -727,7 +727,7 @@ async function renderFeaturesTab(container) {
                         <div class="text-sm text-white">${escapeHtml(k.display_name)}${note}</div>
                         <div class="text-xs text-slate-400">${escapeHtml(k.description || '')}</div>
                     </div>
-                    ${renderToggle(k.name, 'knowledge', k.installed, k.source_available)}
+                    ${renderToggle(k.name, 'knowledge', k.installed, k.source_available, k.display_name || k.name)}
                 </div>
             `;
         };
