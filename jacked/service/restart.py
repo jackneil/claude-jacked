@@ -92,9 +92,11 @@ def _exec_target() -> tuple[str, list[str]]:
     (``jacked webux``), but under ``python -m jacked`` it is the package's
     ``__main__.py``, which has no shebang and no exec bit; execv'ing it raises
     OSError inside the restart thread and strands the dashboard on the old
-    bind. In that case re-exec through the interpreter with ``-m jacked``.
+    bind. In that case re-exec through the interpreter with ``-I -m jacked``:
+    without ``-I``, ``-m`` imports a ``jacked/`` folder in the working
+    directory instead of the installed package (#392).
     """
     argv0 = sys.argv[0]
     if os.path.basename(argv0) == "__main__.py" or not os.access(argv0, os.X_OK):
-        return sys.executable, [sys.executable, "-m", "jacked", *sys.argv[1:]]
+        return sys.executable, [sys.executable, "-I", "-m", "jacked", *sys.argv[1:]]
     return argv0, list(sys.argv)
