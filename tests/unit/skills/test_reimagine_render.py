@@ -12,12 +12,12 @@ marked ``real_process``, which runs node against a stub JS entry beside a stub
 from __future__ import annotations
 
 import doctest
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
-from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,6 +38,10 @@ import render  # noqa: E402
 REAL_RESOLVE = hf_cli.resolve_cli
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
 RESULT_PNG = b"\x89PNG\r\n\x1a\n" + b"\x01" * 64
+CREATE = ("create", "--yes", "--approved-upload", "--max-credits", "50")
+STUB_JS = ("const fs = require('fs'); const path = require('path');\n"
+           "fs.writeFileSync(path.join(__dirname, 'argv.json'), JSON.stringify(process.argv.slice(2)));\n"
+           "process.stdout.write('{}');\n")
 
 
 def uid(n: int) -> str:
@@ -45,49 +49,46 @@ def uid(n: int) -> str:
     return f"0b7c6f43-2d0a-4e3b-9a51-{n:012d}"
 
 
+def fake_subprocess(run) -> SimpleNamespace:
+    return SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)
+
+
 @pytest.fixture(autouse=True)
 def _no_real_cli(monkeypatch):
     """No test reaches the real CLI or the network unless it says so."""
     def refuse(*args, **kwargs):
-        raise AssertionError("a test reached subprocess.run in hf_cli without a fake")
+        raise AssertionError("a test reached the CLI or the network without a fake")
 
-    def no_network(request):
-        raise AssertionError("a test reached the network without a fake")
-
-    monkeypatch.setattr(hf_cli, "subprocess", SimpleNamespace(
-        run=refuse, TimeoutExpired=subprocess.TimeoutExpired))
-    monkeypatch.setattr(hf_cli, "_open", no_network)
+    monkeypatch.setattr(hf_cli, "subprocess", fake_subprocess(refuse))
+    monkeypatch.setattr(hf_cli, "_open", refuse)
     monkeypatch.setattr(hf_cli, "resolve_cli", lambda: ["node.exe", "higgsfield.js"])
 
 
 class FakeCli:
     """The CLI, answering in the recorded shapes; ``fail_create_at`` stops the Nth create."""
 
-    def __init__(self, price: float = 1.75, fail_create_at: int | None = None):
+    def __init__(self):
         self.calls: list[list[str]] = []
-        self.price = price
-        self.fail_create_at = fail_create_at
+        self.price: float | None = 1.75
+        self.fail_create_at: int | None = None
         self.created = 0
 
     def run(self, argv, **kwargs):
         args = list(argv[2:])
         self.calls.append(args)
         assert args[-1] == "--json" and kwargs.get("shell") is not True
-        verb = args[1]
-        if verb == "cost":
+        if args[1] == "cost":
             return self._ok({"credits": self.price})
-        if verb == "create":
+        if args[1] == "create":
             self.created += 1
             if self.created == self.fail_create_at:
                 return subprocess.CompletedProcess(argv, 1, stdout="", stderr="server said no")
             job_id = uid(self.created)
             return self._ok({"job_set": {"id": job_id, "jobs": [{"job_id": job_id}]}})
-        if verb == "wait":
-            return self._ok({"status": "completed", "results": [
-                {"url": "https://cdn.example.com/thumb.webp"},
-                {"url": "https://cdn.example.com/input.png"},
-                {"raw": {"url": f"https://cdn.example.com/{args[2]}.png"}}]})
-        raise AssertionError(f"unexpected CLI call {args}")
+        assert args[1] == "wait", args
+        return self._ok({"status": "completed", "results": [
+            {"url": "https://cdn.example.com/thumb.webp"}, {"url": "https://cdn.example.com/input.png"},
+            {"raw": {"url": f"https://cdn.example.com/{args[2]}.png"}}]})
 
     def verbs(self) -> list[str]:
         return [c[1] for c in self.calls]
@@ -100,28 +101,17 @@ class FakeCli:
 @pytest.fixture
 def cli(monkeypatch) -> FakeCli:
     fake = FakeCli()
-    monkeypatch.setattr(hf_cli, "subprocess", SimpleNamespace(
-        run=fake.run, TimeoutExpired=subprocess.TimeoutExpired))
+    monkeypatch.setattr(hf_cli, "subprocess", fake_subprocess(fake.run))
     return fake
 
 
-class FakeResponse:
+class FakeResponse(io.BytesIO):
+    """An HTTP answer: the body, its headers and the URL it landed on."""
+
     def __init__(self, data: bytes, url: str, length: str | None = None):
-        self._data, self._url = data, url
+        super().__init__(data)
         self.headers = {} if length is None else {"Content-Length": length}
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def read(self, size: int = -1) -> bytes:
-        chunk, self._data = (self._data, b"") if size < 0 else (self._data[:size], self._data[size:])
-        return chunk
-
-    def geturl(self) -> str:
-        return self._url
+        self.geturl = lambda: url
 
 
 @pytest.fixture
@@ -160,17 +150,18 @@ def repo(tmp_path, monkeypatch) -> Path:
     return root
 
 
-def write_job(folder: Path, **top) -> Path:
+@pytest.fixture
+def job(repo) -> Path:
+    folder = repo / "redesign"
     shot(folder, "shots/settings.png")
     shot(folder, "shots/home.png", PNG + b"home")
     path = folder / "job.json"
-    path.write_text(json.dumps(job_data(**top)), encoding="utf-8")
+    path.write_text(json.dumps(job_data()), encoding="utf-8")
     return path
 
 
-@pytest.fixture
-def job(repo) -> Path:
-    return write_job(repo / "redesign")
+def rewrite(job: Path, **top) -> None:
+    job.write_text(json.dumps(job_data(**top)), encoding="utf-8")
 
 
 def run(capsys, *argv) -> tuple[int, str]:
@@ -179,7 +170,8 @@ def run(capsys, *argv) -> tuple[int, str]:
     return code, out.out + out.err
 
 
-# --- doctests, -I and the sibling skill ---------------------------------------
+def jobs_of(job: Path) -> dict:
+    return json.loads((job.parent / "job.jobs.json").read_text(encoding="utf-8"))["renders"]
 
 
 @pytest.mark.parametrize("module", [hf_cli, jobspec, render], ids=lambda m: m.__name__)
@@ -203,15 +195,16 @@ def test_render_stops_when_show_me_is_not_installed(tmp_path):
     assert "/reimagine needs /show-me installed" in proc.stderr
 
 
-# --- job validation -----------------------------------------------------------
-
-
 def test_a_good_job_loads_with_resolved_images_and_default_params(job):
     loaded = jobspec.load_job(job)
     assert [s["id"] for s in loaded["screens"]] == ["settings", "home"]
     assert loaded["screens"][0]["image"] == (job.parent / "shots/settings.png").resolve()
-    assert loaded["params"] == jobspec.DEFAULT_PARAMS
-    assert loaded["fence"] is False
+    assert loaded["params"] == jobspec.DEFAULT_PARAMS and loaded["fence"] is False
+    args = jobspec.render_args(loaded, loaded["screens"][0], loaded["directions"][0])
+    assert args[:2] == ["nano_banana_3", "--prompt"]
+    assert args[args.index("--image-references") + 1] == str(loaded["screens"][0]["image"])
+    assert args[args.index("--resolution") + 1] == "2k"
+    assert args[args.index("--output_format") + 1] == "png"
 
 
 @pytest.mark.parametrize(("change", "field"), [
@@ -232,7 +225,7 @@ def test_a_good_job_loads_with_resolved_images_and_default_params(job):
     ({"screens": "settings"}, "screens"),
 ])
 def test_a_bad_job_is_refused_naming_the_field(job, change, field):
-    job.write_text(json.dumps(job_data(**change)), encoding="utf-8")
+    rewrite(job, **change)
     with pytest.raises(manifest.ManifestError) as caught:
         jobspec.load_job(job)
     assert caught.value.field == field
@@ -242,101 +235,74 @@ def test_job_images_follow_the_show_me_image_rules(job, tmp_path):
     outside = shot(tmp_path, "elsewhere/outside.png")
     shot(job.parent, "shots/fake.png", b"<svg xmlns='x'/>")
     shot(job.parent, "shots/logo.svg", b"<svg xmlns='x'/>")
-    for image, words in ((str(outside), "outside"), ("../elsewhere/outside.png", "outside"),
+    for image, words in ((str(outside), "outside the manifest folder"),
+                         ("../../elsewhere/outside.png", "outside the manifest folder"),
                          ("shots/fake.png", "not a PNG"), ("shots/logo.svg", "SVG")):
-        screens = [{"id": "s", "label": "S", "image": image}]
-        job.write_text(json.dumps(job_data(screens=screens)), encoding="utf-8")
+        rewrite(job, screens=[{"id": "s", "label": "S", "image": image}])
         with pytest.raises(manifest.ManifestError, match=words) as caught:
             jobspec.load_job(job)
         assert caught.value.field == "screens[0].image"
-    job.write_text(json.dumps(job_data(screens=[{"id": "s", "label": "S", "image": str(outside)}])),
-                   encoding="utf-8")
+    rewrite(job, screens=[{"id": "s", "label": "S", "image": str(outside)}])
     assert jobspec.load_job(job, image_root=outside.parent)["screens"][0]["image"] == outside.resolve()
 
 
 def test_a_banned_word_in_a_label_refuses_the_job_and_allow_words_lets_it_through(job):
     labelled = [{"key": "a", "label": "Card layout", "prompt": "x"}]
-    job.write_text(json.dumps(job_data(directions=labelled)), encoding="utf-8")
+    rewrite(job, directions=labelled)
     with pytest.raises(manifest.ManifestError, match="Card layout") as caught:
         jobspec.load_job(job)
     assert caught.value.field == "labels"
-    job.write_text(json.dumps(job_data(directions=labelled, allowWords=["card"])), encoding="utf-8")
+    rewrite(job, directions=labelled, allowWords=["card"])
     assert jobspec.load_job(job)["directions"][0]["label"] == "Card layout"
 
 
-# --- prompts --------------------------------------------------------------------
-
-
-def test_the_default_prompt_is_the_free_one(job):
+@pytest.mark.parametrize(("fence", "has", "lacks"), [
+    (None, "free to rethink the layout", "same pane layout"),
+    (True, "same pane layout", "free to rethink"),
+], ids=["free-by-default", "fenced-on-request"])
+def test_the_prompt_is_free_by_default_and_fenced_on_request(job, fence, has, lacks):
+    if fence is not None:
+        rewrite(job, fence=fence)
     loaded = jobspec.load_job(job)
     text = jobspec.prompt(loaded, loaded["screens"][0], loaded["directions"][0])
-    assert "free to rethink the layout" in text
-    assert "same pane layout" not in text
+    assert has in text and lacks not in text
     for part in ("A web app people use to manage their team.", "Where people change their plan.",
                  "Pack it tighter.", "not a device mockup"):
         assert part in text
 
 
-def test_the_layout_only_fence_is_on_request(job):
-    job.write_text(json.dumps(job_data(fence=True)), encoding="utf-8")
-    loaded = jobspec.load_job(job)
-    text = jobspec.prompt(loaded, loaded["screens"][1], loaded["directions"][1])
-    assert "same pane layout" in text and "free to rethink" not in text
-    assert "Lead with the next action." in text
-
-
-def test_render_args_carry_the_screenshot_and_the_params(job):
-    loaded = jobspec.load_job(job)
-    args = jobspec.render_args(loaded, loaded["screens"][0], loaded["directions"][0])
-    assert args[:2] == ["nano_banana_3", "--prompt"]
-    assert args[args.index("--image-references") + 1] == str(loaded["screens"][0]["image"])
-    assert args[args.index("--resolution") + 1] == "2k"
-    assert args[args.index("--output_format") + 1] == "png"
-
-
-# --- privacy and spend refusals ---------------------------------------------------
-
-
 def test_cost_lints_before_it_prices(job, cli, capsys):
-    job.write_text(json.dumps(job_data(title="Pick a card")), encoding="utf-8")
+    rewrite(job, title="Pick a card")
     code, text = run(capsys, "cost", job, "--approved-upload")
     assert code == 2 and "Pick a card" in text
     assert cli.calls == []
 
 
-def test_a_private_job_never_prices_or_renders(job, cli, capsys):
-    job.write_text(json.dumps(job_data(private=True)), encoding="utf-8")
-    for argv in (("cost", job, "--approved-upload"),
-                 ("create", job, "--yes", "--approved-upload", "--max-credits", "50")):
-        code, text = run(capsys, *argv)
-        assert code == 2 and "private" in text
-    assert cli.calls == []
-
-
-def test_reimagine_off_in_the_repo_turns_it_off(job, repo, cli, capsys, monkeypatch):
+@pytest.mark.parametrize("argv", [("cost", "--approved-upload"), CREATE], ids=["cost", "create"])
+def test_a_private_job_or_a_switched_off_repo_never_prices_or_renders(job, repo, cli, capsys,
+                                                                     monkeypatch, argv):
+    rewrite(job, private=True)
+    code, text = run(capsys, argv[0], job, *argv[1:])
+    assert code == 2 and "private" in text
+    rewrite(job)
     (repo / ".claude").mkdir()
     (repo / ".claude" / "reimagine.off").write_text("", encoding="utf-8")
     monkeypatch.chdir(job.parent)  # a sub-folder: the walk finds the repo root
-    for argv in (("cost", job, "--approved-upload"),
-                 ("create", job, "--yes", "--approved-upload", "--max-credits", "50")):
-        code, text = run(capsys, *argv)
-        assert code == 2 and "reimagine.off" in text
+    code, text = run(capsys, argv[0], job, *argv[1:])
+    assert code == 2 and "reimagine.off" in text
     assert cli.calls == []
 
 
-@pytest.mark.parametrize("missing", ["--yes", "--approved-upload", "--max-credits"])
-def test_create_needs_every_consent_flag(job, cli, capsys, missing):
-    flags = ["--yes", "--approved-upload", "--max-credits", "50"]
+@pytest.mark.parametrize(("mode", "missing"), [
+    ("create", "--yes"), ("create", "--approved-upload"), ("create", "--max-credits"),
+    ("cost", "--approved-upload"),  # pricing uploads the screenshots too
+])
+def test_each_consent_flag_is_required(job, cli, capsys, mode, missing):
+    flags = ["--yes", "--approved-upload", "--max-credits", "50"] if mode == "create" else ["--approved-upload"]
     drop = flags.index(missing)
     flags[drop:drop + (2 if missing == "--max-credits" else 1)] = []
-    code, text = run(capsys, "create", job, *flags)
+    code, text = run(capsys, mode, job, *flags)
     assert code == 2 and missing in text
-    assert cli.calls == []
-
-
-def test_cost_needs_the_upload_approval_because_pricing_uploads(job, cli, capsys):
-    code, text = run(capsys, "cost", job)
-    assert code == 2 and "--approved-upload" in text
     assert cli.calls == []
 
 
@@ -356,116 +322,101 @@ def test_create_refuses_a_total_over_the_cap_before_any_create(job, cli, capsys)
 
 def test_create_refuses_a_price_answer_without_credits(job, cli, capsys):
     cli.price = None
-    code, text = run(capsys, "create", job, "--yes", "--approved-upload", "--max-credits", "50")
+    code, text = run(capsys, CREATE[0], job, *CREATE[1:])
     assert code == 2 and "credits" in text
     assert "create" not in cli.verbs()
-
-
-# --- the jobs file ------------------------------------------------------------------
+    for bad in ({}, {"credits": True}, {"credits": "lots"}, {"credits": -1}, [1]):  # never a silent 0
+        with pytest.raises(hf_cli.Refused):
+            hf_cli.credits_of(bad)
 
 
 def test_the_jobs_file_is_written_after_each_create_and_a_rerun_skips_done_names(job, cli, capsys):
     cli.fail_create_at = 3
-    code, text = run(capsys, "create", job, "--yes", "--approved-upload", "--max-credits", "50")
+    code, text = run(capsys, CREATE[0], job, *CREATE[1:])
     assert code == 2 and "server said no" in text
-    jobs = json.loads((job.parent / "job.jobs.json").read_text(encoding="utf-8"))
-    assert sorted(jobs["renders"]) == ["settings.a", "settings.b"]
-    assert jobs["renders"]["settings.a"]["ids"] == [uid(1)]
-    assert jobs["renders"]["settings.b"]["ids"] == [uid(2)]
+    assert cli.verbs() == ["cost"] * 4 + ["create"] * 3  # priced first, then one job at a time
+    prompts = [c[c.index("--prompt") + 1] for c in cli.calls if c[1] == "create"]
+    assert "Pack it tighter." in prompts[0] and "Where people change their plan." in prompts[0]
+    assert "Lead with the next action." in prompts[1]
+    renders = jobs_of(job)
+    assert sorted(renders) == ["settings.a", "settings.b"]
+    assert renders["settings.a"]["ids"] == [uid(1)] and renders["settings.b"]["ids"] == [uid(2)]
 
     cli.calls.clear()
     cli.fail_create_at = None
     code, _ = run(capsys, "create", job, "--yes", "--approved-upload", "--max-credits", "3.5")
     assert code == 0
     assert cli.verbs() == ["cost", "cost", "create", "create"]
-    jobs = json.loads((job.parent / "job.jobs.json").read_text(encoding="utf-8"))
-    assert sorted(jobs["renders"]) == ["home.a", "home.b", "settings.a", "settings.b"]
+    assert sorted(jobs_of(job)) == ["home.a", "home.b", "settings.a", "settings.b"]
     assert not list(job.parent.glob("*.tmp"))
 
 
-def test_create_runs_one_job_at_a_time_in_screen_then_direction_order(job, cli, capsys):
-    run(capsys, "create", job, "--yes", "--approved-upload", "--max-credits", "50")
-    creates = [c for c in cli.calls if c[1] == "create"]
-    prompts = [c[c.index("--prompt") + 1] for c in creates]
-    assert len(creates) == 4
-    assert "Pack it tighter." in prompts[0] and "Where people change their plan." in prompts[0]
-    assert "Lead with the next action." in prompts[3]
-
-
-# --- wait and downloads -------------------------------------------------------------
-
-
-def created(job: Path, capsys, cli) -> dict:
-    assert run(capsys, "create", job, "--yes", "--approved-upload", "--max-credits", "50")[0] == 0
-    return json.loads((job.parent / "job.jobs.json").read_text(encoding="utf-8"))
+def created(job: Path, capsys) -> None:
+    assert run(capsys, CREATE[0], job, *CREATE[1:])[0] == 0
 
 
 def test_wait_saves_the_result_image_under_a_name_it_chooses(job, cli, web, capsys):
-    created(job, capsys, cli)
+    created(job, capsys)
     code, text = run(capsys, "wait", job)
     assert code == 0, text
-    saved = job.parent / "renders" / "settings" / "a.png"
-    assert saved.read_bytes() == RESULT_PNG
+    assert (job.parent / "renders" / "settings" / "a.png").read_bytes() == RESULT_PNG
     assert web[0] == f"https://cdn.example.com/{uid(1)}.png"  # the result, not the thumb or input
-    jobs = json.loads((job.parent / "job.jobs.json").read_text(encoding="utf-8"))
-    assert jobs["renders"]["home.b"]["file"] == "renders/home/b.png"
+    assert jobs_of(job)["home.b"]["file"] == "renders/home/b.png"
     web.clear()
     assert run(capsys, "wait", job)[0] == 0
     assert web == []  # a rerun downloads nothing it already has
 
 
+def test_wait_names_files_from_the_checked_job_never_from_the_jobs_file(job, cli, web, capsys):
+    (job.parent / "job.jobs.json").write_text(json.dumps({"renders": {
+        "settings.a": {"screen": "../..", "direction": "../../escaped", "ids": [uid(7)]},
+        "home.a": "not a record"}}), encoding="utf-8")
+    code, text = run(capsys, "wait", job)
+    assert code == 0, text
+    assert (job.parent / "renders" / "settings" / "a.png").read_bytes() == RESULT_PNG
+    assert not list(job.parent.parent.parent.rglob("escaped*"))
+    assert cli.verbs() == ["wait"]
+
+
 def test_wait_refuses_a_job_id_that_is_not_a_uuid(job, cli, capsys):
-    jobs = job.parent / "job.jobs.json"
-    jobs.write_text(json.dumps({"renders": {"settings.a": {
+    (job.parent / "job.jobs.json").write_text(json.dumps({"renders": {"settings.a": {
         "screen": "settings", "direction": "a", "ids": ["; rm -rf /"]}}}), encoding="utf-8")
     code, text = run(capsys, "wait", job)
     assert code == 2 and "UUID" in text
     assert cli.calls == []
 
 
-def test_downloads_are_https_only(monkeypatch):
-    with pytest.raises(hf_cli.Refused, match="https"):
-        hf_cli.fetch_image("http://cdn.example.com/a.png")
-
-
 def test_a_redirect_off_https_is_refused():
-    handler = hf_cli._HttpsOnly()
     request = hf_cli.urllib.request.Request("https://cdn.example.com/a.png")
     with pytest.raises(hf_cli.Refused, match="https"):
-        handler.redirect_request(request, None, 302, "Found", {}, "http://cdn.example.com/a.png")
+        hf_cli._HttpsOnly().redirect_request(request, None, 302, "Found", {}, "http://cdn.example.com/a.png")
 
 
-@pytest.mark.parametrize(("body", "length", "words"), [
-    (lambda: RESULT_PNG, str(hf_cli.MAX_DOWNLOAD + 1), "over"),
-    (lambda: PNG + b"\x00" * hf_cli.MAX_DOWNLOAD, None, "over"),
-    (lambda: b"<html>nope</html>", None, "not a PNG"),
-], ids=["length-header", "long-body", "bad-magic"])
-def test_a_download_is_capped_and_magic_checked(monkeypatch, body, length, words):
+@pytest.mark.parametrize(("url", "body", "landed", "length", "words"), [
+    ("http://cdn.example.com/a.png", lambda: RESULT_PNG, None, None, "https only"),
+    ("https://cdn.example.com/a.png", lambda: RESULT_PNG, "http://x.example.com/a", None, "off https"),
+    ("https://cdn.example.com/a.png", lambda: RESULT_PNG, None, str(hf_cli.MAX_DOWNLOAD + 1), "over"),
+    ("https://cdn.example.com/a.png", lambda: PNG + b"\x00" * hf_cli.MAX_DOWNLOAD, None, None, "over"),
+    ("https://cdn.example.com/a.png", lambda: b"<html>nope</html>", None, None, "not a PNG"),
+], ids=["http", "landed-off-https", "length-header", "long-body", "bad-magic"])
+def test_a_download_is_https_only_capped_and_magic_checked(monkeypatch, url, body, landed, length, words):
     data = body()
-    monkeypatch.setattr(hf_cli, "_open", lambda request: FakeResponse(data, request.full_url, length))
+    monkeypatch.setattr(hf_cli, "_open",
+                        lambda request: FakeResponse(data, landed or request.full_url, length))
     with pytest.raises(hf_cli.Refused, match=words):
-        hf_cli.fetch_image("https://cdn.example.com/a.png")
-
-
-def test_a_download_that_lands_off_https_is_refused(monkeypatch):
-    monkeypatch.setattr(hf_cli, "_open", lambda request: FakeResponse(RESULT_PNG, "http://x.example.com/a"))
-    with pytest.raises(hf_cli.Refused, match="https"):
-        hf_cli.fetch_image("https://cdn.example.com/a.png")
+        hf_cli.fetch_image(url)
 
 
 def test_wait_refuses_a_result_that_is_the_screenshot_it_sent(job, cli, monkeypatch, capsys):
-    created(job, capsys, cli)
+    created(job, capsys)
     before = (job.parent / "shots/settings.png").read_bytes()
     monkeypatch.setattr(hf_cli, "_open", lambda request: FakeResponse(before, request.full_url))
     code, text = run(capsys, "wait", job)
     assert code == 2 and "screenshot" in text
 
 
-# --- manifest mode ------------------------------------------------------------------
-
-
 def test_manifest_mode_writes_a_compare_manifest_that_show_me_accepts(job, cli, web, capsys):
-    created(job, capsys, cli)
+    created(job, capsys)
     assert run(capsys, "wait", job)[0] == 0
     code, text = run(capsys, "manifest", job, "--round", "2")
     assert code == 0, text
@@ -481,20 +432,16 @@ def test_manifest_mode_writes_a_compare_manifest_that_show_me_accepts(job, cli, 
 
 
 def test_manifest_mode_refuses_until_every_render_is_downloaded(job, cli, capsys):
-    created(job, capsys, cli)
+    created(job, capsys)
     code, text = run(capsys, "manifest", job)
     assert code == 2 and "wait" in text
     assert not (job.parent / "job.manifest.json").exists()
 
 
-# --- finding the CLI ------------------------------------------------------------------
-
-
 def npm_folder(root: Path, *, entry: bool = True, node: bool = False) -> Path:
     folder = root / "npm"
     folder.mkdir(parents=True)
-    (folder / "higgsfield.cmd").write_text("@echo off\r\necho ran> \"%~dp0marker.txt\"\r\n",
-                                           encoding="utf-8")
+    (folder / "higgsfield.cmd").write_text("@echo off\r\necho ran> \"%~dp0marker.txt\"\r\n", encoding="utf-8")
     if entry:
         js = folder.joinpath(*hf_cli.JS_ENTRY)
         js.parent.mkdir(parents=True)
@@ -504,27 +451,18 @@ def npm_folder(root: Path, *, entry: bool = True, node: bool = False) -> Path:
     return folder
 
 
-STUB_JS = ("const fs = require('fs'); const path = require('path');\n"
-           "fs.writeFileSync(path.join(__dirname, 'argv.json'), JSON.stringify(process.argv.slice(2)));\n"
-           "process.stdout.write('{}');\n")
-
-
-def test_windows_runs_the_js_entry_with_the_node_beside_the_shim(tmp_path):
-    folder = npm_folder(tmp_path, node=True)
-    cli = REAL_RESOLVE(windows=True, path_env=str(folder))
-    assert cli == [str(folder / "node.exe"), str(folder.joinpath(*hf_cli.JS_ENTRY))]
-
-
-def test_windows_falls_back_to_node_exe_on_path_and_never_a_cmd(tmp_path):
-    folder = npm_folder(tmp_path)
-    tools = tmp_path / "tools"
+def test_windows_runs_the_js_entry_with_node_and_never_a_cmd(tmp_path):
+    beside = npm_folder(tmp_path / "one", node=True)
+    assert REAL_RESOLVE(windows=True, path_env=str(beside)) == [
+        str(beside / "node.exe"), str(beside.joinpath(*hf_cli.JS_ENTRY))]
+    folder = npm_folder(tmp_path / "two")
+    tools, nodejs = tmp_path / "tools", tmp_path / "nodejs"
     tools.mkdir()
+    nodejs.mkdir()
     (tools / "node.cmd").write_text("@echo off\r\n", encoding="utf-8")
-    elsewhere = tmp_path / "nodejs"
-    elsewhere.mkdir()
-    (elsewhere / "node.exe").write_bytes(b"MZ")
-    cli = REAL_RESOLVE(windows=True, path_env=os.pathsep.join([str(folder), str(tools), str(elsewhere)]))
-    assert cli[0] == str(elsewhere / "node.exe")
+    (nodejs / "node.exe").write_bytes(b"MZ")
+    cli = REAL_RESOLVE(windows=True, path_env=os.pathsep.join([str(folder), str(tools), str(nodejs)]))
+    assert cli[0] == str(nodejs / "node.exe")
     assert not any(part.lower().endswith(".cmd") for part in cli)
 
 
@@ -534,14 +472,10 @@ def test_a_missing_js_entry_refuses_with_the_reinstall_message(tmp_path):
         REAL_RESOLVE(windows=True, path_env=str(folder))
 
 
-def test_no_cli_on_path_says_how_to_install_it(tmp_path):
-    with pytest.raises(hf_cli.Refused, match="npm"):
-        REAL_RESOLVE(windows=True, path_env=str(tmp_path))
-    with pytest.raises(hf_cli.Refused, match="npm"):
-        REAL_RESOLVE(windows=False, path_env=str(tmp_path))
-
-
-def test_the_current_folder_and_relative_path_entries_are_never_searched(tmp_path, monkeypatch):
+def test_no_cli_on_path_refuses_and_the_current_or_relative_folders_are_never_searched(tmp_path, monkeypatch):
+    for windows in (True, False):
+        with pytest.raises(hf_cli.Refused, match="npm"):
+            REAL_RESOLVE(windows=windows, path_env=str(tmp_path))
     folder = npm_folder(tmp_path, node=True)
     monkeypatch.chdir(folder)
     with pytest.raises(hf_cli.Refused):
@@ -564,9 +498,3 @@ def test_the_cmd_shim_never_runs_and_arguments_arrive_byte_for_byte(tmp_path, mo
     argv = json.loads(folder.joinpath(*hf_cli.JS_ENTRY).parent.joinpath("argv.json").read_text("utf-8"))
     assert argv == [*tricky, "--json"]
 
-
-def test_credits_are_decimal_and_never_a_silent_zero():
-    assert hf_cli.credits_of({"credits": 1.75}) == Decimal("1.75")
-    for bad in ({}, {"credits": None}, {"credits": True}, {"credits": "lots"}, {"credits": -1}, [1]):
-        with pytest.raises(hf_cli.Refused):
-            hf_cli.credits_of(bad)

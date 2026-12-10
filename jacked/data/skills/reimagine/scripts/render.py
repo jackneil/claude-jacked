@@ -162,38 +162,45 @@ def create(job: dict, jobs_path: Path, cli: list[str], max_credits: Decimal) -> 
         print(f"{name}: job {ids[0]}", flush=True)
 
 
-def _download(job_dir: Path, record: dict, screen: dict, cli: list[str]) -> str:
-    """Wait for one render's jobs and save its image; returns the path from ``job_dir``."""
-    for job_id in record["ids"]:
+def _download(job_dir: Path, ids: list, pair: tuple[dict, dict], cli: list[str]) -> str:
+    """Wait for one render's jobs and save its image; returns the path from ``job_dir``.
+
+    The file name comes from the checked job (ids that match the id pattern),
+    never from the jobs file.
+    """
+    screen, direction = pair
+    for job_id in ids:
         if not isinstance(job_id, str) or not hf_cli.UUID_RE.fullmatch(job_id):
             raise Refused(f"job ids must be UUIDs, not {job_id!r}")
     urls: list[str] = []
-    for job_id in record["ids"]:
+    for job_id in ids:
         answer = hf_cli.run_cli(cli, ["generate", "wait", job_id, "--timeout", "15m"], timeout=960)
         urls += hf_cli.find_urls(answer)
+    name = jobspec.render_name(screen["id"], direction["key"])
     url = hf_cli.pick_render(urls)
     if url is None:
-        raise Refused(f"the wait answer for {screen['id']}.{record['direction']} has no image URL")
+        raise Refused(f"the wait answer for {name} has no image URL")
     data, extension = hf_cli.fetch_image(url)
     if data == Path(screen["image"]).read_bytes():
-        raise Refused(f"the image the CLI answered for {screen['id']} is the screenshot it was sent")
-    target = job_dir / "renders" / screen["id"] / f"{record['direction']}{extension}"
+        raise Refused(f"the image the CLI answered for {name} is the screenshot it was sent")
+    target = job_dir / "renders" / screen["id"] / f"{direction['key']}{extension}"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
     return target.relative_to(job_dir).as_posix()
 
 
 def wait(job: dict, jobs_path: Path, cli: list[str]) -> None:
-    """Download every render that has a job id and no file yet."""
+    """Download every render of the job that has a job id and no file yet."""
     jobs = load_jobs(jobs_path)
-    screens = {s["id"]: s for s in job["screens"]}
-    for name, record in jobs["renders"].items():
-        if record.get("file") or record.get("screen") not in screens:
+    for name, screen, direction in _renders(job):
+        record = jobs["renders"].get(name)
+        if not isinstance(record, dict) or record.get("file"):
             continue
-        if not record.get("ids"):
+        ids = record.get("ids")
+        if not isinstance(ids, list) or not ids:
             print(f"{name}: no job id, skipped")
             continue
-        record["file"] = _download(jobs_path.parent, record, screens[record["screen"]], cli)
+        record["file"] = _download(jobs_path.parent, ids, (screen, direction), cli)
         save_jobs(jobs_path, jobs)
         print(f"{name}: saved {record['file']}", flush=True)
 

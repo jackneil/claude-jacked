@@ -118,11 +118,13 @@ def credits_of(answer: object) -> Decimal:
 
 
 def find_ids(answer: object) -> list[str]:
-    """Job ids (UUIDs under ``id`` or ``job_id``) anywhere in a create answer.
+    """Job ids anywhere in a create answer: UUIDs under ``id`` or ``job_id``, or bare.
 
     >>> find_ids({"job_set": {"id": "0b7c6f43-2d0a-4e3b-9a51-000000000001",
     ...           "jobs": [{"job_id": "0b7c6f43-2d0a-4e3b-9a51-000000000001"}, {"id": "nope"}]}})
     ['0b7c6f43-2d0a-4e3b-9a51-000000000001']
+    >>> find_ids(["0b7c6f43-2d0a-4e3b-9a51-000000000002", "not-an-id"])
+    ['0b7c6f43-2d0a-4e3b-9a51-000000000002']
     """
     out: list[str] = []
     if isinstance(answer, dict):
@@ -134,6 +136,8 @@ def find_ids(answer: object) -> list[str]:
     elif isinstance(answer, list):
         for value in answer:
             out += find_ids(value)
+    elif isinstance(answer, str) and UUID_RE.fullmatch(answer):
+        out.append(answer)
     return list(dict.fromkeys(out))
 
 
