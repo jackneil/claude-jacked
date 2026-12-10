@@ -799,7 +799,9 @@ def test_posix_nvm_picks_newest_version_and_macos_codex_app(tmp_path, monkeypatc
     old_bin.mkdir(parents=True)
     new_bin.mkdir(parents=True)
     (old_bin / "codex").write_text("#!/bin/sh\n")
+    (old_bin / "codex").chmod(0o755)
     (new_bin / "codex").write_text("#!/bin/sh\n")
+    (new_bin / "codex").chmod(0o755)
 
     candidates = [
         Path(p)

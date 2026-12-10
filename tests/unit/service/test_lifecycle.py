@@ -344,28 +344,26 @@ def test_non_timeout_native_refusal_does_not_wait_for_a_generation(
 def test_handoff_falls_back_to_manual_spawn_when_native_install_fails(
     monkeypatch, tmp_path
 ):
-    import sys
-    from jacked.service.spec import ServiceSpec
-
-    launcher = tmp_path / "launcher"
-    launcher.write_text("# launcher", encoding="utf-8")
-    real_spec = ServiceSpec(
-        service_id="ai.hank.jacked",
-        protocol_version=1,
-        build_version="1.0.0",
-        runtime_path=sys.executable,
-        launcher_path=str(launcher),
-        launcher_sha256="a" * 64,
-        arguments=("-I", "-m", "jacked", "service", "start"),
-        supervisor=SupervisorKind.LAUNCHD,
-    )
     spec, paths, spawn = _handoff_fixture(
         monkeypatch,
         tmp_path,
         SupervisorAction(False, "install", "schtasks /Create exit 1: ERROR: Access is denied."),
         False,
     )
-    spec.constructor_fields.return_value = real_spec.constructor_fields()
+    spec.constructor_fields.return_value = {
+        "service_id": "ai.hank.jacked",
+        "protocol_version": 1,
+        "build_version": "1.0.0",
+        "runtime_path": "/x",
+        "launcher_path": "/y",
+        "launcher_sha256": "a" * 64,
+        "arguments": ("-I", "-m", "jacked", "service", "start"),
+        "supervisor": SupervisorKind.LAUNCHD,
+    }
+    monkeypatch.setattr(
+        "jacked.service.handoff.ServiceSpec",
+        lambda **kw: SimpleNamespace(generation=spec.generation, supervisor=kw["supervisor"]),
+    )
     spawn.return_value = SupervisorAction(True, "spawn", "started")
     monkeypatch.setattr(
         "jacked.service.handoff._await_ready_generation",
