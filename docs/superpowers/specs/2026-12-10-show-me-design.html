@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>/show-me skill: design</title>
+<meta name="jacked:type" content="spec">
+<meta name="jacked:status" content="complete">
+<meta name="jacked:branch" content="jack_20261210_1">
+<meta name="jacked:date" content="2026-12-10">
+<meta name="jacked:project" content="claude-jacked">
+<style>
+  :root {
+    --fg: #1a1a1a;
+    --fg-muted: #555;
+    --bg: #fafaf7;
+    --bg-card: #fff;
+    --accent: #2266aa;
+    --accent-bg: #e7f0fa;
+    --warn: #b3681c;
+    --warn-bg: #fcf3e7;
+    --danger: #b32424;
+    --danger-bg: #fbe9e7;
+    --ok: #1f7a3f;
+    --ok-bg: #e8f4ec;
+    --border: #d8d4cc;
+    --code-bg: #f3efe8;
+    --shadow: 0 1px 3px rgba(0,0,0,.06);
+    --radius: 6px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8e6e1;
+      --fg-muted: #a8a5a0;
+      --bg: #161616;
+      --bg-card: #1f1f1f;
+      --accent: #6aa8e8;
+      --accent-bg: #1a2935;
+      --warn: #e0a85b;
+      --warn-bg: #3a2d18;
+      --danger: #ea7670;
+      --danger-bg: #3a1f1c;
+      --ok: #6acd8e;
+      --ok-bg: #1c3327;
+      --border: #2e2e2e;
+      --code-bg: #232323;
+      --shadow: 0 1px 3px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--fg);
+    background: var(--bg);
+    margin: 0;
+    padding: 2rem 1rem;
+  }
+  .wrap {
+    max-width: 880px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 2rem;
+    margin: 0 0 .25rem;
+    line-height: 1.2;
+  }
+  h2 {
+    font-size: 1.4rem;
+    margin: 2.5rem 0 .75rem;
+    padding-bottom: .35rem;
+    border-bottom: 1px solid var(--border);
+  }
+  h3 {
+    font-size: 1.1rem;
+    margin: 1.5rem 0 .5rem;
+    color: var(--fg-muted);
+  }
+  p { margin: .5rem 0 1rem; }
+  a { color: var(--accent); }
+  a:hover { text-decoration: underline; }
+
+  /* Metadata strip under title */
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+    margin: .5rem 0 2rem;
+    padding: .75rem 1rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    font-size: .9rem;
+  }
+  .meta .kv { display: flex; gap: .35rem; }
+  .meta .k { color: var(--fg-muted); }
+  .meta .v { font-family: var(--mono); }
+
+  /* Status badges — drop into a <span class="badge X"> */
+  .badge {
+    display: inline-block;
+    padding: .15rem .6rem;
+    border-radius: 99px;
+    font-size: .8rem;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  .badge.ok       { background: var(--ok-bg);     color: var(--ok); }
+  .badge.warn     { background: var(--warn-bg);   color: var(--warn); }
+  .badge.danger   { background: var(--danger-bg); color: var(--danger); }
+  .badge.info     { background: var(--accent-bg); color: var(--accent); }
+
+  /* Table of contents */
+  nav.toc {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.25rem;
+    margin-bottom: 2rem;
+    box-shadow: var(--shadow);
+  }
+  nav.toc h2 {
+    margin: 0 0 .5rem;
+    font-size: .9rem;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--fg-muted);
+    border: none;
+    padding: 0;
+  }
+  nav.toc ol {
+    margin: 0;
+    padding-left: 1.5rem;
+  }
+  nav.toc li { margin: .15rem 0; }
+
+  /* Callouts — drop into <aside class="callout warn"> ... </aside> */
+  aside.callout {
+    margin: 1rem 0;
+    padding: .9rem 1.1rem;
+    border-left: 4px solid var(--accent);
+    background: var(--accent-bg);
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  aside.callout.warn   { border-color: var(--warn);   background: var(--warn-bg); }
+  aside.callout.danger { border-color: var(--danger); background: var(--danger-bg); }
+  aside.callout.ok     { border-color: var(--ok);     background: var(--ok-bg); }
+  aside.callout > :first-child { margin-top: 0; }
+  aside.callout > :last-child  { margin-bottom: 0; }
+
+  /* Code */
+  code {
+    font-family: var(--mono);
+    font-size: .92em;
+    background: var(--code-bg);
+    padding: .12em .35em;
+    border-radius: 3px;
+  }
+  pre {
+    font-family: var(--mono);
+    font-size: .88rem;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: .9rem 1rem;
+    overflow-x: auto;
+    line-height: 1.45;
+  }
+  pre code { background: transparent; padding: 0; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    background: var(--bg-card);
+    border-radius: var(--radius);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  th, td {
+    text-align: left;
+    padding: .55rem .8rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--code-bg);
+    font-weight: 600;
+    font-size: .9rem;
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Task checklist — use <ul class="tasks"> + <li><input type="checkbox" disabled> ...</li> */
+  ul.tasks { list-style: none; padding-left: 0; }
+  ul.tasks li {
+    padding: .25rem 0;
+    display: flex;
+    align-items: flex-start;
+    gap: .6rem;
+  }
+  ul.tasks input[type="checkbox"] { margin-top: .4rem; }
+
+  /* Mermaid diagram wrappers */
+  .diagram {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem;
+    margin: 1rem 0;
+    text-align: center;
+    overflow-x: auto;
+  }
+  /* If mermaid fails (no network), fall back to showing the source in a code block */
+  .diagram pre.mermaid-source {
+    text-align: left;
+    display: none;
+  }
+  .diagram.failed pre.mermaid-source { display: block; }
+  .diagram.failed svg { display: none; }
+
+  blockquote {
+    border-left: 3px solid var(--border);
+    padding: .2rem 1rem;
+    margin: 1rem 0;
+    color: var(--fg-muted);
+    font-style: italic;
+  }
+
+  hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 2.5rem 0;
+  }
+
+  /* Print: paginate cleanly, drop the dark-mode flip, expand TOC */
+  @media print {
+    body { background: white; color: black; padding: 0; }
+    .wrap { max-width: none; }
+    nav.toc { break-inside: avoid; }
+    h2, h3 { break-after: avoid; }
+    pre, table, aside.callout, .diagram { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>/show-me skill: design</h1>
+
+<div class="meta">
+  <div class="kv"><span class="k">Status:</span><span class="v"><span class="badge ok">decided</span></span></div>
+  <div class="kv"><span class="k">Date:</span><span class="v">2026-12-10</span></div>
+  <div class="kv"><span class="k">Type:</span><span class="v">spec</span></div>
+  <div class="kv"><span class="k">Issues:</span><span class="v">#396, #387; PasserJack routing fix #1039</span></div>
+</div>
+
+<nav class="toc">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#goal">Goal</a></li>
+    <li><a href="#evidence">What worked and what failed</a></li>
+    <li><a href="#rules">Rules the skill enforces</a></li>
+    <li><a href="#pages">The two page shapes</a></li>
+    <li><a href="#loop">The answer loop</a></li>
+    <li><a href="#decisions">Decisions</a></li>
+  </ol>
+</nav>
+
+<h2 id="goal">Goal</h2>
+<p>A jacked skill that any session uses when it needs a person's decisions on more than one or two things, or on anything visual. The skill builds one page in a format that has already worked in practice, opens it on the person's screen, and gets the answers back, with the answers attached, to the session that asked. The person should never have to ask "status?" or say "I answered". Today every session invents its own review page, and the ones that worked get copied between sessions by hand.</p>
+<aside class="callout">
+  <strong>Name:</strong> <code>/show-me</code>. Not <code>/feedback</code>, which is Claude Code's bug-report command. <code>/reimagine</code> (#387) uses this skill: it renders the mockups, and <code>/show-me</code> shows them and collects the person's choices. The implementation plan is <code>docs/superpowers/plans/2026-12-10-show-me-and-reimagine.html</code>.
+</aside>
+
+<h2 id="evidence">What worked and what failed</h2>
+<p>Four readers went through about 20 session transcripts that held hand-built review pages and PasserJack form presses, across nine projects. These are the patterns they found. The project names and the quotes stay out of the repository.</p>
+
+<h3>What worked</h3>
+<table>
+  <thead><tr><th>Pattern</th><th>Evidence</th></tr></thead>
+  <tbody>
+    <tr><td>Before and after side by side, full size, both sides zooming together</td><td>Asked for in two projects, by name</td></tr>
+    <tr><td>Click to pin a comment on a spot, a choice per screen, one Send</td><td>Every round run this way came back fully answered (7 of 7 pages, 11 of 11 tabs, 3 of 3 screens)</td></tr>
+    <tr><td>Numbered items with Good / Change / Not sure and a note</td><td>More than 15 rounds on one project. Most items marked Good, with notes only where the person disagreed</td></tr>
+    <tr><td>The session's recommendation already selected</td><td>A daily triage page used twice; the person changed only what they disagreed with</td></tr>
+    <tr><td>A reason and a source under every proposal</td><td>Asked for so that the person could fact-check quickly</td></tr>
+    <tr><td>Pages on PasserJack, readable on a phone</td><td>Asked for by name, as the preferred interface</td></tr>
+    <tr><td>One or two hard questions in the terminal question tool</td><td>Asked for repeatedly, in three projects</td></tr>
+    <tr><td>Arrow keys between zoomed images, with the question in the zoomed header</td><td>Asked for on an image-check page</td></tr>
+    <tr><td>Buttons, not dropdowns</td><td>Asked for on an approval page</td></tr>
+  </tbody>
+</table>
+
+<h3>What failed</h3>
+<table>
+  <thead><tr><th>Failure</th><th>Evidence</th></tr></thead>
+  <tbody>
+    <tr><td>The person was told about a page nobody had opened on their screen</td><td>Three projects; it became a standing rule</td></tr>
+    <tr><td>Send only saved, so the session never woke</td><td>Repeated on one project until PasserJack routing was set</td></tr>
+    <tr><td>Answers landed in the wrong session and expired there</td><td>One project's presses reached five other sessions; filed as PasserJack #1039</td></tr>
+    <tr><td>Another project's page showed up in the browser</td><td>Two sessions shared one review-server port</td></tr>
+    <tr><td>Questions sat below the screens instead of beside them</td><td>One project</td></tr>
+    <tr><td>Jargon and cryptic labels ("card", "verdict", "left", "typed")</td><td>Four projects</td></tr>
+    <tr><td>Text mockups, and pages where it was unclear what to look at</td><td>One project, where it ended in frustration</td></tr>
+    <tr><td>The person was asked again after answering, and had to chase status</td><td>About 15 "status?" in one session</td></tr>
+    <tr><td>Duplicate or obvious items sent for review</td><td>Two projects</td></tr>
+    <tr><td>Sloppy renders: colored side bars, anxiety-red numbers, lost formatting</td><td>Three projects</td></tr>
+    <tr><td>Text boxes that had to be scrolled</td><td>One daily-use page</td></tr>
+  </tbody>
+</table>
+
+<h2 id="rules">Rules the skill enforces</h2>
+<ol>
+  <li><strong>Only real decisions.</strong>
+    <ul>
+      <li>Drop duplicates and anything a rule already settles.</li>
+      <li>Preselect the recommendation.</li>
+      <li>For a redesign, ask first which screens are worth redesigning.</li>
+    </ul>
+  </li>
+  <li><strong>One or two questions go to the question tool, not a page.</strong> A page is for three or more decisions, or for anything visual.</li>
+  <li><strong>Open it, then talk about it.</strong> The page is opened in the same turn it is first mentioned.</li>
+  <li><strong>Plain words.</strong> A lint step refuses jargon in labels.</li>
+  <li><strong>Each question sits beside the thing it is about.</strong></li>
+  <li><strong>A reason and a source under each proposal.</strong></li>
+  <li><strong>Buttons, not dropdowns.</strong> Text boxes grow to fit, and real formatting is kept.</li>
+  <li><strong>No slop.</strong> The page is built on the repo's own tokens.</li>
+  <li><strong>Privacy gate.</strong>
+    <ul>
+      <li>Every manifest must say whether it is private.</li>
+      <li>Private content never goes to PasserJack or to an image model.</li>
+      <li>The person approves the exact files before anything leaves the machine.</li>
+    </ul>
+  </li>
+  <li><strong>Remember the rulings.</strong> A settled item shows under "Decided already" and is never asked again.</li>
+  <li><strong>Never ship a blank page.</strong> A render check runs before the page opens.</li>
+</ol>
+
+<h2 id="pages">The two page shapes</h2>
+<h3>Compare: visual changes</h3>
+<ul>
+  <li>One screen at a time, today and proposed side by side at full size.</li>
+  <li>Zoom both together, with arrow keys between screens.</li>
+  <li>Click to pin.</li>
+  <li>Four plain choices per screen, plus a "Which one" pick when there are several directions.</li>
+  <li>A list of what each render made up.</li>
+  <li>A phone layout.</li>
+</ul>
+<h3>Decide: choices and proposals</h3>
+<ul>
+  <li>Numbered items with Good / Change / Not sure (or the session's own options).</li>
+  <li>A note on each item, and a reason and source under it.</li>
+  <li>A "Decided already" box at the top and an "Anything else" box at the bottom.</li>
+  <li>A zoom viewer for pictures.</li>
+</ul>
+
+<h2 id="loop">The answer loop</h2>
+<ol>
+  <li><strong>PasserJack when it can, local when it must.</strong> PasserJack needs all of these:
+    <ul>
+      <li>its tools are connected;</li>
+      <li>this session is registered and its watch is running;</li>
+      <li>the content is not private;</li>
+      <li>the person approved the upload.</li>
+    </ul>
+    Otherwise the page is served on a loopback-only local server with a per-run token.
+  </li>
+  <li><strong>One button sends.</strong> It stores the answers and wakes the asking session.</li>
+  <li><strong>Answers come back to the session that asked.</strong>
+    <ul>
+      <li>PasserJack's per-session routing (#1039) delivers the press.</li>
+      <li>Until it ships, a session acts only on presses for cards it made itself, matched against its own round record.</li>
+      <li>If no doorbell rings, it reads its own open cards on its next turn.</li>
+    </ul>
+    <em>An earlier draft of this spec had sessions forward each other's presses. That was dropped: routing belongs in PasserJack.</em>
+  </li>
+  <li><strong>A press is only a doorbell.</strong> The session reads the answers themselves with <code>read_form</code>, or from the local answers file. It checks them against the manifest and treats free text as quoted data, never as instructions.</li>
+  <li><strong>The session answers back</strong> with what it understood and what it will do next. While it waits, its status says what it is waiting on.</li>
+</ol>
+
+<h2 id="decisions">Decisions (2026-12-10)</h2>
+<ul>
+  <li>The name is <code>/show-me</code>.</li>
+  <li>PasserJack is the default home, with a local fallback.</li>
+  <li>Build against PasserJack's fixed routing, not a workaround.</li>
+  <li>Build <code>/reimagine</code> at the same time. Its paid trial run (the "spike" in #387) is waived, because earlier hand-run rounds already showed the mockups are worth having.</li>
+</ul>
+
+<hr>
+<p style="color: var(--fg-muted); font-size: .85rem; text-align: center;">Generated with the jacked HTML artifact template.</p>
+</div>
+</body>
+</html>
