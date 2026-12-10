@@ -120,6 +120,18 @@
           ]
         }
       }
+    },
+    "antigravity": {
+      "windows": {
+        "session": 18000,
+        "weekly": 604800,
+        "weekly_model": 604800
+      },
+      "default": {
+        "session": "reported",
+        "session_critical_pct": 80,
+        "weekly_critical_pct": 98
+      }
     }
   }
 }

@@ -68,12 +68,11 @@ async function _confirmAddAccount() {
         title: 'Add account',
         html: `Which provider?<br><br>
                <b>Claude</b>: opens browser tabs to authorize (usage + Claude Code tokens).<br><br>
-               <b>Codex</b>: imports your signed-in OpenAI Codex account
-               (run <code>codex login</code> in a terminal first if you're not signed in).<br><br>
-               <b>Grok</b>: imports your signed-in Grok account. If you are signed out,
-               jacked opens the Grok sign-in in a browser profile.`,
+               <b>Codex</b>: imports your signed-in OpenAI Codex account (run <code>codex login</code> first).<br><br>
+               <b>Grok</b>: imports or opens Grok sign-in in a browser profile.<br><br>
+               <b>Antigravity</b>: imports or opens Google sign-in for Gemini Antigravity (<code>agy</code>).`,
         input: 'radio',
-        inputOptions: { claude: 'Claude', codex: 'Codex', grok: 'Grok' },
+        inputOptions: { claude: 'Claude', codex: 'Codex', grok: 'Grok', antigravity: 'Antigravity' },
         inputValue: 'claude',
         inputValidator: (value) => (value ? undefined : 'Select a provider.'),
         showCancelButton: true,
@@ -596,6 +595,8 @@ function bindAccountEvents() {
                     startAddCodexFlow();
                 } else if (provider === 'grok') {
                     startAddGrokFlow();
+                } else if (provider === 'antigravity') {
+                    startAddAntigravityFlow();
                 } else {
                     startAddAccountFlow();
                 }
@@ -616,15 +617,12 @@ function bindAccountEvents() {
         btn.addEventListener('click', () => startTargetedAuthFlow('reauth', btn.dataset.id, btn.dataset.email || ''));
     });
 
-    // Grok Re-auth rows: the Grok sign-in, not the Claude authorize flow.
-    document.querySelectorAll('.btn-reauth-grok').forEach(btn => {
-        btn.addEventListener('click', () => {
-            if (window.jackedState._accountActionInFlight) {
-                showToast('Another action is in progress', 'warning', 2000);
-                return;
-            }
-            startGrokReauthFlow(btn.dataset.id, btn.dataset.email || '');
-        });
+    // CLI Re-auth rows open isolated browser sign-in instead of Claude OAuth.
+    [['.btn-reauth-grok', (id, email) => startGrokReauthFlow(id, email)], ['.btn-reauth-antigravity', (id, email) => startReauthAntigravityFlow(id, email)]].forEach(([sel, fn]) => {
+        document.querySelectorAll(sel).forEach(btn => btn.addEventListener('click', () => {
+            if (window.jackedState._accountActionInFlight) { showToast('Another action is in progress', 'warning', 2000); return; }
+            fn(btn.dataset.id, btn.dataset.email || '');
+        }));
     });
 
     // Authorize Claude Code Token rows (kebab menu). The same flow the CC

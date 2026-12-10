@@ -2220,20 +2220,18 @@ async def all_accounts_refresh_loop(app):
             for acct in accounts:
                 if acct.get("id") == active_id:
                     continue  # covered (more often) by active_account_poll_loop
-                is_codex = (acct.get("provider") or "claude") == "codex"
+                is_cli_usage = (acct.get("provider") or "claude") in ("codex", "antigravity")
                 # Claude accounts fetch usage with the token the shared chooser
-                # picks (a live CC token, else the primary token). Codex usage
-                # comes from the app-server (no token), so it must NOT be
-                # skipped here — a token skip is exactly why Codex usage stayed
-                # at 0%.
-                choice = None if is_codex else choose_usage_token(acct)
-                if not is_codex and choice is None:
+                # picks (a live CC token, else the primary token). Codex and Antigravity
+                # usage come from their CLIs (no Claude token), so they must NOT be
+                # skipped here.
+                choice = None if is_cli_usage else choose_usage_token(acct)
+                if not is_cli_usage and choice is None:
                     continue
                 try:
-                    # fetch_usage dispatches on provider; for codex it ignores the
-                    # token and only polls the live codex account (others no-op).
+                    # fetch_usage dispatches on provider; CLI readers ignore token.
                     read = await fetch_usage(
-                        acct["id"], db, access_token=None if is_codex else choice.token
+                        acct["id"], db, access_token=None if is_cli_usage else choice.token
                     )
                     refreshed += 1
                     if _read_landed(read):

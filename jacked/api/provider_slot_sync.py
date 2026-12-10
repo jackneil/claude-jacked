@@ -12,6 +12,13 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+def sync_antigravity(db) -> None:
+    """Capture the live Antigravity credential if it belongs to a stored slot."""
+    from jacked.antigravity.accounts import sync_active_slot_from_live
+
+    sync_active_slot_from_live(db)
+
+
 async def sync_provider_slots(db=None) -> None:
     """Copy a rotated Codex or Grok login into the active account's slot.
 
@@ -31,7 +38,11 @@ async def sync_provider_slots(db=None) -> None:
         except Exception as exc:
             logger.debug("Provider slot copy skipped: %s", type(exc).__name__)
             return
-    for name, sync in (("codex", sync_codex), ("grok", sync_grok)):
+    for name, sync in (
+        ("codex", sync_codex),
+        ("grok", sync_grok),
+        ("antigravity", sync_antigravity),
+    ):
         try:
             await asyncio.to_thread(sync, db)
         except Exception as exc:

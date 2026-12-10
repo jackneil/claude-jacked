@@ -727,7 +727,7 @@ def _build_account_usage(row: dict, view=None) -> Optional[AccountUsage]:
         row.get("cached_usage_raw"), view.plan if view is not None else None
     )
     binding = per_model.get(binding_key) if (per_model and binding_key) else None
-    codex = (row.get("provider") or "claude") == "codex"
+    cli_reported = (row.get("provider") or "claude") in ("codex", "antigravity")
 
     if view is not None:
         five_hour = view.five_hour_reading()
@@ -738,9 +738,9 @@ def _build_account_usage(row: dict, view=None) -> Optional[AccountUsage]:
         five_hour_resets_at = row.get("cached_5h_resets_at")
 
     seven_day = row.get("cached_usage_7d")
-    if seven_day is None and not codex:
-        # A Claude window with no reading has no window open: 0% used. A
-        # Codex window with no reading is not reported, not 0% used.
+    if seven_day is None and not cli_reported:
+        # A Claude window with no reading has no window open: 0% used. CLI
+        # usage readers keep unreported windows None rather than 0%.
         seven_day = 0
 
     return AccountUsage(
@@ -919,14 +919,15 @@ async def start_add_account(
     if db is None:
         return _db_unavailable()
 
-    if provider in ("codex", "grok"):
+    if provider in ("codex", "grok", "antigravity"):
         refused = await asyncio.to_thread(mutation_refusal, request, f"add-{provider}")
         if refused is not None:
             return refused
-        if provider == "codex":
-            return await provider_accounts.add_codex(db)
-        notify = provider_accounts.ws_notifier(request.app)
-        return await provider_accounts.add_grok(db, _manual_oauth(request, remote), notify)
+        from jacked.api import antigravity_accounts
+
+        return await antigravity_accounts.add_provider_account(
+            provider, db, request, _manual_oauth(request, remote)
+        )
 
     allow_activation = await asyncio.to_thread(_credential_mutation_allowed, request)
     flow = OAuthFlow(
@@ -974,17 +975,16 @@ async def start_reauth(account_id: int, request: Request, remote: bool = False):
             content={"error": {"message": "Account not found", "code": "NOT_FOUND"}},
         )
 
-    if provider_of(account) == "grok":
-        refused = await asyncio.to_thread(mutation_refusal, request, "reauth-grok")
-        if refused is not None:
-            return refused
-        notify = provider_accounts.ws_notifier(request.app)
-        return await provider_accounts.reauth_grok(
-            db, account, _manual_oauth(request, remote), notify
-        )
+    if not is_claude(account):
+        if provider_of(account) in ("grok", "antigravity"):
+            refused = await asyncio.to_thread(mutation_refusal, request, f"reauth-{provider_of(account)}")
+            if refused is not None:
+                return refused
+        from jacked.api import antigravity_accounts
 
-    if not is_claude(account):  # Codex re-auth is `codex login` in a terminal
-        return provider_accounts.no_browser_reauth(account)
+        return await antigravity_accounts.reauth_non_claude(
+            account, db, request, _manual_oauth(request, remote)
+        )
 
     flow = OAuthFlow(
         db,
@@ -1290,12 +1290,9 @@ async def refresh_usage(account_id: int, request: Request):
         )
 
     if usage_data is None:
-        is_codex = (account.get("provider") or "claude") == "codex"
-        msg = (
-            "Failed to read Codex usage. Make sure `codex` is installed and signed in."
-            if is_codex
-            else "Failed to fetch usage from Anthropic API"
-        )
+        from jacked.web.provider_usage import provider_usage_failed_message
+
+        msg = provider_usage_failed_message(account)
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content={"error": {"message": msg, "code": "USAGE_FETCH_FAILED"}},

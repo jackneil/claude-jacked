@@ -305,6 +305,11 @@ def _session_evidence(plan: PlanMatch, raw) -> tuple[bool, bool, list[str]]:
         return bool(norm and norm["five_hour"]["reported"]), bool(
             norm and norm["windows_complete"]
         ), []
+    if plan.provider == "antigravity":
+        reported = raw.get("reported") if isinstance(raw, dict) else None
+        has_five = bool(isinstance(reported, dict) and reported.get("five_hour"))
+        authoritative = bool(isinstance(raw, dict) and raw.get("source") == "agy_usage")
+        return has_five, authoritative, []
     reported, authoritative, unknown_kinds = _claude_evidence(raw)
     if not unknown_kinds:
         return reported, authoritative, []
@@ -337,7 +342,7 @@ def _decide_session(
         return (*present(temp), [])
     if plan.session == "never":
         return (*absent, [])
-    if plan.provider == "codex" or temp:
+    if plan.provider in ("codex", "antigravity") or temp:
         return ("unknown", False, None, [])
     # always / reported with an old payload shape: no window open (idle).
     return (*present(), [])

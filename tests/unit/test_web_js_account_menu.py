@@ -269,6 +269,18 @@ class TestMenuItems:
         for cls in ("btn-edit-label", "btn-toggle", "btn-delete"):
             assert cls in panel
 
+    def test_antigravity_menu_has_its_own_reauth_and_no_claude_rows(self, tmp_path):
+        """Antigravity has no launch command and no Claude Code token."""
+        panel = _menu_panel(_actions(tmp_path, provider="antigravity", id=8, email="agy@gmail.com"))
+        assert "btn-copy-cmd" not in panel
+        assert "btn-authorize-cc" not in panel
+        assert "Claude Code" not in panel
+        row = _item(panel, "btn-reauth-antigravity")
+        assert row is not None
+        assert 'data-id="8"' in row and ">Re-auth<" in row
+        for cls in ("btn-edit-label", "btn-toggle", "btn-delete"):
+            assert cls in panel
+
     def test_items_carry_legacy_handler_classes_and_data(self, tmp_path):
         html = _actions(tmp_path, id=12, email="z@x.com", display_name="Personal")
         copy_item = _item(html, "btn-copy-cmd")

@@ -90,3 +90,16 @@ def test_grok_invalid_points_at_the_grok_reauth(tmp_path):
     html = _render(tmp_path, {"provider": "grok", "validation_status": "invalid",
                               "id": 3, "email": "g@x.com"})
     assert "re-login" in html and "Grok" in html and "codex login" not in html
+
+
+def test_antigravity_renders_its_own_signed_in_pill(tmp_path):
+    html = _render(tmp_path, {"provider": "antigravity", "validation_status": "valid",
+                              "id": 4, "email": "a@gmail.com", "expires_in_seconds": 2_000_000_000})
+    assert "signed in" in html and "Signed in to Antigravity" in html
+    assert "Usage Token" not in html and "CC Token" not in html
+
+
+def test_antigravity_invalid_points_at_reauth(tmp_path):
+    html = _render(tmp_path, {"provider": "antigravity", "validation_status": "invalid",
+                              "id": 4, "email": "a@gmail.com"})
+    assert "re-login" in html and "Antigravity" in html and "codex login" not in html

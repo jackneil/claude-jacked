@@ -18,7 +18,7 @@ from jacked.providers import is_claude, provider_of
 from jacked.web import auth
 from jacked.web.database import Database
 
-NON_CLAUDE = ("codex", "grok")
+NON_CLAUDE = ("codex", "grok", "antigravity")
 
 
 def test_provider_of_defaults_to_claude():
@@ -70,6 +70,20 @@ def test_fetch_usage_for_a_grok_row_sends_nothing_to_anthropic(tmp_path):
         result = asyncio.run(auth.fetch_usage(acct["id"], db))
     client.assert_not_called()
     assert result == {"_cached": True}
+
+
+def test_validate_and_fetch_usage_for_antigravity_never_call_anthropic(tmp_path):
+    db = Database(str(tmp_path / "j.db"))
+    acct = db.create_account("agy@x.com", "__antigravity_managed__", 2147483647,
+                             provider="antigravity", organization_uuid="")
+    with patch.object(auth, "_get_profile") as profile, \
+            patch.object(auth.httpx, "AsyncClient") as client:
+        v = asyncio.run(auth.validate_account(acct["id"], db))
+        u = asyncio.run(auth.fetch_usage(acct["id"], db))
+    profile.assert_not_called()
+    client.assert_not_called()
+    assert v["valid"] is False
+    assert u == {"_cached": True}
 
 
 @pytest.mark.parametrize("provider", NON_CLAUDE)

@@ -11,7 +11,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
-from jacked.providers import CODEX, provider_of
+from jacked.providers import ANTIGRAVITY, CODEX, provider_of
 
 logger = logging.getLogger("jacked.web.auth")
 
@@ -25,6 +25,10 @@ def validate_non_claude(account: dict, db) -> dict:
     """
     if provider_of(account) == CODEX:
         return _validate_codex_account(account["id"], db)
+    if provider_of(account) == ANTIGRAVITY:
+        from jacked.antigravity.accounts import validate_antigravity_account
+
+        return validate_antigravity_account(account["id"], db)
     return {"valid": account.get("validation_status") == "valid", "error": None}
 
 
