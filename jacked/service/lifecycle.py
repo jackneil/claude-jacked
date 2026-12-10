@@ -409,13 +409,26 @@ def spawn_exact_service(
         "env": child_environment,
     }
     if sys.platform == "win32":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+        attempts = [no_window | breakaway, no_window]
+        for idx, flags in enumerate(attempts):
+            try:
+                subprocess.Popen(
+                    [spec.runtime_path, *spec.arguments],
+                    creationflags=flags,
+                    **kwargs,
+                )
+                return SupervisorAction(True, "spawn", f"started {spec.generation[:12]}")
+            except OSError as exc:
+                if idx + 1 == len(attempts):
+                    return SupervisorAction(False, "spawn", type(exc).__name__)
     else:
         kwargs["start_new_session"] = True
-    try:
-        subprocess.Popen([spec.runtime_path, *spec.arguments], **kwargs)
-    except OSError as exc:
-        return SupervisorAction(False, "spawn", type(exc).__name__)
+        try:
+            subprocess.Popen([spec.runtime_path, *spec.arguments], **kwargs)
+        except OSError as exc:
+            return SupervisorAction(False, "spawn", type(exc).__name__)
     return SupervisorAction(True, "spawn", f"started {spec.generation[:12]}")
 
 

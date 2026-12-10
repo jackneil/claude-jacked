@@ -145,6 +145,10 @@ def render_task_scheduler(
 
 
 def _task_scheduler_tree(spec, marker, environment, arguments):
+    user_id = environment.get("JACKED_SERVICE_USER", "")
+    if not user_id.startswith("sid:S-"):
+        raise ValueError("Task Scheduler requires a current-user SID")
+    sid = user_id.removeprefix("sid:")
     root = ElementTree.Element(
         "Task",
         {
@@ -161,12 +165,10 @@ def _task_scheduler_tree(spec, marker, environment, arguments):
     triggers = ElementTree.SubElement(root, "Triggers")
     logon = ElementTree.SubElement(triggers, "LogonTrigger")
     ElementTree.SubElement(logon, "Enabled").text = "true"
+    ElementTree.SubElement(logon, "UserId").text = sid
     principals = ElementTree.SubElement(root, "Principals")
     principal = ElementTree.SubElement(principals, "Principal", {"id": "CurrentUser"})
-    user_id = environment.get("JACKED_SERVICE_USER", "")
-    if not user_id.startswith("sid:S-"):
-        raise ValueError("Task Scheduler requires a current-user SID")
-    ElementTree.SubElement(principal, "UserId").text = user_id.removeprefix("sid:")
+    ElementTree.SubElement(principal, "UserId").text = sid
     ElementTree.SubElement(principal, "LogonType").text = "InteractiveToken"
     ElementTree.SubElement(principal, "RunLevel").text = "LeastPrivilege"
     _append_task_settings(root)

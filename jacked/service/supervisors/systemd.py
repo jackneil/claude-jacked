@@ -87,7 +87,9 @@ def _inspect_manager(
         return SupervisorAction(False, "install", type(exc).__name__)
     properties = parse_properties(queried.stdout)
     load_state = properties.get("LoadState")
-    if queried.returncode != 0 or load_state not in {"loaded", "not-found"}:
+    if queried.returncode != 0:
+        return SupervisorAction(False, "install", "systemd user bus unavailable")
+    if load_state not in {"loaded", "not-found"}:
         return SupervisorAction(False, "refused", "systemd state is indeterminate")
     if load_state == "loaded" and not same_path(
         properties.get("FragmentPath", ""), request.path

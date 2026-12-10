@@ -43,7 +43,7 @@ def grok_login_required(message: str) -> JSONResponse:
     return _error("GROK_LOGIN_REQUIRED", message, needs_login=True, command="grok login")
 
 
-async def add_codex(db):
+async def add_codex(db, app=None):
     """Import the signed-in Codex login (``~/.codex/auth.json``).
 
     A refusal is a 400 ``needs_login`` with the error's own code:
@@ -51,6 +51,7 @@ async def add_codex(db):
     ``CODEX_STORE_UNSWITCHABLE`` when the store must first be set to
     ``"file"``. The message is the backend reason.
     """
+    from jacked.api.antigravity_accounts import schedule_initial_usage_fetch
     from jacked.codex.accounts import CodexImportError, add_codex_account
 
     try:
@@ -58,6 +59,7 @@ async def add_codex(db):
     except CodexImportError as exc:
         logger.info("Codex add refused: code=%s", exc.code)
         return _error(exc.code, exc.public_message, needs_login=True, command="codex login")
+    schedule_initial_usage_fetch(app, db, acct.get("id"))
     return {
         "provider": CODEX,
         "imported": True,

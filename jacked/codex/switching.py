@@ -37,6 +37,8 @@ import json
 import logging
 import os
 import shutil
+import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,7 +46,7 @@ from typing import AsyncIterator, Iterator, Mapping, Optional
 
 from jacked import pid_lockdir
 from jacked.atomic_io import atomic_write_text
-from jacked.findbin import find_bin
+from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
 from jacked.service.process import process_liveness
 
 from .credentials import codex_home, ensure_file_storage, extract_identity
@@ -482,5 +484,9 @@ def launch_codex(
     codex = codex_bin or find_bin("codex")
     if not codex:
         raise CodexSwapError("the `codex` CLI is not installed or not on PATH")
-    run_env = build_codex_launch_env(account_id, base, env)
-    os.execvpe(codex, [codex, *codex_args], run_env)
+    run_env = build_codex_launch_env(account_id, base, build_cli_env(codex, env))
+    argv = cli_exec_argv(codex, *codex_args)
+    if sys.platform == "win32":
+        # MSVC _wexecvpe joins argv unquoted; subprocess.run quotes paths/args via CreateProcess.
+        raise SystemExit(subprocess.run(argv, env=run_env).returncode)
+    os.execvpe(argv[0], argv, run_env)

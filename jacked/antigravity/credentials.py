@@ -77,7 +77,9 @@ def extract_token_fields(raw: str) -> dict[str, Any]:
 
     email_raw = (
         data.get("email")
+        or data.get("id_token_email")
         or inner.get("email")
+        or inner.get("id_token_email")
         or _decode_jwt_payload(str(inner.get("id_token") or data.get("id_token") or "")).get("email")
     )
     email = str(email_raw).strip().lower() if isinstance(email_raw, str) and email_raw.strip() else None

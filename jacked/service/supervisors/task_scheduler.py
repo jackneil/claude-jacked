@@ -26,7 +26,7 @@ from jacked.service.supervisors._artifacts import (
     snapshot_artifact,
 )
 from jacked.service.supervisors._helpers import atomic_write
-from jacked.service.supervisors._task_xml import first_line, query_task_xml
+from jacked.service.supervisors._task_xml import first_line, query_task_xml, task_trigger_identity
 
 logger = logging.getLogger(__name__)
 
@@ -166,40 +166,60 @@ def _reconcile_and_activate(transition: _Transition) -> SupervisorAction:
     return _activate_task(transition)
 
 
+def _registered_task_matches(
+    previous: bytes, expected: SupervisorArtifact, supervisor: Any
+) -> bool:
+    return (
+        extract_marker(previous, supervisor) == expected.marker
+        and task_action(previous) == task_action(expected.content)
+        and task_trigger_identity(previous) == task_trigger_identity(expected.content)
+    )
+
+
 def _activate_task(transition: _Transition) -> SupervisorAction:
     request = transition.request
+    previous = transition.evidence.previous_task
+    skip_create = (
+        previous is not None
+        and _registered_task_matches(previous, request.expected, request.spec.supervisor)
+    )
     try:
-        created = request.run(
-            [
-                system_program("schtasks"),
-                "/Create",
-                "/TN",
-                request.spec.service_id,
-                "/XML",
-                str(request.path),
-                "/F",
-            ],
-            **_RUN_OPTIONS,
-        )
-        if created.returncode != 0:
-            return _failed_transition(transition, _step_failed("/Create", created), True)
-        if transition.evidence.previous_task is not None:
+        if not skip_create:
+            created = request.run(
+                [
+                    system_program("schtasks"),
+                    "/Create",
+                    "/TN",
+                    request.spec.service_id,
+                    "/XML",
+                    str(request.path),
+                    "/F",
+                ],
+                **_RUN_OPTIONS,
+            )
+            if created.returncode != 0:
+                return _failed_transition(
+                    transition, _step_failed("/Create", created), previous is None
+                )
+        if previous is not None:
             ended = request.run(
                 [system_program("schtasks"), "/End", "/TN", request.spec.service_id],
                 **_RUN_OPTIONS,
             )
             if ended.returncode not in {0, 1}:
-                return _failed_transition(transition, _step_failed("/End", ended), True)
+                return _failed_transition(
+                    transition, _step_failed("/End", ended), not skip_create
+                )
             transition = replace(transition, prior_running=ended.returncode == 0)
         started = request.run(
             [system_program("schtasks"), "/Run", "/TN", request.spec.service_id],
             **_RUN_OPTIONS,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        return _failed_transition(transition, type(exc).__name__, True)
+        return _failed_transition(transition, type(exc).__name__, not skip_create)
     if started.returncode != 0:
-        return _failed_transition(transition, _step_failed("/Run", started), True)
-    _remove_task_backup(transition.task_backup, transition.evidence.previous_task)
+        return _failed_transition(transition, _step_failed("/Run", started), not skip_create)
+    _remove_task_backup(transition.task_backup, previous)
     return SupervisorAction(
         True, "install", f"activated {request.spec.generation[:12]}"
     )
@@ -387,8 +407,6 @@ def _rollback_new_task(transition: _Transition) -> bool:
 def _stage_task_backup(path: Path, content: bytes) -> Path | None:
     backup = path.with_name(f".{path.name}.transition-backup")
     try:
-        if backup.exists():
-            return backup if backup.read_bytes() == content else None
         atomic_write(backup, content)
         return backup if backup.read_bytes() == content else None
     except OSError:

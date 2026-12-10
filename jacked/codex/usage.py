@@ -28,15 +28,15 @@ import asyncio
 import json
 import logging
 import math
-import os
 import time
 from pathlib import Path
 from typing import Mapping, Optional
 
-from jacked.findbin import find_bin
+from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
 from jacked.public_errors import PublicError, describe
 from jacked.service.menubar_summary import _epoch_to_iso
 from jacked.service.pill_text import percent_reading
+from jacked.winproc import NO_WINDOW
 
 from .credentials import codex_home
 
@@ -297,19 +297,19 @@ async def read_codex_rate_limits(
     if not codex:
         raise CodexUsageError("the `codex` CLI is not installed or not on PATH")
 
-    run_env = dict(env if env is not None else os.environ)
+    run_env = build_cli_env(codex, env)
     run_env["CODEX_HOME"] = str(home)
-
+    argv = cli_exec_argv(codex, "app-server")
     try:
         proc = await asyncio.create_subprocess_exec(
-            codex,
-            "app-server",
+            *argv,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             # DEVNULL, not PIPE: we only read stdout, and an undrained stderr
             # PIPE can fill the OS buffer (~64KB) and stall the child mid-write.
             stderr=asyncio.subprocess.DEVNULL,
             env=run_env,
+            creationflags=NO_WINDOW,
         )
     except (OSError, ValueError) as exc:  # describe(): str(exc) names the binary path
         raise CodexUsageError(f"failed to start codex app-server: {describe(exc)}") from exc

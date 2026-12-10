@@ -11,12 +11,11 @@ identity + a credential snapshot only, and is never replayed.
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
-from jacked.findbin import find_bin
+from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
 from jacked.public_errors import PublicError
 
 from .credentials import (
@@ -139,9 +138,9 @@ def _run_codex_login(home: Path, env: Optional[Mapping[str, str]]) -> None:
     codex = find_bin("codex")
     if not codex:
         raise CodexImportError("the `codex` CLI is not installed or not on PATH")
-    run_env = dict(env if env is not None else os.environ)
+    run_env = build_cli_env(codex, env)
     run_env["CODEX_HOME"] = str(home)
-    proc = subprocess.run([codex, "login"], env=run_env)  # noqa: S603 — fixed argv
+    proc = subprocess.run(cli_exec_argv(codex, "login"), env=run_env)  # noqa: S603 — fixed argv
     if proc.returncode != 0:
         raise CodexImportError(f"`codex login` failed (exit {proc.returncode})")
 

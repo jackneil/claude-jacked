@@ -76,3 +76,38 @@ def test_read_falls_back_to_file_and_clear_clears_both(tmp_path, monkeypatch):
         store.clear_live_token()
     dk.assert_called_once()
     assert not store.token_file_path().exists()
+
+
+def test_extract_token_fields_reads_id_token_email():
+    from jacked.antigravity.credentials import extract_token_fields
+
+    fields = extract_token_fields(
+        json.dumps(
+            {
+                "access_token": "at",
+                "refresh_token": "rt",
+                "id_token_email": "direct@gmail.com",
+            }
+        )
+    )
+    assert fields["email"] == "direct@gmail.com"
+
+    nested = extract_token_fields(
+        json.dumps({"token": {"access_token": "at2", "id_token_email": "nested@gmail.com"}})
+    )
+    assert nested["email"] == "nested@gmail.com"
+
+
+def test_win32_cred_types_does_not_leak_ctypes_pointer_cache():
+    import ctypes
+    import sys
+    import pytest
+
+    if sys.platform != "win32":
+        pytest.skip("Windows CredReadW structures only exist on win32")
+
+    store._win32_cred_types()
+    before = len(ctypes._pointer_type_cache)
+    for _ in range(25):
+        store._win32_cred_types()
+    assert len(ctypes._pointer_type_cache) == before

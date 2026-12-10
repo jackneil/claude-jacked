@@ -221,9 +221,9 @@ function buildOAuthCodeEntry(textDiv, accent, authUrl, manual, identity) {
  * }
  */
 async function runOAuthFlow(opts) {
-    // If a previous OAuth flow is still polling, cancel it and start fresh.
-    // The user clicking again means they want a new browser window.
-    if (window.jackedState.flowPolling) {
+    if (typeof window.jackedState._cancelOAuthFlow === 'function') {
+        window.jackedState._cancelOAuthFlow();
+    } else if (window.jackedState.flowPolling) {
         clearInterval(window.jackedState.flowPolling);
         window.jackedState.flowPolling = null;
     }
@@ -237,26 +237,19 @@ async function runOAuthFlow(opts) {
 
     const msgs = opts.messages;
     let pollTimer = null;
-    // The two "user came back to the tab" hooks are registered once for the
-    // life of the flow, even though the interval is re-armed after chaining.
     let hooked = false;
-    // The poller and a code submission race to finish the flow. First one to
-    // reach a terminal state wins; the loser must not re-render or double-refresh.
     let terminal = false;
-    // Set once this flow has followed a primary sign-in into the chained
-    // Claude Code token flow; the copy at the end depends on it.
     let chainedFlowId = null;
-    // The chained banner's text column, and whether its code entry is drawn.
-    // The entry waits for the chained flow's first poll: only that poll says
-    // where to sign in (auth_url) and whether a window opened (browser_mode).
     let chainedTextDiv = null;
     let chainedEntryShown = false;
-    // The primary flow's own success message, kept because every chained
-    // banner hangs off it: the sign-in it describes has already happened.
     let primaryResult = null;
-    // The interval's second counter. Declared here so chainTo can restart the
-    // clock when the poller switches to the chained flow.
     let elapsed = 0;
+
+    function cancelSelf() {
+        terminal = true;
+        stopPolling();
+    }
+    window.jackedState._cancelOAuthFlow = cancelSelf;
 
     // Every banner is built node by node — no innerHTML with interpolated data.
     // Always re-look-up the slot: the accounts view re-renders wholesale
@@ -368,9 +361,8 @@ async function runOAuthFlow(opts) {
 
     function stopPolling() {
         if (pollTimer !== null) clearInterval(pollTimer);
-        // Only release the shared slot if it's still ours — a newer flow may
-        // have claimed it while a submit was in flight.
         if (window.jackedState.flowPolling === pollTimer) window.jackedState.flowPolling = null;
+        if (window.jackedState._cancelOAuthFlow === cancelSelf) window.jackedState._cancelOAuthFlow = null;
         pollTimer = null;
         document.removeEventListener('visibilitychange', pollOnVisible);
         window.removeEventListener('focus', pollOnVisible);
@@ -439,9 +431,10 @@ async function runOAuthFlow(opts) {
         const suffix = opts.startPath.includes('?') ? '&remote=true' : '?remote=true';
         start = await api.post(opts.startPath + (isRemoteDashboard() ? suffix : ''));
     } catch (e) {
-        endWith(OAUTH_ERROR_CLASS, msgs.startFailPrefix + e.message);
+        if (!terminal) endWith(OAUTH_ERROR_CLASS, msgs.startFailPrefix + e.message);
         return;
     }
+    if (terminal) return;
 
     let flowId = start.flow_id;
     if (!flowId) {
@@ -503,6 +496,7 @@ async function runOAuthFlow(opts) {
                 // Refresh so the signed-in account shows now, then keep
                 // polling the chained flow; this call is not terminal.
                 await refreshAndRender();
+                if (terminal) return true;
                 chainTo(ccFlowId, primary);
                 return false;
             }

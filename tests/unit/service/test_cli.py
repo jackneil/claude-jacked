@@ -2964,3 +2964,27 @@ def test_status_reports_a_truncated_launchd_plist_as_unowned(tmp_path, monkeypat
     result = CliRunner().invoke(main, ["service", "status"])
     assert result.exit_code == 0, result.output
     assert "Autostart: foreign (unowned launchd definition)" in _flat(result.output)
+
+
+def test_spawn_service_detached_falls_back_to_python_m_jacked_when_find_bin_is_none(
+    tmp_path, monkeypatch
+):
+    import subprocess as _subprocess
+    from jacked.cli import _spawn_service_detached
+
+    captured = []
+    monkeypatch.setattr("jacked.findbin.find_bin", lambda _name: None)
+    monkeypatch.setattr("jacked.service.CLAUDE_DIR", tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(
+        _subprocess,
+        "Popen",
+        lambda cmd, **kwargs: captured.append((cmd, kwargs)),
+    )
+
+    _spawn_service_detached(None, 8321)
+
+    assert len(captured) == 1
+    cmd, kwargs = captured[0]
+    assert cmd == [sys.executable, "-I", "-m", "jacked", "service", "start", "--port", "8321"]
+    assert kwargs["start_new_session"] is True

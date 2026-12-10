@@ -34,10 +34,10 @@ import threading
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
-from jacked.findbin import find_bin
-from jacked.web.browser_launch import profile_dir_for
-
+from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
 from jacked.public_errors import PublicError
+from jacked.web.browser_launch import profile_dir_for
+from jacked.winproc import NO_WINDOW
 
 logger = logging.getLogger(__name__)
 
@@ -287,17 +287,23 @@ def start_provider_login(
         opener = _write_opener(profile_dir)
         if opener is not None:
             run_env["BROWSER"] = str(opener)
-        proc = subprocess.Popen(  # noqa: S603 - argv is the resolved CLI plus fixed login args
-            [resolved, *login_args, *extra_args],
-            env=run_env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            start_new_session=True,
-        )
+        try:
+            proc = subprocess.Popen(  # noqa: S603 - argv is the resolved CLI plus fixed login args
+                cli_exec_argv(resolved, *login_args, *extra_args),
+                env=build_cli_env(resolved, run_env),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                start_new_session=True,
+                creationflags=NO_WINDOW,
+            )
+        except OSError as exc:
+            raise LoginStartError(
+                f"Could not start {provider_name} CLI ({type(exc).__name__})."
+            ) from exc
         _live_logins[provider_name] = proc
     try:
         threading.Thread(

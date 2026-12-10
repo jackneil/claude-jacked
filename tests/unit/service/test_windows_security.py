@@ -252,3 +252,25 @@ def test_force_termination_retains_and_checks_the_process_handle():
         if child.poll() is None:
             child.kill()
             child.wait(timeout=10)
+
+
+def test_windows_security_ctypes_pointer_cache_does_not_grow_across_calls(tmp_path):
+    """Repeated ACL inspections/hardening must reuse @cache'd ctypes types (no _pointer_type_cache leak)."""
+    import ctypes
+
+    from jacked.service import windows_security
+
+    target = tmp_path / "private_dir"
+    target.mkdir()
+    windows_security.windows_libraries()
+    windows_security.inspect_windows_path(target)
+    windows_security.secure_windows_path(target)
+
+    before = len(ctypes._pointer_type_cache)
+    for _ in range(25):
+        windows_security.windows_libraries()
+        windows_security.inspect_windows_path(target)
+        windows_security.secure_windows_path(target)
+    after = len(ctypes._pointer_type_cache)
+
+    assert after == before

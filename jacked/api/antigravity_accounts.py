@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from jacked.providers import ANTIGRAVITY, CODEX, GROK, provider_of
 
 logger = logging.getLogger(__name__)
+_usage_fetch_tasks: set[asyncio.Task] = set()
 
 _ANTIGRAVITY_LOGIN_ON_HOST = (
     "Run `agy login` on the computer that runs jacked, then add Antigravity again."
@@ -40,7 +41,66 @@ def antigravity_login_required(message: str) -> JSONResponse:
     )
 
 
-async def add_antigravity(db, remote: bool, notify=None):
+async def _fetch_and_broadcast_usage(app, db, account_id: int) -> None:
+    from jacked.web.auth import fetch_usage
+
+    try:
+        usage_data = await asyncio.wait_for(
+            fetch_usage(account_id, db, manual=True),
+            timeout=25.0,
+        )
+    except Exception:
+        logger.debug("Initial usage fetch failed for account %s", account_id, exc_info=True)
+        return
+    if not isinstance(usage_data, dict) or usage_data.get("_cached"):
+        return
+    ws = getattr(getattr(app, "state", None), "ws_registry", None)
+    if ws is None:
+        return
+    try:
+        from jacked.api.routes.auth import _account_to_response
+
+        def _build_payload():
+            row = db.get_account(account_id)
+            return _account_to_response(row).model_dump() if row else None
+
+        acct_payload = await asyncio.to_thread(_build_payload)
+        if acct_payload is not None:
+            await ws.broadcast(
+                "usage_poll_updated",
+                {"account_id": account_id, "account_data": acct_payload},
+            )
+    except Exception:
+        logger.debug("Initial usage broadcast failed for account %s", account_id, exc_info=True)
+
+
+def schedule_initial_usage_fetch(app, db, account_id: int | None) -> None:
+    """Schedule a best-effort initial usage fetch + WebSocket push on the running loop."""
+    if account_id is None:
+        return
+    coro = _fetch_and_broadcast_usage(app, db, int(account_id))
+    try:
+        task = asyncio.create_task(coro)
+    except RuntimeError:
+        coro.close()
+        return
+    _usage_fetch_tasks.add(task)
+    task.add_done_callback(_usage_fetch_tasks.discard)
+
+
+def schedule_initial_usage_fetch_threadsafe(app, db, account_id: int | None, loop) -> None:
+    """Thread-safe variant for OAuth completion callbacks running off the event loop."""
+    if account_id is None or loop is None or loop.is_closed():
+        return
+    coro = _fetch_and_broadcast_usage(app, db, int(account_id))
+    try:
+        asyncio.run_coroutine_threadsafe(coro, loop)
+    except RuntimeError:
+        coro.close()
+        return
+
+
+async def add_antigravity(db, remote: bool, notify=None, app=None):
     """Import live ``agy`` sign-in or launch isolated-home Google OAuth sign-in."""
     from jacked.antigravity.accounts import (
         AntigravityAuthError,
@@ -58,6 +118,7 @@ async def add_antigravity(db, remote: bool, notify=None):
                 f"{exc.public_message} {_ANTIGRAVITY_LOGIN_ON_HOST}"
             )
         await asyncio.to_thread(adopt_pending_profile, ANTIGRAVITY, acct.get("email") or "")
+        schedule_initial_usage_fetch(app, db, acct.get("id"))
         return {
             "provider": ANTIGRAVITY,
             "imported": True,
@@ -72,7 +133,7 @@ async def add_antigravity(db, remote: bool, notify=None):
         )
 
     started = await _start_antigravity_login(
-        db, pending_login_account(ANTIGRAVITY), None, notify
+        db, pending_login_account(ANTIGRAVITY), None, notify, app=app
     )
     if isinstance(started, JSONResponse):
         return started
@@ -85,6 +146,8 @@ async def _start_antigravity_login(
     account: dict,
     target_id: Optional[int],
     notify,
+    *,
+    app=None,
 ):
     from jacked.antigravity.login_import import (
         finish_login,
@@ -98,9 +161,15 @@ async def _start_antigravity_login(
     )
 
     name = new_login_name()
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
 
     def _on_exit(outcome: str) -> None:
         payload = finish_login(db, outcome, target_id=target_id, name=name)
+        if payload.get("ok") and payload.get("live") and payload.get("account_id"):
+            schedule_initial_usage_fetch_threadsafe(app, db, payload["account_id"], loop)
         if notify is not None:
             notify("provider_login_finished", payload)
 
@@ -119,11 +188,11 @@ async def _start_antigravity_login(
         return antigravity_login_required(f"{exc.public_message} {_ANTIGRAVITY_LOGIN_ON_HOST}")
 
 
-async def reauth_antigravity(db, account: dict, remote: bool, notify=None):
+async def reauth_antigravity(db, account: dict, remote: bool, notify=None, app=None):
     """Launch isolated-home Google re-auth for an existing Antigravity account."""
     if remote:
         return antigravity_login_required(_ANTIGRAVITY_LOGIN_ON_HOST)
-    return await _start_antigravity_login(db, account, account["id"], notify)
+    return await _start_antigravity_login(db, account, account["id"], notify, app=app)
 
 
 async def switch_antigravity(db, account_id: int) -> JSONResponse:
@@ -154,12 +223,13 @@ async def add_provider_account(provider: str, db, request, remote: bool):
     """Dispatch non-Claude account add requests."""
     from jacked.api import provider_accounts
 
+    app = getattr(request, "app", None)
     if provider == CODEX:
-        return await provider_accounts.add_codex(db)
-    notify = provider_accounts.ws_notifier(request.app)
+        return await provider_accounts.add_codex(db, app=app)
+    notify = provider_accounts.ws_notifier(app) if app is not None else None
     if provider == GROK:
         return await provider_accounts.add_grok(db, remote, notify)
-    return await add_antigravity(db, remote, notify)
+    return await add_antigravity(db, remote, notify, app=app)
 
 
 async def reauth_non_claude(account: dict, db, request, remote: bool):
@@ -168,8 +238,9 @@ async def reauth_non_claude(account: dict, db, request, remote: bool):
 
     provider = provider_of(account)
     if provider in (GROK, ANTIGRAVITY):
-        notify = provider_accounts.ws_notifier(request.app)
+        app = getattr(request, "app", None)
+        notify = provider_accounts.ws_notifier(app) if app is not None else None
         if provider == GROK:
             return await provider_accounts.reauth_grok(db, account, remote, notify)
-        return await reauth_antigravity(db, account, remote, notify)
+        return await reauth_antigravity(db, account, remote, notify, app=app)
     return provider_accounts.no_browser_reauth(account)

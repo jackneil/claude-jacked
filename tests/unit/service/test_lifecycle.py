@@ -340,3 +340,70 @@ def test_non_timeout_native_refusal_does_not_wait_for_a_generation(
     assert "artifact is foreign" in result.reason
     spawn.assert_not_called()
 
+
+def test_handoff_falls_back_to_manual_spawn_when_native_install_fails(
+    monkeypatch, tmp_path
+):
+    import sys
+    from jacked.service.spec import ServiceSpec
+
+    launcher = tmp_path / "launcher"
+    launcher.write_text("# launcher", encoding="utf-8")
+    real_spec = ServiceSpec(
+        service_id="ai.hank.jacked",
+        protocol_version=1,
+        build_version="1.0.0",
+        runtime_path=sys.executable,
+        launcher_path=str(launcher),
+        launcher_sha256="a" * 64,
+        arguments=("-I", "-m", "jacked", "service", "start"),
+        supervisor=SupervisorKind.LAUNCHD,
+    )
+    spec, paths, spawn = _handoff_fixture(
+        monkeypatch,
+        tmp_path,
+        SupervisorAction(False, "install", "schtasks /Create exit 1: ERROR: Access is denied."),
+        False,
+    )
+    spec.constructor_fields.return_value = real_spec.constructor_fields()
+    spawn.return_value = SupervisorAction(True, "spawn", "started")
+    monkeypatch.setattr(
+        "jacked.service.handoff._await_ready_generation",
+        lambda *_a, **_k: SupervisorAction(True, "ready", "ready"),
+    )
+
+    result = handoff_owned_service(spec, environment={}, paths=paths)
+
+    assert result.ok is True, result.reason
+    assert "manual fallback" in result.reason
+    spawn.assert_called_once()
+    assert spawn.call_args.args[0].supervisor == SupervisorKind.MANUAL
+
+
+def test_spawn_exact_service_retries_without_breakaway_on_windows_oserror(monkeypatch):
+    from jacked.service import lifecycle
+
+    spec = MagicMock(
+        generation="a" * 64,
+        runtime_path="C:\\Python\\python.exe",
+        arguments=("-I", "-m", "jacked", "service", "start"),
+    )
+    spec.runtime_target_matches.return_value = True
+    flags_seen = []
+
+    def fake_popen(cmd, **kwargs):
+        flags_seen.append(kwargs["creationflags"])
+        if len(flags_seen) == 1:
+            raise PermissionError(5, "Access is denied")
+        return SimpleNamespace(pid=1234)
+
+    monkeypatch.setattr(lifecycle.sys, "platform", "win32")
+    monkeypatch.setattr(lifecycle.subprocess, "Popen", fake_popen)
+
+    result = lifecycle.spawn_exact_service(spec, environment={"PATH": ""})
+
+    assert result.ok is True, result.reason
+    no_window = getattr(lifecycle.subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    breakaway = getattr(lifecycle.subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+    assert flags_seen == [no_window | breakaway, no_window]
+

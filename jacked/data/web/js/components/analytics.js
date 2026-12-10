@@ -26,21 +26,32 @@ function _isOpen(id, defaultOpen) {
 
 // --- Chart.js lazy loader ---
 
+let _chartJsPromise = null;
+
 function ensureChartJs() {
-    return new Promise((resolve) => {
-        if (window.Chart) { resolve(); return; }
+    if (window.Chart) return Promise.resolve();
+    if (_chartJsPromise) return _chartJsPromise;
+    _chartJsPromise = new Promise((resolve) => {
         const s = document.createElement('script');
         s.src = '/js/vendor/chart.umd.min.js';
         s.onload = () => {
             const s2 = document.createElement('script');
             s2.src = '/js/vendor/chartjs-chart-matrix.min.js';
             s2.onload = resolve;
-            s2.onerror = resolve; // proceed without matrix if it fails
+            s2.onerror = () => {
+                s2.remove();
+                resolve(); // proceed without matrix if it fails
+            };
             document.head.appendChild(s2);
         };
-        s.onerror = resolve; // proceed without charts
+        s.onerror = () => {
+            s.remove();
+            _chartJsPromise = null;
+            resolve(); // proceed without charts
+        };
         document.head.appendChild(s);
     });
+    return _chartJsPromise;
 }
 
 // --- Collapsible section helper ---
@@ -97,6 +108,7 @@ async function loadAnalyticsSubTab() {
     if (!container) return;
 
     if (analyticsSubTab === 'activity') {
+        if (typeof destroyUsageTrendsChart === 'function') destroyUsageTrendsChart();
         await _loadActivityAnalytics(container);
     } else if (analyticsSubTab === 'usage') {
         await _loadUsageAnalytics(container);
@@ -105,6 +117,9 @@ async function loadAnalyticsSubTab() {
 
 async function _loadUsageAnalytics(container) {
     const usageTab = localStorage.getItem('jacked_usage_tab') || 'overview';
+    if (usageTab !== 'trends' && typeof destroyUsageTrendsChart === 'function') {
+        destroyUsageTrendsChart();
+    }
 
     const usageTabHtml = [
         { id: 'overview', label: 'Overview' },

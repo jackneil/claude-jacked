@@ -7,7 +7,15 @@
 
 let _usageTrendsChart = null;
 
+function destroyUsageTrendsChart() {
+    if (_usageTrendsChart) {
+        _usageTrendsChart.destroy();
+        _usageTrendsChart = null;
+    }
+}
+
 async function renderUsageTrends(container) {
+    destroyUsageTrendsChart();
     const status = await api.get('/api/analytics/usage-scan-status').catch(() => null);
     if (!status?.ready) {
         container.innerHTML = '<p class="text-slate-500 text-sm py-8 text-center">Analytics scan in progress...</p>';

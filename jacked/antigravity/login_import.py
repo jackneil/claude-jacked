@@ -23,9 +23,10 @@ from jacked.antigravity.accounts import (
 )
 from jacked.antigravity.credentials import extract_token_fields, slots_dir
 from jacked.antigravity.store import read_live_token_raw, write_live_token_raw
-from jacked.findbin import find_bin
+from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
 from jacked.providers import ANTIGRAVITY, provider_of
 from jacked.public_errors import describe
+from jacked.winproc import NO_WINDOW
 
 logger = logging.getLogger("jacked.antigravity.login_import")
 
@@ -213,13 +214,14 @@ def finish_login(
         discard_login_dir(root, name)
 
 
-def _drain_stream(stream, lines: list[str], on_url: Callable[[str], None] | None) -> None:
+def _drain_stream(stream, lines: list[str] | None, on_url: Callable[[str], None] | None) -> None:
     try:
         for raw_line in iter(stream.readline, ""):
             line = raw_line.strip()
             if not line:
                 continue
-            lines.append(line)
+            if lines is not None:
+                lines.append(line)
             if on_url:
                 match = _OAUTH_URL_RE.search(line)
                 if match:
@@ -252,19 +254,21 @@ def run_antigravity_login(
             if on_url:
                 on_url(url)
 
+    t_out: threading.Thread | None = None
+    t_err: threading.Thread | None = None
     try:
-        env = build_isolated_env(tmp_dir)
+        env = build_cli_env(agy_bin, build_isolated_env(tmp_dir))
         proc = subprocess.Popen(
-            [agy_bin, "login"],
+            cli_exec_argv(agy_bin, "login"),
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
             bufsize=1,
+            creationflags=NO_WINDOW,
         )
-        lines: list[str] = []
-        t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, lines, _handle_url), daemon=True)
-        t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, lines, _handle_url), daemon=True)
+        t_out = threading.Thread(target=_drain_stream, args=(proc.stdout, None, _handle_url), daemon=True)
+        t_err = threading.Thread(target=_drain_stream, args=(proc.stderr, None, _handle_url), daemon=True)
         t_out.start()
         t_err.start()
 
@@ -292,9 +296,20 @@ def run_antigravity_login(
         stored["verification_uri"] = seen_url[0] if seen_url else None
         return stored
     finally:
-        if proc is not None and proc.poll() is None:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+        if proc is not None:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+        for t in (t_out, t_err):
+            if t is not None and t.is_alive():
+                t.join(timeout=2.0)
         shutil.rmtree(tmp_dir, ignore_errors=True)

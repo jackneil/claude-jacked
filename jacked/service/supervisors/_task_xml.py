@@ -21,6 +21,7 @@ import re
 import sys
 from dataclasses import dataclass
 from typing import Any
+from xml.etree import ElementTree
 
 from jacked.service.supervisors._winproc import system_program
 
@@ -190,6 +191,25 @@ def _decode_console(raw: bytes) -> str:
         return raw.decode("utf-8")
     except UnicodeDecodeError:
         return raw.decode(_console_encoding(), errors="replace")
+
+
+def task_trigger_identity(content: bytes) -> tuple[str | None, bool] | None:
+    """Return ``(logon_trigger_userid, enabled)`` from task XML, or None."""
+    try:
+        root = ElementTree.fromstring(content)
+    except ElementTree.ParseError:
+        return None
+    logon_user: str | None = None
+    enabled = True
+    for item in root.iter():
+        tag = item.tag.rsplit("}", 1)[-1]
+        if tag == "Enabled" and (item.text or "").strip().lower() == "false":
+            enabled = False
+        elif tag == "LogonTrigger":
+            for child in item:
+                if child.tag.rsplit("}", 1)[-1] == "UserId":
+                    logon_user = (child.text or "").strip() or None
+    return logon_user, enabled
 
 
 def _console_encoding() -> str:

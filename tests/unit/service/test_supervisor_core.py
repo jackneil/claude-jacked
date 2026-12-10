@@ -400,3 +400,35 @@ def test_a_task_marker_that_is_not_an_object_is_no_marker():
     )
 
     assert extract_marker(task, SupervisorKind.TASK_SCHEDULER) is None
+
+
+def test_rendered_task_includes_logon_trigger_user_id(tmp_path):
+    from xml.etree import ElementTree
+
+    _spec, _env, rendered, _path = _installed_artifact(
+        tmp_path, SupervisorKind.TASK_SCHEDULER
+    )
+    root = ElementTree.fromstring(rendered.content)
+    ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+    user_id = root.find(".//t:Triggers/t:LogonTrigger/t:UserId", ns)
+    assert user_id is not None
+    assert user_id.text == "S-1-5-21-123"
+
+
+def test_install_systemd_reports_install_action_when_user_bus_unavailable(tmp_path):
+    spec, environment, _rendered, path = _installed_artifact(
+        tmp_path, SupervisorKind.SYSTEMD_USER
+    )
+    runner = Mock(
+        return_value=SimpleNamespace(
+            returncode=1,
+            stdout="",
+            stderr="Failed to connect to bus: No medium found",
+        )
+    )
+
+    result = install_owned_supervisor(spec, path, environment=environment, run=runner)
+
+    assert result.ok is False
+    assert result.action == "install"
+    assert "user bus unavailable" in result.reason

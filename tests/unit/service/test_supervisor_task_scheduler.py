@@ -556,3 +556,62 @@ def test_the_legacy_vbs_renames_land_on_retry_when_nothing_changed(tmp_path, mon
     tries.clear()
     assert _restore_legacy_vbs(legacy, backup, LEGACY_VBS) is True
     assert legacy.read_bytes() == LEGACY_VBS and not backup.exists()
+
+
+def test_matching_registered_task_skips_schtasks_create(tmp_path):
+    """When registered task XML already matches expected marker/action/trigger, skip /Create."""
+    spec, environment, rendered, path = _installed_artifact(
+        tmp_path, SupervisorKind.TASK_SCHEDULER
+    )
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if ntpath.basename(argv[0]).lower() == "powershell.exe":
+            return SimpleNamespace(returncode=0, stdout=_query_output(rendered.content), stderr=b"")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    result = install_owned_supervisor(spec, path, environment=environment, run=run)
+
+    assert result.ok is True, result.reason
+    verbs = [argv[1] for argv in calls if ntpath.basename(argv[0]).lower() == "schtasks.exe"]
+    assert verbs == ["/End", "/Run"]
+
+
+def test_failed_create_with_previous_task_does_not_rollback_create_or_strand_backup(tmp_path):
+    """If /Create fails while a prior task is registered, do not run backup /Create or strand .transition-backup."""
+    spec, environment, rendered, path = _installed_artifact(
+        tmp_path, SupervisorKind.TASK_SCHEDULER
+    )
+    previous = _previous_generation(rendered.content, spec.generation)
+    path.write_bytes(previous)
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if ntpath.basename(argv[0]).lower() == "powershell.exe":
+            return SimpleNamespace(returncode=0, stdout=_query_output(previous), stderr=b"")
+        if argv[1] == "/Create":
+            return SimpleNamespace(returncode=1, stdout="", stderr="ERROR: Access is denied.\n")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    result = install_owned_supervisor(spec, path, environment=environment, run=run)
+
+    assert result.ok is False
+    assert "Access is denied" in result.reason
+    schtasks_calls = [argv for argv in calls if ntpath.basename(argv[0]).lower() == "schtasks.exe"]
+    assert len(schtasks_calls) == 1
+    assert not path.with_name(f".{path.name}.transition-backup").exists()
+
+
+def test_stale_mismatched_transition_backup_is_overwritten_cleanly(tmp_path):
+    from jacked.service.supervisors.task_scheduler import _stage_task_backup
+
+    spec, environment, rendered, path = _installed_artifact(
+        tmp_path, SupervisorKind.TASK_SCHEDULER
+    )
+    backup = path.with_name(f".{path.name}.transition-backup")
+    backup.write_bytes(b"stale-backup")
+    staged = _stage_task_backup(path, rendered.content)
+    assert staged == backup
+    assert backup.read_bytes() == rendered.content
