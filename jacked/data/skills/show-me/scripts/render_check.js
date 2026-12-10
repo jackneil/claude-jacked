@@ -13,9 +13,11 @@ const LIMIT_MS = 5000;
 const FIRED = new Set(["DOMContentLoaded", "load", "passerjack:ready"]);
 
 // Inline scripts, skipping data islands such as type="application/json".
+// A script ends at "</script" then whitespace, "/" or ">", as the HTML
+// tokenizer reads it, so "</script foo>" does not hide a script from the check.
 function scriptsOf(html) {
   const out = [];
-  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script(?=[\s/>])[^>]*>/gi)) {
     const type = (m[1].match(/\btype\s*=\s*["']?([^"'\s>]+)/i) || [])[1];
     if (!type || /^(text|application)\/javascript$|^module$/i.test(type)) out.push(m[2]);
   }

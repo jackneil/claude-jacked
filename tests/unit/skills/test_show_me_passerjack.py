@@ -162,6 +162,16 @@ def test_the_render_check_fails_a_page_whose_script_throws(tmp_path, body):
 
 
 @needs_node
+@pytest.mark.parametrize("end", ["</script foo>", "</script\t\n bar>", "</SCRIPT/>"])
+def test_the_render_check_reads_every_end_tag_the_browser_reads(tmp_path, end):
+    """Defect: the check matched only "</script\\s*>", so a script closed as "</script foo>"
+    was never run and its throw passed (CodeQL js/bad-tag-filter)."""
+    page = tmp_path / "end.html"
+    page.write_text(f"<html><body><script>throw new Error('boom');{end}</body></html>", encoding="utf-8")
+    assert render(page).returncode == 1
+
+
+@needs_node
 def test_the_render_check_stops_a_script_that_never_ends(tmp_path):
     page = tmp_path / "loop.html"
     page.write_text("<script>for (;;) {}</script>", encoding="utf-8")
