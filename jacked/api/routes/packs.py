@@ -64,9 +64,10 @@ def _install_in_thread(pack: packs.Pack, home: Path) -> packs.PackOpResult:
     codex install degrades to claude-code only rather than failing the toggle.
     """
     try:
+        from jacked.antigravity.installer import antigravity_present
         from jacked.codex.installer import codex_present
 
-        include_codex = bool(codex_present())
+        include_codex = bool(codex_present() or antigravity_present())
     except Exception:
         logger.debug(
             "Codex detection for skill packs failed; targeting claude-code only",

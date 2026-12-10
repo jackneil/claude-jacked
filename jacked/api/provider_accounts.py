@@ -20,7 +20,7 @@ from typing import Callable, Iterator, Optional
 from fastapi import status
 from fastapi.responses import JSONResponse
 
-from jacked.providers import CLAUDE, CODEX, GROK, provider_of
+from jacked.providers import ANTIGRAVITY, CLAUDE, CODEX, GROK, provider_of
 
 logger = logging.getLogger(__name__)
 
@@ -221,6 +221,10 @@ async def switch(db, account: dict) -> JSONResponse:
         except GrokAccountError as exc:
             return _error("GROK_SWAP_FAILED", exc.public_message)
         return JSONResponse(status_code=status.HTTP_200_OK, content=result)
+    if provider == ANTIGRAVITY:
+        from jacked.api.antigravity_accounts import switch_antigravity
+
+        return await switch_antigravity(db, account_id)
     return _error("PROVIDER_NOT_SWITCHABLE", "jacked cannot switch this kind of account.")
 
 
@@ -241,7 +245,7 @@ def forget_slot(db, account: dict) -> None:
         if acct_dir.exists() and acct_dir.is_dir() and not acct_dir.is_symlink():
             shutil.rmtree(acct_dir, ignore_errors=True)
         return
-    if provider not in (CODEX, GROK):
+    if provider not in (CODEX, GROK, ANTIGRAVITY):
         return
     try:
         with _slot_lock(provider):
@@ -271,6 +275,17 @@ def _slot_lock(provider: str) -> Iterator[None]:
                 raise RuntimeError("the Codex swap lock is busy")
             yield
         return
+    if provider == ANTIGRAVITY:
+        from jacked.antigravity.accounts import _switch_lock as _agy_lock
+        from jacked.antigravity.store import antigravity_cli_dir
+
+        base = antigravity_cli_dir()
+        if not (base / "jacked-accounts").is_dir():
+            yield
+            return
+        with _agy_lock(base):
+            yield
+        return
     from jacked.grok.accounts import _switch_lock, grok_home
 
     home = grok_home()
@@ -292,6 +307,10 @@ def _forget_provider_slot(db, provider: str, account_id: int) -> None:
             from jacked.codex.switching import codex_account_home
 
             slot = codex_account_home(account_id)
+        elif provider == ANTIGRAVITY:
+            from jacked.antigravity.credentials import slots_dir
+
+            slot = slots_dir() / str(int(account_id))
         else:
             from jacked.grok.accounts import grok_home, slot_dir
 

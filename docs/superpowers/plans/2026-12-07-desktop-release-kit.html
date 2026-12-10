@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Desktop release kit: implementation plan</title>
+<meta name="jacked:type" content="plan">
+<meta name="jacked:status" content="draft">
+<meta name="jacked:branch" content="jack_20261207_4">
+<meta name="jacked:date" content="2026-12-07">
+<meta name="jacked:project" content="claude-jacked">
+<style>
+  :root { --fg:#1a1a1a; --fg-muted:#555; --bg:#fafaf7; --bg-card:#fff; --accent:#2266aa; --accent-bg:#e7f0fa;
+    --warn:#b3681c; --warn-bg:#fcf3e7; --ok:#1f7a3f; --ok-bg:#e8f4ec; --border:#d8d4cc; --code-bg:#f3efe8;
+    --radius:6px; --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e8e6e1; --fg-muted:#a8a5a0; --bg:#161616; --bg-card:#1f1f1f;
+    --accent:#6aa8e8; --accent-bg:#1a2935; --warn:#e0a85b; --warn-bg:#3a2d18; --ok:#6acd8e; --ok-bg:#1c3327;
+    --border:#2e2e2e; --code-bg:#232323; } }
+  * { box-sizing: border-box; }
+  body { font-family: var(--sans); font-size: 16px; line-height: 1.6; color: var(--fg); background: var(--bg); margin: 0; padding: 2rem 1rem; }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 1.9rem; margin: 0 0 .25rem; line-height: 1.2; }
+  h2 { font-size: 1.35rem; margin: 2.2rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.08rem; margin: 1.6rem 0 .5rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 2rem; padding: .75rem 1rem; background: var(--bg-card);
+    border: 1px solid var(--border); border-radius: var(--radius); font-size: .9rem; }
+  .meta .k { color: var(--fg-muted); } .meta .v { font-family: var(--mono); }
+  aside.callout { margin: 1rem 0; padding: .9rem 1.1rem; border-left: 4px solid var(--accent); background: var(--accent-bg); border-radius: 0 var(--radius) var(--radius) 0; }
+  aside.callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+  code { font-family: var(--mono); font-size: .9em; background: var(--code-bg); padding: .12em .35em; border-radius: 3px; }
+  pre { font-family: var(--mono); font-size: .82rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: .8rem 1rem; overflow-x: auto; white-space: pre-wrap; }
+  pre code { background: transparent; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: var(--bg-card); }
+  th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-size: .9rem; }
+  ul.tasks { list-style: none; padding-left: 0; } ul.tasks li { padding: .2rem 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Desktop release kit: implementation plan</h1>
+<div class="meta">
+  <div><span class="k">Spec:</span> <span class="v">docs/superpowers/specs/2026-12-07-desktop-release-kit-design.html</span></div>
+  <div><span class="k">Branch:</span> <span class="v">jack_20261207_4</span></div>
+  <div><span class="k">Type:</span> <span class="v">plan</span></div>
+</div>
+
+<aside class="callout">
+<strong>For Claude:</strong> execute with <code>superpowers:subagent-driven-development</code>. Implementers spawn with <code>model: "opus"</code>. If a task needs a design decision this plan does not make, stop and report back; the main loop decides. Run tests with <code>uv run python -m pytest &lt;files&gt;</code> (targeted, serial). Every task that adds or changes a <code>.py</code> file under <code>jacked/</code> also runs <code>tests/unit/test_module_size_ratchet.py</code>, <code>test_findbin_guard.py</code> and <code>test_atomic_io.py</code>: they scan every <code>.py</code> under <code>jacked/</code>, the kit included. If a guard flags a kit file for a rule that only makes sense inside jacked (the kit runs in other apps and cannot import jacked), stop: the main loop decides an exclusion for <code>jacked/data/skills/*/kits/</code> and writes its reason into the guard. The full suite runs once, in Task 17.
+</aside>
+
+<h2 id="goal">Goal</h2>
+<p>Ship spec AC1 to AC8: a <code>desktop-app</code> model of the release skill, backed by a vendored kit, adopted first by roku-audio-hub. The kit has:</p>
+<ul>
+  <li>one manifest per app;</li>
+  <li>Windows and Mac build templates;</li>
+  <li>a launcher and a checked-download updater that the app vendors;</li>
+  <li>a release workflow in which build code never holds a credential, a tag signs, and every verification stage runs before anything is promoted.</li>
+</ul>
+<p>SnipJack is out of this plan (spec, Non-goals).</p>
+
+<h2 id="architecture">Architecture</h2>
+<p><strong>One manifest.</strong> <code>packaging/app.toml</code> holds every name.</p>
+<ul>
+  <li>The asset names are derived from <code>app.file_stem</code>, never typed.</li>
+  <li>The version stays in the app's <code>__version__</code>.</li>
+  <li>The build scripts read the manifest through <code>packaging/kit/appinfo.py</code>.</li>
+  <li>The app reads <code>&lt;package&gt;/_appinfo.py</code>, which <code>appinfo.py --write</code> generates from the manifest. The contract check regenerates it in memory and fails on any difference.</li>
+</ul>
+<p><strong>The kit's files are copied unchanged.</strong> <code>jacked kit init</code> copies the kit into the app repo and records the SHA-256 of each copied file in <code>packaging/kit/kit.lock</code>. Line endings are normalized to LF before hashing, so a Windows checkout does not read as modified.</p>
+<ul>
+  <li>The contract check fails when a kit file differs from the lock.</li>
+  <li><code>jacked kit status</code> reports two things separately: files edited locally (file differs from the lock) and files the installed kit has changed since (lock differs from the kit).</li>
+  <li><code>jacked kit init --force</code> replaces kit files the repo has not edited. It refuses the edited ones, by name, and never touches <code>app.toml</code>.</li>
+</ul>
+<p>Action SHAs in the kit's workflow are bumped by Dependabot in claude-jacked, never in the adopting repo.</p>
+<p><strong>The runtime the app vendors:</strong></p>
+<ul>
+  <li><code>&lt;package&gt;/_kitlaunch.py</code> is the frozen app's entry. It handles <code>--kit-smoke OUT</code>, <code>--kit-update-now</code> and <code>--kit-signin-on</code>. On the first start after an update it logs either <code>updated to &lt;version&gt;</code> or why the update did not finish, in <code>&lt;data folder&gt;/update.log</code>. Then it calls the app's own entry.</li>
+  <li><code>&lt;package&gt;/_appupdate/</code> is SnipJack's updater, lifted function by function.</li>
+</ul>
+<p>An app gets the smoke test and the update test without wiring flags into its own command line.</p>
+<pre><code>packaging/app.toml ──> kit/appinfo.py ──> &lt;package&gt;/_appinfo.py (generated; contract check compares)
+                                     ──> kit/names.py (/D lines for ISCC, KIT_* shell lines, JSON for the workflow)
+                                     ──> windows/app.spec, installer.iss, build_windows.ps1
+                                     ──> mac/app.spec, build_mac.sh, sign_mac.sh
+kit files ──> packaging/kit/kit.lock (sha256 per file) ──> kit/contract.py, jacked kit status
+
+release.yml
+  manifest (ubuntu; uploads the names artifact) ──> build (windows, macos: deps, PyInstaller, smoke; no secrets)
+    tag only:
+    sign-windows (env release, OIDC; signing action, Inno Setup, PowerShell)  ── outputs signed + digests
+    sign-mac     (env release; security, codesign, notarytool, hdiutil, stapler) ── outputs signed + digest
+      └─> launch-check (fresh runner: install the final file, run the installed app's smoke)
+            └─> sums (ubuntu: check digests, contract --built, the one SHA256SUMS.txt; uploads release-files)
+                  └─> update-test (old build updates from release-files on loopback)
+                        └─> assemble (post release-files as the prerelease)
+                              └─> real-fetch-windows, real-fetch-mac (download from github.com, run the updater's trust checks)
+                                    └─> promote (only when both sign jobs output signed)</code></pre>
+
+<h2 id="files">File Structure</h2>
+<table>
+  <thead><tr><th>Path</th><th>Role</th></tr></thead>
+  <tbody>
+    <tr><td><code>jacked/data/skills/release/kits/desktop-python/</code></td><td>The kit. Its layout is the layout it lands in inside an adopting repo.</td></tr>
+    <tr><td><code>.../packaging/kit/{appinfo,names,sums,icons,lockcheck,contract,kitlock}.py</code></td><td>Stdlib-only build helpers with doctests. Each file is under 300 lines.</td></tr>
+    <tr><td><code>.../packaging/app.toml.example</code>, <code>.../packaging/build-requirements.txt</code></td><td>Every manifest key, commented. Build pins: <code>pyinstaller==6.22.3</code>, <code>pyinstaller-hooks-contrib==2026.10</code>, <code>pillow</code>.</td></tr>
+    <tr><td><code>.../packaging/windows/{app.spec,installer.iss,build_windows.ps1,sign_windows.ps1,install_inno.ps1}</code></td><td>Windows build, from SnipJack's, driven by the manifest.</td></tr>
+    <tr><td><code>.../packaging/mac/{app.spec,build_mac.sh,sign_mac.sh,entitlements.plist,release.command}</code></td><td>Mac build. Signing is split into its own script, which uses Apple tools only.</td></tr>
+    <tr><td><code>.../packaging/verify/{serve.py,stamp_old.py,smokecheck.py,old_tree.py,e2e_windows.ps1,e2e_mac.sh,real_fetch.py}</code></td><td>The release harness, with machine paths removed.</td></tr>
+    <tr><td><code>.../runtime/_kitlaunch.py</code>, <code>.../runtime/_appupdate/{__init__,fetch,win,mac}.py</code></td><td>Copied into <code>&lt;package&gt;/</code> by init.</td></tr>
+    <tr><td><code>.../.github/workflows/release.yml</code></td><td>The release workflow.</td></tr>
+    <tr><td><code>.../tests/test_packaging_kit.py</code></td><td>Copied to the adopter's <code>tests/unit/</code>. It runs the kit doctests and the contract check.</td></tr>
+    <tr><td><code>jacked/data/skills/release/references/desktop-app.md</code>, <code>jacked/data/skills/release/SKILL.md</code>, <code>.claude/skills/release/SKILL.md</code></td><td>The runbook, the model, and the repo wrapper rebuilt verbatim.</td></tr>
+    <tr><td><code>jacked/kit/{__init__,commands,scaffold}.py</code>, <code>jacked/command_groups.py</code></td><td><code>jacked kit init|status</code>. Group registration moves out of <code>cli.py</code>.</td></tr>
+    <tr><td><code>jacked/data/commands/jacked-setup.md</code>, <code>.github/dependabot.yml</code>, <code>.github/workflows/tests.yml</code></td><td>The scaffold step; Dependabot coverage for the kit's actions; zizmor over the kit's workflow.</td></tr>
+    <tr><td><code>tests/unit/test_release_kit_core.py</code>, <code>test_release_kit_templates.py</code>, <code>test_release_kit_workflow.py</code>, <code>test_kit_cli.py</code></td><td>The kit's tests in this repo.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="manifest">The manifest (schema 1), shown with roku-audio-hub's values</h2>
+<pre><code>schema = 1
+
+[app]
+name = "Roku Audio Hub"                   # display name
+file_stem = "RokuAudioHub"                # exe and asset names: RokuAudioHub-Setup.exe, -windows.zip, -mac.dmg; [A-Za-z0-9._-]+
+package = "roku_audio_hub"
+entry = "roku_audio_hub.tray:main"        # called by _kitlaunch with the remaining arguments
+version_from = "roku_audio_hub/__init__.py"
+bundle_id = "com.jackmd.rokuaudiohub"
+repo = "jackneil/roku-audio-hub"
+publisher = "JackMD LLC"
+copyright = "Copyright (c) 2026 JackMD LLC"
+icon_png = "packaging/icon.png"           # 1024x1024; the build makes .ico and .icns from it
+data_folder = "roku-audio-hub"            # %APPDATA%\&lt;x&gt; and ~/Library/Application Support/&lt;x&gt;
+python = "3.13"
+relaunch_args = []                        # what the installer passes when it restarts the app after an update
+smoke_imports = ["sounddevice", "av", "numpy", "pystray", "PIL"]  # --kit-smoke imports each; native libraries load here
+smoke_hook = ""                           # optional "module:function" run after the imports
+signin_hook = "roku_audio_hub.autostart:install"  # turns the app's sign-in entry on; --kit-signin-on calls it (required for "startup" and "launchagent")
+
+[windows]
+app_id = "{...}"                          # Inno AppId; init makes one; never changes
+signin = { kind = "startup", name = "Roku Audio Hub.lnk" }   # "run" (the installer writes an HKCU Run value), "startup" (app-made shortcut) or "none"
+require_signature = false                 # true once Windows signing exists: the updater then refuses a Setup not signed by publisher
+hidden_imports = []
+excludes = []
+datas = []
+required_files = []                       # data files under the built folder; certifi/cacert.pem is always required
+
+[mac]
+team_id = "H8935EWUM5"
+min_macos = "12.0"
+menu_bar_only = true
+signin = { kind = "launchagent", name = "local.roku-audio-hub.plist" }   # or "none"
+hidden_imports = []
+excludes = []
+datas = []
+required_files = []
+
+[verify]
+expect_files = ["tray.log"]               # files the app writes in its data folder on first run (proves the folder is right)
+ignore = ["*.log", "updates/"]            # left out of the before-and-after fingerprint</code></pre>
+
+<h2 id="tasks">Tasks</h2>
+
+<h3>Milestone 0: facts from the live runners</h3>
+
+<h3>Task 1: Spike on hosted runners (roku-audio-hub, throwaway branch)</h3>
+<ul class="tasks">
+  <li>1.1 Create branch <code>spike/kit-runners</code> in <code>C:\Github\roku-audio-hub</code> with <code>.github/workflows/kit-spike.yml</code>.
+    <ul>
+      <li>Trigger it with <code>on: push: branches: [spike/kit-runners]</code>. Do not use <code>workflow_dispatch</code>: a dispatch needs the workflow file on the default branch.</li>
+      <li>Run a matrix of <code>windows-latest</code> and <code>macos-latest</code>, with every action pinned by SHA.</li>
+      <li>Steps:
+        <ol>
+          <li>print <code>ImageOS</code>, <code>ImageVersion</code> and the OS version;</li>
+          <li>add <code>step-security/harden-runner</code> as the first step, and record whether it runs, warns or fails on each OS;</li>
+          <li>install the package;</li>
+          <li>start <code>python -m roku_audio_hub tray</code> in the background for 30 s, then report whether the process is alive and print <code>tray.log</code>;</li>
+          <li>on Windows, report whether <code>ISCC.exe</code> exists on the image.</li>
+        </ol>
+      </li>
+    </ul>
+  </li>
+  <li>1.2 Push the branch, read both runs with <code>gh run view --log</code>, then delete the branch.</li>
+  <li>1.3 Record the answers in this plan's Open Questions:
+    <ul>
+      <li>the runner labels to pin (the current GA labels behind <code>-latest</code>);</li>
+      <li>which OSes get harden-runner;</li>
+      <li>whether each OS can run the app.</li>
+    </ul>
+    If an OS cannot run the app, Task 20 applies to it. The rest of the plan does not change.</li>
+</ul>
+
+<h3>Milestone 1: kit core (AC1, AC5)</h3>
+
+<h3>Task 2: Manifest loader and the generated <code>_appinfo.py</code></h3>
+<ul class="tasks">
+  <li>2.1 Create <code>tests/unit/test_release_kit_core.py</code>, parametrized over every kit <code>.py</code> file. Each case asserts that <code>doctest.testmod(mod)</code> attempts at least one example and fails none. Every case runs under <code>monkeypatch.setattr(sys, "dont_write_bytecode", True)</code>, so no <code>__pycache__</code> lands in the kit tree, which is installed and copied as is. How each module loads:
+    <ul>
+      <li><code>packaging/</code> modules load by path with <code>importlib.util.spec_from_file_location</code>.</li>
+      <li><code>runtime/</code> modules need a generated <code>_appinfo</code>. A fixture copies <code>runtime/</code> into a temp package <code>kitapp</code>, writes <code>_appinfo.py</code> into it from a sample manifest with <code>render_appinfo</code>, puts the temp dir on <code>sys.path</code>, and imports <code>kitapp._appupdate.fetch</code> and the rest.</li>
+      <li><code>_appupdate/win.py</code> doctests run only on Windows, and <code>mac.py</code> doctests only on macOS. CI runs all three OSes (<code>tests.yml:22</code>), so each OS covers its own module.</li>
+    </ul>
+    Run it: FAIL.</li>
+  <li>2.2 Write <code>packaging/kit/appinfo.py</code> (stdlib and <code>tomllib</code> only).
+    <ul>
+      <li><code>load(root) -&gt; AppInfo</code> returns a frozen dataclass.</li>
+      <li>It validates:
+        <ul>
+          <li><code>schema == 1</code>;</li>
+          <li>the required keys and their types;</li>
+          <li><code>file_stem</code> against <code>[A-Za-z0-9._-]+</code>;</li>
+          <li><code>app_id</code> as a braced GUID;</li>
+          <li><code>bundle_id</code> as reverse-DNS;</li>
+          <li><code>repo</code> as <code>owner/name</code>;</li>
+          <li>each <code>signin.kind</code>.</li>
+        </ul>
+      </li>
+      <li>The version is read from <code>version_from</code> with <code>^__version__\s*=\s*["']([0-9]+(?:\.[0-9]+){0,3})["']</code>, written with <code>[0-9]</code> because <code>\d</code> also matches non-ASCII digits. It never imports the app.</li>
+      <li>The asset names are derived from <code>file_stem</code>.</li>
+      <li><code>render_appinfo(info) -&gt; str</code> returns deterministic Python text with a do-not-edit header. Its constants are <code>NAME</code>, <code>FILE_STEM</code>, <code>PACKAGE</code>, <code>REPO</code>, <code>PUBLISHER</code>, <code>BUNDLE_ID</code>, <code>TEAM_ID</code>, <code>APP_ID</code>, <code>DATA_FOLDER</code>, <code>ASSETS</code>, <code>SUMS_NAME</code>, <code>WINDOWS_REQUIRE_SIGNATURE</code>, <code>RELAUNCH_ARGS</code>, <code>SMOKE_IMPORTS</code>, <code>SMOKE_HOOK</code> and <code>SIGNIN_HOOK</code>. A sign-in kind of <code>startup</code> or <code>launchagent</code> without <code>signin_hook</code> is refused.</li>
+      <li><code>__main__ --write</code> writes <code>&lt;package&gt;/_appinfo.py</code>. <code>--check</code> exits 1 when the file is stale.</li>
+      <li><code>version_key</code> is lifted from SnipJack <code>core.py:2089</code>.</li>
+    </ul>
+    Doctests use a manifest written to a temp dir. They cover a valid manifest, each refusal, the derived names, and the render being stable.</li>
+  <li>2.3 Run the test and the three guard tests: PASS. Commit <code>feat(release-kit): app manifest and generated _appinfo</code>.</li>
+</ul>
+
+<h3>Task 3: Names, sums, icons and lock check</h3>
+<ul class="tasks">
+  <li>3.1 <code>kit/names.py</code>: <code>build_names(info) -&gt; dict</code> returns:
+    <ul>
+      <li><code>AppName</code>, <code>AppVersion</code>, <code>AppNumVersion</code>, <code>AppExe</code>, <code>AppId</code>, <code>DataFolder</code>, <code>SetupBase</code>, <code>Publisher</code>, <code>Copyright</code>, <code>RepoUrl</code> and <code>RelaunchArgs</code>;</li>
+      <li><code>RunValueName</code>, only for <code>signin.kind == "run"</code>.</li>
+    </ul>
+    It has three output modes:
+    <ul>
+      <li><code>--iscc</code> prints one <code>/DKey=value</code> line per name.</li>
+      <li><code>--shell</code> prints <code>KIT_*='value'</code> lines and refuses a value that contains a quote or a newline.</li>
+      <li><code>--json</code> prints the names for workflow outputs.</li>
+    </ul>
+    Doctests pin each key for a sample manifest and cover the <code>--shell</code> refusal.</li>
+  <li>3.2 <code>kit/sums.py</code>, from SnipJack <code>scripts/release_sums.py:23-45</code>: <code>write_sums(folder, info)</code> writes <code>"{sha256}  {name}\n"</code>, sorted, for the three derived assets. It refuses a missing asset, an extra file, and an existing <code>SHA256SUMS.txt</code>. <code>--platform win32|darwin</code> writes only that platform's lines. It exists for the local Windows update test (Task 16.4), which has no Mac disk image. The workflow never passes it.</li>
+  <li>3.3 <code>kit/icons.py</code>:
+    <ul>
+      <li><code>make_ico(png, out)</code> writes sizes 16, 24, 32, 48, 64, 128 and 256 with Pillow, which the build venv gets from <code>build-requirements.txt</code>.</li>
+      <li><code>make_iconset(png, folder)</code> writes the <code>iconutil</code> sizes (SnipJack <code>make_icns.py:18-25</code>).</li>
+    </ul>
+  </li>
+  <li>3.4 <code>kit/lockcheck.py</code>:
+    <ul>
+      <li><code>inputs_digest(root)</code> is a SHA-256 over <code>[project].dependencies</code> (sorted), <code>packaging/build-requirements.txt</code> and <code>app.python</code>.</li>
+      <li>There are two locks, <code>packaging/locks/windows.txt</code> and <code>packaging/locks/mac.txt</code>, made with <code>uv pip compile pyproject.toml packaging/build-requirements.txt --generate-hashes --python-version &lt;python&gt; --python-platform x86_64-pc-windows-msvc|aarch64-apple-darwin --exclude-newer &lt;7 days ago&gt;</code> (SECURITY.md's 7-day cooldown).</li>
+      <li><code>stamp</code> writes <code># kit-inputs: &lt;digest&gt;</code> into the lock. <code>check</code> fails when that line is missing or stale, or when <code>certifi</code> is not in the lock (the updater needs its CA bundle). On failure it prints the exact command that remakes the lock.</li>
+    </ul>
+  </li>
+  <li>3.5 Run the tests and the guards. Commit <code>feat(release-kit): names, sums, icons and per-OS lock check</code>.</li>
+</ul>
+
+<h3>Task 4: <code>kit.lock</code> and the contract check</h3>
+<ul class="tasks">
+  <li>4.1 <code>kit/kitlock.py</code>:
+    <ul>
+      <li><code>file_hash(path)</code> is the SHA-256 of the content with CRLF normalized to LF.</li>
+      <li><code>write(root, files, kit_version, source)</code> writes JSON: <code>{"kit": "desktop-python", "kit_version": 1, "source": "claude-jacked X.Y.Z", "files": {path: sha256}}</code>.</li>
+      <li><code>modified(root)</code> lists the files that differ from the lock.</li>
+    </ul>
+    Doctests: a CRLF copy of a file hashes the same as the LF original; an edited file is listed.</li>
+  <li>4.2 <code>kit/contract.py</code>: <code>check(root, built=None) -&gt; list[str]</code> returns the problems, empty when consistent:
+    <ul>
+      <li><code>_appinfo.py</code> differs from <code>render_appinfo(load(root))</code>;</li>
+      <li>any kit file is modified. This also keeps <code>ALLOW_LOOPBACK = False</code> in the vendored updater, because the kit's own test pins that line;</li>
+      <li><code>certifi</code> is missing from <code>[project].dependencies</code>;</li>
+      <li>with <code>--built FOLDER</code>: the folder must hold exactly the three derived asset names, plus <code>SHA256SUMS.txt</code> when present;</li>
+      <li>with <code>--against OLD_TREE</code>: <code>file_stem</code>, <code>bundle_id</code>, <code>app_id</code> and <code>data_folder</code> must equal the old tree's. This enforces D7: an installed copy downloads the old names, so a renamed asset strands it.</li>
+    </ul>
+    <code>__main__</code> prints the problems and exits 1. Doctests build a minimal repo in a temp dir and break each rule once.</li>
+  <li>4.3 Commit <code>feat(release-kit): kit.lock and the contract check</code>.</li>
+</ul>
+
+<h3>Milestone 2: the runtime the app vendors (AC6, D11)</h3>
+
+<h3>Task 5: <code>_kitlaunch.py</code></h3>
+<ul class="tasks">
+  <li>5.1 <code>run(entry)</code>:
+    <ul>
+      <li>On macOS, drop any <code>-psn_*</code> argument (SnipJack <code>M/launch.py:12</code>).</li>
+      <li><code>--kit-smoke OUT</code>: import the app package and each of <code>SMOKE_IMPORTS</code>, then call <code>SMOKE_HOOK</code> when it is set. Write JSON atomically: <code>{"ok", "version", "file_stem", "allow_loopback", "download_base", "latest_url", "imports"}</code>, then exit 0. On any exception, write <code>{"ok": false, "error"}</code> and exit 1.</li>
+      <li><code>--kit-update-now</code>: <code>_appupdate.update_now</code>. It exits 0 when an update started, so the installer can replace the running copy, 3 when this is already the newest version, and 1 on an error.</li>
+      <li><code>--kit-signin-on</code>: call <code>SIGNIN_HOOK</code> and exit 0. The update test uses it to turn on the app's own sign-in entry.</li>
+      <li>Otherwise: <code>_appupdate.on_start(data_dir, version)</code>, then the app's entry with the remaining arguments.</li>
+      <li><code>data_dir</code> is <code>%APPDATA%\&lt;DATA_FOLDER&gt;</code> or <code>~/Library/Application Support/&lt;DATA_FOLDER&gt;</code>.</li>
+    </ul>
+  </li>
+  <li>5.2 <code>verify/smokecheck.py OUT --repo R [--stamped]</code> requires <code>ok</code> true, <code>allow_loopback</code> false, and <code>download_base</code> and <code>latest_url</code> built from the manifest's repo on github.com. <code>--stamped</code> expects loopback values instead and refuses unless the source root holds a <code>.kit-stamp-copy</code> marker.</li>
+  <li>5.3 Doctests run <code>run</code> against a fake package in a temp dir, covering smoke success, smoke failure on a missing import, and the arguments passed through. Commit <code>feat(release-kit): frozen entry with smoke and update-now</code>.</li>
+</ul>
+
+<h3>Task 6: <code>_appupdate/fetch.py</code></h3>
+<ul class="tasks">
+  <li>6.1 Lift these whole, read in full first, from SnipJack <code>snipper/update.py</code>:
+    <ul>
+      <li><code>asset_url</code> (:38), <code>allowed_url</code> (:57), <code>parse_sums</code> (:72);</li>
+      <li>the https-only redirect handler (:94), <code>download</code> (:100), <code>sha256_file</code> (:127), <code>fetch</code> (:143);</li>
+      <li>the constants <code>MAX_BYTES</code>, <code>SUMS_MAX_BYTES</code> and <code>_RELEASE_VERSION</code>.</li>
+    </ul>
+    Also lift <code>parse_latest</code> from <code>snipper/core.py:2115</code>.</li>
+  <li>6.2 Module constants, derived from <code>_appinfo.REPO</code>: <code>DOWNLOAD_BASE = f"https://github.com/{REPO}/releases/download"</code> and <code>LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"</code>. Each sits alone on its own line, and so does <code>ALLOW_LOOPBACK = False</code>, so that <code>stamp_old.py</code> can match each one exactly once. The TLS context uses <code>certifi.where()</code>.</li>
+  <li>6.3 Keep every doctest, including <code>fetch</code> against a loopback stub. Add a test in <code>test_release_kit_core.py</code> that the kit file contains the line <code>ALLOW_LOOPBACK = False</code> exactly once. A copy that ships with loopback downloads on accepts updates from anyone listening on that port. Commit <code>feat(release-kit): checked download, lifted from SnipJack</code>.</li>
+</ul>
+
+<h3>Task 7: <code>_appupdate</code> install paths and the publisher pin</h3>
+<ul class="tasks">
+  <li>7.1 <code>_appupdate/win.py</code>, lifted whole from SnipJack <code>snipper/plat/win.py</code>:
+    <ul>
+      <li><code>update_target</code> (:1861);</li>
+      <li><code>prepare_update</code> (:1883), which checks the Setup's version resource;</li>
+      <li><code>start_update</code> (:1899), with its Setup arguments exactly as written;</li>
+      <li><code>fresh_environment</code> (:1910);</li>
+      <li>the re-hash of the downloaded file right before it runs (<code>snipper/app.py</code>, near :531).</li>
+    </ul>
+    SnipJack's <code>APP_NAME</code> means the exe stem here (:1874), so it becomes <code>_appinfo.FILE_STEM</code>. Then add the publisher pin: when <code>_appinfo.WINDOWS_REQUIRE_SIGNATURE</code> is true, <code>prepare_update</code> runs Windows PowerShell by its absolute path under <code>%SystemRoot%</code>, with a fixed command that reads the file path from the environment variable <code>KIT_SIG_PATH</code>. The path is never placed in the command text, because <code>-Command</code> joins trailing arguments into the script. The pin requires <code>Get-AuthenticodeSignature</code> status <code>Valid</code> and a signer subject whose <code>O=</code> equals <code>PUBLISHER</code>. Doctests, on Windows only:
+    <ul>
+      <li>an unsigned temp exe is refused;</li>
+      <li>a Microsoft-signed file under System32 is refused for publisher <code>JackMD LLC</code>;</li>
+      <li>with the flag off, the version check is all that runs.</li>
+    </ul>
+  </li>
+  <li>7.2 <code>_appupdate/mac.py</code>, lifted whole from SnipJack <code>snipper/plat/mac.py</code>:
+    <ul>
+      <li><code>blocked_location</code> (:453);</li>
+      <li><code>DEVELOPER_ID</code> and <code>UPDATE_REQUIREMENT</code> word for word (:2028-2033), the Developer ID certificate fields included;</li>
+      <li><code>update_target</code> (:2050), with its ownership check;</li>
+      <li><code>check_update_app</code> (:2108);</li>
+      <li><code>prepare_update</code> (:2135), with its version check;</li>
+      <li><code>_swap_args</code> (:2166) and <code>start_update</code> (:2190).</li>
+    </ul>
+    SnipJack's <code>APP_NAME</code> means the <code>.app</code> display name here (:2155), so it becomes <code>_appinfo.NAME</code>, the same name <code>mac/app.spec</code> gives the bundle. The other names come from <code>_appinfo</code>, and the relaunch passes <code>RELAUNCH_ARGS</code>.</li>
+  <li>7.3 <code>_appupdate/__init__.py</code>, lifted from SnipJack's <code>restore_update</code>, <code>_clear_downloads</code> and <code>_update_ready</code> (<code>snipper/app.py:440-475</code> and <code>:524-545</code>):
+    <ul>
+      <li><code>update_now(version, data_dir, log) -&gt; "started" | "current"</code> runs these steps, raising <code>UpdateError</code> on any failure:
+        <ol>
+          <li>read <code>LATEST_URL</code> and stop with <code>"current"</code> unless the latest is newer by <code>version_key</code>;</li>
+          <li>fetch;</li>
+          <li><code>prepare_update</code>;</li>
+          <li>write <code>updates/installing.json</code> with the target version;</li>
+          <li>re-hash the download when it is the file that runs;</li>
+          <li><code>start_update</code>.</li>
+        </ol>
+        After <code>"started"</code>, the caller must quit at once, the way SnipJack quits after <code>start_update</code>. The Mac swap waits about 60 s for the old copy to exit, and Windows Setup closes whatever is still running.</li>
+      <li><code>on_start(data_dir, version)</code> reads <code>updates/installing.json</code>.
+        <ul>
+          <li>When its version equals the running version, append <code>updated to {version}</code> to <code>update.log</code> and remove <code>updates/</code>. Retry three times, 5 s apart, on a background thread, because Windows Setup can still hold its own file.</li>
+          <li>Otherwise, append <code>the update to X didn't finish; still Y</code> and keep the folder for diagnosis.</li>
+        </ul>
+      </li>
+    </ul>
+  </li>
+  <li>7.4 Keep every lifted doctest. Each file stays under 300 lines. Run the tests and the guards. Commit <code>feat(release-kit): install paths, publisher pin and downgrade refusal</code>.</li>
+</ul>
+
+<h3>Milestone 3: build templates (AC2, AC3)</h3>
+
+<h3>Task 8: Windows</h3>
+<ul class="tasks">
+  <li>8.1 <code>windows/app.spec</code>, from SnipJack <code>W/snipper.spec</code>, driven by <code>appinfo.load(ROOT)</code>.
+    <ul>
+      <li>It writes an entry script into the work path that calls <code>&lt;package&gt;._kitlaunch.run("&lt;entry&gt;")</code>.</li>
+      <li><code>hiddenimports</code> is the manifest's list, plus the entry module, <code>SMOKE_IMPORTS</code>, <code>&lt;package&gt;._kitlaunch</code> and <code>&lt;package&gt;._appupdate</code>.</li>
+      <li><code>datas</code> is the manifest's list plus certifi's <code>cacert.pem</code>.</li>
+      <li>The version resource comes from <code>names</code>, and the icon from <code>icons.make_ico</code>. The <code>.ico</code> is also written beside the app folder in <code>dist/</code>, so the <code>win-app</code> artifact carries it for the installer's <code>SetupIconFile={#IconFile}</code>.</li>
+      <li><code>console=False</code> and <code>upx=False</code>. The excludes are the manifest's plus <code>pytest</code>, <code>setuptools</code> and <code>pip</code>.</li>
+    </ul>
+  </li>
+  <li>8.2 <code>windows/installer.iss</code>, from SnipJack <code>W/installer.iss</code>. Every name arrives through <code>/D</code>.
+    <ul>
+      <li>The sign-in task is written only <code>#ifdef RunValueName</code>.</li>
+      <li>The <code>/UPDATE=1</code> relaunch (:89-119) passes <code>{#RelaunchArgs}</code>.</li>
+      <li>Keep the per-user install, <code>CloseApplications=force</code>, StopExe (:123-143) and the uninstall data prompt (:191-226), with neutral text that does not mention clips.</li>
+      <li>Remove the old-name migration (:145-187).</li>
+      <li>No em-dashes in installer text.</li>
+    </ul>
+  </li>
+  <li>8.3 <code>windows/install_inno.ps1 -Dir D</code>: download a pinned Inno Setup 6 installer from <code>jrsoftware.org</code>, check its SHA-256 against the value in the script, check that its Authenticode status is <code>Valid</code>, and install it silently into <code>D</code>. Record the version and hash once, at implementation, from a download whose signature has been checked.</li>
+  <li>8.4 <code>windows/build_windows.ps1 -Stage app|package|verify|all</code>, from SnipJack's:
+    <ul>
+      <li><code>app</code>: the dependency-lock check (<code>lockcheck.py</code>; the contract check runs in the <code>manifest</code> job, not here, so a stamped copy still builds); a venv from <code>packaging/locks/windows.txt</code> with <code>--require-hashes --no-deps</code>; PyInstaller; every <code>required_files</code> entry and <code>certifi\cacert.pem</code> present; <code>--kit-smoke</code>; <code>smokecheck.py</code>. The script refuses <code>-Stamped</code> unless the marker exists.</li>
+      <li><code>package -Defines FILE</code>: <code>Compress-Archive</code> to the zip, then ISCC with the <code>/D</code> lines from <code>FILE</code>. Locally the script writes <code>FILE</code> with <code>names.py --iscc</code>. In CI the file comes from the <code>manifest</code> job, so the signing job runs no Python.</li>
+      <li><code>verify -Release</code>: every <code>.exe</code>, <code>.dll</code> and <code>.pyd</code> under the app folder, and the Setup, are <code>Valid</code>, and the app exe and the Setup are signed by the publisher. The uninstaller that Inno Setup writes at install time is not signed in this lane: that needs signing inside the ISCC run, which Task 17 files as a follow-up issue.</li>
+      <li><code>verify -Release -AllowUnsigned</code>: the app exe and the Setup are <code>NotSigned</code>, every other <code>.exe</code>, <code>.dll</code> and <code>.pyd</code> is <code>Valid</code> or <code>NotSigned</code>, and any other status fails. It prints <code>RELEASE IS UNSIGNED</code>. This fixes the earlier rule: PyInstaller bundles carry vendor-signed DLLs.</li>
+      <li><code>all</code>, local only: app, then <code>sign_windows.ps1</code> on the unsigned exe and DLLs, then package, then sign the Setup, then verify.</li>
+    </ul>
+  </li>
+  <li>8.5 <code>windows/sign_windows.ps1</code>: SnipJack's file, reading <code>KIT_SIGNING_METADATA</code>, <code>KIT_SIGNING_DLIB</code> and <code>KIT_SIGNTOOL</code>.</li>
+  <li>8.6 Commit <code>feat(release-kit): Windows build templates</code>. The tests come in Task 12.</li>
+</ul>
+
+<h3>Task 9: Mac</h3>
+<ul class="tasks">
+  <li>9.1 <code>mac/app.spec</code>, from SnipJack <code>M/snipper.spec</code>, driven by <code>appinfo</code>. It sets the bundle id, <code>LSUIElement</code> from <code>menu_bar_only</code>, <code>LSMinimumSystemVersion</code> from <code>min_macos</code>, the iconset, and the same entry script and hidden imports as Windows.</li>
+  <li>9.2 <code>mac/build_mac.sh --stage app [--identity release|dev] [--stamped]</code>:
+    <ul>
+      <li>the lock check;</li>
+      <li>a venv from <code>packaging/locks/mac.txt</code> with hashes;</li>
+      <li>import each of <code>SMOKE_IMPORTS</code> in the venv;</li>
+      <li>PyInstaller;</li>
+      <li>the required files and <code>cacert.pem</code>;</li>
+      <li><code>--kit-smoke</code> on <code>Contents/MacOS/&lt;exe&gt;</code>, then <code>smokecheck.py</code>;</li>
+      <li>fail when any Mach-O inside the app has a <code>vtool -show-build</code> minimum OS above <code>min_macos</code>;</li>
+      <li><code>tar -cf</code> the <code>.app</code>, which keeps symlinks and file modes.</li>
+    </ul>
+    The default identity is <code>dev</code>, which gives <code>&lt;Name&gt; Dev.app</code> and <code>&lt;bundle&gt;.dev</code>. The tag build and the update test's old build both pass <code>--identity release</code>, because the lifted <code>update_target</code> refuses a dev build. <code>--stage dmg-dev</code> makes an unsigned <code>&lt;stem&gt;-mac-dev.dmg</code> for PR builds. Names come from <code>names.py --shell</code>. The default Python is <code>KIT_PYTHON</code>, else <code>python3.13</code>.</li>
+  <li>9.3 <code>mac/sign_mac.sh --sign|--adhoc TAR OUTDIR</code> runs no Python, only Apple tools.
+    <ul>
+      <li><code>--sign</code> follows SnipJack's <code>build_mac.sh</code> signing path:
+        <ul>
+          <li>sign the app inside-out with the hardened runtime, a timestamp and <code>entitlements.plist</code>;</li>
+          <li>zip it with <code>ditto</code>, submit it with <code>notarytool submit --wait</code>, and require the status <code>Accepted</code>, read with <code>plutil -extract status raw</code>;</li>
+          <li>staple the app;</li>
+          <li>build the DMG with <code>hdiutil</code>, sign it, notarize it and staple it;</li>
+          <li>check with <code>codesign --verify --deep --strict</code>, <code>check_team</code>, <code>spctl -a -t open --context context:primary-signature</code> and <code>stapler validate</code>.</li>
+        </ul>
+        The identity comes from <code>KIT_SIGN_IDENTITY</code>, else the first Developer ID Application identity in <code>KIT_KEYCHAIN</code>. Notarization uses <code>KIT_NOTARY_KEY</code>, <code>KIT_NOTARY_KEY_ID</code> and <code>KIT_NOTARY_ISSUER</code> when they are set, else <code>--keychain-profile "${KIT_NOTARY_PROFILE:-kit-notary}"</code>.</li>
+      <li><code>--adhoc</code> signs with <code>codesign --force --deep -s -</code> and builds a DMG with the release names. It is used for an <code>allow_unsigned</code> release and for the update test's old build.</li>
+    </ul>
+  </li>
+  <li>9.4 <code>entitlements.plist</code> only; the fallback set is dropped. <code>release.command</code> runs <code>build_mac.sh --stage app</code>, then <code>sign_mac.sh --sign</code>, with <code>tee</code> to <code>build/mac/release.log</code>, and ends with <code>BUILD_DONE rc=</code>. Commit <code>feat(release-kit): Mac build, and signing in Apple tools only</code>.</li>
+</ul>
+
+<h3>Milestone 4: verification and the release workflow (AC2 to AC7)</h3>
+
+<h3>Task 10: Verify scripts</h3>
+<ul class="tasks">
+  <li>10.1 <code>verify/serve.py FOLDER PORT VERSION LIFETIME</code>, from the harness's <code>e2e/e2e_serve.py</code>. It binds 127.0.0.1 only and serves <code>/latest</code> (<code>{"tag_name": "v&lt;VERSION&gt;", "prerelease": false}</code>) and <code>/download/v&lt;VERSION&gt;/&lt;name&gt;</code> for the files in <code>FOLDER</code>, no subfolders. It logs every request.</li>
+  <li>10.2 <code>verify/stamp_old.py COPY PORT [--version 0.0.1]</code>:
+    <ul>
+      <li>It refuses unless <code>COPY/.kit-stamp-copy</code> exists. The e2e script writes that marker when it makes the copy, and the kit's <code>.gitignore</code> lines list it.</li>
+      <li>In <code>COPY/&lt;package&gt;/_appupdate/fetch.py</code> it replaces the <code>DOWNLOAD_BASE</code>, <code>LATEST_URL</code> and <code>ALLOW_LOOPBACK</code> lines, each of which must match exactly once.</li>
+      <li>With <code>--version</code>, it also rewrites <code>__version__</code>.</li>
+      <li>A second run refuses.</li>
+    </ul>
+  </li>
+  <li>10.3 <code>verify/e2e_windows.ps1</code> and <code>verify/e2e_mac.sh</code>. Arguments: the old source tree, the release folder, the new version, the port. Names come from <code>names.py --json</code>. Steps:
+    <ol>
+      <li>Build the old tree stamped: Windows <code>-Stage app -Stamped</code> then <code>package</code>; Mac <code>--stage app --stamped --identity release</code> then <code>sign_mac.sh --adhoc</code>.</li>
+      <li>Install it.</li>
+      <li>Turn the sign-in entry on: on Windows with kind <code>run</code>, install with <code>/TASKS=autostart</code>; for <code>startup</code> and <code>launchagent</code>, run the installed app with <code>--kit-signin-on</code>. Require the entry to exist and point at the installed app.</li>
+      <li>Start the old app for 30 s, require every <code>verify.expect_files</code> entry in the data folder, then stop the app.</li>
+      <li>Write a marker file and fingerprint the data folder (SHA-256 of every file outside <code>verify.ignore</code>).</li>
+      <li>Serve the release folder (the three assets and <code>SHA256SUMS.txt</code>) and run the old app with <code>--kit-update-now</code>.</li>
+      <li>Poll, for up to 120 s, for one process at the install path reporting the new version, and for <code>updated to &lt;version&gt;</code> in <code>update.log</code>. Then poll up to 30 s for <code>updates/</code> to be gone.</li>
+      <li>Require the fingerprint and the marker unchanged, and the sign-in entry still present and still pointing at the installed app.</li>
+    </ol>
+    The scripts print <code>E2E_PASS</code> or <code>E2E_FAIL: &lt;reason&gt;</code>. There are no machine paths. <code>-Cleanup</code> (<code>--cleanup</code> on the Mac) uninstalls the app, removes the sign-in entry and deletes the data folder at the end, on pass and on fail. It is for local runs; a CI runner is thrown away.</li>
+  <li>10.4 <code>verify/real_fetch.py VERSION [--expect-signed]</code> calls the vendored <code>_appupdate.fetch</code> against github.com into a temp folder, then the platform's <code>prepare_update</code>. That runs the same trust checks an installed copy runs: the version, the publisher pin when it is on, and the Mac code requirement. With <code>--expect-signed</code>, the Windows Setup must also be Authenticode <code>Valid</code> and signed by the publisher, whatever <code>require_signature</code> says, and the Mac disk image must pass <code>stapler validate</code>. It prints <code>REAL_FETCH_OK</code> and installs nothing.</li>
+  <li>10.5 <code>verify/old_tree.py VERSION RELEASES_JSON</code> picks the update test's old tree.
+    <ul>
+      <li>It fails on a shallow checkout (<code>git rev-parse --is-shallow-repository</code>).</li>
+      <li>It picks only from published releases (prerelease or not): the tags in <code>RELEASES_JSON</code>, the output of <code>gh release list --json tagName,isDraft</code> with drafts left out. A tag whose run failed before anything was posted is never picked. No user has that build, and a broken first attempt would otherwise block every later release.</li>
+      <li>From those, it picks the newest tag older than <code>VERSION</code> by <code>version_key</code> whose tree has <code>packaging/kit/kit.lock</code>.</li>
+      <li>It fails when a picked release's tag is missing locally.</li>
+      <li>It prints <code>none</code> only when no earlier published kit release exists.</li>
+    </ul>
+    The workflow runs <code>gh release list</code> in its own step, the only step given <code>GH_TOKEN: ${{ github.token }}</code>, and passes the file to <code>old_tree.py</code>, so the token is never in the environment of the steps that run build code. Doctests use a temp repo with tags and a releases file that leaves one tag out.</li>
+  <li>10.6 Doctests:
+    <ul>
+      <li><code>serve.py</code> against a temp folder on an ephemeral port;</li>
+      <li><code>stamp_old.py</code> on a marked temp copy (each line replaced once, the second run refused) and on an unmarked one (refused).</li>
+    </ul>
+    Commit <code>feat(release-kit): update test, loopback stand-in and real-download check</code>.</li>
+</ul>
+
+<h3>Task 11: <code>.github/workflows/release.yml</code></h3>
+<ul class="tasks">
+  <li>11.1 Action SHAs: for every action that claude-jacked's own workflows already pin, reuse that SHA. For the others, resolve the SHA with <code>gh api repos/&lt;owner&gt;/&lt;action&gt;/git/ref/tags/&lt;tag&gt;</code>, dereferencing annotated tags: <code>actions/download-artifact</code>, <code>azure/login</code> v3, <code>azure/artifact-signing-action</code> v2, and harden-runner if Task 1 kept it. Write the tag beside each pin. Use the runner labels Task 1 chose.</li>
+  <li>11.2 Triggers and top-level settings:
+    <ul>
+      <li>triggers: <code>pull_request</code>; <code>push</code> to the default branch; <code>push</code> of tags <code>v*</code>; <code>workflow_dispatch</code> with the boolean input <code>allow_unsigned</code> (default false);</li>
+      <li>top-level <code>permissions: contents: read</code>;</li>
+      <li><code>concurrency: release-${{ github.ref }}</code>, with <code>cancel-in-progress: false</code>;</li>
+      <li>every checkout uses <code>persist-credentials: false</code>.</li>
+    </ul>
+  </li>
+  <li>11.3 Jobs:
+    <ul>
+      <li><strong><code>manifest</code></strong> (ubuntu):
+        <ul>
+          <li>runs <code>contract.py</code>, <code>lockcheck</code> on both locks, and <code>appinfo.py --check</code>;</li>
+          <li>uploads the <code>names</code> artifact (<code>names.json</code>, <code>iscc-defines.txt</code> and <code>names.sh</code>, from <code>names.py --json</code>, <code>--iscc</code> and <code>--shell</code>), so the sign jobs read names without running Python;</li>
+          <li>on a tag, fails unless the tag equals <code>v&lt;version&gt;</code>;</li>
+          <li>on a dispatch, fails unless <code>github.ref_type == 'tag'</code>.</li>
+        </ul>
+      </li>
+      <li><strong><code>build</code></strong> (matrix windows and macos): no environment, no <code>id-token</code>, no secrets.
+        <ul>
+          <li>On a tag: the release identity, app stage only.</li>
+          <li>Otherwise: the dev identity, then <code>package</code> (zip and an unsigned Setup, with Inno Setup from <code>install_inno.ps1</code>) and <code>--stage dmg-dev</code>.</li>
+          <li>Upload by exact name (<code>win-app</code>, which holds the app folder and the <code>.ico</code>; <code>mac-app</code>), only when the run is not a pull request from a fork.</li>
+        </ul>
+      </li>
+      <li><strong><code>sign-windows</code></strong> (tag only, <code>if: github.ref_type == 'tag'</code>): <code>environment: release</code>, <code>permissions: id-token: write, contents: read</code>. It runs no Python, pip, uv or PyInstaller.
+        <ol>
+          <li>Download <code>win-app</code> and <code>names</code>.</li>
+          <li>List the <code>NotSigned</code> <code>.exe</code>, <code>.dll</code> and <code>.pyd</code> files.</li>
+          <li>When <code>vars.WINDOWS_SIGNING == 'true'</code>: <code>azure/login</code> (OIDC, with <code>vars.AZURE_CLIENT_ID</code>, <code>AZURE_TENANT_ID</code> and <code>AZURE_SUBSCRIPTION_ID</code>), then <code>artifact-signing-action</code> on that list (endpoint, account and profile from vars, SHA256, <code>http://timestamp.acs.microsoft.com</code>).</li>
+          <li><code>install_inno.ps1</code>.</li>
+          <li><code>build_windows.ps1 -Stage package -Defines iscc-defines.txt</code>.</li>
+          <li>Sign the Setup.</li>
+          <li><code>-Stage verify -Release</code>.</li>
+          <li>Output <code>signed</code> (<code>true</code> or <code>false</code>) and the SHA-256 of the Setup and the zip, and upload <code>win-release</code>.</li>
+        </ol>
+        When signing is not set up: fail with "Windows signing is not set up: set WINDOWS_SIGNING and the ARTIFACT_SIGNING_* and AZURE_* variables on the release environment, or run this workflow on the tag with allow_unsigned". With <code>inputs.allow_unsigned</code>, it skips the signing steps and runs <code>-Release -AllowUnsigned</code> instead.</li>
+      <li><strong><code>sign-mac</code></strong> (tag only): <code>environment: release</code>, <code>permissions: contents: read</code>, no <code>id-token</code>. It runs no Python.
+        <ol>
+          <li>Download <code>mac-app</code> and <code>names</code>; <code>sign_mac.sh</code> sources <code>names.sh</code>.</li>
+          <li>When <code>vars.MAC_SIGNING == 'true'</code>, one step, with the secrets (<code>MAC_CERT_P12</code>, <code>MAC_CERT_PASSWORD</code>, <code>ASC_API_KEY_P8</code>) only in that step's <code>env</code>:
+            <ul>
+              <li>decode the <code>.p12</code> to <code>$RUNNER_TEMP</code>;</li>
+              <li>create a keychain with a random password, <code>security set-keychain-settings -lut 21600</code> so it stays unlocked through the notarization wait, and import into it with <code>-T /usr/bin/codesign</code>;</li>
+              <li>set the partition list and delete the <code>.p12</code>;</li>
+              <li>write the <code>.p8</code> to <code>$RUNNER_TEMP</code> with mode 600.</li>
+            </ul>
+          </li>
+          <li><code>sign_mac.sh --sign</code>, with <code>KIT_KEYCHAIN</code>, <code>KIT_NOTARY_KEY</code> (the <code>.p8</code> path), and <code>KIT_NOTARY_KEY_ID</code> and <code>KIT_NOTARY_ISSUER</code> from the identifiers <code>vars.ASC_KEY_ID</code> and <code>vars.ASC_ISSUER_ID</code>.</li>
+          <li>An <code>if: always()</code> step deletes the keychain and the key file.</li>
+          <li>Output <code>signed</code> and the DMG's SHA-256, and upload <code>mac-release</code>.</li>
+        </ol>
+        When signing is not set up: fail with a message naming <code>MAC_SIGNING</code> and the secrets, or with <code>allow_unsigned</code> run <code>sign_mac.sh --adhoc</code>.</li>
+      <li><strong><code>launch-check</code></strong> (matrix, needs <code>manifest</code>, <code>sign-windows</code> and <code>sign-mac</code>): no environment, no secrets.
+        <ul>
+          <li>Download <code>win-release</code> or <code>mac-release</code> by exact name, and require the SHA-256 the signing job reported.</li>
+          <li>Windows: install the Setup silently, check the installed exe is <code>Valid</code> when signed, run it with <code>--kit-smoke</code>, run <code>smokecheck.py</code>, and uninstall.</li>
+          <li>Mac: attach the DMG, <code>ditto</code> the app to <code>~/Applications</code>, run <code>spctl -a -t exec</code> when signed, run the app with <code>--kit-smoke</code>, and run <code>smokecheck.py</code>.</li>
+        </ul>
+      </li>
+      <li><strong><code>sums</code></strong> (ubuntu, needs <code>manifest</code>, <code>sign-windows</code>, <code>sign-mac</code> and <code>launch-check</code>): no environment, no secrets.
+        <ul>
+          <li>Download <code>win-release</code> and <code>mac-release</code> and require the digests the sign jobs output.</li>
+          <li>Run <code>contract.py --built</code>, then <code>sums.py</code>, which writes the one <code>SHA256SUMS.txt</code>.</li>
+          <li>Upload <code>release-files</code> (the three assets and the sums) and output its SHA-256s.</li>
+        </ul>
+      </li>
+      <li><strong><code>update-test</code></strong> (matrix, needs <code>manifest</code>, <code>sign-windows</code>, <code>sign-mac</code> and <code>sums</code>): no environment, no secrets. It checks out with <code>fetch-depth: 0</code>.
+        <ul>
+          <li>Download <code>release-files</code> and require the digests from <code>sums</code>.</li>
+          <li>The old tree comes from <code>old_tree.py</code>. When that prints <code>none</code>, the old tree is this commit, stamped <code>--version 0.0.1</code>. Otherwise run <code>contract.py --against</code> the old tree first.</li>
+          <li>Run the old tree's own <code>e2e_*</code> script against <code>release-files</code>.</li>
+          <li>The Mac leg runs only when <code>sign-mac</code> output <code>signed == 'true'</code>. The Windows leg is skipped only when <code>windows.require_signature</code> is true and <code>sign-windows</code> output <code>signed == 'false'</code>. A skipped leg prints <code>skipped: &lt;reason&gt;</code>.</li>
+        </ul>
+      </li>
+      <li><strong><code>assemble</code></strong> (ubuntu, needs <code>sign-windows</code>, <code>sign-mac</code>, <code>sums</code> and <code>update-test</code>): <code>permissions: contents: write</code>.
+        <ul>
+          <li>Download <code>release-files</code> and require the digests from <code>sums</code>.</li>
+          <li>The title says <code>UNSIGNED</code> when either sign job output <code>signed == 'false'</code>.</li>
+          <li>When the tag has no release: <code>gh release create --verify-tag --prerelease</code>. When it has a prerelease: <code>gh release upload --clobber</code>, then <code>gh release edit --title --notes</code>, so the title matches this run. When it has a full release: fail.</li>
+        </ul>
+      </li>
+      <li><strong><code>real-fetch-windows</code></strong> and <strong><code>real-fetch-mac</code></strong> (needs <code>assemble</code>, <code>sign-windows</code> and <code>sign-mac</code>): <code>real_fetch.py</code>, with <code>--expect-signed</code> when that OS's sign job output <code>signed == 'true'</code>.</li>
+      <li><strong><code>promote</code></strong> (ubuntu, needs <code>sign-windows</code>, <code>sign-mac</code>, <code>real-fetch-windows</code> and <code>real-fetch-mac</code>): <code>if: needs.sign-windows.outputs.signed == 'true' &amp;&amp; needs.sign-mac.outputs.signed == 'true'</code>, <code>permissions: contents: write</code>, then <code>gh release edit --prerelease=false --latest</code>. Both real-fetch jobs have just checked the posted files' signatures with <code>--expect-signed</code>.</li>
+    </ul>
+    When Task 1 kept harden-runner on an OS, it is the first step of that OS's jobs (audit mode, which logs but blocks nothing).</li>
+  <li>11.4 Commit <code>feat(release-kit): release workflow that keeps credentials away from build code</code>.</li>
+</ul>
+
+<h3>Task 12: Template, workflow and supply-chain tests</h3>
+<ul class="tasks">
+  <li>12.1 <code>tests/unit/test_release_kit_templates.py</code>:
+    <ul>
+      <li><strong>Render test.</strong> Write an unrelated second manifest (<code>Zed Tool</code>, <code>ZedTool</code>, a fresh GUID, team <code>ZZZZZZZZZZ</code>). Assert that the <code>--iscc</code> and <code>--shell</code> output and <code>_appinfo.py</code> carry only its values, and that every <code>{#Name}</code> in <code>installer.iss</code> is a <code>build_names</code> key or one the build script defines (<code>SourceDir</code>, <code>IconFile</code>). This catches a name that is hand-typed in a template instead of read from the manifest.</li>
+      <li><strong>Leak scan.</strong> No kit file contains any SnipJack value: <code>SnipJack</code>, <code>snipper</code>, <code>SNIPPER_</code>, <code>Jack Neil</code>, <code>jackneil</code>, <code>H8935EWUM5</code>, <code>427ACE25</code>, <code>clip</code>, <code>100.116</code>.</li>
+      <li><strong>Relaunch contract.</strong> <code>installer.iss</code> reads <code>{param:UPDATE|0}</code>, and <code>_appupdate/win.py</code> passes <code>/UPDATE=1</code>. This is the one contract between those two files.</li>
+    </ul>
+  </li>
+  <li>12.2 <code>tests/unit/test_release_kit_workflow.py</code> parses the workflow with <code>yaml</code>, which the project environment gets through <code>uvicorn[standard]</code>. Each assertion is a D10 boundary that a later edit could silently break:
+    <ul>
+      <li>every <code>uses:</code> is a 40-hex SHA;</li>
+      <li><code>id-token: write</code> appears only on <code>sign-windows</code>;</li>
+      <li><code>environment: release</code> appears only on the two sign jobs, and both have <code>github.ref_type == 'tag'</code> in their <code>if</code>;</li>
+      <li><code>secrets.</code> appears only in the <code>env</code> of <code>sign-mac</code>'s import step;</li>
+      <li>no <code>run:</code> in a sign job calls <code>python</code>, <code>pip</code>, <code>uv</code> or <code>pyinstaller</code>;</li>
+      <li><code>build</code>, <code>launch-check</code> and <code>update-test</code> have no environment, <code>id-token</code> or secrets;</li>
+      <li><code>contents: write</code> appears only on <code>assemble</code> and <code>promote</code>;</li>
+      <li><code>promote</code>'s <code>if</code> requires both sign jobs' <code>signed == 'true'</code>, and <code>promote</code> needs both sign jobs and both real-fetch jobs. This is D6's never-promote-unsigned rule;</li>
+      <li>every job that reads <code>needs.&lt;job&gt;.outputs</code> lists that job in its own <code>needs</code>. The <code>needs</code> context only holds direct dependencies, so a missing entry reads as empty and silently skips a check;</li>
+      <li><code>update-test</code> checks out with <code>fetch-depth: 0</code>. A shallow checkout has no tags, and the old-tree lookup would fall back to this commit;</li>
+      <li>every download names one artifact (no <code>pattern</code>, no <code>merge-multiple</code>);</li>
+      <li>there is no <code>pull_request_target</code>;</li>
+      <li><code>allow_unsigned</code> is read only as <code>inputs.allow_unsigned</code>.</li>
+    </ul>
+  </li>
+  <li>12.3 <code>.github/workflows/tests.yml</code> line 178: add <code>jacked/data/skills/release/kits/desktop-python/.github/workflows</code> to the zizmor run. In <code>.github/dependabot.yml</code>, change the <code>github-actions</code> entry from <code>directory: "/"</code> to <code>directories: ["/", "/jacked/data/skills/release/kits/desktop-python/.github/workflows"]</code>. Dependabot scans <code>.github/workflows</code> only for <code>/</code>; for any other directory it scans the directory itself. Confirm this against dependabot-core's <code>github_actions/file_fetcher.rb</code> before committing, and again on the first Dependabot run after merge, which lists the files it scanned.</li>
+  <li>12.4 Run zizmor online so its impostor-commit check runs: <code>uv run --isolated --no-project --with-requirements .github/requirements/ci-audit.txt zizmor --no-progress --strict-collection &lt;kit workflows dir&gt;</code>, with <code>GH_TOKEN</code> from <code>gh auth token</code>. Fix every finding, or justify each suppression inline.</li>
+  <li>12.5 Run the template, workflow and core tests, plus <code>tests/unit/test_workflow_action_pins.py</code> and any test that reads <code>dependabot.yml</code> (<code>grep -rl dependabot tests/</code>). Commit <code>test(release-kit): render, leak, workflow-boundary and supply-chain checks</code>.</li>
+</ul>
+
+<h3>Milestone 5: jacked integration (AC1)</h3>
+
+<h3>Task 13: <code>jacked kit init</code> and <code>jacked kit status</code></h3>
+<ul class="tasks">
+  <li>13.1 Create <code>jacked/command_groups.py</code>, which imports <code>issues_group</code>, <code>recorder_group</code> and <code>kit_group</code> and defines <code>EXTRA_GROUPS</code>. In <code>cli.py</code>:
+    <ul>
+      <li>delete the imports at lines 29-30;</li>
+      <li>add <code>from jacked.command_groups import EXTRA_GROUPS</code>;</li>
+      <li>change line 6885 to <code>for _group in (*EXTRA_GROUPS, grok_group):</code>.</li>
+    </ul>
+    <code>cli.py</code> drops to 9114 lines. Lower its entry in <code>tests/unit/test_module_size_ratchet.py:60</code> to match.</li>
+  <li>13.2 <code>jacked/kit/scaffold.py</code> (doctests):
+    <ul>
+      <li>The kit is read from the installed jacked package (<code>importlib.resources</code>), never from <code>~/.claude</code>. Its file list skips <code>__pycache__</code> and <code>*.pyc</code>.</li>
+      <li><code>init(repo, kit, package, name, file_stem, force)</code>:
+        <ol>
+          <li>Copy the kit into the repo: <code>runtime/</code> goes to <code>&lt;package&gt;/</code>, and <code>tests/test_packaging_kit.py</code> goes to <code>tests/unit/</code>.</li>
+          <li>Write <code>app.toml</code> from the example, with a fresh <code>uuid4</code> AppId and the given answers.</li>
+          <li>Generate <code>_appinfo.py</code> and write <code>kit.lock</code>.</li>
+          <li>Append <code>.kit-stamp-copy</code> and <code>build/</code> to <code>.gitignore</code> when they are missing.</li>
+          <li>Make the two locks when <code>uv</code> is on PATH; otherwise print the commands.</li>
+          <li>Print the one <code>git add --chmod=+x packaging/mac/release.command</code> line. The workflow always runs scripts through <code>bash</code>, so CI needs no executable bit.</li>
+        </ol>
+      </li>
+      <li>Without <code>force</code>, an existing kit file stops init with a list and nothing written. <code>force</code> replaces kit files the repo has not edited, refuses the edited ones (listed), and never touches <code>app.toml</code>.</li>
+      <li><code>status(repo)</code> returns two lists: edited locally, and changed in the installed kit. A file whose hash differs from the installed kit while <code>kit.lock</code>'s <code>source</code> names the same jacked version is listed as edited, with its lock rewritten by hand, not as a newer kit. An edit made together with a matching lock change would otherwise pass the contract check unseen.</li>
+    </ul>
+  </li>
+  <li>13.3 <code>jacked/kit/commands.py</code>: <code>jacked kit init desktop-python --package P --name N --file-stem S [--repo PATH] [--force] [--no-locks]</code> and <code>jacked kit status [--repo PATH]</code>. <code>tests/unit/test_kit_cli.py</code>, in a temp repo with a fake package that has <code>__version__</code> and <code>certifi</code> in its dependencies, with <code>--no-locks</code>:
+    <ul>
+      <li>init writes every file, and <code>appinfo.load</code> and <code>contract.check</code> come back clean;</li>
+      <li>a second init refuses and changes nothing;</li>
+      <li>after a kit file is edited, <code>--force</code> keeps <code>app.toml</code> and refuses that file;</li>
+      <li>status reports the edit;</li>
+      <li>status reports a kit change after the lock's hash for a file is altered.</li>
+    </ul>
+  </li>
+  <li>13.4 Run the targeted tests, the ratchet and the guards. Commit <code>feat(kit): jacked kit init and status for vendored release kits</code>.</li>
+</ul>
+
+<h3>Task 14: The release skill learns <code>desktop-app</code></h3>
+<ul class="tasks">
+  <li>14.1 <code>jacked/data/skills/release/references/desktop-app.md</code>, the runbook:
+    <ul>
+      <li>Pre-flight: run <code>jacked kit status</code>. An edited kit file stops the release. A newer installed kit is reported, and Jack decides.</li>
+      <li>The version bump of <code>version_from</code>.</li>
+      <li>The gate: the repo's tests, <code>contract.py</code>, <code>lockcheck</code>, and on Windows a local <code>-Stage app</code> with its smoke start.</li>
+      <li>Tag and watch <code>release.yml</code>. Jack approves the two signing jobs together on the run page.</li>
+      <li>Report the outcome per stage, the release URL and the three download links.</li>
+    </ul>
+    It also gives:
+    <ul>
+      <li>the release environment's setup, from Task 18;</li>
+      <li>the Mac key-handling steps, from Task 18.3;</li>
+      <li>the rule that an UNSIGNED release is never promoted;</li>
+      <li>what a failed run leaves behind: nothing is posted before <code>assemble</code>, and a re-run resumes the prerelease.</li>
+    </ul>
+  </li>
+  <li>14.2 <code>jacked/data/skills/release/SKILL.md</code>:
+    <ul>
+      <li>Add <code>desktop-app</code> to Auto-detect. Its signal is <code>packaging/app.toml</code> plus <code>.github/workflows/release.yml</code>.</li>
+      <li>Add it to Step 2 (the version comes from <code>version_from</code>) and to Steps 4, 7 and 8, which follow <code>references/desktop-app.md</code>.</li>
+      <li>Copy the reference path rule from /dcr: a repo copy reads <code>~/.claude/skills/release/references/</code>, or <code>~/.agents/skills/release/references/</code> under Codex.</li>
+    </ul>
+  </li>
+  <li>14.3 Rebuild <code>.claude/skills/release/SKILL.md</code> with the engine body verbatim. Run the wrapper-embed test and <code>tests/unit/test_repo_skill_overlays.py</code>.</li>
+  <li>14.4 <code>jacked/data/commands/jacked-setup.md</code>: add <code>desktop-app</code> to the model lists (lines 361 and 838). Add a step: for a Python desktop app without <code>packaging/app.toml</code>, offer <code>jacked kit init desktop-python</code> and fill the manifest from the repo.</li>
+  <li>14.5 Grep the tests for phrases these files pin (<code>grep -rl "release/SKILL\|jacked-setup" tests/</code>), update the ones the edit moved, and run them. Commit <code>feat(release): desktop-app shipping model backed by the vendored kit</code>.</li>
+</ul>
+
+<h3>Task 15: The wheel and the installer ship the kit</h3>
+<ul class="tasks">
+  <li>15.1 <code>uv build</code>, then list the wheel. Every kit file must be under <code>jacked/data/skills/release/kits/desktop-python/</code>, including <code>.github/workflows/release.yml</code>, and there must be no <code>__pycache__</code>.</li>
+  <li>15.2 Install the built wheel in a temp environment. Run <code>jacked install --force --no-tray</code> with <code>HOME</code> and <code>USERPROFILE</code> set to a temp dir. Confirm the kit is under the temp home's <code>.claude/skills/release/kits/</code> and <code>.agents/skills/release/kits/</code>, then run <code>jacked kit init</code> from that environment into a temp repo.</li>
+  <li>15.3 If the install drops dot-folders or non-Markdown files, fix that in the installer, with a test, before going on.</li>
+</ul>
+
+<h3>Milestone 6: roku-audio-hub builds with the kit (AC8, before the kit's PR closes)</h3>
+
+<h3>Task 16: Make roku releasable, and get its PR build green</h3>
+<ul class="tasks">
+  <li>16.1 Branch <code>jack_YYYYMMDD_N</code> in <code>C:\Github\roku-audio-hub</code>.
+    <ul>
+      <li>Add <code>__version__ = "0.1.0"</code> to <code>roku_audio_hub/__init__.py</code>, and set <code>pyproject.toml</code> to <code>dynamic = ["version"]</code> with <code>[tool.setuptools.dynamic] version = {attr = "roku_audio_hub.__version__"}</code>.</li>
+      <li>Add <code>certifi</code> to the dependencies.</li>
+      <li>Save <code>make_icon(State.IDLE, 1024)</code> as <code>packaging/icon.png</code>.</li>
+    </ul>
+  </li>
+  <li>16.2 Run <code>uv run --project C:/Github/claude-jacked jacked kit init desktop-python --repo C:/Github/roku-audio-hub --package roku_audio_hub --name "Roku Audio Hub" --file-stem RokuAudioHub</code>, from this branch's kit. Fill the manifest with the values shown above.</li>
+  <li>16.3 App changes:
+    <ul>
+      <li><code>config.config_dir</code> builds its folder from <code>_appinfo.DATA_FOLDER</code>. The value is unchanged, <code>roku-audio-hub</code>.</li>
+      <li>When frozen, <code>autostart</code> points the Windows shortcut at <code>sys.executable</code> with no arguments, and the LaunchAgent's <code>ProgramArguments</code> at the bundle executable.</li>
+      <li>When frozen, the tray gains "Check for updates", which runs <code>_appupdate.update_now</code> on a thread. On <code>"started"</code> it calls the tray's own <code>quit()</code> at once, which restores the Roku's audio output, before the installer replaces the app. Otherwise it logs the result.</li>
+      <li>The manifest's <code>signin_hook</code> is <code>roku_audio_hub.autostart:install</code>.</li>
+      <li>Doctests for the frozen autostart targets.</li>
+    </ul>
+  </li>
+  <li>16.4 Local Windows proof:
+    <ol>
+      <li><code>build_windows.ps1 -Stage app</code>. The smoke JSON must list the five imports, and <code>smokecheck.py</code> must pass.</li>
+      <li><code>-Stage package</code>, then <code>sums.py --platform win32</code> on the output.</li>
+      <li>Run <code>e2e_windows.ps1 -Cleanup</code>, with this tree as the old tree (stamped 0.0.1) and that output as the release. It must print <code>E2E_PASS</code>.</li>
+    </ol>
+    This proves the update path, and the lifted updater's names, before the PR merges. The run happens on Jack's own PC, so it must not touch his real roku data:
+    <ul>
+      <li>Set <code>APPDATA</code> to a temp folder for the whole run. roku's <code>config_dir</code> and its Startup folder both read it, so the data folder and the sign-in shortcut land there.</li>
+      <li>Inno Setup still installs into the real <code>%LOCALAPPDATA%\Programs</code> and writes its HKCU uninstall key. <code>-Cleanup</code> (added to the e2e scripts in Task 10.3, and never passed in CI) uninstalls the app, removes the sign-in entry, and deletes the temp data folder, on pass and on fail.</li>
+      <li>Before the run, check that roku is not already installed from a Setup on this PC. If it is, stop and ask Jack.</li>
+    </ul>
+  </li>
+  <li>16.5 Run roku's tests and <code>tests/unit/test_packaging_kit.py</code>. Push and open the PR. The <code>build</code> job must pass on both OSes, smoke included. Each kit defect found here is fixed in claude-jacked, with a test, and roku re-syncs with <code>jacked kit init --force</code>. Do not merge yet.</li>
+</ul>
+
+<h3>Milestone 7: close the kit's PR</h3>
+
+<h3>Task 17: Gate, review and PR (main loop)</h3>
+<ul class="tasks">
+  <li>17.1 Run one full suite through <code>jacked tests run --kind full</code>; ask <code>jacked tests seen</code> first. Known reds: #370 (Windows rights), and the #376 and #378 flakes.</li>
+  <li>17.2 Beside the gate: <code>/dcr</code> (LARGE: credential handling in the workflow), and <code>/cso</code> on the workflow, the signing scripts and the updater's trust checks.</li>
+  <li>17.3 Sweep the history, push, and run <code>/pr</code>, with the AC table, the zizmor result and roku's green PR build. Note that this PR changes <code>tests.yml</code> and <code>dependabot.yml</code>, and suggest <code>/lockdown</code>. Open the PR and stop.</li>
+  <li>17.4 File one issue in the /dcr evidence format for work found and not done here: sign the Inno Setup uninstaller, which needs signing inside the ISCC run.</li>
+</ul>
+
+<h3>Milestone 8: roku's first release</h3>
+
+<h3>Task 18: The release environment (ask Jack before running any of it)</h3>
+<ul class="tasks">
+  <li>18.1 Create the <code>release</code> environment with <code>gh api -X PUT repos/jackneil/roku-audio-hub/environments/release</code>:
+    <ul>
+      <li>Jack as required reviewer;</li>
+      <li><code>can_admins_bypass: false</code>;</li>
+      <li><code>deployment_branch_policy</code> set to custom policies;</li>
+      <li>a deployment policy for <code>v*</code> with <code>"type": "tag"</code>.</li>
+    </ul>
+    Read all of it back and quote the response. Add a tag ruleset that limits who can create <code>v*</code> tags to admins.</li>
+  <li>18.2 Set the variable <code>MAC_SIGNING</code> once the Mac secrets exist. <code>WINDOWS_SIGNING</code> and the <code>ARTIFACT_SIGNING_*</code> and <code>AZURE_*</code> variables wait for the Azure account. When it exists:
+    <ul>
+      <li>set the Entra federated credential's subject exactly to <code>repo:jackneil/roku-audio-hub:environment:release</code>;</li>
+      <li>grant only the Artifact Signing Certificate Profile Signer role, scoped to the profile;</li>
+      <li>read the first signed file's certificate and confirm that the updater's publisher check passes on it before setting <code>windows.require_signature = true</code>.</li>
+    </ul>
+  </li>
+  <li>18.3 Mac secrets, done by Jack on the MacBook. The runbook prints the steps; Claude never handles the files.
+    <ol>
+      <li>Prefer a Developer ID Application certificate made only for CI.</li>
+      <li>Export it as <code>.p12</code> into a folder that iCloud does not sync.</li>
+      <li>Create an App Store Connect Team key with the Developer role and download the <code>.p8</code>.</li>
+      <li>Run <code>base64 -i cert.p12 | gh secret set MAC_CERT_P12 --env release -R jackneil/roku-audio-hub</code>.</li>
+      <li>Run <code>gh secret set MAC_CERT_PASSWORD --env release</code> without <code>--body</code>, so the password is typed at the prompt and stays out of shell history.</li>
+      <li>Set the secret <code>ASC_API_KEY_P8</code> the same way. The key id and issuer id are identifiers, not secrets: set them as the environment variables <code>ASC_KEY_ID</code> and <code>ASC_ISSUER_ID</code> (<code>gh variable set --env release</code>).</li>
+      <li>Delete the exported files.</li>
+    </ol>
+  </li>
+</ul>
+
+<h3>Task 19: Merge and release</h3>
+<ul class="tasks">
+  <li>19.1 After the kit's PR merges, re-sync roku with <code>jacked kit init --force</code> if review changed any kit file. Run roku's full suite once, then merge with Jack's go-ahead.</li>
+  <li>19.2 Tag <code>v0.1.0</code> through <code>/release</code>, which now detects <code>desktop-app</code>. With Windows unsigned, run it on the tag with <code>allow_unsigned</code>. The expected result is an UNSIGNED prerelease that has passed manifest, build, both sign jobs, launch-check, sums, the Windows update test (the Mac update test too if the Mac side signed), assemble and both real-fetch jobs, and was not promoted. Quote each job's result. Report plainly that promotion waits for Windows signing.</li>
+</ul>
+
+<h3>Task 20: Only if Task 1 found that an OS cannot run the app</h3>
+<ul class="tasks">
+  <li>20.1 For that OS, the <code>update-test</code> leg is replaced by a required local run of <code>e2e_windows.ps1</code> or <code>e2e_mac.sh</code> against the workflow's artifacts.</li>
+  <li>20.2 Promotion moves to <code>promote.yml</code>, a <code>workflow_dispatch</code> with an input tag:
+    <ul>
+      <li>Two check jobs, one on Windows and one on macOS, run <code>real_fetch.py --expect-signed</code> on the posted files. They have no environment and no secrets. Signatures are checked on the files themselves, not read from the title or from sums in the same release.</li>
+      <li>A flip job runs only when both check jobs pass. It uses its own <code>promote</code> environment, with Jack as required reviewer and no secrets or variables, so it is never the Azure federated subject.</li>
+    </ul>
+    Extend the workflow test so <code>promote.yml</code> keeps these rules.</li>
+</ul>
+
+<h2 id="open-questions">Open Questions</h2>
+<ul>
+  <li><strong>Task 1 answers:</strong> the runner labels, harden-runner per OS, and whether each OS can run the app. They are unknown until the spike runs.</li>
+  <li><strong>Azure:</strong> Windows signing waits for the Artifact Signing account and JackMD LLC's organization validation (spec section 6). Until then every roku release is an UNSIGNED prerelease.</li>
+  <li><strong>SnipJack (not this plan):</strong> its move onto the kit waits for Windows signing, or for Jack to decide whether an unsigned Windows installer may be promoted (spec section 6).</li>
+</ul>
+
+</div>
+</body>
+</html>

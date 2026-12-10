@@ -1,5 +1,5 @@
 /**
- * jacked — provider visual identity (Claude, Codex, Grok).
+ * jacked — provider visual identity (Claude, Codex, Grok, Antigravity).
  *
  * Single source of truth for the per-account provider mark so the dashboard
  * cards, the menu-bar panel rows, and any future surface render the same
@@ -11,6 +11,19 @@
 
 function providerMeta(provider) {
     const p = String(provider || 'claude').toLowerCase();
+    if (p === 'antigravity') {
+        return {
+            key: 'antigravity',
+            label: 'Antigravity',
+            color: '#22d3ee',
+            labelColor: '#67e8f9',
+            // Four-point sparkle diamond distinct from Claude spokes, Codex hex, and Grok X.
+            svg:
+                '<svg viewBox="0 0 16 16" width="100%" height="100%" fill="currentColor" aria-hidden="true">' +
+                '<path d="M8 1.5 L9.8 6.2 L14.5 8 L9.8 9.8 L8 14.5 L6.2 9.8 L1.5 8 L6.2 6.2 Z"/>' +
+                '</svg>',
+        };
+    }
     if (p === 'grok') {
         return {
             key: 'grok',

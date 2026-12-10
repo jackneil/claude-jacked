@@ -31,6 +31,10 @@ GROK_OUT = (
     "\n"
     "Waiting for authorization...\n"
 )
+ANTIGRAVITY_OUT = (
+    "Opening browser for Google OAuth sign-in...\n"
+    "https://accounts.google.com/o/oauth2/auth?client_id=test-agy&state=xyz\n"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -62,6 +66,7 @@ class _Proc:
 @pytest.mark.parametrize("text, url", [
     (CODEX_OUT, "https://auth.openai.com/codex/device"),
     (GROK_OUT, "https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH"),
+    (ANTIGRAVITY_OUT, "https://accounts.google.com/o/oauth2/auth?client_id=test-agy&state=xyz"),
 ])
 def test_the_watcher_opens_the_clean_url_once(text, url):
     opened = []
@@ -176,6 +181,28 @@ def test_a_missing_cli_is_refused(tmp_path):
     with patch.object(el, "find_bin", return_value=None), \
             pytest.raises(el.LoginStartError, match="not installed"):
         el.start_provider_login("grok", {"email": "a@x.com"}, db=None)
+
+
+def test_antigravity_uses_agy_binary_and_login_args(tmp_path, monkeypatch):
+    monkeypatch.setattr("jacked.web.browser_launch.PROFILE_ROOT", tmp_path / "profiles")
+    started = []
+
+    def _popen(argv, **kwargs):
+        started.append(argv)
+        return _Proc("", code=None)
+
+    with patch.object(el, "find_bin", return_value="/usr/local/bin/agy") as fb, \
+            patch.object(el.subprocess, "Popen", side_effect=_popen), \
+            patch.object(el.threading, "Thread"):
+        el.start_provider_login(
+            "antigravity",
+            {"email": "a@gmail.com", "id": 9},
+            db=None,
+            env={},
+            prepare=lambda: ({"HOME": str(tmp_path)}, ()),
+        )
+    fb.assert_called_once_with("agy")
+    assert started == [["/usr/local/bin/agy", "login"]]
 
 
 def test_the_cli_runs_with_its_resolved_path_and_device_auth(tmp_path, monkeypatch):

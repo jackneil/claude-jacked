@@ -258,12 +258,15 @@ def _fake_packs(
     return calls
 
 
-def _stub_codex(monkeypatch, *, present=False):
-    """Neutralize the Codex install probe (and its heavy install) for install tests."""
+def _stub_codex(monkeypatch, *, present=False, agy_present=False):
+    """Neutralize the Codex/Antigravity install probes for install tests."""
+    import jacked.antigravity.installer as agy
     import jacked.codex.installer as cdx
 
     monkeypatch.setattr(cdx, "codex_present", lambda *a, **k: present)
     monkeypatch.setattr(cdx, "install_codex", lambda *a, **k: None)
+    monkeypatch.setattr(agy, "antigravity_present", lambda *a, **k: agy_present)
+    monkeypatch.setattr(agy, "install_for_antigravity", lambda *a, **k: None)
 
 
 # --------------------------------------------------------------------------- #

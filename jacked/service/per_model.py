@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Optional
 
 from jacked.service.per_model_sources import (
+    _antigravity_named_models,
     _claude_scoped_models,
     _codex_named_models,
     _legacy_seven_day_models,
@@ -65,6 +66,7 @@ def parse_per_model(raw: Optional[dict], plan=None) -> list[dict]:
     for entry in (
         *_claude_scoped_models(raw, plan),
         *_codex_named_models(raw, plan),
+        *_antigravity_named_models(raw, plan),
         *_legacy_seven_day_models(raw, plan),
     ):
         out.setdefault(entry["key"], entry)  # first source wins per key

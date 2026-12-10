@@ -69,7 +69,7 @@ def test_node_syntax_check(js_file):
 
 
 @pytest.mark.parametrize("provider, name", [
-    ("claude", "Anthropic"), ("codex", "Codex"), ("grok", "Grok"),
+    ("claude", "Anthropic"), ("codex", "Codex"), ("grok", "Grok"), ("antigravity", "Antigravity"),
 ])
 def test_the_hover_text_names_the_reporting_provider(tmp_path, provider, name):
     acct = _acct(provider, usage_block={"reason": "limit_reached"})
@@ -89,7 +89,7 @@ def test_the_name_has_a_fallback_without_provider_js(tmp_path):
 
 
 @pytest.mark.parametrize("provider, has", [
-    (None, True), ("claude", True), ("codex", True), ("grok", False), ("GROK", False),
+    (None, True), ("claude", True), ("codex", True), ("antigravity", True), ("grok", False), ("GROK", False),
 ])
 def test_only_providers_with_a_usage_reader_have_usage(tmp_path, provider, has):
     r = _run(tmp_path, [USAGE_JS], f"out(providerHasUsage({json.dumps({'provider': provider})}));")

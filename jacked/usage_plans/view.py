@@ -78,7 +78,7 @@ class AccountView:
             return None
         if value is not None:
             return value
-        if self.session.state == "present" and self.plan.provider != "codex":
+        if self.session.state == "present" and self.plan.provider not in ("codex", "antigravity"):
             return 0.0
         return None
 
@@ -111,6 +111,16 @@ def _codex_weekly_state(raw) -> str:
     return "absent" if norm["windows_complete"] else "unknown"
 
 
+def _antigravity_weekly_state(raw) -> str:
+    """present / absent for an Antigravity account's weekly window."""
+    if not isinstance(raw, dict) or raw.get("source") != "agy_usage":
+        return "present"
+    reported = raw.get("reported")
+    if isinstance(reported, dict) and reported.get("seven_day"):
+        return "present"
+    return "absent"
+
+
 def account_view(row: Mapping, raw: Any = _MISSING) -> AccountView:
     """Resolve plan and windows for one account row (parses its payload once)."""
     if raw is _MISSING:
@@ -122,6 +132,8 @@ def account_view(row: Mapping, raw: Any = _MISSING) -> AccountView:
     if plan.provider == "codex":
         weekly_seconds = codex_observed_seconds(raw).get("weekly", weekly_seconds)
         weekly_state = _codex_weekly_state(raw)
+    elif plan.provider == "antigravity":
+        weekly_state = _antigravity_weekly_state(raw)
     return AccountView(
         row=row, plan=plan, session=session,
         weekly_state=weekly_state, weekly_seconds=weekly_seconds,

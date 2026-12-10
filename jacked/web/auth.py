@@ -1914,23 +1914,15 @@ async def fetch_usage(
     if _retry_depth == 0:
         state["last_fetched_at"] = time.time()
 
-    # Provider dispatch: Codex usage comes from the `codex app-server` JSON-RPC,
-    # not the Anthropic HTTP API. Pacing/backoff/stamping above are
-    # provider-agnostic and already applied; everything below is Anthropic-only.
-    if (account.get("provider") or "claude") == "codex":
-        from jacked.codex.usage import fetch_codex_usage, live_codex_account_id
+    # Provider dispatch for CLI-backed usage readers (Codex, Antigravity)
+    # and marker-only providers (Grok). Pacing/backoff/stamping above are
+    # provider-agnostic; everything below is Anthropic-only.
+    if not is_claude(account):
+        from jacked.web.provider_usage import fetch_non_claude_usage
 
-        # app-server reports usage for whichever Codex account is live in the
-        # shared ~/.codex root. Polling a NON-active account there would cache
-        # the live account's numbers under the wrong id (and risk rotating its
-        # tokens), so only poll the account currently in the root; the others
-        # keep their last-known cached usage until switched to.
-        if not allow_refresh or await asyncio.to_thread(live_codex_account_id, db) != account_id:
-            return {"_cached": True}
-        return await fetch_codex_usage(account_id, db, state=state)
-
-    if not is_claude(account):  # Grok has no usage reader; its token is a marker
-        return {"_cached": True}
+        return await fetch_non_claude_usage(
+            account, account_id, db, allow_refresh=allow_refresh, state=state
+        )
 
     if token == account.get("access_token") and _primary_tokens_foreign(account):
         # The stored primary tokens belong to another account (#154i): their

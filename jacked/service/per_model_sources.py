@@ -214,3 +214,50 @@ def _legacy_seven_day_models(raw: dict, plan=None) -> list[dict]:
             }
         )
     return out
+
+
+def _antigravity_named_models(raw: dict, plan=None) -> list[dict]:
+    """Antigravity secondary model-group limits (e.g. ``Claude & GPT``)."""
+    from jacked.usage_plans import clean_label, model_window_seconds
+
+    if not isinstance(raw, dict) or raw.get("source") != "agy_usage":
+        return []
+    additional = raw.get("additional_rate_limits")
+    if not isinstance(additional, list):
+        return []
+
+    out: list[dict] = []
+    for entry in additional:
+        if not isinstance(entry, dict):
+            continue
+        rl = entry.get("rate_limit")
+        if not isinstance(rl, dict):
+            continue
+        sec = rl.get("secondary_window")
+        pri = rl.get("primary_window")
+        slot = "weekly"
+        window = sec if isinstance(sec, dict) else None
+        utilization = percent_reading(window.get("utilization")) if window else None
+        if utilization is None:
+            slot = "session"
+            window = pri if isinstance(pri, dict) else None
+            utilization = percent_reading(window.get("utilization")) if window else None
+        if utilization is None or window is None:
+            continue
+        raw_name = str(entry.get("limit_name") or entry.get("raw_name") or "").strip()
+        label = clean_label(raw_name)
+        if not label:
+            continue
+        key = raw_name.lower().replace("&", "and").replace(" ", "_")
+        out.append(
+            {
+                "key": key,
+                "label": label,
+                "utilization": utilization,
+                "resets_at": cache_reset_value(window.get("resets_at")),
+                "severity": None,
+                "is_active": False,
+                "window_seconds": model_window_seconds("antigravity", None, slot, plan),
+            }
+        )
+    return out

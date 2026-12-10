@@ -86,6 +86,7 @@ function _renderSinglePill(cfg) {
 const MANAGED_CLI_SIGNED_OUT = {
     codex: 'Signed out of Codex. Run `codex login`, then select Add Account > Codex.',
     grok: 'Signed out of Grok. Open the account menu and select Re-auth.',
+    antigravity: 'Signed out of Antigravity. Open the account menu and select Re-auth.',
 };
 
 /**
@@ -121,7 +122,8 @@ function _renderManagedCliPill(acct, name) {
 function renderTokenPills(acct) {
     const provider = acct.provider || 'claude';
     if (provider !== 'claude') {
-        return _renderManagedCliPill(acct, provider === 'codex' ? 'Codex' : (provider === 'grok' ? 'Grok' : provider));
+        const label = provider === 'codex' ? 'Codex' : (provider === 'grok' ? 'Grok' : (provider === 'antigravity' ? 'Antigravity' : provider));
+        return _renderManagedCliPill(acct, label);
     }
     // The token times from the absolute expiry times (utils.js accountTokenClock).
     const clock = accountTokenClock(acct);

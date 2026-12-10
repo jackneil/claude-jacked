@@ -18,6 +18,7 @@ from typing import Mapping, Optional
 CLAUDE = "claude"
 CODEX = "codex"
 GROK = "grok"
+ANTIGRAVITY = "antigravity"
 
 
 def provider_of(account: Optional[Mapping]) -> str:

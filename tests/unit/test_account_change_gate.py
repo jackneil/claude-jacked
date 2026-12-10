@@ -54,6 +54,10 @@ def side_effects(monkeypatch):
         lambda *a, **k: calls.append("codex-import") or {"id": 1, "email": "c@x.com"},
     )
     monkeypatch.setattr(
+        "jacked.antigravity.accounts.import_live_antigravity",
+        lambda *a, **k: calls.append("antigravity-import") or ({"id": 2, "email": "a@x.com"}, True),
+    )
+    monkeypatch.setattr(
         "jacked.api.routes.auth.refresh_account_token",
         lambda *a, **k: calls.append("refresh"),
     )
@@ -94,6 +98,7 @@ def _send(http, method, path):
 CASES = [
     ("POST", "/accounts/add?provider=codex"),
     ("POST", "/accounts/add?provider=grok"),
+    ("POST", "/accounts/add?provider=antigravity"),
     ("POST", "/accounts/{id}/reauth"),
     ("PATCH", "/accounts/{id}"),
     ("DELETE", "/accounts/{id}"),

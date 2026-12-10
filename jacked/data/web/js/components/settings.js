@@ -1593,19 +1593,6 @@ async function renderPluginsTab(container) {
         const data = await loadClaudeSettings();
         const plugins = data.plugins || [];
 
-        if (plugins.length === 0) {
-            container.innerHTML = `
-                <div class="mb-3">
-                    <p class="text-xs text-slate-500">Plugins from Claude Code's <code class="text-slate-300">enabledPlugins</code> in <code class="text-slate-300">~/.claude/settings.json</code>.</p>
-                </div>
-                <div class="flex flex-col items-center justify-center py-12 bg-slate-800/50 rounded-lg border border-slate-700/50">
-                    <div class="text-sm text-slate-400 mb-1">No plugins configured</div>
-                    <p class="text-xs text-slate-500">Add plugins via Claude Code or edit settings.json directly.</p>
-                </div>
-            `;
-            return;
-        }
-
         const cardsHtml = plugins.map(p => {
             const parts = p.name.split('@');
             const displayName = parts[0] || p.name;
@@ -1631,14 +1618,12 @@ async function renderPluginsTab(container) {
             `;
         }).join('');
 
-        container.innerHTML = `
-            <div class="mb-4">
-                <p class="text-xs text-slate-500">Claude Code plugins from <code class="text-slate-300">enabledPlugins</code> in <code class="text-slate-300">~/.claude/settings.json</code>. Restart Claude Code after changes.</p>
-            </div>
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                ${cardsHtml}
-            </div>
-        `;
+        const claudeSection = plugins.length === 0
+            ? `<div class="mb-3"><p class="text-xs text-slate-500">Plugins from Claude Code's <code class="text-slate-300">enabledPlugins</code> in <code class="text-slate-300">~/.claude/settings.json</code>.</p></div><div class="flex flex-col items-center justify-center py-8 bg-slate-800/50 rounded-lg border border-slate-700/50"><div class="text-sm text-slate-400 mb-1">No plugins configured</div><p class="text-xs text-slate-500">Add plugins via Claude Code or edit settings.json directly.</p></div>`
+            : `<div class="mb-4"><p class="text-xs text-slate-500">Claude Code plugins from <code class="text-slate-300">enabledPlugins</code> in <code class="text-slate-300">~/.claude/settings.json</code>. Restart Claude Code after changes.</p></div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${cardsHtml}</div>`;
+
+        container.innerHTML = `${claudeSection}<div id="antigravity-plugins-section" class="mt-6"></div>`;
+        if (typeof renderAntigravityPluginsSection === 'function') renderAntigravityPluginsSection(container.querySelector('#antigravity-plugins-section'));
 
         // Bind plugin toggles
         container.querySelectorAll('.claude-settings-toggle[data-plugin]').forEach(toggle => {

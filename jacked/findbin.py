@@ -407,6 +407,7 @@ def require_bin(name: str) -> str:
 # home directory, not in ~/.local/bin. Only that CLI is looked up there.
 _VENDOR_HOME_BINS: dict[str, tuple[str, ...]] = {
     "grok": (".grok", "bin"),  # the xAI Grok installer
+    "agy": (".agy", "bin"),  # the Antigravity CLI installer
 }
 
 
@@ -455,6 +456,7 @@ def fallback_candidates(name: str, *, home: str | None = None) -> list[str]:
         if local_app:
             candidates.append(os.path.join(local_app, "uv", "bin", target))
             candidates.append(os.path.join(local_app, "Programs", "claude", target))
+            candidates.append(os.path.join(local_app, "agy", "bin", target))
     # On Windows, os.access(path, os.X_OK) is not reliable: it can give False for
     # a good .exe file because of UAC, a security policy or a cloud or network
     # drive. There, a file that is there with an executable extension is enough.

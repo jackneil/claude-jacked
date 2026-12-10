@@ -76,6 +76,9 @@ async function startGrokReauthFlow(id, email) {
  */
 async function handleProviderLoginFinished(msg) {
     const result = (msg && msg.payload) || {};
+    if (result.provider === 'antigravity' && typeof handleAntigravityLoginFinished === 'function') {
+        return handleAntigravityLoginFinished(msg);
+    }
     if (result.provider !== 'grok') return;
     const slot = document.getElementById('oauth-flow-status');
     if (slot) slot.textContent = '';
