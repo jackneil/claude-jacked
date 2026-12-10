@@ -4,7 +4,9 @@ Usage: python -I build.py MANIFEST OUT_DIR [--target local] [--image-root DIR] [
 
 OUT_DIR must be a new or empty folder (one folder per round). The build
 validates the manifest (manifest.py), lints every label, copies each image
-into OUT_DIR/shots under a name it chooses, and writes OUT_DIR/index.html.
+into OUT_DIR/shots under a name it chooses, and writes OUT_DIR/index.html
+plus OUT_DIR/page.json (the files serve.py may serve and the fields wait.py
+checks).
 Manifest text goes into the page only as DATA, a JSON island with every "<"
 escaped; the page's script draws it with created nodes.
 """
@@ -23,6 +25,7 @@ import re  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
 from typing import Callable  # noqa: E402
 
+from answers import schema  # noqa: E402
 from manifest import ManifestError, labels, lint, validate  # noqa: E402
 from pages import Shots, compare_form_html, compare_screens, decide_items, form_html  # noqa: E402
 
@@ -133,7 +136,18 @@ def build(manifest_path: Path, out_dir: Path, options: Options = Options()) -> P
     shots.write(out_dir)
     target = out_dir / "index.html"
     target.write_text(page, encoding="utf-8", newline="\n")
+    _write_json(out_dir / "page.json", page_record(m, shots))
     return target
+
+
+def page_record(m: dict, shots: Shots) -> dict:
+    """What serve.py and wait.py read about the page: its key, round, files and fields."""
+    files = ["index.html", *(f"shots/{name}" for _, name in shots.copies)]
+    return {"key": m["key"], "round": m["round"], "shape": m["shape"], "files": files, "schema": schema(m)}
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=True) + "\n", encoding="utf-8", newline="\n")
 
 
 def _parser() -> argparse.ArgumentParser:

@@ -60,11 +60,16 @@ def test_the_doctests_pass():
     assert doctest.testmod(pages).attempted >= 4
 
 
-def test_build_help_runs_under_isolated_python():
-    proc = subprocess.run([sys.executable, "-I", str(SCRIPTS / "build.py"), "--help"],
+@pytest.mark.parametrize(("script", "word"), [
+    ("build.py", "--image-root"), ("serve.py", "--idle-minutes"), ("wait.py", "--after"),
+    ("answers.py", "check"), ("rounds.py", "set-target"),
+])
+def test_each_script_runs_under_isolated_python(script, word):
+    """-I leaves the script's folder off sys.path; each script puts it back."""
+    proc = subprocess.run([sys.executable, "-I", str(SCRIPTS / script), "--help"],
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
-    assert "MANIFEST" in proc.stdout and "--image-root" in proc.stdout
+    assert word in proc.stdout
 
 
 def test_the_page_has_one_form_and_one_submit_button(page):
