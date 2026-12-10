@@ -521,7 +521,7 @@ def _spawn_service_detached(host: str | None, port: int):
     from jacked.findbin import find_bin
     from jacked.service import CLAUDE_DIR
 
-    jacked_bin = find_bin("jacked") or sys.executable
+    jacked_bin = find_bin("jacked")
     CLAUDE_DIR.mkdir(parents=True, exist_ok=True)
     log_path = CLAUDE_DIR / "jacked-service.log"
     try:
@@ -549,7 +549,7 @@ def _spawn_service_detached(host: str | None, port: int):
             # DETACHED_PROCESS (no console at all) is correct and windowless.
             _console = getattr(_subprocess, "DETACHED_PROCESS", 0x00000008)
         else:
-            cmd = [jacked_bin, *svc_args]
+            cmd = [jacked_bin, *svc_args] if jacked_bin else [sys.executable, "-I", "-m", "jacked", *svc_args]
             # jacked.exe is the console trampoline: under DETACHED_PROCESS it
             # auto-allocates a visible console. CREATE_NO_WINDOW gives it a
             # hidden one so the fallback stays as windowless as the pythonw path.
@@ -572,7 +572,7 @@ def _spawn_service_detached(host: str | None, port: int):
             _subprocess.Popen(cmd, creationflags=_console, **_win_kwargs)
     else:
         _subprocess.Popen(
-            [jacked_bin, *svc_args],
+            [jacked_bin, *svc_args] if jacked_bin else [sys.executable, "-I", "-m", "jacked", *svc_args],
             stdin=_subprocess.DEVNULL,
             stdout=log_fh,
             stderr=log_fh,

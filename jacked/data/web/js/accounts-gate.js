@@ -79,6 +79,7 @@ function _patchTimeValues(content, markup) {
 
 /** Forget the accounts gate: the next accounts write is a full write. */
 function forgetAccountsView() {
+    if (typeof closeAccountMenu === 'function') closeAccountMenu();
     _accountsGate.markup = null;
     _accountsGate.boundaries = null;
     if (_accountsGate.timer !== null) {

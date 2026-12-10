@@ -352,15 +352,15 @@ _TOOL_INSTALL_HINTS = {
 
 
 def _verify_service_block(port: int) -> str:
-    """Batch line that polls ``/api/version`` for up to 20s. Exit 0 = healthy."""
+    """Batch line polling ``/api/version`` (with ``/api/health`` fallback) for up to 20s."""
     return (
         'powershell -NoProfile -Command "for ($i=0;$i -lt '
         f"{int(VERIFY_TIMEOUT_SECONDS / POLL_INTERVAL_SECONDS)};$i++)"
         "{try{$r=Invoke-WebRequest -UseBasicParsing "
-        f"http://127.0.0.1:{port}/api/version"
-        " -TimeoutSec 1 -ErrorAction Stop; if($r.StatusCode -eq 200){exit 0}}catch{}"
-        f'Start-Sleep -Milliseconds {int(POLL_INTERVAL_SECONDS * 1000)}'
-        '} exit 1"\r\n'
+        f"http://127.0.0.1:{port}/api/version -TimeoutSec 5 -ErrorAction Stop;"
+        "if($r.StatusCode -eq 200){exit 0}}catch{try{$h=Invoke-WebRequest -UseBasicParsing "
+        f"http://127.0.0.1:{port}/api/health -TimeoutSec 2 -ErrorAction Stop;"
+        f'if($h.StatusCode -eq 200){{exit 0}}}}catch{{}}}}Start-Sleep -Milliseconds {int(POLL_INTERVAL_SECONDS * 1000)}}} exit 1"\r\n'
     )
 
 

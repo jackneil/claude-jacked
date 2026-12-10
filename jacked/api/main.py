@@ -448,9 +448,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:  # noqa: BLE001 - shutdown must continue
         logger.warning("Upgrade cancellation failed: %s", type(e).__name__)
 
-    # Shutdown: cancel background tasks. Use the CURRENT active_poll_task
-    # from app.state — the watchdog may have respawned it during the run,
-    # so the local `active_poll_task` reference can be stale.
+    # Cancel watchdog BEFORE active_poll_task so a dying poll task cannot respawn during shutdown.
     tasks_to_cancel = [
         refresh_task,
         session_watch_task,
@@ -459,8 +457,8 @@ async def lifespan(app: FastAPI):
         accounts_watch_task,
         sweeper_task,
         heal_task,
-        getattr(app.state, "active_poll_task", active_poll_task),
         active_poll_watchdog_task,
+        getattr(app.state, "active_poll_task", active_poll_task),
         full_sweep_task,
         all_accounts_refresh_task,
         stuck_checking_task,
@@ -475,10 +473,11 @@ async def lifespan(app: FastAPI):
         except asyncio.CancelledError:
             pass
         except Exception as e:  # noqa: BLE001 - shutdown must continue
-            # A task that died earlier re-raises here. Keep draining so the
-            # watchdog stop, log detach and DB close below still run.
             logger.warning("Background task failed before shutdown: %s", type(e).__name__)
 
+    from jacked.web.oauth import cancel_active_flows
+
+    await cancel_active_flows()
     serve_lifespan.stop_watch()
 
     # Let an identity watcher check that is mid-write finish, so a restart
@@ -506,26 +505,24 @@ async def lifespan(app: FastAPI):
 
 
 async def _close_loop_db_connection(app) -> None:
-    """Close the jacked.db connection that the event-loop thread holds.
-
-    ``Database`` connections are thread-local, and ``Database.close()``
-    closes only the CALLING thread's connection. The one this shutdown must
-    close is any one the loop thread opened (none today: the lifespan builds
-    the Database in a worker and every query runs off the loop, but a stray
-    loop-thread connection must still be closed). So detach it here, on the
-    loop thread, and close it in a worker: closing the last WAL connection
-    checkpoints, which is disk I/O. Never raises.
-    """
-    db = getattr(app.state, "db", None)
-    if db is None:
-        return
-    conn = db.detach_connection()
-    if conn is None:
-        return
-    try:
-        await asyncio.to_thread(conn.close)
-    except Exception:
-        pass
+    """Close any loop-thread jacked.db/analytics_db connections cleanly off-loop."""
+    for attr in ("db", "analytics_db"):
+        store = getattr(app.state, attr, None)
+        if store is None:
+            continue
+        if hasattr(store, "detach_connection"):
+            conn = store.detach_connection()
+        else:
+            local = getattr(store, "_local", None)
+            conn = getattr(local, "connection", None)
+            if conn is not None:
+                local.connection = None
+        if conn is not None:
+            try:
+                await asyncio.to_thread(conn.close)
+            except Exception:
+                pass
+    app.state.analytics_db = None
 
 
 app = FastAPI(

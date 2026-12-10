@@ -28,12 +28,23 @@ let _srvNewCount = 0;
 let _srvActiveFilter = 'ALL';
 let _srvEntryCount = 0;
 let _srvLoadingInitial = false;
+let _srvPendingEntries = [];
+let _srvRafId = null;
+
+function _srvResetPending() {
+    if (_srvRafId !== null) {
+        cancelAnimationFrame(_srvRafId);
+        _srvRafId = null;
+    }
+    _srvPendingEntries = [];
+}
 
 // ---------------------------------------------------------------------------
 // Renderer (called from logs.js renderSubTab)
 // ---------------------------------------------------------------------------
 
 function renderServerLogs(container) {
+    _srvResetPending();
     _srvPaused = false;
     _srvNewCount = 0;
     _srvEntryCount = 0;
@@ -125,6 +136,39 @@ async function _srvLoadInitial() {
 // WebSocket handler (called from websocket.js event bus)
 // ---------------------------------------------------------------------------
 
+function _srvFlushPending() {
+    _srvRafId = null;
+    const entries = _srvPendingEntries;
+    _srvPendingEntries = [];
+    if (!entries.length) return;
+    const output = document.getElementById('srv-log-output');
+    if (!output || !output.isConnected) return;
+
+    if (_srvEntryCount === 0) {
+        const placeholder = output.querySelector('.text-slate-600');
+        if (placeholder) output.textContent = '';
+    }
+
+    const countBefore = output.children.length;
+    const frag = document.createDocumentFragment();
+    for (const entry of entries) {
+        frag.appendChild(_srvCreateLine(entry));
+    }
+    output.appendChild(frag);
+
+    while (output.children.length > _SRV_MAX_DOM_ENTRIES) {
+        output.removeChild(output.firstChild);
+    }
+    _srvEntryCount = output.children.length;
+
+    if (_srvPaused) {
+        _srvNewCount += Math.max(0, output.children.length - countBefore);
+        _srvUpdateBadge();
+    } else {
+        _srvScrollToBottom(output);
+    }
+}
+
 function _srvHandleWsEntries(entries) {
     if (!Array.isArray(entries) || entries.length === 0) return;
     // Skip WS entries while initial fetch is in-flight to prevent race
@@ -132,34 +176,13 @@ function _srvHandleWsEntries(entries) {
     const output = document.getElementById('srv-log-output');
     if (!output) return;
 
-    // Clear placeholder if present
-    if (_srvEntryCount === 0) {
-        const placeholder = output.querySelector('.text-slate-600');
-        if (placeholder) output.textContent = '';
+    for (const entry of entries) _srvPendingEntries.push(entry);
+    if (_srvPendingEntries.length > _SRV_MAX_DOM_ENTRIES) {
+        _srvPendingEntries.splice(0, _srvPendingEntries.length - _SRV_MAX_DOM_ENTRIES);
     }
-
-    requestAnimationFrame(() => {
-        const countBefore = output.children.length;
-        const frag = document.createDocumentFragment();
-        for (const entry of entries) {
-            frag.appendChild(_srvCreateLine(entry));
-        }
-        output.appendChild(frag);
-
-        // DOM trimming
-        while (output.children.length > _SRV_MAX_DOM_ENTRIES) {
-            output.removeChild(output.firstChild);
-        }
-        _srvEntryCount = output.children.length;
-
-        if (_srvPaused) {
-            // Count actual new entries (after trim), not raw batch size
-            _srvNewCount += Math.max(0, output.children.length - countBefore);
-            _srvUpdateBadge();
-        } else {
-            _srvScrollToBottom(output);
-        }
-    });
+    if (_srvRafId === null) {
+        _srvRafId = requestAnimationFrame(_srvFlushPending);
+    }
 }
 
 // ---------------------------------------------------------------------------

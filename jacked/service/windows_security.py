@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ _CONTAINER_INHERIT_ACE = 0x02
 _FILE_ALL_ACCESS = 0x001F01FF
 
 
+@cache
 def _windows_types():
     import ctypes
     from ctypes import wintypes
@@ -226,9 +228,9 @@ def _configure_named_security_api(advapi32) -> None:
     advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
 
 
+@cache
 def windows_libraries() -> WindowsApi:
     """Return Win32 libraries with pointer-safe 64-bit signatures."""
-
     import ctypes
 
     by_handle_type, acl_size_type, access_ace_type = _windows_types()
@@ -415,7 +417,6 @@ def _descriptor_security(
 
 def inspect_windows_path(path: Path) -> WindowsPathSecurity:
     """Inspect type, reparse state, owner, and exact DACL through one handle."""
-
     import ctypes
 
     api = windows_libraries()
@@ -455,7 +456,6 @@ def _set_named_security(path: Path, api: WindowsApi, dacl: Any, owner: Any) -> N
 
 def secure_windows_path(path: Path) -> None:
     """Apply and verify current-user ownership and a protected private DACL."""
-
     import ctypes
     from ctypes import wintypes
 

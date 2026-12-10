@@ -207,22 +207,32 @@ def generate_pkce() -> tuple[str, str]:
 # Flow manager — tracks in-flight OAuth flows by flow_id
 # ---------------------------------------------------------------------------
 
-# Global dict of active flows: flow_id -> OAuthFlow
 _active_flows: dict[str, "OAuthFlow"] = {}
+_flow_tasks: set[asyncio.Task] = set()
+
+
+def _spawn_flow_task(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _flow_tasks.add(task)
+    task.add_done_callback(_flow_tasks.discard)
+    return task
+
+
+async def cancel_active_flows() -> None:
+    """Cancel tracked OAuth background tasks and drop flows on shutdown."""
+    for task in list(_flow_tasks):
+        task.cancel()
+    for task in list(_flow_tasks):
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+    _flow_tasks.clear()
+    _active_flows.clear()
 
 
 def reset_locks() -> None:
-    """Clear in-flight OAuth flows on lifespan startup.
-
-    Each OAuthFlow owns an ``asyncio.Event`` bound to the loop that
-    created it (``OAuthFlow.__init__``). When the tray restarts uvicorn
-    in a fresh thread/loop, any mid-OAuth flow's Event is stranded on
-    the dead loop — a later ``await event.wait()`` would raise. Users
-    who clicked Restart mid-OAuth already lost their flow; drop the
-    stale entries so a fresh attempt starts clean. Log the count so
-    on-call can correlate "PKCE callback returned 'flow not found'"
-    complaints with a tray restart.
-    """
+    """Clear in-flight OAuth flows on lifespan startup."""
     stranded = len(_active_flows)
     if stranded:
         logger.warning(
@@ -230,6 +240,7 @@ def reset_locks() -> None:
             stranded, list(_active_flows.keys()),
         )
     _active_flows.clear()
+    _flow_tasks.clear()
 
 
 def get_flow(flow_id: str) -> Optional["OAuthFlow"]:
@@ -287,16 +298,10 @@ class OAuthFlow:
         self.db = db
         self.purpose = purpose  # "primary" | "claude_code"
         self._target_account_id = target_account_id
-        # Re-auth flows know whose account they are for. That identity drives
-        # the login_hint/orgUUID params and the per-account browser profile.
-        # start() loads the row in a worker thread: the constructor runs on
-        # the event loop (it creates asyncio objects), so it reads no DB.
+        # Loaded in start() off the event loop; manual mode skips local server/browser.
         self._target_account: Optional[dict] = None
         self._browser_mode: Optional[str] = None
         self._browser_name: Optional[str] = None
-        # Manual mode (remote dashboards): no local callback server, no local
-        # browser. The user opens the auth link themselves and pastes the code
-        # that Anthropic's code page shows.
         self.manual = manual
         self._allow_credential_activation = allow_credential_activation
         self.flow_id = secrets.token_urlsafe(16)
@@ -401,14 +406,10 @@ class OAuthFlow:
         self._verifier, challenge = generate_pkce()
         self._state = secrets.token_urlsafe(32)
 
-        # Register this flow globally
-        _active_flows[self.flow_id] = self
-
         runner: Optional[web.AppRunner] = None
         if self.manual:
             self._redirect_uri = MANUAL_REDIRECT_URI
         else:
-            # Start callback server
             app = web.Application()
             app.router.add_get("/callback", self._handle_callback)
             runner = web.AppRunner(app)
@@ -446,17 +447,14 @@ class OAuthFlow:
         }
         params.update(identity_hint_params(self._target_account))
         self._auth_url = f"{AUTH_URL}?{urlencode(params)}"
+        _active_flows[self.flow_id] = self
 
         if self.manual:
             logger.info(
                 f"Manual OAuth flow started (remote dashboard, purpose={self.purpose})"
             )
-            # Expire the flow ourselves — there is no callback server whose
-            # _wait_for_callback would do it.
-            asyncio.create_task(self._expire_manual_flow())
+            _spawn_flow_task(self._expire_manual_flow())
         else:
-            # Best-effort: a headless server must not kill the flow — the
-            # frontend renders the auth link either way.
             try:
                 from jacked.web.browser_launch import open_auth_url
 
@@ -472,8 +470,7 @@ class OAuthFlow:
             except Exception as e:
                 logger.warning("Could not open a local browser for OAuth: %s", describe(e))
 
-            # Wait for callback in background — don't block the API response
-            asyncio.create_task(self._wait_for_callback(runner))
+            _spawn_flow_task(self._wait_for_callback(runner))
 
         return {
             "flow_id": self.flow_id,
@@ -532,31 +529,34 @@ class OAuthFlow:
             }
         return self.get_status()
 
-    async def _expire_manual_flow(self) -> None:
-        """Expire a manual flow, mirroring _wait_for_callback's cleanup."""
+    async def _finish_flow_wait(self, runner: Optional[web.AppRunner] = None) -> None:
+        """Wait for flow completion or expiry, then clean up without sleeping on cancel."""
+        cancelled = False
+        timeout = MANUAL_TIMEOUT_SECONDS if runner is None else BROWSER_TIMEOUT_SECONDS
         try:
-            await asyncio.wait_for(self._event.wait(), timeout=MANUAL_TIMEOUT_SECONDS)
+            await asyncio.wait_for(self._event.wait(), timeout=timeout)
         except asyncio.TimeoutError:
-            if self._status == "pending":
+            if runner is not None or self._status == "pending":
                 self._status = "not_found"
-                self._error = "OAuth flow timed out (10 minutes)"
+                mins = "10" if runner is None else "2"
+                self._error = f"OAuth flow timed out ({mins} minutes)"
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         finally:
-            # Keep the verdict pollable for a while before forgetting the flow
-            await asyncio.sleep(FLOW_RETENTION_SECONDS)
-            _active_flows.pop(self.flow_id, None)
+            try:
+                if runner is not None:
+                    await runner.cleanup()
+                if not cancelled:
+                    await asyncio.sleep(FLOW_RETENTION_SECONDS)
+            finally:
+                _active_flows.pop(self.flow_id, None)
+
+    async def _expire_manual_flow(self) -> None:
+        await self._finish_flow_wait()
 
     async def _wait_for_callback(self, runner: web.AppRunner) -> None:
-        """Wait for the callback, then clean up the server."""
-        try:
-            await asyncio.wait_for(self._event.wait(), timeout=BROWSER_TIMEOUT_SECONDS)
-        except asyncio.TimeoutError:
-            self._status = "not_found"
-            self._error = "OAuth flow timed out (2 minutes)"
-        finally:
-            await runner.cleanup()
-            # Keep the verdict pollable for a while before forgetting the flow
-            await asyncio.sleep(FLOW_RETENTION_SECONDS)
-            _active_flows.pop(self.flow_id, None)
+        await self._finish_flow_wait(runner)
 
     async def _handle_callback(self, request: web.Request) -> web.Response:
         """Handle the OAuth callback from Anthropic."""

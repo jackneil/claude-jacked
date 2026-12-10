@@ -585,3 +585,33 @@ def test_swap_lock_holder_never_removes_a_lock_another_process_took(tmp_path):
         assert acquired is True
         (lock_dir / "pid").write_text("999999")
     assert lock_dir.exists()
+
+
+def test_launch_codex_on_windows_uses_subprocess_run_not_execvpe(tmp_path, db, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    base = tmp_path / ".codex"
+    acct = _active_codex(db, base)
+    spaced_cmd = str(tmp_path / "Alice Smith" / "npm" / "codex.cmd")
+    ran = []
+
+    monkeypatch.setattr(sw.sys, "platform", "win32")
+    monkeypatch.setattr("jacked._findbin_paths.sys.platform", "win32")
+    monkeypatch.setattr("jacked._findbin_paths.system_program", lambda n: f"C:\\Windows\\System32\\{n}.exe")
+
+    def fake_run(argv, **kwargs):
+        ran.append((argv, kwargs.get("env", {})))
+        return SimpleNamespace(returncode=0)
+
+    with patch.object(sw.subprocess, "run", side_effect=fake_run), \
+            patch.object(sw.os, "execvpe", side_effect=AssertionError("os.execvpe must not be called on win32")):
+        try:
+            sw.launch_codex(acct["id"], ["--model", "o3"], base=base, env={"PATH": ""}, codex_bin=spaced_cmd)
+            assert False, "expected SystemExit"
+        except SystemExit as exc:
+            assert exc.code == 0
+
+    assert len(ran) == 1
+    assert ran[0][0] == ["C:\\Windows\\System32\\cmd.exe", "/d", "/c", spaced_cmd, "--model", "o3"]
+    assert ran[0][1]["CODEX_HOME"] == str(sw.codex_account_home(acct["id"], base))

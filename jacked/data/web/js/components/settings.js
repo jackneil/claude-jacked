@@ -2322,8 +2322,9 @@ async function _loadRawEditor() {
         const jsonStr = JSON.stringify(data.content, null, 2);
         textarea.value = jsonStr;
         textarea.dataset.original = jsonStr;
+        if (textarea.dataset.rawBound) return;
+        textarea.dataset.rawBound = '1';
 
-        // Input validation
         textarea.addEventListener('input', () => {
             const changed = textarea.value !== textarea.dataset.original;
             statusEl.textContent = changed ? 'Unsaved changes' : '';
@@ -2338,7 +2339,6 @@ async function _loadRawEditor() {
             }
         });
 
-        // Save
         saveBtn.addEventListener('click', async () => {
             try {
                 const parsed = JSON.parse(textarea.value);

@@ -119,7 +119,9 @@ def _activate_handoff(
         )
         if native.ok or ready.ok:
             return ready
-    if previous.supervisor != SupervisorKind.MANUAL.value:
+    if previous.supervisor != SupervisorKind.MANUAL.value and (
+        native.action == "refused" or _timed_out(native.reason)
+    ):
         return SupervisorAction(
             False,
             "refused",
@@ -131,12 +133,19 @@ def _activate_handoff(
     spawned = spawn_exact_service(manual, environment=environment)
     if not spawned.ok:
         return spawned
-    return _await_ready_generation(
+    ready = _await_ready_generation(
         paths,
         manual.generation,
         previous_instance=previous.instance_id,
         timeout=previous.timeout,
     )
+    if ready.ok and previous.supervisor != SupervisorKind.MANUAL.value:
+        return SupervisorAction(
+            True,
+            "handoff",
+            f"new generation is ready (manual fallback: {native.reason})",
+        )
+    return ready
 
 
 def handoff_owned_service(

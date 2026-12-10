@@ -26,9 +26,10 @@ from jacked.antigravity.store import (
     read_live_token_raw,
     write_live_token_raw,
 )
-from jacked.findbin import find_bin
+from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
 from jacked.providers import ANTIGRAVITY, provider_of
 from jacked.public_errors import PublicError
+from jacked.winproc import NO_WINDOW
 
 logger = logging.getLogger("jacked.antigravity.accounts")
 
@@ -115,15 +116,16 @@ def probe_agy_login_status(
     agy_bin = find_bin("agy")
     if not agy_bin:
         return None
-    proc_env = build_isolated_env(home, env)
+    proc_env = build_cli_env(agy_bin, build_isolated_env(home, env))
     try:
         proc = subprocess.run(
-            [agy_bin, "login", "--status"],
+            cli_exec_argv(agy_bin, "login", "--status"),
             env=proc_env,
             capture_output=True,
             text=True,
             timeout=timeout,
             check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return None

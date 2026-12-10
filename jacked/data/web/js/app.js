@@ -128,15 +128,21 @@ async function renderRoute(route) {
     // Clean up any active OAuth polling when the user leaves a route. A
     // render of the route that is open keeps the flow: drawAccountsView()
     // carries its banner across a rebuild.
-    if (routeChanged && window.jackedState.flowPolling) {
-        clearInterval(window.jackedState.flowPolling);
-        window.jackedState.flowPolling = null;
+    if (routeChanged) {
+        if (typeof window.jackedState._cancelOAuthFlow === 'function') {
+            window.jackedState._cancelOAuthFlow();
+        } else if (window.jackedState.flowPolling) {
+            clearInterval(window.jackedState.flowPolling);
+            window.jackedState.flowPolling = null;
+        }
         window.jackedState._accountActionInFlight = false;
     }
 
     window.jackedState.activeRoute = route;
     // A write for another route clears the accounts gate.
     if (route !== 'accounts') forgetAccountsView();
+    if (route !== 'logs' && typeof _srvResetPending === 'function') _srvResetPending();
+    if (route !== 'analytics' && typeof destroyUsageTrendsChart === 'function') destroyUsageTrendsChart();
     updateNavHighlight(route);
 
     // Save active tab to localStorage

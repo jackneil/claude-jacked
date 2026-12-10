@@ -9,7 +9,8 @@ from typing import Any
 
 from jacked.antigravity.store import antigravity_root
 from jacked.codex._fsutil import _atomic_write_text, _is_safe_name
-from jacked.findbin import find_bin
+from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
+from jacked.winproc import NO_WINDOW
 
 _MANIFEST_REL_PATHS = (
     "plugin.json",
@@ -116,11 +117,13 @@ def _cli_plugins_list(timeout: float = 10.0) -> list[dict[str, Any]] | None:
         return None
     try:
         proc = subprocess.run(
-            [agy_bin, "plugin", "list", "--json"],
+            cli_exec_argv(agy_bin, "plugin", "list", "--json"),
+            env=build_cli_env(agy_bin),
             capture_output=True,
             text=True,
             timeout=timeout,
             check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -206,15 +209,20 @@ def set_antigravity_plugin_enabled(
 
     if agy_bin and (clean_name in plugins_map or _cli_plugins_list() is not None):
         subcmd = "enable" if enabled else "disable"
-        proc = subprocess.run(
-            [agy_bin, "plugin", subcmd, clean_name],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        if proc.returncode == 0:
-            return {"ok": True, "id": clean_name, "enabled": enabled, "via": "cli"}
+        try:
+            proc = subprocess.run(
+                cli_exec_argv(agy_bin, "plugin", subcmd, clean_name),
+                env=build_cli_env(agy_bin),
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+                creationflags=NO_WINDOW,
+            )
+            if proc.returncode == 0:
+                return {"ok": True, "id": clean_name, "enabled": enabled, "via": "cli"}
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     if clean_name not in plugins_map:
         raise KeyError(f"Antigravity plugin '{clean_name}' not found")
@@ -239,11 +247,13 @@ def import_claude_plugins(*, dry_run: bool = False) -> dict[str, Any]:
         return {"ok": True, "dry_run": True, "command": f"{agy_bin} plugin import claude", "output": ""}
     try:
         proc = subprocess.run(
-            [agy_bin, "plugin", "import", "claude"],
+            cli_exec_argv(agy_bin, "plugin", "import", "claude"),
+            env=build_cli_env(agy_bin),
             capture_output=True,
             text=True,
             timeout=30,
             check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "error": f"Failed to run agy plugin import: {type(exc).__name__}", "output": ""}

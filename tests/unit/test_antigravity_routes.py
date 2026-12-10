@@ -123,3 +123,52 @@ def test_antigravity_plugins_routes_and_remote_write_gate(client_and_db):
     remote = TestClient(app, client=("192.168.1.99", 5000))
     assert remote.post("/api/antigravity/plugins/pj-demo/toggle", json={"enabled": True}).status_code == 403
     assert remote.post("/api/antigravity/plugins/import-claude").status_code == 403
+
+
+def test_add_antigravity_and_codex_schedule_initial_usage_fetch_and_broadcast(client_and_db):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from jacked.api.antigravity_accounts import _fetch_and_broadcast_usage
+
+    app, db = client_and_db
+    broadcasts = []
+
+    class _FakeWS:
+        async def broadcast(self, topic, payload):
+            broadcasts.append((topic, payload))
+
+    app.state.ws_registry = _FakeWS()
+    row = db.create_account(
+        email="codex@example.com",
+        access_token="at",
+        expires_at=9999999999,
+        refresh_token="rt",
+        provider="codex",
+    )
+
+    with patch("jacked.web.auth.fetch_usage", new=AsyncMock(return_value={"five_hour": {"utilization": 12.0}})):
+        asyncio.run(_fetch_and_broadcast_usage(app, db, row["id"]))
+
+    assert len(broadcasts) == 1
+    assert broadcasts[0][0] == "usage_poll_updated"
+    assert broadcasts[0][1]["account_id"] == row["id"]
+
+    # Errors in fetch_usage are logged/swallowed without raising.
+    with patch("jacked.web.auth.fetch_usage", new=AsyncMock(side_effect=RuntimeError("boom"))):
+        asyncio.run(_fetch_and_broadcast_usage(app, db, row["id"]))
+
+    # Route calls schedule_initial_usage_fetch on add_antigravity and add_codex.
+    tok = json.dumps({"access_token": "at3", "refresh_token": "rt3", "email": "u3@gmail.com"})
+    agy_store.write_live_token_raw(tok)
+    local = TestClient(app)
+    with patch("jacked.api.antigravity_accounts.schedule_initial_usage_fetch") as sched:
+        res_agy = local.post("/api/auth/accounts/add?provider=antigravity")
+        assert res_agy.status_code == 200
+        assert sched.called
+
+    with patch("jacked.codex.accounts.add_codex_account", return_value={"id": row["id"], "email": "codex@example.com"}), \
+            patch("jacked.api.antigravity_accounts.schedule_initial_usage_fetch") as sched_codex:
+        res_codex = local.post("/api/auth/accounts/add?provider=codex")
+        assert res_codex.status_code == 200
+        assert sched_codex.called

@@ -744,3 +744,129 @@ def test_a_vendor_bin_is_only_searched_for_its_own_cli(tmp_path):
     exe.chmod(0o755)
     with patch("jacked.findbin.shutil.which", return_value=None):
         assert find_bin("codex", home=str(tmp_path)) is None
+
+
+def test_windows_finds_codex_desktop_and_prefers_exe_over_npm_cmd(tmp_path, monkeypatch):
+    import jacked.findbin as fb
+
+    home = tmp_path / "home"
+    npm_cmd = home / "AppData" / "Roaming" / "npm" / "codex.cmd"
+    npm_cmd.parent.mkdir(parents=True)
+    npm_cmd.write_text("@echo off\n", encoding="utf-8")
+
+    monkeypatch.setattr(fb.sys, "platform", "win32")
+    monkeypatch.setattr(fb, "_fallback_refusal", lambda _path: None)
+    monkeypatch.setattr(fb.shutil, "which", lambda *a, **k: None)
+
+    # Finds npm .cmd shim when desktop .exe is absent.
+    assert find_bin("codex", home=str(home)) == str(npm_cmd)
+
+    # Prefers OpenAI Codex desktop .exe over npm .cmd when both exist.
+    desktop_exe = (
+        home / "AppData" / "Local" / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
+    )
+    desktop_exe.parent.mkdir(parents=True)
+    desktop_exe.write_text("exe", encoding="utf-8")
+    assert find_bin("codex", home=str(home)) == str(desktop_exe)
+
+
+def test_windows_home_override_does_not_leak_host_localappdata(tmp_path, monkeypatch):
+    import jacked.findbin as fb
+
+    host_local = tmp_path / "host_local"
+    leaked = host_local / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
+    leaked.parent.mkdir(parents=True)
+    leaked.write_text("exe", encoding="utf-8")
+
+    isolated_home = tmp_path / "isolated"
+    isolated_home.mkdir()
+
+    monkeypatch.setattr(fb.sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(host_local))
+    monkeypatch.setattr(fb, "_fallback_refusal", lambda _path: None)
+    monkeypatch.setattr(fb.shutil, "which", lambda *a, **k: None)
+
+    assert find_bin("codex", home=str(isolated_home)) is None
+
+
+def test_posix_nvm_picks_newest_version_and_macos_codex_app(tmp_path, monkeypatch):
+    import jacked._findbin_paths as fp
+    import jacked.findbin as fb
+
+    home = tmp_path / "home"
+    old_bin = home / ".nvm" / "versions" / "node" / "v18.19.0" / "bin"
+    new_bin = home / ".nvm" / "versions" / "node" / "v22.5.0" / "bin"
+    old_bin.mkdir(parents=True)
+    new_bin.mkdir(parents=True)
+    (old_bin / "codex").write_text("#!/bin/sh\n")
+    (old_bin / "codex").chmod(0o755)
+    (new_bin / "codex").write_text("#!/bin/sh\n")
+    (new_bin / "codex").chmod(0o755)
+
+    candidates = [
+        Path(p)
+        for p in fp.candidate_paths(
+            "codex",
+            home=str(home),
+            home_explicit=True,
+            platform="darwin",
+        )
+    ]
+    assert new_bin / "codex" in candidates
+
+    # Verify ordering puts v22.5.0 ahead of v18.19.0 even before filtering nonexistent paths.
+    nvm_dirs = [Path(p) for p in fp.nvm_node_bin_dirs(str(home / ".nvm" / "versions" / "node"), is_win=False)]
+    assert nvm_dirs == [new_bin, old_bin]
+
+    # macOS system /Applications/Codex.app path is probed when home_explicit=False, skipped when True
+    sys_app = os.path.normpath(os.path.join("/Applications", "Codex.app", "Contents", "Resources", "codex"))
+    with patch("jacked._findbin_paths.os.path.isfile", side_effect=lambda p: p == sys_app), \
+            patch("jacked._findbin_paths.os.access", side_effect=lambda p, m: p == sys_app):
+        assert fp.candidate_paths(
+            "codex",
+            home=str(home),
+            home_explicit=False,
+            platform="darwin",
+        ) == [sys_app]
+        assert fp.candidate_paths(
+            "codex",
+            home=str(home),
+            home_explicit=True,
+            platform="darwin",
+        ) == []
+
+    # Sanity check via find_bin when trusted.
+    monkeypatch.setattr(fb.sys, "platform", "darwin")
+    monkeypatch.setattr(fb, "_fallback_refusal", lambda _path: None)
+    monkeypatch.setattr(fb.shutil, "which", lambda *a, **k: None)
+    assert find_bin("codex", home=str(home)) == str(new_bin / "codex")
+
+
+def test_build_cli_env_and_cli_exec_argv(tmp_path, monkeypatch):
+    import jacked._findbin_paths as fp
+    import jacked.findbin as fb
+
+    bin_dir = tmp_path / "npm"
+    node_dir = tmp_path / "nodejs"
+    bin_dir.mkdir()
+    node_dir.mkdir()
+    node_bin = node_dir / ("node.exe" if sys.platform == "win32" else "node")
+    node_bin.write_text("node")
+    codex_cmd = bin_dir / "codex.cmd"
+    codex_cmd.write_text("@echo off\n")
+
+    monkeypatch.setattr(fb, "find_bin", lambda name, **k: str(node_bin) if name == "node" else None)
+    env = fb.build_cli_env(str(codex_cmd), {"PATH": f"{bin_dir}{os.pathsep}/usr/bin"})
+    parts = env["PATH"].split(os.pathsep)
+    assert parts[0] == str(bin_dir)
+    assert parts.count(str(bin_dir)) == 1
+    assert str(node_dir) in parts
+
+    monkeypatch.setattr(fp.sys, "platform", "win32")
+    monkeypatch.setattr(fp, "system_program", lambda n: f"C:\\Windows\\System32\\{n}.exe")
+    argv = fb.cli_exec_argv(str(codex_cmd), "app-server")
+    assert argv == ["C:\\Windows\\System32\\cmd.exe", "/d", "/c", str(codex_cmd), "app-server"]
+    assert fb.cli_exec_argv(str(tmp_path / "codex.exe"), "app-server") == [
+        str(tmp_path / "codex.exe"),
+        "app-server",
+    ]

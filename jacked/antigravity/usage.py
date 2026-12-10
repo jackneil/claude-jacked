@@ -11,8 +11,9 @@ from typing import Any
 from jacked.antigravity.accounts import live_antigravity_account_id
 from jacked.antigravity.credentials import token_fingerprint
 from jacked.antigravity.store import read_live_token_raw
-from jacked.findbin import find_bin
+from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
 from jacked.providers import ANTIGRAVITY, provider_of
+from jacked.winproc import NO_WINDOW
 
 logger = logging.getLogger("jacked.antigravity.usage")
 
@@ -148,11 +149,13 @@ def normalize_antigravity_usage(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _run_agy_usage(agy_bin: str, timeout: float) -> dict[str, Any]:
     proc = subprocess.run(
-        [agy_bin, "usage", "--json"],
+        cli_exec_argv(agy_bin, "usage", "--json"),
+        env=build_cli_env(agy_bin),
         capture_output=True,
         text=True,
         timeout=timeout,
         check=False,
+        creationflags=NO_WINDOW,
     )
     if proc.returncode != 0:
         raise RuntimeError(f"agy usage exited {proc.returncode}")

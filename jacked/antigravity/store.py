@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+from functools import cache
 import logging
 import os
 import subprocess
@@ -74,6 +75,7 @@ def _decode_macos_secret(raw: str) -> str:
     return text
 
 
+@cache
 def _win32_cred_types():
     from ctypes import wintypes
 

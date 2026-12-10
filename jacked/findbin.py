@@ -44,6 +44,11 @@ import stat
 import sys
 from pathlib import Path
 
+from jacked._findbin_paths import (
+    build_cli_env as _build_cli_env,
+    candidate_paths,
+    cli_exec_argv as cli_exec_argv,
+)
 from jacked.findbin_acl import _acl_or
 
 logger = logging.getLogger(__name__)
@@ -403,14 +408,6 @@ def require_bin(name: str) -> str:
     return found
 
 
-# A CLI whose own installer puts its launcher under a vendor directory in the
-# home directory, not in ~/.local/bin. Only that CLI is looked up there.
-_VENDOR_HOME_BINS: dict[str, tuple[str, ...]] = {
-    "grok": (".grok", "bin"),  # the xAI Grok installer
-    "agy": (".agy", "bin"),  # the Antigravity CLI installer
-}
-
-
 def find_on_path(name: str) -> str | None:
     """Find a binary by name on PATH only: the first step of :func:`find_bin`.
 
@@ -421,7 +418,6 @@ def find_on_path(name: str) -> str | None:
         return None
     found = shutil.which(name)
     if found and _is_unlisted_cwd_hit(found):
-        # Values-free: the name is a fixed command name.
         logger.debug("find_bin: skipped a %s in the current folder, which is not on PATH", name)
         found = _which_on_path(name)
     return found or None
@@ -431,36 +427,23 @@ def fallback_candidates(name: str, *, home: str | None = None) -> list[str]:
     """The off-PATH files of :func:`find_bin` that are there, in its order, before its trust check."""
     if not _is_bare_name(name):
         return []
-    is_win = sys.platform == "win32"
-    suffix = ".exe" if is_win and not name.endswith(".exe") else ""
-    target = f"{name}{suffix}"
-    home = _clean_dir(home if home is not None else _home_dir(), "the home directory")
-    candidates: list[str] = []
-    uv_tool_bin = _clean_dir(os.environ.get("UV_TOOL_BIN_DIR"), "UV_TOOL_BIN_DIR")
-    if uv_tool_bin:
-        candidates.append(os.path.join(uv_tool_bin, target))
-    xdg_bin = _clean_dir(os.environ.get("XDG_BIN_HOME"), "XDG_BIN_HOME")
-    if xdg_bin:
-        candidates.append(os.path.join(xdg_bin, target))
-    if home:
-        # All platforms: uv's default tool bin dir. The standalone Claude Code
-        # and Codex installers put their launchers here too.
-        candidates.append(os.path.join(home, ".local", "bin", target))
-        # All platforms: cargo bin (uv can be installed via cargo)
-        candidates.append(os.path.join(home, ".cargo", "bin", target))
-        vendor_bin = _VENDOR_HOME_BINS.get(name.lower().removesuffix(".exe"))
-        if vendor_bin:
-            candidates.append(os.path.join(home, *vendor_bin, target))
-    if is_win:
-        local_app = _clean_dir(os.environ.get("LOCALAPPDATA"), "LOCALAPPDATA")
-        if local_app:
-            candidates.append(os.path.join(local_app, "uv", "bin", target))
-            candidates.append(os.path.join(local_app, "Programs", "claude", target))
-            candidates.append(os.path.join(local_app, "agy", "bin", target))
-    # On Windows, os.access(path, os.X_OK) is not reliable: it can give False for
-    # a good .exe file because of UAC, a security policy or a cloud or network
-    # drive. There, a file that is there with an executable extension is enough.
-    return [path for path in candidates if os.path.isfile(path) and (is_win or os.access(path, os.X_OK))]
+    cleaned_home = _clean_dir(home if home is not None else _home_dir(), "the home directory")
+    return candidate_paths(
+        name,
+        home=cleaned_home,
+        home_explicit=home is not None,
+        platform=sys.platform,
+    )
+
+
+def build_cli_env(binary: str, base_env=None, *, is_win: bool | None = None) -> dict[str, str]:
+    """Return a copy of ``base_env`` with ``binary``'s directory (and trusted ``node``) on PATH."""
+    return _build_cli_env(
+        binary,
+        base_env,
+        find_node=lambda: find_bin("node"),
+        is_win=is_win,
+    )
 
 
 def find_bin(name: str, *, home: str | None = None) -> str | None:

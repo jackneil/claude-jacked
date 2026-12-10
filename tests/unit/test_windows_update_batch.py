@@ -1519,3 +1519,26 @@ class TestEveryBatchSurvivesAnyProfilePath:
         assert not (folder / "wrong.txt").exists()
         assert "65001" in (folder / "cp.txt").read_text(encoding="utf-8", errors="replace")
         assert (folder / "marker.txt").read_text().strip() == "ok"
+
+
+def test_verify_service_block_has_valid_powershell_syntax():
+    from jacked.service.updater import _verify_service_block
+
+    line = _verify_service_block(8321)
+    ps_script = line.split("-Command ", 1)[1].strip().strip('"')
+    assert ps_script.count("{") == ps_script.count("}")
+    if sys.platform == "win32":
+        res = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "[void][scriptblock]::Create([Console]::In.ReadToEnd())",
+            ],
+            input=ps_script,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr

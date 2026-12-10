@@ -71,7 +71,7 @@ async def _upgrade_run_cmd(cmd: list[str]) -> None:
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
     except asyncio.TimeoutError:
-        proc.kill()
+        await _stop_child(proc)
         raise UpgradeStepError(f"The {step_label(cmd)} step timed out after 120 s. {SERVER_LOG_HINT}")
     except asyncio.CancelledError:
         await _stop_child(proc)

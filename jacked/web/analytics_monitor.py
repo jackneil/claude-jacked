@@ -331,12 +331,25 @@ async def live_monitor_loop(app) -> None:
             active = await asyncio.to_thread(
                 _find_active_with_sizes, data_dirs, 600,
             )
+            current_paths = {str(p) for p, _ in active}
+            if active_files:
+                active_files = {k: v for k, v in active_files.items() if k in current_paths}
             new_messages_total: list[dict] = []
             affected_sessions: set[str] = set()
 
             for jsonl_path, size in active:
                 path_str = str(jsonl_path)
-                last_offset = active_files.get(path_str, 0)
+                if path_str in active_files:
+                    last_offset = active_files[path_str]
+                else:
+                    get_state = getattr(db, "get_scan_state", None)
+                    scan_state = (
+                        await asyncio.to_thread(get_state, path_str)
+                        if callable(get_state)
+                        else None
+                    )
+                    last_offset = int(scan_state.get("last_byte_offset") or 0) if scan_state else 0
+                    active_files[path_str] = last_offset
 
                 # Handle file rewrites (offset > size)
                 if last_offset > size:
