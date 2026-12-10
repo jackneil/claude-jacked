@@ -548,7 +548,7 @@ async function renderCommandsTab(container) {
 
 // --- Shared: filter over feature rows ---
 //
-// Agents (10), Commands (20) and the knowledge/skills lists (30) are long
+// Agents (10), Commands (20) and the knowledge/skills lists (32) are long
 // enough that finding one item meant scrolling the whole tab. Every row in
 // every tab already carries `data-feature-row`, so one filter works across all
 // of them without touching the row markup.

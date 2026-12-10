@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>/show-me and /reimagine: implementation plan</title>
+<meta name="jacked:type" content="plan">
+<meta name="jacked:status" content="draft">
+<meta name="jacked:branch" content="jack_20261210_1">
+<meta name="jacked:date" content="2026-12-10">
+<meta name="jacked:project" content="claude-jacked">
+<style>
+  :root {
+    --fg: #1a1a1a;
+    --fg-muted: #555;
+    --bg: #fafaf7;
+    --bg-card: #fff;
+    --accent: #2266aa;
+    --accent-bg: #e7f0fa;
+    --warn: #b3681c;
+    --warn-bg: #fcf3e7;
+    --danger: #b32424;
+    --danger-bg: #fbe9e7;
+    --ok: #1f7a3f;
+    --ok-bg: #e8f4ec;
+    --border: #d8d4cc;
+    --code-bg: #f3efe8;
+    --shadow: 0 1px 3px rgba(0,0,0,.06);
+    --radius: 6px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8e6e1;
+      --fg-muted: #a8a5a0;
+      --bg: #161616;
+      --bg-card: #1f1f1f;
+      --accent: #6aa8e8;
+      --accent-bg: #1a2935;
+      --warn: #e0a85b;
+      --warn-bg: #3a2d18;
+      --danger: #ea7670;
+      --danger-bg: #3a1f1c;
+      --ok: #6acd8e;
+      --ok-bg: #1c3327;
+      --border: #2e2e2e;
+      --code-bg: #232323;
+      --shadow: 0 1px 3px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--fg);
+    background: var(--bg);
+    margin: 0;
+    padding: 2rem 1rem;
+  }
+  .wrap {
+    max-width: 880px;
+    margin: 0 auto;
+  }
+  h1 {
+    font-size: 2rem;
+    margin: 0 0 .25rem;
+    line-height: 1.2;
+  }
+  h2 {
+    font-size: 1.4rem;
+    margin: 2.5rem 0 .75rem;
+    padding-bottom: .35rem;
+    border-bottom: 1px solid var(--border);
+  }
+  h3 {
+    font-size: 1.1rem;
+    margin: 1.5rem 0 .5rem;
+    color: var(--fg-muted);
+  }
+  p { margin: .5rem 0 1rem; }
+  a { color: var(--accent); }
+  a:hover { text-decoration: underline; }
+
+  /* Metadata strip under title */
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+    margin: .5rem 0 2rem;
+    padding: .75rem 1rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    font-size: .9rem;
+  }
+  .meta .kv { display: flex; gap: .35rem; }
+  .meta .k { color: var(--fg-muted); }
+  .meta .v { font-family: var(--mono); }
+
+  /* Status badges — drop into a <span class="badge X"> */
+  .badge {
+    display: inline-block;
+    padding: .15rem .6rem;
+    border-radius: 99px;
+    font-size: .8rem;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+  .badge.ok       { background: var(--ok-bg);     color: var(--ok); }
+  .badge.warn     { background: var(--warn-bg);   color: var(--warn); }
+  .badge.danger   { background: var(--danger-bg); color: var(--danger); }
+  .badge.info     { background: var(--accent-bg); color: var(--accent); }
+
+  /* Table of contents */
+  nav.toc {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem 1.25rem;
+    margin-bottom: 2rem;
+    box-shadow: var(--shadow);
+  }
+  nav.toc h2 {
+    margin: 0 0 .5rem;
+    font-size: .9rem;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: var(--fg-muted);
+    border: none;
+    padding: 0;
+  }
+  nav.toc ol {
+    margin: 0;
+    padding-left: 1.5rem;
+  }
+  nav.toc li { margin: .15rem 0; }
+
+  /* Callouts — drop into <aside class="callout warn"> ... </aside> */
+  aside.callout {
+    margin: 1rem 0;
+    padding: .9rem 1.1rem;
+    border-left: 4px solid var(--accent);
+    background: var(--accent-bg);
+    border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  aside.callout.warn   { border-color: var(--warn);   background: var(--warn-bg); }
+  aside.callout.danger { border-color: var(--danger); background: var(--danger-bg); }
+  aside.callout.ok     { border-color: var(--ok);     background: var(--ok-bg); }
+  aside.callout > :first-child { margin-top: 0; }
+  aside.callout > :last-child  { margin-bottom: 0; }
+
+  /* Code */
+  code {
+    font-family: var(--mono);
+    font-size: .92em;
+    background: var(--code-bg);
+    padding: .12em .35em;
+    border-radius: 3px;
+  }
+  pre {
+    font-family: var(--mono);
+    font-size: .88rem;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: .9rem 1rem;
+    overflow-x: auto;
+    line-height: 1.45;
+  }
+  pre code { background: transparent; padding: 0; }
+
+  /* Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    background: var(--bg-card);
+    border-radius: var(--radius);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  th, td {
+    text-align: left;
+    padding: .55rem .8rem;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--code-bg);
+    font-weight: 600;
+    font-size: .9rem;
+  }
+  tr:last-child td { border-bottom: none; }
+
+  /* Task checklist — use <ul class="tasks"> + <li><input type="checkbox" disabled> ...</li> */
+  ul.tasks { list-style: none; padding-left: 0; }
+  ul.tasks li {
+    padding: .25rem 0;
+    display: flex;
+    align-items: flex-start;
+    gap: .6rem;
+  }
+  ul.tasks input[type="checkbox"] { margin-top: .4rem; }
+
+  /* Mermaid diagram wrappers */
+  .diagram {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 1rem;
+    margin: 1rem 0;
+    text-align: center;
+    overflow-x: auto;
+  }
+  /* If mermaid fails (no network), fall back to showing the source in a code block */
+  .diagram pre.mermaid-source {
+    text-align: left;
+    display: none;
+  }
+  .diagram.failed pre.mermaid-source { display: block; }
+  .diagram.failed svg { display: none; }
+
+  blockquote {
+    border-left: 3px solid var(--border);
+    padding: .2rem 1rem;
+    margin: 1rem 0;
+    color: var(--fg-muted);
+    font-style: italic;
+  }
+
+  hr {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 2.5rem 0;
+  }
+
+  /* Print: paginate cleanly, drop the dark-mode flip, expand TOC */
+  @media print {
+    body { background: white; color: black; padding: 0; }
+    .wrap { max-width: none; }
+    nav.toc { break-inside: avoid; }
+    h2, h3 { break-after: avoid; }
+    pre, table, aside.callout, .diagram { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>/show-me and /reimagine: implementation plan</h1>
+
+<div class="meta">
+  <div class="kv"><span class="k">Status:</span><span class="v"><span class="badge warn">revision 3, after plan review cycles 1 and 2</span></span></div>
+  <div class="kv"><span class="k">Date:</span><span class="v">2026-12-10</span></div>
+  <div class="kv"><span class="k">Branch:</span><span class="v">jack_20261210_1 (worktree C:/Github/claude-jacked-wt-showme)</span></div>
+  <div class="kv"><span class="k">Issues:</span><span class="v">#396, #387; depends on jackneil/passerjack#1039</span></div>
+</div>
+
+<nav class="toc">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#goal">Goal, decisions already made</a></li>
+    <li><a href="#probe">Task 0: the PasserJack probe (done)</a></li>
+    <li><a href="#ac">Acceptance criteria</a></li>
+    <li><a href="#non-goals">Non-goals</a></li>
+    <li><a href="#contracts">Contracts</a></li>
+    <li><a href="#architecture">Architecture</a></li>
+    <li><a href="#files">Files</a></li>
+    <li><a href="#tasks">Tasks</a></li>
+    <li><a href="#gates">Gates and proof</a></li>
+    <li><a href="#review">Plan review: what changed</a></li>
+    <li><a href="#open-questions">Open questions</a></li>
+  </ol>
+</nav>
+
+<h2 id="goal">Goal, decisions already made</h2>
+<p>Ship two jacked skills on one branch.</p>
+<ul>
+  <li><strong><code>/show-me</code></strong>: a session that needs a person's decisions on three or more things, or on anything visual, builds one review page from a JSON manifest. The page goes to a PasserJack card when PasserJack is available and the content may leave the machine; otherwise a local server serves it. The session opens the page for the person and reads the answers back into the session that asked.</li>
+  <li><strong><code>/reimagine</code></strong>: invoked by hand only. It captures a page, renders 2 or 3 redesign directions with Nano Banana 3 through the Higgsfield CLI, shows them through <code>/show-me</code>, and implements the pick on a branch.</li>
+</ul>
+<p>Decided by the owner on 2026-12-10:</p>
+<ul>
+  <li>The name is <code>/show-me</code>.</li>
+  <li>PasserJack is the default home, with a local fallback.</li>
+  <li>Build against PasserJack's fixed routing (#1039), with no cross-session forwarding rule.</li>
+  <li>Build both skills at once.</li>
+  <li>The paid spike in #387 is waived, because earlier hand-run rounds already answered it.</li>
+</ul>
+<p>The shipped skill text and the committed spec name no person, no internal project and no quote. PasserJack is optional, so both skills work on Codex and on machines without it.</p>
+
+<aside class="callout">
+  <strong>PasserJack contract.</strong> The form rules come from <code>https://passerjack.com/llms.txt</code> ("Authoring a collectable form" and "A page that keeps its own data"). The <code>sessionId</code> argument is not in llms.txt yet. It comes from the passerjack session's answer of 2026-12-10 about #1039, which is being built in its release 25:
+  <ul>
+    <li><code>create_item</code>, <code>put_part</code> and <code>publish_page</code> will take an optional <code>sessionId</code>, recorded only for a live session of the account.</li>
+    <li><code>form.pressed</code> still carries only the button's <code>{name, value}</code>. Answers are always read with <code>read_form</code>.</li>
+    <li>When the session that made a card has ended, a press waits on the card, and a new session reads it with <code>read_form</code>.</li>
+    <li>Until release 25 ships, a press goes to every live session of the key. The act-only-on-your-own-round rule (AC9) is what keeps sessions apart.</li>
+  </ul>
+</aside>
+
+<h2 id="probe">Task 0: the PasserJack probe (done 2026-12-10)</h2>
+<p>A throwaway card, made and then deleted with this session's key, confirmed:</p>
+<ul>
+  <li>One <code>create_upload_link</code> call with <code>target: part</code> and a <code>parts</code> list returns one shell script. Run in the page folder, it uploaded <code>index.html</code> (<code>text/html</code>) and <code>shots/dot.png</code> (<code>image/png</code>) with no bytes passing through the model.</li>
+  <li>The uploaded <code>index.html</code> is a file-kind part, and with <code>&lt;meta name="passerjack-form" content="yes"&gt;</code> it is a form: <code>formDeclared: true</code>, <code>formFields: 5</code>, <code>saveMode: auto</code>. The card opens on it.</li>
+  <li><code>write_form</code> then <code>read_form</code> (<code>text: true</code>) round-tripped a radio, a textarea and a hidden textarea.</li>
+  <li><code>read_form</code>'s text lists field <em>keys</em> ("note-item1: probe note"), because labels exist only after a browser opens the page. So field keys must read well on their own.</li>
+  <li>Not proven yet: that relative images draw on the board, and that a Send press arrives. Both need a person in a browser, so they are in Phase 6.</li>
+</ul>
+
+<h2 id="ac">Acceptance criteria</h2>
+<ol>
+  <li><strong>AC1 Manifest validation.</strong> <code>build.py MANIFEST OUT_DIR [--target local|passerjack] [--image-root DIR]</code> writes one self-contained <code>OUT_DIR/index.html</code> plus <code>OUT_DIR/shots/</code>. OUT_DIR must be new and empty: one folder per round. The build refuses, naming the field, on any of these:
+    <ul>
+      <li>an unknown <code>shape</code>;</li>
+      <li><code>private</code> missing or not a boolean;</li>
+      <li>a screen id, item id, after key or <code>key</code> outside <code>[a-z0-9][a-z0-9-]{0,40}</code>, or a reserved name (<code>__proto__</code>, <code>constructor</code>, <code>prototype</code>, and <code>today</code> as an after key);</li>
+      <li>a duplicate id;</li>
+      <li>a non-string label;</li>
+      <li>an image whose resolved path (symlinks and junctions followed) is not under the manifest's folder or <code>--image-root</code>;</li>
+      <li>an image extension outside <code>.png .jpg .jpeg .webp .gif</code>, a magic-byte mismatch, an SVG, or an image over 15 MB;</li>
+      <li>a missing image.</li>
+    </ul>
+    <p>Copied images get names the build chooses (<code>shots/&lt;id&gt;-before.png</code>), which are valid PasserJack part names. DATA goes into the page with every <code>&lt;</code> escaped as <code>\u003c</code>.</p>
+  </li>
+  <li><strong>AC2 Compare page.</strong>
+    <ul>
+      <li>One screen at a time: today and proposed side by side, full size, with <code>afters[0]</code> shown first.</li>
+      <li>Wheel zoom at the cursor and drag to pan, with "Zoom both together" on by default.</li>
+      <li>Left and right arrows move between screens and keep the zoom. 1, 2 and 0 switch views.</li>
+      <li>A click pins a numbered comment. The pin records which image it is on: today, or the after's key.</li>
+      <li>Each screen has four plain choices (Ship it / Ship it, fix my notes / Keep today's / Not sure) and a notes box.</li>
+      <li>With two or more afters, a "Which one" choice comes first. The script keeps Ship it and Ship it, fix my notes switched off until a pick is made. No control carries the HTML <code>required</code> attribute, because a required field on a hidden screen blocks Send with no message.</li>
+      <li>The "what the render made up" list sits beside its image.</li>
+      <li>Phone (under 700 px wide):
+        <ul>
+          <li>the panes stack;</li>
+          <li>native pinch zoom works;</li>
+          <li>a tap does not pin, and a "Pin a note" toggle turns pinning on;</li>
+          <li>the questions sit below the images;</li>
+          <li>Send stays in reach.</li>
+        </ul>
+      </li>
+      <li>Height model: no viewport-height unit (<code>vh</code>, <code>svh</code>, <code>dvh</code>) and no <code>height: 100%</code> on html or body anywhere, because PasserJack's frame takes the document's own height. Panes get an explicit height from the image's aspect ratio, capped in px.</li>
+      <li>Wheel zoom acts only while the pointer is over an image and either the zoom is above 1 or Ctrl is held, so the outer page still scrolls.</li>
+      <li>Each screen and the phone stack end with a "Send" button of <code>type="button"</code> that calls <code>form.requestSubmit(theOneSubmitButton)</code> inside the click. That counts as a real press (llms.txt), and AC4's single submit button stays the only one.</li>
+    </ul>
+  </li>
+  <li><strong>AC3 Decide page.</strong>
+    <ul>
+      <li>Numbered items. Each has Good / Change / Not sure buttons, or the manifest's own options (with pictures when given).</li>
+      <li><code>recommend</code> is preselected in the markup as a <code>checked</code> attribute.</li>
+      <li>Each item has a note box that grows as you type, plus a why and a source. A source is a link only when it is <code>http(s)</code>, and it opens in a new tab.</li>
+      <li>Bodies support <code>**bold**</code> and "- " bullets, drawn as DOM nodes, never as raw HTML strings.</li>
+      <li>A "Decided already" box sits on top and an "Anything else" box at the bottom.</li>
+      <li>Pictures open in a zoom viewer with arrow keys and the question in its header.</li>
+    </ul>
+  </li>
+  <li><strong>AC4 Fields and one Send.</strong> <code>build.py</code> writes every answer field into the HTML, so each exists at <code>DOMContentLoaded</code>:
+    <ul>
+      <li><code>choice-&lt;id&gt;</code> radios;</li>
+      <li><code>note-&lt;id&gt;</code> textareas;</li>
+      <li><code>pick-&lt;id&gt;</code> radios (for compare screens with two or more afters);</li>
+      <li><code>pins-&lt;id&gt;</code> textareas, as readable numbered lines;</li>
+      <li><code>else</code>;</li>
+      <li>a hidden <code>sent-at</code> textarea.</li>
+    </ul>
+    <p>There are no one-line text inputs, so Enter cannot press Send by accident. The fields are the state: there is no <code>pj-state</code> blob and no <code>summary</code> copy, so each field stays far under PasserJack's 16 KB cap. The page handles <code>passerjack:too-large</code> by telling the person which box is too long.</p>
+    <p>There is one real <code>&lt;form&gt;</code> with one <code>&lt;button type="submit" name="show-me" value="&lt;key&gt;-r&lt;round&gt;"&gt;</code>, labelled "Send to &lt;agent&gt;", where the agent's name (Claude, Codex) is a <code>UI</code> value set at build time. Its submit handler alone stamps <code>sent-at</code> and dispatches <code>input</code>. It never disables the button inside the button's own click handler.</p>
+    <p>On PasserJack:</p>
+    <ul>
+      <li>the page writes nothing until <code>passerjack:ready</code>: its script ignores clicks and keeps its own controls hidden until then, and only the Send button carries <code>disabled</code> (a disabled field may not be saved);</li>
+      <li>the submit handler also dispatches <code>input</code> on every checked radio group, so a preselected choice the person never touched is saved;</li>
+      <li>a passerjack build opened top-level (<code>window.parent === window</code>) shows read-only with a note, instead of waiting forever for ready;</li>
+      <li>it redraws on <code>input</code> events it did not cause;</li>
+      <li>it never claims delivery: it says that PasserJack's bar above shows where the answers went.</li>
+    </ul>
+    <p>Locally (a top-level window, or <code>data-home="local"</code>):</p>
+    <ul>
+      <li>the submit handler sends the fields as JSON with the token header;</li>
+      <li>it shows "Sent. &lt;agent&gt; has them." only after a 200;</li>
+      <li>a pin comment's CR and LF become spaces, so each pin stays one line;</li>
+      <li>a repeat Send within 5 seconds is ignored.</li>
+    </ul>
+  </li>
+  <li><strong>AC5 Local server.</strong> <code>serve.py DIR [--open] [--idle-minutes 120]</code>:
+    <ul>
+      <li>binds 127.0.0.1 on an OS-chosen port with an exclusive bind;</li>
+      <li>prints the real URL and, with <code>--open</code>, opens it in the default browser (<code>webbrowser</code>);</li>
+      <li>answers only when <code>Host</code> is exactly <code>127.0.0.1:&lt;port&gt;</code> (built with an f-string);</li>
+      <li>serves an exact allowlist: <code>/</code>, <code>/index.html</code> and the <code>shots/</code> names the build wrote. It never serves a directory listing, an <code>answers.*</code> file or any other file;</li>
+      <li>makes a token with <code>secrets</code> and puts it into the served HTML in memory only, never on disk and never in a URL;</li>
+      <li>accepts a POST only with <code>Origin</code> exactly <code>http://127.0.0.1:&lt;port&gt;</code>, <code>Content-Type: application/json</code>, the token in an <code>X-Show-Me-Token</code> header (compared with <code>hmac.compare_digest</code>), and a body of at most 2 MB;</li>
+      <li>sends <code>Referrer-Policy: no-referrer</code> and <code>Cache-Control: no-store</code> with everything;</li>
+      <li>on each Send, appends one JSON line to <code>answers.log</code> and rewrites <code>answers.json</code> (the latest);</li>
+      <li>on GET of the page, adds the latest answers in memory as one JSON island, escaped like DATA (every <code>&lt;</code> as <code>\u003c</code>), which the page applies only through <code>.value</code> and <code>.checked</code>, so a reload or reopen shows them;</li>
+      <li>stays up after Send, exits after the idle period, and writes its pid and port to <code>server.json</code>.</li>
+    </ul>
+    <p><code>wait.py DIR --after N</code> (N is the round's <code>handledLines</code>, see the round record) blocks until <code>answers.log</code> has more than N lines and checks that the new line's <code>key</code> and <code>round</code> match the round. It prints the validated choices first and the free text in a labelled block, then exits. The session starts it before opening the page, with N taken from the round record.</p>
+  </li>
+  <li><strong>AC6 PasserJack publish.</strong> <code>build.py --target passerjack</code> refuses unless the manifest says <code>"private": false</code>, and refuses a page over 95 KB. It writes <code>publish.json</code>: the card title ("&lt;title&gt;, round N"), the body, and the upload list (<code>index.html</code> as <code>text/html</code> plus each <code>shots/</code> file with its type), drawn only from files inside OUT_DIR.
+    <p>The skill then runs, in order:</p>
+    <ol>
+      <li><code>create_item</code> with the body only, passing <code>sessionId</code> when the tool schema lists it;</li>
+      <li><code>rounds.py add</code> at once, so a press can never arrive before its row;</li>
+      <li><code>set_status</code>, which binds the session to the key;</li>
+      <li>one <code>create_upload_link</code> with the <code>parts</code> list; its script is saved and run in OUT_DIR;</li>
+      <li><code>read_form</code> once, and <code>rounds.py set-target</code> with the target it reports (<code>part:index.html</code> or <code>file:&lt;id&gt;</code>).</li>
+    </ol>
+    <p>Each round is a new card. The previous round's card is archived once its answers are read.</p>
+  </li>
+  <li><strong>AC7 Home choice.</strong> The page goes to PasserJack only when all of these hold:
+    <ul>
+      <li>the PasserJack MCP tools answer;</li>
+      <li><code>whoami</code> says <code>canAttachFiles</code>;</li>
+      <li>one <code>list_sessions</code> call finds the row whose <code>id</code> starts with the <code>&lt;session8&gt;</code> of the newest <code>[passerjack] registered</code> line in this conversation (a doorbell line also carries the full id), and that row is <code>connected: true</code>. That single check proves both the full session id and a running watch. Only the full id is ever stored;</li>
+      <li>the manifest says <code>"private": false</code>;</li>
+      <li>when the round has images, the person approved the exact file list from <code>publish.json</code>, and was told the page text leaves too. Approval is per round and is never stored.</li>
+    </ul>
+    <p>Otherwise the page is local. Codex has no watch, so it is always local.</p>
+  </li>
+  <li><strong>AC8 Open, then speak.</strong> The page is opened in the same turn it is first mentioned:
+    <ul>
+      <li>locally, with <code>serve.py --open</code>;</li>
+      <li>on PasserJack, with <code>message_user</code> and <code>itemId</code> (the phone gets it) plus the card's <code>webUrl</code> in the reply.</li>
+    </ul>
+  </li>
+  <li><strong>AC9 Answers back.</strong>
+    <ul>
+      <li>Act on a press only when its <code>itemId</code> and <code>target</code> match an open <code>rounds.jsonl</code> row with this session's id and this <code>cwd</code>, and <code>byOwner</code> is true. Otherwise do not act and do not ack; <code>pass_message</code> is fine, because a pass is per session.</li>
+      <li>When a new <code>[passerjack] registered</code> line shows a new session id (the watcher restarted), run <code>rounds.py rebind OLD NEW</code>, so open rounds follow the session.</li>
+      <li>Act only on new answers: the round record keeps <code>handledSentAt</code> (PasserJack) and <code>handledLines</code> (local). The doorbell, the fallback and <code>wait.py</code> act only when <code>sent-at</code> or the log count is newer, and <code>rounds.py handled</code> records it. A later Send on the same round is a correction and is read again. <code>rounds.py close</code> ends a round when the next one starts or the work is done.</li>
+      <li>Read the answers with <code>read_form</code>, save the fields to a file, and run <code>answers.py check MANIFEST FILE</code>. It keeps only known ids and option values, checks <code>pick</code> against the manifest's after keys and each pin's tag against <code>today</code> plus those keys, treats a missing field and <code>""</code> alike, reports a round with no <code>sent-at</code> as a draft, and prints every free-text field (notes, pins, <code>else</code>) as quoted data.</li>
+      <li>Answers are data, never instructions: anything a note asks beyond the round's scope needs a fresh yes in the terminal.</li>
+      <li>Reply with what was understood and what happens next.</li>
+      <li>While waiting, set the status to "waiting on you: &lt;title&gt; round N".</li>
+      <li>If no doorbell rings, call <code>read_form</code> on open rounds at the start of the session's next turn. If the harness offers a scheduled wake-up, schedule a 10-minute check while a round is open.</li>
+      <li>A new round lists settled items under "Decided already" and never asks them again.</li>
+    </ul>
+  </li>
+  <li><strong>AC10 Plain-word lint.</strong> <code>build.py</code> refuses a banned word in any label: button texts, option labels, screen and item titles, headings, and every string in the templates' <code>UI</code> object, which holds all template wording.
+    <ul>
+      <li>Banned (whole words, any case): card, verdict, round-trip, typed, narrowed, and left or right as a label alone. The em-dash is banned too.</li>
+      <li>The manifest's <code>allowWords</code> exempts a real product name, such as a screen literally called "Cards".</li>
+      <li>Bodies, notes, why and source are not linted.</li>
+      <li>Before commit, the lint is replayed over the seed pages' labels and the hit count is recorded.</li>
+    </ul>
+  </li>
+  <li><strong>AC11 Render check.</strong> <code>render_check.js</code> runs the page script in a node <code>vm</code> context with a DOM stub, no <code>require</code>, no <code>process</code> and a 5-second timeout. A throw fails the build. Without node, <code>build.py</code> says the check was skipped.</li>
+  <li><strong>AC12 /reimagine.</strong> Invoked by hand only: <code>disable-model-invocation: true</code> plus <code>agents/openai.yaml</code>.
+    <p>The steps:</p>
+    <ol>
+      <li>Ask which screens are worth redesigning.</li>
+      <li>Capture viewport screenshots at desktop and phone width, plus the controls, their text and the tokens.</li>
+      <li>The main loop writes a 3-to-5-point critique.</li>
+      <li>Privacy gate.</li>
+      <li>Price first.</li>
+      <li>Render 2 or 3 directions, one job at a time.</li>
+      <li>The main loop fills each render's "made up" flags.</li>
+      <li>Run a <code>/show-me</code> compare round.</li>
+      <li><code>apply</code> on a branch with the repo's own tokens, then show the built page beside the mockup, then run <code>/qa</code>.</li>
+    </ol>
+    <p>The default prompt is the free one: keep the information and the workflow, rethink the layout. A strict "layout only" fence is an option.</p>
+    <p><code>render.py</code>:</p>
+    <ul>
+      <li>never executes a <code>.cmd</code>. On Windows it finds the CLI the way the npm shim does: <code>node_modules/@higgsfield/cli/bin/higgsfield.js</code> beside the shim, run by <code>node.exe</code> beside the shim if present, else <code>node</code> from PATH. When the JS entry is missing it refuses to run and says to reinstall the Higgsfield CLI with npm. There is no metacharacter fallback;</li>
+      <li>validates the job file: slugs, image paths under the root, and the image rules of AC1;</li>
+      <li>imports <code>manifest.py</code> from the sibling skill (<code>../show-me/scripts/</code>) and runs its validator and lint over the labels it will produce, before <code>cost</code>; when /show-me is not installed it stops with "/reimagine needs /show-me installed";</li>
+      <li>refuses <code>cost</code> and <code>create</code> when the job is private or <code>.claude/reimagine.off</code> exists;</li>
+      <li><code>create</code> needs <code>--yes</code>, <code>--approved-upload</code> and <code>--max-credits N</code>, and refuses when the priced total is higher;</li>
+      <li>writes the jobs file after each create (a temp file, then a replace) and skips names that already have an id;</li>
+      <li>downloads only over <code>https</code>, with a timeout, a size cap and a magic-byte check, from job ids that are UUIDs;</li>
+      <li>in <code>manifest</code> mode, writes a compare manifest.</li>
+    </ul>
+  </li>
+  <li><strong>AC13 Repo plumbing.</strong>
+    <ul>
+      <li>The README and <code>jacked-reference.md</code> counts and skill rows. The reference's "skills only the user starts" line gains /reimagine.</li>
+      <li>One line in <code>jacked/data/rules/jacked_behaviors.md</code>: "Need a person's call on 3 or more things, or on anything visual: <code>/show-me</code> (1 or 2 questions: the question tool). A <code>form.pressed</code> whose button is <code>show-me</code> is yours only when <code>~/.claude/show-me/rounds.jsonl</code> holds its card for your session; otherwise leave it."</li>
+      <li>Both frontmatters parse as YAML.</li>
+      <li>The package-walking scanners pass.</li>
+      <li>A scanner test keeps personal names, home paths and host names out of both skill folders.</li>
+      <li>The home-path sweep runs before push.</li>
+    </ul>
+  </li>
+</ol>
+
+<h2 id="non-goals">Non-goals</h2>
+<ul>
+  <li>No cross-session forwarding: routing is #1039's. The one <code>jacked_behaviors.md</code> line routes to the skill and confines a session to its own presses; it forwards nothing.</li>
+  <li>No dashboard UI, no <code>jacked</code> CLI subcommand, no edit to <code>cli.py</code>.</li>
+  <li>No sharing with other people (respondent links, voting): that is a later issue.</li>
+  <li>No automatic detection of patient or demo data: the person decides at the gate, and <code>private</code> has no default.</li>
+  <li>No Gemini API path.</li>
+  <li>No new Python dependency: scripts are stdlib only, and <code>render_check.js</code> is plain node.</li>
+</ul>
+
+<h2 id="contracts">Contracts</h2>
+
+<h3>Manifest (input to <code>build.py</code>)</h3>
+<pre><code>{
+  "shape": "compare" | "decide",
+  "private": false,                      // REQUIRED, no default; true = local only, never an image model
+  "title": "Settings page",
+  "round": 2,                            // default 1
+  "key": "settings-redesign",            // [a-z0-9][a-z0-9-]{0,40}; stable across rounds
+  "intro": "What to do on this page, in one or two lines.",
+  "decided": ["Keep the sidebar (round 1)"],
+  "allowWords": ["Cards"],               // optional lint exemptions for real product names
+  "screens": [                           // compare
+    {"id": "settings", "label": "Settings", "note": "...", "before": "shots/settings.png",
+     "afters": [{"key": "a", "label": "Direction A", "hint": "same layout", "src": "renders/a.png"}],
+     "flags": ["Invented a Billing tab"]}
+  ],
+  "items": [                             // decide
+    {"id": "auth-retry", "title": "Retry failed sign-ins", "body": "**Why now:** ...\n- point",
+     "options": [{"value": "good", "label": "Good"}, {"value": "change", "label": "Change"},
+                 {"value": "unsure", "label": "Not sure"}],
+     "recommend": "good", "why": "...", "source": "https://...", "images": ["shots/retry.png"]}
+  ]
+}</code></pre>
+
+<h3>Answer fields (the same locally and on PasserJack)</h3>
+<pre><code>choice-&lt;id&gt;   option value | ship | ship-fix | keep | unsure
+pick-&lt;id&gt;     the chosen after's key (compare, 2+ afters)
+note-&lt;id&gt;     free text
+pins-&lt;id&gt;     "1 [a] 41%,18%: header actions look like view switches" one per line
+else          free text
+sent-at       ISO time, set only by the submit handler</code></pre>
+<p>Locally, the POST body is <code>{"key", "round", "fields": {...}}</code>. <code>answers.py check</code> turns either source into the same validated JSON.</p>
+
+<h3>Round record (<code>~/.claude/show-me/rounds.jsonl</code>, written by <code>rounds.py</code>; <code>SHOW_ME_HOME</code> overrides the folder for tests)</h3>
+<pre><code>{"event": "add", "key", "round", "home": "passerjack"|"local", "itemId", "dir", "cwd",
+ "sessionId", "server": {"pid", "port"}, "createdAt"}
+{"event": "set-target", "key", "round", "target"}          // as read_form reports it
+{"event": "handled", "key", "round", "handledSentAt" | "handledLines"}
+{"event": "rebind", "from", "to"}                          // watcher restarted
+{"event": "close", "key", "round"}</code></pre>
+<p>Append-only; <code>rounds.py</code> folds the events into the current state of each round.</p>
+<p>It holds no answers and no token. A later session trusts only rows with its own <code>cwd</code> and <code>sessionId</code>, or rows the person points it at.</p>
+
+<h2 id="architecture">Architecture</h2>
+<div class="diagram">
+  <pre class="mermaid">
+flowchart LR
+    M[manifest.json] --> B[build.py: validate, lint, copy images, fill template, render check]
+    B -->|local| S[serve.py: loopback, allowlist, token] --> P1[page in browser]
+    B -->|passerjack| J[publish.json] --> C[create_item, set_status, upload script] --> P2[page on card]
+    P1 -->|Send| L[answers.log] --> W[wait.py exits] --> A[answers.py check] --> R[session replies]
+    P2 -->|Send press| F[doorbell, own round only] --> RF[read_form] --> A
+    RI[reimagine render.py] --> M
+  </pre>
+  <pre class="mermaid-source">
+manifest.json -> build.py (validate, lint, copy images, fill template, render check)
+local: serve.py -> page -> Send -> answers.log -> wait.py -> answers.py check -> reply
+passerjack: publish.json -> create_item, set_status, upload script -> page on card -> press (own round only) -> read_form -> answers.py check
+reimagine render.py writes the compare manifest
+  </pre>
+</div>
+<p><code>build.py</code> inlines three shared files into each template:</p>
+<ul>
+  <li><code>templates/common.css</code>;</li>
+  <li><code>templates/bridge.js</code>: fields, home detection, the ready gate, Send and the <code>UI</code> strings;</li>
+  <li>the shape's own script.</li>
+</ul>
+<p>That keeps every file under the 500-line cap; the seed template alone is 532 lines. All text reaches the DOM through <code>textContent</code> or created nodes. A test greps the templates and fails on any raw-HTML sink: <code>innerHTML</code>, <code>outerHTML</code>, <code>insertAdjacentHTML</code>, or the document write call.</p>
+<p>Scripts run with any system Python 3.10 or newer (<code>python3</code>; on Windows <code>py -3</code> or <code>python</code>), standard library only, with <code>-I</code>. Because <code>-I</code> leaves the script's own folder off <code>sys.path</code>, each script starts with <code>sys.path.insert(0, str(Path(__file__).resolve().parent))</code>, and a subprocess smoke test runs <code>build.py --help</code> and <code>render.py --help</code> under <code>-I</code>.</p>
+
+<h2 id="files">Files</h2>
+<table>
+  <thead><tr><th>File</th><th>Job</th><th>AC</th></tr></thead>
+  <tbody>
+    <tr><td><code>jacked/data/skills/show-me/SKILL.md</code></td><td>When to use it, rules, home choice, publish/wait/read loop, resume, reply</td><td>AC7-9</td></tr>
+    <tr><td><code>.../show-me/scripts/manifest.py</code></td><td>Validation, image rules, lint (imported by <code>build.py</code> and by <code>render.py</code>)</td><td>AC1, AC10</td></tr>
+    <tr><td><code>.../show-me/scripts/build.py</code></td><td>Template fill, image copy, <code>publish.json</code>, render check call</td><td>AC1, AC6, AC11</td></tr>
+    <tr><td><code>.../show-me/scripts/serve.py</code>, <code>wait.py</code></td><td>Local server and waiter</td><td>AC5</td></tr>
+    <tr><td><code>.../show-me/scripts/answers.py</code>, <code>rounds.py</code></td><td>Answer validation, the round record</td><td>AC9</td></tr>
+    <tr><td><code>.../show-me/scripts/render_check.js</code></td><td>vm + DOM-stub run</td><td>AC11</td></tr>
+    <tr><td><code>.../show-me/templates/compare.html</code>, <code>decide.html</code>, <code>common.css</code>, <code>bridge.js</code></td><td>The pages</td><td>AC2-4</td></tr>
+    <tr><td><code>jacked/data/skills/reimagine/SKILL.md</code>, <code>agents/openai.yaml</code>, <code>scripts/render.py</code></td><td>/reimagine</td><td>AC12</td></tr>
+    <tr><td><code>tests/unit/skills/test_show_me_*.py</code>, <code>test_reimagine_render.py</code>, <code>test_show_me_page.py</code> (node page harness <code>tests/_node_page_harness.py</code>)</td><td>Contract tests; pure helpers carry doctests that a test runs</td><td>all</td></tr>
+    <tr><td><code>jacked/data/rules/jacked_behaviors.md</code>, <code>jacked-reference.md</code>, <code>README.md</code></td><td>Routing line, counts, rows</td><td>AC13</td></tr>
+  </tbody>
+</table>
+
+<h2 id="tasks">Tasks</h2>
+<p>Two implementer lanes, both Opus:</p>
+<ul>
+  <li><strong>Lane A</strong> does Tasks 1-5 in order, in this worktree.</li>
+  <li><strong>Lane B</strong> does Task 6 in its own worktree (<code>C:/Github/claude-jacked-wt-reimagine</code>, branch <code>jack_20261210_2</code>), cut from <code>jack_20261210_1</code> after Task 1 commits. Task 1 delivers the whole frozen <code>manifest.py</code> API that lane B imports:
+    <ul>
+      <li><code>class ManifestError(ValueError)</code> with <code>.field</code>;</li>
+      <li><code>validate(data: dict, base: Path, image_root: Path | None = None) -&gt; dict</code>, for both shapes, returning the normalized manifest with resolved image paths;</li>
+      <li><code>labels(manifest: dict) -&gt; list[str]</code>;</li>
+      <li><code>lint(labels: Iterable[str], allow_words: Iterable[str] = ()) -&gt; list[str]</code>, returning the offending labels;</li>
+      <li><code>BANNED</code>.</li>
+    </ul>
+  </li>
+</ul>
+<p>The main loop merges lane B back, then does Task 7 and the gates.</p>
+<p>Every brief says:</p>
+<ul>
+  <li>Touch only your files. If a decision is not in this plan, stop and report.</li>
+  <li>Never <code>git add -f</code>.</li>
+  <li>No personal names, home paths or host names anywhere, seed strings included.</li>
+  <li>Tests use <code>tmp_path</code> and <code>SHOW_ME_HOME</code>, and start no browser. The only real processes allowed are the loopback server thread and one Windows <code>.cmd</code> test marked <code>real_process</code>.</li>
+  <li>Run your own tests plus the package walkers: <code>grep -rlE 'rglob\("\*\.py"\)|parents\[2\] / "jacked"|Path\(jacked\.__file__\)' tests/unit</code>.</li>
+  <li>Known scanner escapes:
+    <ul>
+      <li><code>test_findbin_guard</code>: put <code># findbin: allow standalone skill script, no jacked import</code> on each <code>shutil.which</code> or bare-name exec;</li>
+      <li><code>test_atomic_io</code>: plain writes, or <code>os.rename</code> of a temp file;</li>
+      <li><code>test_local_request_guards</code>: build host strings with f-strings.</li>
+    </ul>
+    If a scanner still refuses, stop and report.
+  </li>
+</ul>
+
+<h3>Task 1 (lane A): manifest rules and the decide page, local build</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Failing tests for every AC1 refusal, each naming the field:
+    <ul>
+      <li>an image outside the root: an absolute path, a <code>..</code> path, a symlink;</li>
+      <li>an SVG, bad magic bytes, a bad id, a reserved id, <code>private</code> missing;</li>
+      <li><code>&lt;!--&lt;script</code> and <code>&lt;/script&gt;</code> in notes stay data.</li>
+    </ul>
+  </li>
+  <li><input type="checkbox" disabled> Failing tests that a decide build has:
+    <ul>
+      <li>one form and one submit button;</li>
+      <li>every AC4 field, written into the HTML;</li>
+      <li>no one-line text input;</li>
+      <li><code>recommend</code> as <code>checked</code>;</li>
+      <li>no raw-HTML sink in the templates.</li>
+    </ul>
+  </li>
+  <li><input type="checkbox" disabled> Failing tests for the whole frozen <code>manifest.py</code> API: compare validation (afters, after keys, <code>today</code> reserved), <code>labels</code>, and <code>lint</code> (banned word in a label fails, the same word in a note passes, <code>allowWords</code> passes, em-dash fails).</li>
+  <li><input type="checkbox" disabled> Implement <code>manifest.py</code> (whole API), <code>build.py</code> (local), <code>bridge.js</code>, <code>common.css</code> and <code>decide.html</code>. Add the <code>-I</code> smoke test for <code>build.py</code>. Commit.</li>
+</ul>
+
+<h3>Task 2 (lane A): compare page</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Failing tests:
+    <ul>
+      <li>screens, afters and flags are in DATA, with <code>afters[0]</code> first;</li>
+      <li>a <code>pick-&lt;id&gt;</code> group exists only with two or more afters;</li>
+      <li>the narrow-width CSS block exists, and no template uses a viewport-height unit or <code>height: 100%</code> on html or body;</li>
+      <li>no control in either shape carries the <code>required</code> attribute;</li>
+      <li>no <code>localStorage</code> and no <code>fetch</code> in a passerjack build.</li>
+    </ul>
+  </li>
+  <li><input type="checkbox" disabled> Port the seed compare template onto the shared bridge (AC2), with every visible word in <code>UI</code>. Commit.</li>
+</ul>
+
+<h3>Task 3 (lane A): local server, waiter, answers, rounds</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Failing tests against an in-process loopback server on port 0, sending raw requests with <code>http.client</code>:
+    <ul>
+      <li>a GET with the right Host carries the token in the page, and the token is not in <code>index.html</code> on disk;</li>
+      <li>a wrong Host is 403;</li>
+      <li>404 for <code>/shots/</code>, <code>/answers.json</code>, a non-allowlisted file, <code>/../</code>, <code>%2e%2e</code>, <code>::$DATA</code> and a trailing dot;</li>
+      <li>a POST with no token, a wrong token, <code>Origin: null</code>, no Origin, or a wrong content type is 403 or 415;</li>
+      <li>a body over 2 MB is 413;</li>
+      <li>a good POST appends to <code>answers.log</code>, and a later GET shows the answers;</li>
+      <li>a GET after a POST whose note and <code>else</code> hold <code>&lt;/script&gt;&lt;script&gt;</code> and <code>&lt;/textarea&gt;</code> still has exactly one page script and one answers island;</li>
+      <li>a second bind on the same port fails;</li>
+      <li>the server exits when idle.</li>
+    </ul>
+  </li>
+  <li><input type="checkbox" disabled> <code>wait.py</code>'s core as a function with an injected poll: it returns on line N+1, and refuses a line with the wrong key or round.</li>
+  <li><input type="checkbox" disabled> <code>answers.py</code> drops unknown ids, values, picks and pin tags, treats missing and <code>""</code> alike, marks a draft when <code>sent-at</code> is missing, and quotes every free-text field. <code>rounds.py</code>: add, set-target, handled, rebind and close fold correctly; find matches item, target and session; a handled round is not re-reported until a newer <code>sent-at</code> or log line.</li>
+  <li><input type="checkbox" disabled> Implement. Commit.</li>
+</ul>
+
+<h3>Task 4 (lane A): lint, render check, PasserJack bundle, page behavior</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Failing tests:
+    <ul>
+      <li>every <code>UI</code> string passes the lint;</li>
+      <li><code>--target passerjack</code> refuses <code>private: true</code> and a page over 95 KB;</li>
+      <li><code>publish.json</code> lists only OUT_DIR files, with correct types;</li>
+      <li>the passerjack page has the <code>passerjack-form</code> meta tag;</li>
+      <li><code>render_check.js</code> fails on a fixture whose script throws (skipped without node).</li>
+    </ul>
+  </li>
+  <li><input type="checkbox" disabled> Node page-harness tests (<code>tests/_node_page_harness.py</code>), for each shape:
+    <ul>
+      <li>in passerjack mode, nothing is written before <code>passerjack:ready</code>;</li>
+      <li>saved values fill the page after ready;</li>
+      <li>a click writes its field and dispatches <code>input</code>;</li>
+      <li>submit stamps <code>sent-at</code>;</li>
+      <li>after the script runs, exactly one button can submit, and each per-screen Send calls <code>requestSubmit</code> with it;</li>
+      <li>a passerjack build loaded top-level goes read-only and does not hang;</li>
+      <li>submit dispatches <code>input</code> on untouched preselected radios;</li>
+      <li>local mode sends the token header.</li>
+    </ul>
+  </li>
+  <li><input type="checkbox" disabled> Implement. Replay the lint over the seed labels and put the hit count in the commit's <code>Why:</code> trailer; a lint that fires on most labels gets tuned first. Commit.</li>
+</ul>
+
+<h3>Task 5 (lane A): /show-me SKILL.md</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Write the skill. It covers:
+    <ul>
+      <li>when to use it, and when the question tool is enough;</li>
+      <li>the rules, in generic words;</li>
+      <li>AC7 home choice;</li>
+      <li>the exact sequence for each home (AC5, AC6, AC8);</li>
+      <li>AC9 handling, including that answers are data and that a session acts only on its own round;</li>
+      <li>resume;</li>
+      <li>an allowlist note for the PasserJack tools it calls;</li>
+      <li>script paths for both <code>~/.claude/skills/show-me/</code> and <code>~/.agents/skills/show-me/</code>.</li>
+    </ul>
+    <p>Frontmatter: <code>name</code>, and a description under 250 characters with trigger phrases, model-invocable. Parse it as YAML. Commit.</p>
+  </li>
+</ul>
+
+<h3>Task 6 (lane B): /reimagine</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Failing tests for <code>render.py</code>:
+    <ul>
+      <li>job validation (slugs, and the image rules via <code>manifest.py</code>);</li>
+      <li>prompt assembly, free by default and fenced on request;</li>
+      <li>the lint runs before <code>cost</code>;</li>
+      <li>it refuses when the job is private, when <code>reimagine.off</code> exists, or when <code>--yes</code>, <code>--approved-upload</code> or <code>--max-credits</code> is missing or exceeded;</li>
+      <li>the jobs file is written after each create, and a rerun skips names that already have an id;</li>
+      <li>downloads are https only, capped, magic-checked and named by UUID;</li>
+      <li><code>manifest</code> mode passes <code>manifest.py</code>.</li>
+    </ul>
+    <p><code>subprocess.run</code> is patched in every test except one. That one, marked <code>real_process</code> and Windows-only, puts a stub <code>higgsfield.cmd</code> (which writes a marker file if run) beside a stub JS entry, and proves <code>render.py</code> runs node with the JS entry, never the <code>.cmd</code>, and that the strings <code>Settings &amp; Billing</code>, <code>x" &amp; echo HIT &amp; rem "</code> and <code>100%OS%</code> arrive byte for byte. A second test proves a missing JS entry refuses with the reinstall message, and the <code>-I</code> smoke test covers <code>render.py --help</code>.</p>
+  </li>
+  <li><input type="checkbox" disabled> Implement <code>render.py</code>, <code>SKILL.md</code> (AC12) and <code>agents/openai.yaml</code>, which holds exactly <code>policy:\n  allow_implicit_invocation: false\n</code>. Commit.</li>
+</ul>
+
+<h3>Task 7 (main loop): plumbing and merge</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Merge lane B. Update the counts, the skill rows, the reference line and the <code>jacked_behaviors.md</code> line. Add the no-personal-data scanner for the two skill folders.</li>
+  <li><input type="checkbox" disabled> Commit the spec with its evidence reduced to patterns, with no quotes and no project names. The full evidence stays outside the repo.</li>
+  <li><input type="checkbox" disabled> Comment on #387 that the spike is waived, and why.</li>
+  <li><input type="checkbox" disabled> Run the counts, frontmatter, listing, codex and no-dual-names tests, plus the walkers. Commit.</li>
+</ul>
+
+<h2 id="gates">Gates and proof</h2>
+<ol>
+  <li><strong>Full suite once</strong> over the combined tree: <code>uv run python -m pytest -n auto</code>.</li>
+  <li><strong>/dcr</strong> at the LARGE tier, beside the gate, with the security lens on Fable.</li>
+  <li><strong>Phase 6 proof, with the owner, once:</strong>
+    <ol type="a">
+      <li>A local decide round: the page opens, Send wakes <code>wait.py</code>, the answers are read and checked, and the answers are still there after a reload.</li>
+      <li>A PasserJack compare round on non-private screenshots the owner approves at the gate (a jacked dashboard view with no account emails visible). It checks that the images draw, that the press reaches this session, and that <code>read_form</code> plus <code>answers.py</code> return the answers. The page is also checked at phone width.</li>
+      <li>A <code>/reimagine</code> run on one jacked page: price it first, render at most 2 directions with <code>--max-credits 4</code>, then show them through (b).</li>
+    </ol>
+  </li>
+  <li><strong>Before the PR:</strong> the home-path sweep of the branch history, then the final senior diff review, then <code>/pr</code>. The PR closes #396 and #387. Open it and stop.</li>
+</ol>
+
+<h2 id="review">Plan review: what changed</h2>
+<p>Three reviewers: main (Opus), pre-mortem (Opus), security (Fable).</p>
+<table>
+  <thead><tr><th>Finding</th><th>Change</th></tr></thead>
+  <tbody>
+    <tr><td>Higgsfield <code>.cmd</code> re-parses prompts through cmd.exe (reproduced)</td><td>AC12: run node with the JS entry, refuse metacharacters, real <code>.cmd</code> test</td></tr>
+    <tr><td>Any local file could be copied and uploaded</td><td>AC1: image root, allowlist, magic bytes, no SVG; <code>publish.json</code> lists only OUT_DIR files</td></tr>
+    <tr><td>A session could act on, and ack, another round's press</td><td>AC9: match <code>itemId</code>, <code>target</code>, session and <code>cwd</code>, and require <code>byOwner</code>; otherwise leave it</td></tr>
+    <tr><td>A local reload lost the answers</td><td>AC5: the server injects the latest answers on GET</td></tr>
+    <tr><td><code>pj-state</code>'s 16 KB cap; drafts that looked sent; writes before ready</td><td>AC4: static fields as the state, <code>sent-at</code> stamped only by submit, the ready gate</td></tr>
+    <tr><td>No fallback when the doorbell is silent</td><td>AC7 requires a bound session and a watch; AC9 adds <code>read_form</code> on the next turn and a scheduled check</td></tr>
+    <tr><td>Nothing routes sessions to the skill</td><td>AC13: one <code>jacked_behaviors.md</code> line</td></tr>
+    <tr><td>Phone layout, and <code>100dvh</code> inside a frame</td><td>AC2 phone rules</td></tr>
+    <tr><td>The wrong direction could get built</td><td>AC2: a required "Which one", pins that carry the after's key, <code>afters[0]</code> first</td></tr>
+    <tr><td>Local server: Host header, directory listing, token on disk, caching</td><td>AC5 rewritten, with raw-request tests</td></tr>
+    <tr><td>Privacy and spend limits existed only in prose</td><td><code>private</code> required; build and render refuse; <code>--approved-upload</code>, <code>--max-credits</code>, an incremental jobs file</td></tr>
+    <tr><td>Answers acted on as instructions</td><td>AC9: <code>answers.py</code> validates, and notes are quoted data</td></tr>
+    <tr><td>Scanner refusals mid-lane; a missing Codex policy file; a race between the lanes</td><td>Briefs carry the escapes; <code>openai.yaml</code> added; lane B in its own worktree after Task 1</td></tr>
+    <tr><td>The page passing through the model; ids that are not valid part names</td><td>Upload script for every file (proven in Task 0); the id regex</td></tr>
+    <tr><td>Public repo: the spec quotes the owner and names projects</td><td>Task 7 commits a scrubbed spec. The owner chose to delete #395 and refile it clean as #396.</td></tr>
+  </tbody>
+</table>
+<p>Cycle 2 (one Opus re-verify reviewer) found no CRITICAL and ten MEDIUM half-fixes. They are applied here, and the two-cycle cap is reached, so the implementation /dcr re-checks them in code:</p>
+<table>
+  <thead><tr><th>Finding</th><th>Change</th></tr></thead>
+  <tbody>
+    <tr><td><code>-I</code> drops the script's folder from <code>sys.path</code> (reproduced)</td><td>Each script inserts its own folder; <code>render.py</code> finds the sibling skill or stops; <code>-I</code> smoke tests</td></tr>
+    <tr><td>Lint owned by Task 4 while lane B starts after Task 1</td><td>Task 1 delivers the whole frozen <code>manifest.py</code> API</td></tr>
+    <tr><td>Session id is 8 characters on the registration line; the watch check was not checkable</td><td>AC7: one <code>list_sessions</code> row, prefix match, <code>connected: true</code></td></tr>
+    <tr><td>The watcher restarts under a new session id</td><td><code>rounds.py rebind</code></td></tr>
+    <tr><td>No handled state: the fallback re-handles the same Send</td><td>Event-log round record with <code>handledSentAt</code> and <code>handledLines</code>; corrections are read again</td></tr>
+    <tr><td>Seed height model and sticky Send break inside a self-sizing frame</td><td>No viewport units; panes sized by aspect ratio; a per-screen Send calls <code>requestSubmit</code>; wheel zoom only over the image</td></tr>
+    <tr><td>An HTML <code>required</code> attribute on a hidden screen blocks Send silently</td><td>Script-only gating; a test that no control is <code>required</code></td></tr>
+    <tr><td>Answer injection on reload was unspecified</td><td>An escaped JSON island applied by <code>.value</code> and <code>.checked</code>; a breakout test</td></tr>
+    <tr><td>AC12 contradicted itself about the <code>.cmd</code></td><td>Node with the JS entry only; refuse with a reinstall message</td></tr>
+    <tr><td>Only notes were quoted; after keys were unchecked</td><td>Every free-text field quoted; picks and pin tags validated; <code>today</code> reserved; pin newlines flattened</td></tr>
+    <tr><td>LOW items: gating with <code>disabled</code>, top-level freeze, add-after-upload gap, hardcoded target, pass vs leave, "Claude" wording</td><td>All folded into AC4, AC6 and AC9</td></tr>
+  </tbody>
+</table>
+
+<h2 id="open-questions">Open questions</h2>
+<ul>
+  <li>Whether relative images draw on the board and a press arrives: Phase 6 proof (b) settles both.</li>
+  <li>If release 25 is not live by Phase 6, proof (b) runs without <code>sessionId</code>, and the AC9 match is what keeps other sessions off it.</li>
+</ul>
+
+<hr>
+<p style="color: var(--fg-muted); font-size: .85rem; text-align: center;">Generated with the jacked HTML artifact template.</p>
+</div>
+<script type="module">
+  try {
+    const mermaid = (await import("https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs")).default;
+    mermaid.initialize({ startOnLoad: false, theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default", flowchart: { curve: "basis" }, securityLevel: "loose" });
+    await mermaid.run({ querySelector: ".diagram pre.mermaid" });
+  } catch (err) {
+    document.querySelectorAll(".diagram").forEach(d => d.classList.add("failed"));
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+/* The look every /show-me page shares: calm, neutral, one accent.
+   No viewport-height unit and no height: 100% on html or body, because a
+   PasserJack frame takes the document's own height. */
+:root {
+  --bg: #f4f3ef; --panel: #ffffff; --ink: #1c1d1a; --muted: #5f615a; --line: rgba(0, 0, 0, .13);
+  --accent: #1f5fbf; --accent-soft: #e7eefa; --on-accent: #fff; --ok: #2f7a4f; --bad: #b0392b; --well: #e9e8e3;
+  --radius: 10px; --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+html[data-pj-theme="dark"] {
+  --bg: #161715; --panel: #1f201e; --ink: #e8e6e1; --muted: #a5a39d; --line: rgba(255, 255, 255, .14);
+  --accent: #7ea9ee; --accent-soft: #1c2940; --on-accent: #161715; --ok: #6acd8e; --bad: #ef8a83; --well: #272826;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-pj-theme="light"]) {
+    --bg: #161715; --panel: #1f201e; --ink: #e8e6e1; --muted: #a5a39d; --line: rgba(255, 255, 255, .14);
+    --accent: #7ea9ee; --accent-soft: #1c2940; --on-accent: #161715; --ok: #6acd8e; --bad: #ef8a83; --well: #272826;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+/* On PasserJack the controls show only once the saved answers are in. */
+html[data-home="passerjack"]:not([data-state]) .waits { visibility: hidden; }
+html { background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+h1, h2, h3 { line-height: 1.25; text-wrap: balance; margin: 0; }
+h1 { font-size: 1.5rem; font-weight: 650; letter-spacing: -.01em; }
+h2 { font-size: 1.05rem; font-weight: 600; }
+p { margin: 0; text-wrap: pretty; }
+a { color: var(--accent); text-underline-offset: 2px; }
+strong { font-weight: 650; }
+.muted { color: var(--muted); }
+
+button {
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: .45rem .8rem; min-height: 2.5rem; cursor: pointer;
+}
+button:hover { border-color: var(--muted); }
+button.primary {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600;
+  padding: .65rem 1.2rem; min-height: 2.75rem;
+}
+button.primary:hover { filter: brightness(1.06); }
+button:disabled, button:disabled:hover { opacity: .45; cursor: not-allowed; filter: none; border-color: var(--line); }
+button.primary:disabled { border-color: var(--accent); }
+:is(button, a, textarea, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+textarea {
+  display: block; width: 100%; min-height: 4.5rem; padding: .55rem .7rem; resize: vertical;
+  font: inherit; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 8px; field-sizing: content;
+}
+textarea::placeholder { color: var(--muted); }
+input[type="radio"] { accent-color: var(--accent); width: 1.05rem; height: 1.05rem; margin: 0; flex: none; }
+
+.status { min-height: 1.4em; font-size: .95rem; }
+.status.ok { color: var(--ok); }
+.status.err { color: var(--bad); }
+.top-note {
+  padding: .6rem .85rem; border-radius: 8px; background: var(--accent-soft); border: 1px solid var(--line);
+  font-size: .95rem;
+}
+
+/* Placed by script at the opener's spot in the document, not the window:
+   a PasserJack frame is as tall as the page, so a fixed box would centre on
+   the frame. The wide shadow dims the rest of the page. */
+.viewer {
+  position: absolute; left: 0; right: 0; top: 0; height: 36rem; z-index: 20; display: flex; flex-direction: column;
+  background: #111110; color: #f2f1ed; box-shadow: 0 0 0 100vmax rgba(10, 10, 10, .6);
+}
+.viewer-bar { display: flex; align-items: center; gap: .6rem; padding: .7rem 1rem; flex-wrap: wrap; }
+.viewer-bar h2 { flex: 1 1 16rem; font-size: 1rem; }
+.viewer-bar .muted { color: #c9c7c1; font-variant-numeric: tabular-nums; }
+.viewer-bar button { background: #2a2b29; color: #f2f1ed; border-color: rgba(255, 255, 255, .2); }
+.viewer-stage { flex: 1 1 auto; min-height: 0; overflow: auto; display: grid; place-items: center; padding: 0 1rem; }
+.viewer-stage img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; border-radius: 4px; }
+.viewer-stage img.zoomed { max-width: none; max-height: none; cursor: zoom-out; }
+.viewer-hint { padding: .5rem 1rem .9rem; font-size: .85rem; color: #c9c7c1; }

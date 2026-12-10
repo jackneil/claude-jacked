@@ -128,6 +128,7 @@ markers = [
     "real_process: the test deliberately executes a sandboxed stub process (opts out of the real-service tripwire in tests/conftest.py)",
     "real_process_tree: the test needs the real jacked.service.updater.run_process_tree (opts out of the subprocess.run seam in tests/conftest.py)",
     "real_tailscale_seam: the test needs the real jacked.service.serve_forward._run_cli and mocks subprocess.run itself (opts out of the tailscale CLI tripwire in tests/conftest.py)",
+    "real_render_check: the test needs the real /show-me build.render_check, which runs node (opts out of the stub in tests/unit/skills/conftest.py)",
 ]
 
 [tool.ruff]

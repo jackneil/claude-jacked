@@ -18,7 +18,7 @@ Read this when the user asks about jacked features, installation, logs, or troub
 | `~/.claude/jacked-reference.md` | This reference doc |
 | `~/.claude/agents/*.md` | 10 specialized review/workflow agents |
 | `~/.claude/commands/*.md` | Slash commands (20 total; the 7 quick ones detailed under Quick Commands below: /dc, /pr, /learn, /blindspot, /redo, /techdebt, /audit-rules) |
-| `~/.claude/skills/*/SKILL.md` | Skills (30 total; every skill is slash-invocable as /name). Ten used to ship as commands: /dcr, /qa, /ux, /qa-video, /demo-video, /docs-sync, /swarm-research, /whats-next, /release, /lockdown. They carry their full engine body in SKILL.md now, so there is no command file for them. /test-diet and /review-animations are skills that only the user starts |
+| `~/.claude/skills/*/SKILL.md` | Skills (32 total; every skill is slash-invocable as /name). Ten used to ship as commands: /dcr, /qa, /ux, /qa-video, /demo-video, /docs-sync, /swarm-research, /whats-next, /release, /lockdown. They carry their full engine body in SKILL.md now, so there is no command file for them. /test-diet, /review-animations and /reimagine are skills that only the user starts |
 | `~/.claude/jacked-guardrails/*.md` | Guardrails templates (base + 4 languages) |
 | `~/.claude/jacked-hooks/*.sh` | Git hook templates (installed extensionless) |
 | `~/.claude/jacked-templates/*.html` | HTML scaffolds for human-readable artifacts (plans, specs, research, checkpoints) |
@@ -471,11 +471,11 @@ skills, and the `swarm`, `goal-maker`, `browser-reset`, and `jacked-setup`
 commands (each is wired to Claude Code machinery Codex has no analog for).
 Upgrades prune any previously-shipped copies of these.
 
-Codex does not start the `cleanup` command or the `review-animations` and
-`test-diet` skills by itself. Each one sets `disable-model-invocation: true`, so
-the install gives its Codex skill an `agents/openai.yaml` with
-`allow_implicit_invocation: false`. To start one in Codex, type `$cleanup`,
-`$review-animations` or `$test-diet`.
+Codex does not start the `cleanup` command or the `review-animations`,
+`test-diet` and `reimagine` skills by itself. Each one sets
+`disable-model-invocation: true`, so the install gives its Codex skill an
+`agents/openai.yaml` with `allow_implicit_invocation: false`. To start one in
+Codex, type `$cleanup`, `$review-animations`, `$test-diet` or `$reimagine`.
 
 Manifest and uninstall: everything above is recorded in
 `~/.codex/jacked-codex-manifest.json` (skills, prompts, agents, mcp, hooks), which

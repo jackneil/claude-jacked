@@ -1151,3 +1151,10 @@ html.theme-america250 .america-250-stripe {
         #ffffff 33.333% 66.666%,
         #3c3b6e 66.666% 100%);
 }
+
+/* Below Tailwind's md breakpoint the sidebar toggle (index.html, fixed at
+   top-3 left-3, about 40px tall) sits over the page heading; start the page
+   below it. */
+@media (max-width: 767px) {
+    #content { padding-top: 3.75rem; }
+}
