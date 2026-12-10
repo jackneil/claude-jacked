@@ -27,17 +27,18 @@ async function renderUsageTrends(container) {
     // Group by date
     const byDate = {};
     for (const s of summaries) {
-        if (!byDate[s.date]) byDate[s.date] = { tokens: 0, cost: 0, cache_ratio: 0, count: 0 };
+        if (!byDate[s.date]) byDate[s.date] = { tokens: 0, cacheRead: 0, inputAll: 0 };
         const d = byDate[s.date];
-        d.tokens += s.total_tokens ?? ((s.input_tokens || 0) + (s.output_tokens || 0) + (s.cache_read_tokens || 0) + (s.cache_create_tokens || 0));
-        d.cost += (s.cost_usd ?? s.estimated_cost_usd) || 0;
-        d.cache_ratio += (s.cache_hit_ratio || 0);
-        d.count++;
+        // daily_summaries.total_tokens is never written by the rollup (it stays 0), so sum the parts
+        d.tokens += (s.input_tokens || 0) + (s.output_tokens || 0) + (s.cache_read_tokens || 0) + (s.cache_create_tokens || 0);
+        // weight by tokens: a 3-message row must not count as much as a 3000-message one
+        d.cacheRead += s.cache_read_tokens || 0;
+        d.inputAll += (s.input_tokens || 0) + (s.cache_read_tokens || 0) + (s.cache_create_tokens || 0);
     }
 
     const dates = Object.keys(byDate).sort();
     const tokenData = dates.map(d => byDate[d].tokens);
-    const cacheData = dates.map(d => byDate[d].count > 0 ? byDate[d].cache_ratio / byDate[d].count : 0);
+    const cacheData = dates.map(d => byDate[d].inputAll > 0 ? _usagePct(byDate[d].cacheRead / byDate[d].inputAll) : 0);
     const labels = dates.map(d => d.slice(5)); // MM-DD
 
     container.innerHTML = '<div class="bg-slate-800/30 rounded-lg p-4"><canvas id="usage-trends-chart" height="200"></canvas></div>';

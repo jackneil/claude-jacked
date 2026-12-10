@@ -112,7 +112,7 @@ def test_exec_target_python_dash_m(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", [str(main_py), "webux", "--port", "8399"])
     prog, argv = restart_mod._exec_target()
     assert prog == sys.executable
-    assert argv == [sys.executable, "-m", "jacked", "webux", "--port", "8399"]
+    assert argv == [sys.executable, "-I", "-m", "jacked", "webux", "--port", "8399"]
 
 
 @requires_posix_exec_bit
@@ -126,4 +126,4 @@ def test_exec_target_nonexecutable_argv0(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "argv", [str(blob), "service", "start"])
     prog, argv = restart_mod._exec_target()
     assert prog == sys.executable
-    assert argv == [sys.executable, "-m", "jacked", "service", "start"]
+    assert argv == [sys.executable, "-I", "-m", "jacked", "service", "start"]

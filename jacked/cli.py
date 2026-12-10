@@ -544,7 +544,7 @@ def _spawn_service_detached(host: str | None, port: int):
         # the launching terminal. Fall back to jacked.exe if pythonw isn't found.
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         if pythonw.exists():
-            cmd = [str(pythonw), "-m", "jacked", *svc_args]
+            cmd = [str(pythonw), "-I", "-m", "jacked", *svc_args]  # -I: never the cwd's jacked/ (#392)
             # pythonw is GUI-subsystem and never touches a console, so
             # DETACHED_PROCESS (no console at all) is correct and windowless.
             _console = getattr(_subprocess, "DETACHED_PROCESS", 0x00000008)

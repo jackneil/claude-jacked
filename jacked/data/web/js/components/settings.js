@@ -394,15 +394,15 @@ async function refreshClaudeSettings() {
     return await loadClaudeSettings();
 }
 
-// --- Toggle helper ---
+// --- Toggle helper --- (label: the name the row shows, so a voice user can say it; WCAG 2.5.3)
 
-function renderToggle(name, category, checked, sourceAvailable) {
+function renderToggle(name, category, checked, sourceAvailable, label = name) {
     if (!sourceAvailable) {
-        return `<span class="text-xs text-yellow-400">Source missing</span>`;
+        return `<span class="text-xs text-yellow-400 whitespace-nowrap" title="Its source files are not installed">Source missing</span>`;
     }
     return `
         <label class="toggle-switch" data-name="${escapeHtml(name)}" data-category="${escapeHtml(category)}">
-            <input type="checkbox" ${checked ? 'checked' : ''}>
+            <input type="checkbox" aria-label="Enable ${escapeHtml(label)}" ${checked ? 'checked' : ''}>
             <span class="toggle-slider"></span>
         </label>
     `;
@@ -491,32 +491,10 @@ async function renderAgentsTab(container) {
             return;
         }
 
-        const cardsHtml = agents.map(a => {
-            const modelBadge = a.model && a.model !== 'haiku'
-                ? `<span class="badge badge-info ml-2">${escapeHtml(a.model)}</span>`
-                : '';
-            return `
-                <div class="feature-card ${a.installed ? '' : 'disabled'}" data-feature-row data-display-name="${escapeHtml(a.display_name || a.name)}">
-                    <div class="flex items-start justify-between gap-3">
-                        <div class="min-w-0 flex-1">
-                            <div class="flex items-center">
-                                <span class="text-sm font-medium text-white truncate">${escapeHtml(a.display_name || a.name)}</span>
-                                ${modelBadge}
-                            </div>
-                            <p class="text-xs text-slate-400 mt-1 line-clamp-2">${escapeHtml(a.description || '')}</p>
-                        </div>
-                        ${renderToggle(a.name, 'agents', a.installed, a.source_available)}
-                    </div>
-                </div>
-            `;
-        }).join('');
-
         container.innerHTML = `
             <p class="text-xs text-slate-500 mb-4 text-pretty">Specialized agents installed to <code class="text-slate-300">~/.claude/agents/</code>. Toggle to enable or disable individual agents.</p>
             ${_renderFeatureFilter('Filter agents...')}
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                ${cardsHtml}
-            </div>
+            ${renderFeatureTable(agents, 'agents', { nameHeader: 'Agent', showModel: true })}
         `;
 
         bindToggleEvents(container);
@@ -550,24 +528,10 @@ async function renderCommandsTab(container) {
             return;
         }
 
-        const cardsHtml = commands.map(c => `
-            <div class="feature-card ${c.installed ? '' : 'disabled'}" data-feature-row data-display-name="${escapeHtml(c.display_name || c.name)}">
-                <div class="flex items-start justify-between gap-3">
-                    <div class="min-w-0 flex-1">
-                        <span class="text-sm font-medium text-white font-mono">${escapeHtml(c.display_name || c.name)}</span>
-                        <p class="text-xs text-slate-400 mt-1 line-clamp-2">${escapeHtml(c.description || '')}</p>
-                    </div>
-                    ${renderToggle(c.name, 'commands', c.installed, c.source_available)}
-                </div>
-            </div>
-        `).join('');
-
         container.innerHTML = `
             <p class="text-xs text-slate-500 mb-4 text-pretty">Slash commands installed to <code class="text-slate-300">~/.claude/commands/</code>. Use these with <code class="text-slate-300">/command-name</code> in Claude Code. Skills are slash-invocable too and live under Features.</p>
             ${_renderFeatureFilter('Filter commands...')}
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                ${cardsHtml}
-            </div>
+            ${renderFeatureTable(commands, 'commands', { nameHeader: 'Command' })}
         `;
 
         bindToggleEvents(container);
@@ -734,7 +698,7 @@ async function renderFeaturesTab(container) {
                     ${healthNote}
                     ${loadNotes}
                 </div>
-                ${renderToggle(h.name, 'hooks', h.installed, h.source_available)}
+                ${renderToggle(h.name, 'hooks', h.installed, h.source_available, h.display_name || h.name)}
             </div>
         `;
         }).join('');
@@ -763,7 +727,7 @@ async function renderFeaturesTab(container) {
                         <div class="text-sm text-white">${escapeHtml(k.display_name)}${note}</div>
                         <div class="text-xs text-slate-400">${escapeHtml(k.description || '')}</div>
                     </div>
-                    ${renderToggle(k.name, 'knowledge', k.installed, k.source_available)}
+                    ${renderToggle(k.name, 'knowledge', k.installed, k.source_available, k.display_name || k.name)}
                 </div>
             `;
         };

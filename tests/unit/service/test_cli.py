@@ -71,6 +71,25 @@ class TestSpawnServiceDetachedArgv:
         assert "--port" in args
         assert "8321" in args
 
+    def test_windows_pythonw_spawn_is_isolated(self, tmp_path, monkeypatch):
+        """The Windows service runs `pythonw -I -m jacked`. Without -I, `-m`
+        imports a jacked/ folder in the launch directory: on the v0.115.0
+        upgrade that was a repo checkout at 0.114.0, the restart never saw
+        0.115.0, and the rollback broke the install (#392)."""
+        from jacked.cli import _spawn_service_detached
+
+        (tmp_path / "pythonw.exe").write_text("")
+        monkeypatch.setattr("sys.platform", "win32")
+        monkeypatch.setattr("sys.executable", str(tmp_path / "python.exe"))
+        monkeypatch.setattr("jacked.service.CLAUDE_DIR", tmp_path)
+        with (
+            patch("jacked.findbin.find_bin", return_value="/fake/jacked"),
+            patch("subprocess.Popen") as mock_popen,
+        ):
+            _spawn_service_detached(None, 8321)
+        args = mock_popen.call_args[0][0]
+        assert args[:4] == [str(tmp_path / "pythonw.exe"), "-I", "-m", "jacked"]
+
 
 class TestWebuxHostResolution:
     """webux resolves its bind via resolve_bind and feeds JACKED_HOST from the
