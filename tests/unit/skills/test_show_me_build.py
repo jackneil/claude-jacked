@@ -166,6 +166,14 @@ def test_the_page_is_marked_local(page):
     assert re.search(r'<html lang="en" data-home="local">', page)
 
 
+def test_a_source_link_opens_in_a_new_tab_only_from_the_checked_href():
+    """The build sets sourceHref only for http(s); the page links nothing else."""
+    script = (TEMPLATES / "decide.html").read_text(encoding="utf-8")
+    link = re.search(r"if \(item\.sourceHref\) \{(.*?)\}", script, re.S).group(1)
+    assert "link.href = item.sourceHref;" in link and 'link.target = "_blank";' in link
+    assert script.count(".href =") == 1
+
+
 def test_no_template_has_a_raw_html_sink():
     found = [p.name for p in TEMPLATES.iterdir() if RAW_HTML_SINK.search(p.read_text(encoding="utf-8"))]
     assert found == []

@@ -166,7 +166,6 @@ const DATA = @@DATA@@;
     const img = el("img");
     img.src = item.pics[index];
     img.alt = Bridge.fill(UI.picture, { n: index + 1, total: item.pics.length });
-    img.loading = "lazy";
     button.appendChild(img);
     button.addEventListener("click", () => viewer.open(item, index));
     return button;

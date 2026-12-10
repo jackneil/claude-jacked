@@ -114,6 +114,7 @@ def test_a_compare_manifest_comes_back_normalized(base):
     (decide(private="false"), "private"),
     (decide(private=0), "private"),
     (decide(key="Settings"), "key"),
+    (decide(key="constructor"), "key"),
     (decide(round=0), "round"),
     (decide(round=True), "round"),
     (decide(title=5), "title"),
@@ -129,6 +130,13 @@ def test_a_bad_or_reserved_item_id_is_refused(base, bad):
     data = decide()
     data["items"][0]["id"] = bad
     assert refused(data, base) == "items[0].id"
+
+
+@pytest.mark.parametrize("bad", ["Settings", "__proto__", "x" * 42])
+def test_a_bad_or_reserved_screen_id_is_refused(base, bad):
+    data = compare()
+    data["screens"][0]["id"] = bad
+    assert refused(data, base) == "screens[0].id"
 
 
 def test_a_41_character_id_is_the_longest_allowed(base):
