@@ -18,6 +18,7 @@ import pytest
 from tests.unit.skills.test_show_me_manifest import SCRIPTS, decide, sample_folder, shot
 
 import build  # noqa: E402  (SCRIPTS is on sys.path through the import above)
+import pages  # noqa: E402
 from manifest import lint  # noqa: E402
 
 TEMPLATES = SCRIPTS.parent / "templates"
@@ -55,6 +56,8 @@ def page_data(html: str) -> dict:
 
 def test_the_doctests_pass():
     assert doctest.testmod(build).failed == 0
+    assert doctest.testmod(pages).failed == 0
+    assert doctest.testmod(pages).attempted >= 4
 
 
 def test_build_help_runs_under_isolated_python():

@@ -23,6 +23,8 @@ html[data-pj-theme="dark"] {
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* On PasserJack the controls show only once the saved answers are in. */
+html[data-home="passerjack"]:not([data-state]) .waits { visibility: hidden; }
 html { background: var(--bg); color: var(--ink); -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

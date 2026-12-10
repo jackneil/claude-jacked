@@ -234,9 +234,12 @@ const DATA = @@DATA@@;
   for (const line of DATA.decided) byId("decided-list").appendChild(el("li", null, line));
   byId("decided").hidden = !DATA.decided.length;
   DATA.items.forEach((item, i) => drawItem(item, i + 1));
-  for (const area of document.querySelectorAll("textarea:not([hidden])")) {
-    area.addEventListener("input", () => grow(area));
-  }
+  const areas = [...document.querySelectorAll("textarea")].filter((area) => !area.hidden);
+  for (const area of areas) area.addEventListener("input", () => grow(area));
+  // Saved answers arrive before start; a box another device changed grows too.
+  Bridge.start(() => areas.forEach(grow), (field) => {
+    if (areas.includes(field)) grow(field);
+  });
 })();
 </script>
 </body>
