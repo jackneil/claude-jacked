@@ -233,7 +233,7 @@ const Bridge = (function () {
   // Pings run in a hidden tab too, so a locked screen does not stop the server.
   function ping() {
     // A failed ping stays quiet: a Send says what to do when it matters.
-    fetch("alive", { method: "GET", cache: "no-store" }).catch(() => {});
+    fetch("alive", { method: "GET", cache: "no-store", credentials: "same-origin" }).catch(() => {});
   }
 
   function keepAlive() {
@@ -244,7 +244,8 @@ const Bridge = (function () {
 
   // The words for a Send's reply: null is a fetch that never got one.
   function reply(res) {
-    if (!res) return UI.sendGone;
+    // A 403 means the session is gone (cookies cleared, browser restarted): pressing Send again never works.
+    if (!res || res.status === 403) return UI.sendGone;
     return res.status === 409 ? UI.roundClosed : UI.sendFailed;
   }
 
@@ -264,6 +265,7 @@ const Bridge = (function () {
     try {
       res = await fetch("send", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-Show-Me-Token": token },
         body: JSON.stringify({ key: DATA.key, round: DATA.round, fields: fields() }),
       });

@@ -333,6 +333,7 @@ def test_a_load_with_a_stored_sent_at_says_sent_then_resets_on_a_choice(tmp_path
 
 @pytest.mark.parametrize(("code", "words"), [
     (-1, "Not sent: this page lost its link to Claude."),
+    (403, "Not sent: this page lost its link to Claude."),
     (409, "This round is closed. Tell Claude in the terminal"),
     (500, "Not sent: the page could not reach Claude."),
 ])

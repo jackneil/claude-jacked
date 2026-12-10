@@ -111,6 +111,11 @@ always local.
 3. Start `serve.py OUT_DIR --open` in the background. It opens the page in
    the default browser and writes the URL to `OUT_DIR/server.json`; give the
    person that URL in the same reply. The link works only on this computer.
+   The link opens in one browser only: the first browser that opens it keeps
+   the page; a reload there keeps working. If the person needs it in another
+   browser, or sees "opens only in the browser that opened its link first"
+   without having opened it, start `serve.py OUT_DIR` again without `--open`
+   and give them the new URL: the new server stops the old one.
 4. Start `wait.py OUT_DIR --after H` in the background, where H is the
    round's `handledLines` (0 for a new round). Its exit wakes you.
    - A harness with no background tasks: start `serve.py` detached instead,

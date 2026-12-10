@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import http.client
 import json
+import os
 import re
 import threading
 
@@ -19,13 +20,22 @@ from tests.unit.skills.test_show_me_manifest import decide, sample_folder
 import serve  # noqa: E402  (SCRIPTS is on sys.path through the imports above)
 
 
+# port -> the "name=value" session cookie a running server gave its first browser.
+SESSIONS: dict[int, str] = {}
+
+
 def request(port: int, method: str, path: str, *, headers: dict | None = None,
-            body: bytes | None = None, host: str | None = None, length: int | None = None):
-    """One raw request; returns (status, headers, body)."""
+            body: bytes | None = None, host: str | None = None, length: int | None = None,
+            session: bool = True):
+    """One raw request; returns (status, headers, body). It carries the server's session
+    cookie unless session is False or headers names its own Cookie."""
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
     conn.putheader("Host", f"127.0.0.1:{port}" if host is None else host)
-    for name, value in (headers or {}).items():
+    headers = dict(headers or {})
+    if session and port in SESSIONS and "Cookie" not in headers:
+        headers["Cookie"] = SESSIONS[port]
+    for name, value in headers.items():
         conn.putheader(name, value)
     if body is not None or length is not None:
         conn.putheader("Content-Length", str(len(body) if length is None else length))
@@ -44,13 +54,28 @@ def out(tmp_path):
     return tmp_path / "out"
 
 
+def launch(srv) -> tuple[int, dict, bytes]:
+    """Follow the launch link the way the first browser does: GET /?k=<code>, no cookie."""
+    return request(srv.port, "GET", f"/?k={srv.launch_code}", session=False)
+
+
+def login(srv) -> None:
+    """Use up the launch code once and keep its cookie for later requests to this server."""
+    status, headers, _ = launch(srv)
+    assert status == 200 and "set-cookie" in headers, status
+    SESSIONS[srv.port] = headers["set-cookie"].split(";", 1)[0]
+
+
 @contextlib.contextmanager
-def running(srv):
+def running(srv, *, logged_in: bool = True):
     thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     try:
+        if logged_in:
+            login(srv)
         yield srv
     finally:
+        SESSIONS.pop(srv.port, None)
         srv.shutdown()
         srv.server_close()
         thread.join(5)
@@ -249,13 +274,18 @@ def test_main_writes_server_json_and_opens_the_page(out, monkeypatch, capsys):
 
     def stop_at_once(srv, **kwargs):
         seen.update(json.loads((out / "server.json").read_text(encoding="utf-8")))
+        seen["mode"] = (out / "server.json").stat().st_mode
         return "idle"
 
     monkeypatch.setattr(serve, "serve_until_idle", stop_at_once)
     assert serve.main([str(out), "--open", "--idle-minutes", "1"]) == 0
     url = capsys.readouterr().out.strip().splitlines()[0]
-    assert re.fullmatch(r"http://127\.0\.0\.1:\d+/", url)
-    assert opened == [url] and seen["port"] == int(url.rsplit(":", 1)[1].strip("/")) and seen["pid"] > 0
+    match = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/\?k=[A-Za-z0-9_-]{32}", url)
+    assert match and opened == [url] and seen["url"] == url
+    assert seen["port"] == int(match.group(1)) and seen["pid"] > 0
+    if os.name != "nt":
+        # The launch link is a credential until used: other users must not read it.
+        assert seen["mode"] & 0o077 == 0
 
 
 @pytest.mark.parametrize("owner", ["ours", "a newer server"])
@@ -362,3 +392,92 @@ def test_every_image_kind_the_manifest_takes_is_served_with_its_type():
     for suffix, kind in serve.IMAGE_KINDS.items():
         assert serve.served_paths([f"shots/a{suffix}"]) == {f"/shots/a{suffix}": f"shots/a{suffix}"}
         assert serve.TYPES[suffix] == serve.IMAGE_MIME[kind]
+
+
+@pytest.fixture
+def fresh(out):
+    """A running server whose launch code no browser has used yet."""
+    with running(serve.ShowMeServer(out, idle_seconds=600), logged_in=False) as srv:
+        yield srv
+
+
+def test_a_get_without_the_session_is_403_and_carries_no_token(fresh):
+    """Defect: any local process could GET the page and its token with the right Host header."""
+    status, headers, body = request(fresh.port, "GET", "/")
+    assert status == 403 and headers["content-type"].startswith("text/html")
+    assert fresh.token.encode() not in body
+    assert b"opens only in the browser that opened its link first" in body
+    assert request(fresh.port, "GET", "/index.html")[0] == 403
+
+
+def test_the_launch_code_sets_the_cookie_once_and_then_the_page_serves(fresh):
+    """Defect: any local process could GET the page and its token; the first browser now owns it.
+    A 303 with the cookie kept a link clicked inside another site cross-site, so the browser
+    held back the strict cookie: the launch answer is a page that reloads / from this origin."""
+    status, headers, body = launch(fresh)
+    assert status == 200 and "location" not in headers and fresh.token.encode() not in body
+    assert b'http-equiv="refresh" content="0; url=/"' in body
+    parts = [part.strip() for part in headers["set-cookie"].split(";")]
+    assert parts[0] == f"show-me-{fresh.port}={fresh.session}"
+    assert set(parts[1:]) == {"HttpOnly", "SameSite=Strict", "Path=/"}
+    for path in ("/", f"/?k={fresh.launch_code}"):
+        status, _, body = request(fresh.port, "GET", path, headers={"Cookie": parts[0]})
+        assert status == 200 and f'content="{fresh.token}"' in body.decode("utf-8")
+
+
+def test_a_second_browser_with_the_used_link_is_403(fresh, capsys):
+    """Defect: any local process could GET the page and its token, even after the person opened it."""
+    login(fresh)
+    capsys.readouterr()
+    status, _, body = launch(fresh)
+    assert status == 403 and fresh.token.encode() not in body and "set-cookie" not in launch(fresh)[1]
+    assert capsys.readouterr().err.splitlines() == ["refused GET 403 link used /"] * 2
+
+
+@pytest.mark.parametrize("cookie", [
+    None, "show-me-{port}=wrong", "show-me-1=" + "{session}",
+    'show-me-{port}="{session}', "show-me-{port}={session}\xe9",
+])
+def test_a_wrong_code_or_a_bad_cookie_is_403_not_500(fresh, cookie):
+    """Defect: any local process could GET the page and its token; a guessed code or a mangled
+    cookie must be a plain 403, never a dead thread."""
+    assert request(fresh.port, "GET", "/?k=wrong-code")[0] == 403
+    headers = {} if cookie is None else {"Cookie": cookie.format(port=fresh.port, session=fresh.session)}
+    status, _, body = request(fresh.port, "GET", "/", headers=headers)
+    assert status == 403 and fresh.token.encode() not in body
+    assert launch(fresh)[0] == 200, "a refused request used up the launch code"
+
+
+@pytest.mark.parametrize("other", ["bad@key=1", "a b=1 2", 'x="open', "\xe9=\xe9", "path=/"])
+def test_another_sites_odd_cookie_does_not_lock_the_person_out(server, other):
+    """Defect: SimpleCookie drops the whole header at the first pair it dislikes, so any other
+    site's cookie on 127.0.0.1 turned the person's own session into a 403."""
+    for cookie in (f"{other}; {SESSIONS[server.port]}", f"{SESSIONS[server.port]}; {other}"):
+        assert request(server.port, "GET", "/", headers={"Cookie": cookie})[0] == 200
+
+
+def test_a_newer_server_for_the_round_stops_the_old_one(server):
+    """Defect: a new link left the old server and its session alive for hours, so whoever used
+    the first link kept the page and Send."""
+    (server.folder / "server.json").write_text(json.dumps({"pid": os.getpid() + 1}), encoding="utf-8")
+    assert serve.serve_until_idle(server, tick=0.01) == "superseded"
+
+
+def test_every_other_route_needs_the_session_and_only_a_session_moves_the_idle_clock(out, capsys):
+    """Defect: any local process could GET the page and its token, ping /alive to keep the
+    server up forever, or reach the shots and /send without ever opening the link."""
+    now = [0.0]
+    with running(serve.ShowMeServer(out, idle_seconds=60, clock=lambda: now[0]), logged_in=False) as srv:
+        now[0] = 50.0
+        login(srv)
+        assert srv.last_seen == 50.0
+        now[0] = 100.0
+        capsys.readouterr()
+        body = json.dumps(answer()).encode()
+        assert request(srv.port, "GET", "/alive", session=False)[0] == 403
+        assert request(srv.port, "GET", "/shots/auth-retry-1.png", session=False)[0] == 403
+        assert request(srv.port, "GET", "/", session=False)[0] == 403
+        assert request(srv.port, "POST", "/send", headers=good_headers(srv), body=body, session=False)[0] == 403
+        assert srv.last_seen == 50.0 and not (srv.folder / "answers.log").exists()
+        assert "refused POST 403 no session /send" in capsys.readouterr().err
+        assert request(srv.port, "GET", "/alive")[0] == 204 and srv.last_seen == 100.0
