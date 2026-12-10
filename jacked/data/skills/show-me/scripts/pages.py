@@ -180,9 +180,13 @@ def _item_html(item: dict, ui: dict[str, str]) -> str:
         '</fieldset>'])
 
 
-def _closing_html(m: dict) -> str:
-    """The end of every form: Anything else, the hidden sent-at and the one submit button."""
+def _closing_html(m: dict, send_off: bool) -> str:
+    """The end of every form: Anything else, the hidden sent-at and the one submit button.
+
+    ``send_off`` writes the button disabled: a PasserJack page turns it on at ready.
+    """
     submit = html.escape(f"{m['key']}-r{m['round']}")
+    off = " disabled" if send_off else ""
     return "\n".join([
         '<section class="else waits">',
         '<label class="else-label" for="else" data-ui="else"></label>',
@@ -191,14 +195,14 @@ def _closing_html(m: dict) -> str:
         '<label for="sent-at" data-ui="sentAt" hidden></label>',
         '<textarea name="sent-at" id="sent-at" hidden></textarea>',
         '<div class="send-bar">',
-        f'<button type="submit" name="show-me" value="{submit}" id="send" class="primary" data-ui="send"></button>',
+        f'<button type="submit" name="show-me" value="{submit}" id="send" class="primary" data-ui="send"{off}></button>',
         '<p id="send-status" class="status" role="status" aria-live="polite"></p>',
         '</div>'])
 
 
-def form_html(m: dict, ui: dict[str, str]) -> str:
+def form_html(m: dict, ui: dict[str, str], send_off: bool = False) -> str:
     """Every answer field of a decide page, written into the HTML so it exists at load."""
-    return "\n".join([*(_item_html(item, ui) for item in m["items"]), _closing_html(m)])
+    return "\n".join([*(_item_html(item, ui) for item in m["items"]), _closing_html(m, send_off)])
 
 
 def _screen_html(screen: dict) -> str:
@@ -228,6 +232,6 @@ def _screen_html(screen: dict) -> str:
         '</fieldset>'])
 
 
-def compare_form_html(m: dict) -> str:
+def compare_form_html(m: dict, send_off: bool = False) -> str:
     """Every answer field of a compare page, written into the HTML so it exists at load."""
-    return "\n".join([*(_screen_html(s) for s in m["screens"]), _closing_html(m)])
+    return "\n".join([*(_screen_html(s) for s in m["screens"]), _closing_html(m, send_off)])

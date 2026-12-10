@@ -1,12 +1,13 @@
 """Build one /show-me page from a manifest.
 
-Usage: python -I build.py MANIFEST OUT_DIR [--target local] [--image-root DIR] [--agent NAME]
+Usage: python -I build.py MANIFEST OUT_DIR [--target local|passerjack] [--image-root DIR] [--agent NAME]
 
 OUT_DIR must be a new or empty folder (one folder per round). The build
 validates the manifest (manifest.py), lints every label, copies each image
 into OUT_DIR/shots under a name it chooses, and writes OUT_DIR/index.html
 plus OUT_DIR/page.json (the files serve.py may serve and the fields wait.py
-checks).
+checks). --target passerjack also writes OUT_DIR/publish.json (bundle.py).
+The page's script passes a render check in node first, when node is found.
 Manifest text goes into the page only as DATA, a JSON island with every "<"
 escaped; the page's script draws it with created nodes.
 """
@@ -26,6 +27,7 @@ from dataclasses import dataclass  # noqa: E402
 from typing import Callable  # noqa: E402
 
 from answers import schema  # noqa: E402
+from bundle import FORM_META, BundleError, check_size, drop_local_send, publish_record, render_check  # noqa: E402
 from manifest import ManifestError, labels, lint, validate  # noqa: E402
 from pages import Shots, compare_form_html, compare_screens, decide_items, form_html  # noqa: E402
 
@@ -33,7 +35,7 @@ TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 SLOT_RE = re.compile(r"@@([A-Z]+)@@")
 UI_RE = re.compile(r"/\*UI\*/(\{.*?\})/\*END-UI\*/", re.S)
 AGENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,29}")
-TARGETS = ("local",)
+TARGETS = ("local", "passerjack")
 
 
 class BuildError(Exception):
@@ -95,9 +97,11 @@ def _load(manifest_path: Path, options: Options) -> dict:
 
 
 def _check(m: dict, ui: dict[str, str], options: Options, out_dir: Path) -> None:
-    """Refuse a page the build must not write: banned words, a used folder."""
+    """Refuse a page the build must not write: a private page leaving, banned words, a used folder."""
     if options.target not in TARGETS:
         raise BuildError(f"--target must be one of {', '.join(TARGETS)}")
+    if options.target == "passerjack" and m["private"] is not False:
+        raise ManifestError("private", "is true, so the page stays on this machine: build it with --target local")
     bad = lint([*labels(m), *ui.values()], m["allowWords"])
     if bad:
         raise ManifestError("labels", "use plain words, or add a real product name to allowWords: "
@@ -110,21 +114,27 @@ def render(m: dict, ui: dict[str, str], bridge: str, options: Options, shots: Sh
     """The whole page of either shape, as text; names the image copies in ``shots``."""
     data = {"shape": m["shape"], "key": m["key"], "round": m["round"], "title": m["title"],
             "intro": m["intro"], "decided": m["decided"], "ui": ui}
-    slots = {"HOME": options.target, "TITLE": html.escape(m["title"]),
-             "CSS": _template("common.css"), "BRIDGE": UI_RE.sub("DATA.ui", bridge, count=1)}
+    board = options.target == "passerjack"
+    slots = {"HOME": options.target, "TITLE": html.escape(m["title"]), "HEAD": FORM_META if board else "",
+             "CSS": _template("common.css"),
+             "BRIDGE": UI_RE.sub("DATA.ui", drop_local_send(bridge) if board else bridge, count=1)}
     if m["shape"] == "decide":
         data["items"] = decide_items(m, ui, shots)
-        slots["FORM"] = form_html(m, ui)
+        slots["FORM"] = form_html(m, ui, send_off=board)
     else:
         data["screens"] = compare_screens(m, shots)
-        slots["FORM"] = compare_form_html(m)
+        slots["FORM"] = compare_form_html(m, send_off=board)
         slots["SCRIPT"] = _template("compare.js")
     slots["DATA"] = script_json(data)
     return fill(_template(f"{m['shape']}.html"), slots)
 
 
-def build(manifest_path: Path, out_dir: Path, options: Options = Options()) -> Path:
-    """Validate, lint, copy the images and write OUT_DIR/index.html; return its path."""
+def build(manifest_path: Path, out_dir: Path, options: Options = Options(),
+          say: Callable[[str], object] = lambda text: None) -> Path:
+    """Validate, lint, check, then copy the images and write the page; return its path.
+
+    Nothing is written until every check passed, the render check included.
+    """
     if not AGENT_RE.fullmatch(options.agent):
         raise BuildError("--agent must be 1 to 30 letters, digits, spaces, dots, - or _")
     m = _load(manifest_path, options)
@@ -132,11 +142,23 @@ def build(manifest_path: Path, out_dir: Path, options: Options = Options()) -> P
     ui = read_ui(bridge, options.agent)
     _check(m, ui, options, out_dir)
     shots = Shots()
-    page = render(m, ui, bridge, options, shots)
+    try:
+        page = render(m, ui, bridge, options, shots)
+        if options.target == "passerjack":
+            check_size(page, len(shots.copies) + 1)
+        say(render_check(page))
+    except BundleError as exc:
+        raise BuildError(str(exc)) from None
     shots.write(out_dir)
     target = out_dir / "index.html"
     target.write_text(page, encoding="utf-8", newline="\n")
-    _write_json(out_dir / "page.json", page_record(m, shots))
+    record = page_record(m, shots)
+    _write_json(out_dir / "page.json", record)
+    if options.target == "passerjack":
+        try:
+            _write_json(out_dir / "publish.json", publish_record(m, options.agent, out_dir, record["files"]))
+        except BundleError as exc:
+            raise BuildError(str(exc)) from None
     return target
 
 
@@ -165,7 +187,7 @@ def main(argv: list[str] | None = None, err: Callable[[str], object] | None = No
     args = _parser().parse_args(argv)
     report = err or (lambda text: print(text, file=sys.stderr))
     try:
-        page = build(args.manifest, args.out_dir, Options(args.target, args.image_root, args.agent))
+        page = build(args.manifest, args.out_dir, Options(args.target, args.image_root, args.agent), say=print)
     except (ManifestError, BuildError) as exc:
         report(f"show-me build refused: {exc}")
         return 2
