@@ -61,6 +61,7 @@ button.pic img { display: block; max-width: 15rem; max-height: 10rem; object-fit
 <main class="page">
 <header class="top">
 <h1 id="page-title"></h1>
+<p id="top-note" class="top-note" role="status" hidden></p>
 <p id="intro" class="intro" hidden></p>
 <section id="decided" class="decided" hidden><h2 data-ui="decided"></h2><ul id="decided-list"></ul></section>
 </header>
@@ -114,11 +115,25 @@ const DATA = @@DATA@@;
   }
 
   const viewer = (function () {
+    // The tallest the viewer gets: a PasserJack frame is as tall as the page,
+    // so the window's height there is not the screen's.
+    const VIEW_MAX_PX = 720;
+    const VIEW_MIN_PX = 320;
     const box = byId("viewer");
     const img = byId("viewer-img");
+    const stage = box.querySelector(".viewer-stage");
     let item = null;
     let index = 0;
     let opener = null;
+    // Put the viewer where its opener is in the document, inside the page.
+    function place(from) {
+      const tall = Math.max(VIEW_MIN_PX, Math.min(VIEW_MAX_PX, window.innerHeight || VIEW_MAX_PX));
+      const at = from && from.getBoundingClientRect ? from.getBoundingClientRect().top + (window.scrollY || 0) : 0;
+      const room = document.documentElement.scrollHeight || 0;
+      box.style.height = tall + "px";
+      box.style.top = Math.max(0, Math.min(at - 8, room - tall)) + "px";
+      if (box.scrollIntoView) box.scrollIntoView({ block: "nearest" });
+    }
     function show() {
       const where = Bridge.fill(UI.picture, { n: index + 1, total: item.pics.length });
       img.src = item.pics[index];
@@ -128,13 +143,15 @@ const DATA = @@DATA@@;
       byId("viewer-count").textContent = where;
       byId("viewer-prev").hidden = byId("viewer-next").hidden = item.pics.length < 2;
     }
-    function open(target, at) {
+    // from: the picture button pressed (Safari does not focus a clicked button).
+    function open(target, at, from) {
       item = target;
       index = at;
-      opener = document.activeElement;
+      opener = from;
       box.hidden = false;
+      place(opener);
       show();
-      byId("viewer-close").focus();
+      byId("viewer-close").focus({ preventScroll: true });
     }
     function close() {
       box.hidden = true;
@@ -148,7 +165,15 @@ const DATA = @@DATA@@;
     byId("viewer-prev").addEventListener("click", () => step(-1));
     byId("viewer-next").addEventListener("click", () => step(1));
     img.addEventListener("click", () => img.classList.toggle("zoomed"));
+    // A click on the dark space around the picture, or on the dimmed page, closes it.
+    stage.addEventListener("click", (event) => { if (event.target === stage) close(); });
     box.addEventListener("click", (event) => { if (event.target === box) close(); });
+    document.addEventListener("click", (event) => {
+      if (box.hidden || box.contains(event.target)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }, true);
     document.addEventListener("keydown", (event) => {
       if (box.hidden) return;
       if (event.key === "Escape") close();
@@ -168,7 +193,7 @@ const DATA = @@DATA@@;
     img.src = item.pics[index];
     img.alt = Bridge.fill(UI.picture, { n: index + 1, total: item.pics.length });
     button.appendChild(img);
-    button.addEventListener("click", () => viewer.open(item, index));
+    button.addEventListener("click", () => viewer.open(item, index, button));
     return button;
   }
 

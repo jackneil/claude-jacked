@@ -7,11 +7,18 @@
 // textContent, attributes and created nodes.
 const UI = /*UI*/{
   "send": "Send to {agent}",
+  "sendAll": "Send all answers to {agent}",
   "sending": "Sending...",
   "sent": "Sent. {agent} has them.",
+  "sentBefore": "Sent. Change anything and press Send again.",
+  "changedAfterSend": "You changed an answer. Press Send again so {agent} gets it.",
   "sendFailed": "Not sent: the page could not reach {agent}. Your answers are still here, so press Send again.",
+  "sendGone": "Not sent: this page lost its link to {agent}. Copy your notes, then ask {agent} to open the page again.",
+  "roundClosed": "This round is closed. Tell {agent} in the terminal if something changed.",
   "noServer": "This copy of the page is not connected to {agent}. Open the link {agent} gave you, then press Send.",
   "opening": "Opening the page...",
+  "notConnected": "This page could not connect to PasserJack. Reload the page to try again.",
+  "notKept": "Answers are not kept on this link, so this copy is for reading only.",
   "readOnly": "This copy is for reading only. Open it on PasserJack to answer.",
   "passerjackSent": "PasserJack's bar above this page shows where your answers went.",
   "tooLarge": "This box is too long to save: {box}. Shorten it, then press Send again.",
@@ -32,6 +39,9 @@ const UI = /*UI*/{
   "close": "Close",
   "zoomHint": "Click the picture to zoom in or out. The arrow keys move between pictures, and Esc closes.",
   "screens": "Screens",
+  "screenLabel": "Screen",
+  "viewLabel": "Show",
+  "designLabel": "Design",
   "views": "What to show",
   "viewBoth": "Side by side",
   "viewToday": "Today only",
@@ -59,6 +69,7 @@ const UI = /*UI*/{
   "pinsHeading": "Pinned notes",
   "pins": "Pinned notes",
   "noPins": "None yet. Click a spot on either picture to pin a note.",
+  "noPinsPhone": "None yet. Press Pin a note, then tap a spot on either picture.",
   "pinWhere": "Note {n} on {where}",
   "pinIt": "Pin it",
   "cancel": "Cancel",
@@ -71,11 +82,14 @@ const UI = /*UI*/{
 
 // A second Send within this many milliseconds is ignored.
 const RESEND_MS = 5000;
+// A PasserJack page that has not heard passerjack:ready by then says so.
+const READY_MS = 10000;
 
 const Bridge = (function () {
   const root = document.documentElement;
   const form = document.getElementById("show-me-form");
   const status = document.getElementById("send-status");
+  const topNote = document.getElementById("top-note");
   const send = document.getElementById("send");
   // "local": served by serve.py. "passerjack": framed on a PasserJack board.
   const home = root.getAttribute("data-home") === "passerjack" ? "passerjack" : "local";
@@ -83,6 +97,8 @@ const Bridge = (function () {
   let state = "waiting";
   // True while this script announces its own write, so it is not drawn again.
   let mine = false;
+  // True from a Send (or a load with a stored sent-at) until the next edit.
+  let sentLive = false;
   let onStart = null;
   let onChange = null;
 
@@ -90,9 +106,21 @@ const Bridge = (function () {
     return String(text).replace(/\{(\w+)\}/g, (whole, name) => (vars && name in vars ? String(vars[name]) : whole));
   }
 
-  function say(text, tone) {
+  function show(text, tone) {
     status.textContent = text;
     status.className = tone ? "status " + tone : "status";
+  }
+
+  // The status line sits under the last Send, so a message is brought into view.
+  function say(text, tone) {
+    show(text, tone);
+    if (text && state !== "waiting" && status.scrollIntoView) status.scrollIntoView({ block: "nearest" });
+  }
+
+  // The line at the top of the page: why it cannot be answered, or that it was sent.
+  function note(text) {
+    topNote.textContent = text;
+    topNote.hidden = !text;
   }
 
   function announce(field) {
@@ -113,10 +141,25 @@ const Bridge = (function () {
     }
   }
 
+  // The first edit after a Send empties sent-at, so the saved answers read
+  // as a draft until the person presses Send again.
+  function edited(field) {
+    if (!sentLive || state !== "ready" || !field || field.name === "sent-at") return;
+    sentLive = false;
+    const sentAt = form.elements.namedItem("sent-at");
+    sentAt.value = "";
+    own(() => announce(sentAt));
+    note("");
+    // Not say(): scrolling mid-edit moves the box being typed in, and the
+    // caret pulls it back, so the line waits beside Send without a jump.
+    show(UI.changedAfterSend, "");
+  }
+
   function write(field, value) {
     if (!writable()) return false;
     field.value = value;
     own(() => announce(field));
+    edited(field);
     return true;
   }
 
@@ -128,6 +171,7 @@ const Bridge = (function () {
       announce(radio);
       radio.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    edited(radio);
     return true;
   }
 
@@ -178,10 +222,30 @@ const Bridge = (function () {
 
   /*LOCAL-SEND*/
   let lastSend = -Infinity;
+  // The page server stops after a quiet spell; an open, visible page pings it.
+  const ALIVE_MS = 4 * 60 * 1000;
 
   function serverToken() {
     const meta = document.querySelector('meta[name="show-me-token"]');
     return meta ? meta.getAttribute("content") || "" : "";
+  }
+
+  // Pings run in a hidden tab too, so a locked screen does not stop the server.
+  function ping() {
+    // A failed ping stays quiet: a Send says what to do when it matters.
+    fetch("alive", { method: "GET", cache: "no-store" }).catch(() => {});
+  }
+
+  function keepAlive() {
+    if (!serverToken()) return;
+    setInterval(ping, ALIVE_MS);
+    document.addEventListener("visibilitychange", ping);
+  }
+
+  // The words for a Send's reply: null is a fetch that never got one.
+  function reply(res) {
+    if (!res) return UI.sendGone;
+    return res.status === 409 ? UI.roundClosed : UI.sendFailed;
   }
 
   async function sendLocal() {
@@ -196,22 +260,26 @@ const Bridge = (function () {
       return;
     }
     say(UI.sending, "");
+    let res = null;
     try {
-      const res = await fetch("send", {
+      res = await fetch("send", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Show-Me-Token": token },
         body: JSON.stringify({ key: DATA.key, round: DATA.round, fields: fields() }),
       });
-      if (res.status === 200) {
-        say(UI.sent, "ok");
-        return;
-      }
     } catch (err) {
-      // The server is gone or refused: the message below says what to do.
+      res = null;  // the server is gone: reply() says what to do
+    }
+    if (res && res.status === 200) {
+      sentLive = true;
+      say(UI.sent, "ok");
+      return;
     }
     lastSend = -Infinity;
-    say(UI.sendFailed, "err");
+    say(reply(res), "err");
   }
+
+  if (home === "local") keepAlive();
   /*END-LOCAL-SEND*/
 
   // The one submit handler. It never disables the button.
@@ -222,6 +290,7 @@ const Bridge = (function () {
     }
     if (home !== "local") {
       stamp();
+      sentLive = true;
       say(UI.passerjackSent, "");
       return;
     }
@@ -247,14 +316,37 @@ const Bridge = (function () {
     return legend && legend.textContent ? legend.textContent + ": " + words : words;
   }
 
-  function begin(next) {
+  // why: the top line of a read-only page.
+  function begin(next, why) {
     if (state !== "waiting") return;
     state = next;
     root.setAttribute("data-state", next);
-    if (next === "ready") send.disabled = false;
-    else for (const area of form.querySelectorAll("textarea")) area.readOnly = true;
-    say(next === "readonly" ? UI.readOnly : "", "");
+    show("", "");
+    if (next === "ready") {
+      send.disabled = false;
+      sentLive = form.elements.namedItem("sent-at").value !== "";
+      note(sentLive ? UI.sentBefore : "");
+    } else {
+      for (const area of form.querySelectorAll("textarea")) area.readOnly = true;
+      note(why || UI.readOnly);
+    }
     if (onStart) onStart();
+  }
+
+  // On PasserJack the board says when the saved answers are in, and whether it keeps edits.
+  function awaitBoard() {
+    show(UI.opening, "");
+    const late = setTimeout(() => {
+      if (state !== "waiting") return;
+      show("", "");
+      note(UI.notConnected);
+    }, READY_MS);
+    document.addEventListener("passerjack:ready", (event) => {
+      clearTimeout(late);
+      const detail = (event && event.detail) || {};
+      if (detail.saves === false) begin("readonly", UI.notKept);
+      else begin("ready");
+    });
   }
 
   // draw runs once the fields hold their saved answers; redraw on every
@@ -274,12 +366,21 @@ const Bridge = (function () {
 
   // Before ready, a click writes nothing; read only, nothing in the form.
   document.addEventListener("click", (event) => {
-    if (state === "ready" || (state === "readonly" && !form.contains(event.target))) return;
+    if (state === "ready") return;
+    // A read-only copy still opens its pictures: only the answers are locked.
+    const pic = event.target.closest && event.target.closest("button.pic");
+    if (state === "readonly" && (!form.contains(event.target) || pic)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
+  // Only the person's own input (a trusted event) counts as an edit; a write
+  // the board brings from another device is drawn, and its sent-at is followed.
   form.addEventListener("input", (event) => {
-    if (!mine && state !== "waiting" && onChange) onChange(event.target);
+    if (mine || state === "waiting") return;
+    const target = event.target;
+    if (target && target.name === "sent-at") sentLive = target.value !== "";
+    else if (event.isTrusted) edited(target);
+    if (onChange) onChange(target);
   });
   form.addEventListener("submit", onSubmit);
   document.addEventListener("passerjack:too-large", (event) => {
@@ -293,8 +394,7 @@ const Bridge = (function () {
   } else if (window.parent === window) {
     begin("readonly");
   } else {
-    say(UI.opening, "");
-    document.addEventListener("passerjack:ready", () => begin("ready"));
+    awaitBoard();
   }
   return { home, form, fill, say, announce, choose, write, fields, start, submit, writable };
 })();

@@ -4,7 +4,8 @@
 declares itself a form, stays under 95 KB and comes with publish.json: the
 card's title, its plain body and the upload parts list, drawn only from
 files inside OUT_DIR. The render check runs the page's script in node
-before anything is written.
+before anything is written; node is found on PATH by hand (binpath.py), never
+in the current folder.
 """
 
 from __future__ import annotations
@@ -14,16 +15,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import os  # noqa: E402
 import re  # noqa: E402
-import shutil  # noqa: E402
 import subprocess  # noqa: E402
+
+from binpath import find_on_path  # noqa: E402
+from manifest import IMAGE_KINDS, IMAGE_MIME  # noqa: E402
 
 MAX_PAGE_BYTES = 95 * 1024
 MAX_PARTS = 64
 FORM_META = '<meta name="passerjack-form" content="yes">'
 LOCAL_SEND_RE = re.compile(r"[ \t]*/\*LOCAL-SEND\*/.*?/\*END-LOCAL-SEND\*/\n?", re.S)
-PART_TYPES = {".html": "text/html", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-              ".webp": "image/webp", ".gif": "image/gif"}
+PART_TYPES = {".html": "text/html", **{ext: IMAGE_MIME[kind] for ext, kind in IMAGE_KINDS.items()}}
+NODE = "node.exe" if os.name == "nt" else "node"
 CHECKER = Path(__file__).resolve().parent / "render_check.js"
 
 
@@ -76,11 +80,11 @@ def publish_record(m: dict, agent: str, out_dir: Path, names: list[str]) -> dict
 
 def render_check(page: str) -> str:
     """Run the page's script in node; a throw refuses the build. Says what happened."""
-    node = shutil.which("node")  # findbin: allow standalone skill script, no jacked import
+    node = find_on_path(NODE, os.environ.get("PATH", ""), executable=True)
     if node is None:
         return "render check skipped: node is not on PATH"
     try:
-        proc = subprocess.run([node, str(CHECKER), "-"], input=page, capture_output=True, text=True,
+        proc = subprocess.run([str(node), str(CHECKER), "-"], input=page, capture_output=True, text=True,
                               encoding="utf-8", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise BundleError(f"the render check could not run: {exc}") from None

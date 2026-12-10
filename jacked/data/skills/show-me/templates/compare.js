@@ -175,7 +175,8 @@
   }
   function savePop() {
     const s = screen();
-    const text = popField().value.replace(/[\r\n]+/g, " ").trim();
+    // Every line break, U+2028 and U+2029 too, so the pin stays one line.
+    const text = popField().value.replace(/[\r\n\u2028\u2029]+/g, " ").trim();
     if (pending && text) writePins(s, [...readPins(s), Object.assign({}, pending, { text })]);
     closePop();
     refresh();
@@ -248,15 +249,20 @@
     imgs[side] = img;
     img.src = src;
   }
+  // A rebuilt group gives keyboard focus back to the button of the same id.
   function seg(box, rows, current, onPick, decorate) {
+    const focused = document.activeElement;
+    const had = focused && box.contains(focused) ? focused.getAttribute("data-id") : null;
     box.replaceChildren();
     for (const [id, label] of rows) {
       const button = el("button", null, label);
       button.type = "button";
+      button.setAttribute("data-id", String(id));
       button.setAttribute("aria-pressed", String(id === current));
       if (decorate) decorate(button, id);
       button.addEventListener("click", () => onPick(id));
       box.appendChild(button);
+      if (had === String(id)) button.focus();
     }
   }
   function drawSurfacePins() {
@@ -314,7 +320,7 @@
     const list = byId("screen-" + s.id).querySelector(".pin-list");
     const pins = readPins(s);
     list.replaceChildren(...pins.map((p, i) => pinRow(s, p, i)));
-    if (!pins.length) list.appendChild(el("li", "empty", UI.noPins));
+    if (!pins.length) list.appendChild(el("li", "empty", narrow() ? UI.noPinsPhone : UI.noPins));
   }
 
   // Ship it waits for a pick when there are several designs: by script, never
@@ -326,7 +332,8 @@
     for (const radio of radios("choice-" + s.id)) {
       if (NEEDS_PICK.includes(radio.value)) radio.closest("label").setAttribute("aria-disabled", String(!open));
     }
-    if (open) box.querySelector(".hint").hidden = true;
+    // The hint shows, in muted ink, for as long as Ship it waits.
+    box.querySelector(".hint").hidden = open;
   }
   function drawTabs() {
     seg(byId("screens"), DATA.screens.map((s, i) => [i, s.label]), ui.screen, (i) => showScreen(i), (button, i) => {
@@ -340,7 +347,7 @@
   function drawHeads(s) {
     const after = shownAfter(s);
     byId("after-hint").textContent = s.afters.length > 1 ? after.label + (after.hint ? ", " + after.hint : "") : after.hint;
-    byId("afters").hidden = s.afters.length < 2;
+    byId("afters-group").hidden = s.afters.length < 2;
     seg(byId("afters"), s.afters.map((a) => [a.key, a.label]), after.key, (key) => {
       ui.after[s.id] = key;
       showScreen(ui.screen);

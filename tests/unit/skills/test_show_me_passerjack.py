@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import doctest
 import json
+import os
 import re
-import shutil
 import subprocess
 
 import pytest
@@ -12,9 +13,12 @@ import pytest
 from tests.unit.skills.test_show_me_build import SCRIPTS, TEMPLATES, page_data, run_build
 from tests.unit.skills.test_show_me_manifest import compare, decide, sample_folder, shot
 
+import binpath  # noqa: E402
 import build  # noqa: E402
+import bundle  # noqa: E402
+from manifest import IMAGE_KINDS  # noqa: E402
 
-NODE = shutil.which("node")
+NODE = binpath.find_on_path(bundle.NODE, os.environ.get("PATH", ""), executable=True)
 needs_node = pytest.mark.skipif(NODE is None, reason="node not installed")
 
 
@@ -86,6 +90,31 @@ def test_publish_json_never_lists_the_record_files(base, tmp_path):
     code, err, out = pj_build(base, tmp_path, decide())
     names = [p["partName"] for p in json.loads((out / "publish.json").read_text(encoding="utf-8"))["parts"]]
     assert not {"page.json", "publish.json", "answers.json", "server.json"} & set(names)
+    assert json.loads((out / "page.json").read_text(encoding="utf-8"))["home"] == "passerjack"
+
+
+def test_the_bundle_and_binpath_doctests_pass():
+    """bundle's doctests (drop_local_send, check_size) were never run by any test."""
+    for module in (bundle, binpath):
+        result = doctest.testmod(module)
+        assert result.failed == 0 and result.attempted > 0, module.__name__
+
+
+def test_every_image_kind_the_manifest_accepts_has_an_upload_type():
+    """A second hand-kept extension list let an accepted image fail publish_record with a KeyError."""
+    assert {ext: bundle.PART_TYPES[ext] for ext in IMAGE_KINDS} == {
+        ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+
+@pytest.mark.real_render_check
+def test_the_render_check_never_runs_a_node_from_the_current_folder(tmp_path, monkeypatch):
+    """shutil.which searches the current folder first on Windows, so a node planted in a repo ran at build time."""
+    planted = tmp_path / bundle.NODE
+    planted.write_text("planted", encoding="utf-8")
+    planted.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(tmp_path), ".", "relative"]))
+    assert bundle.render_check("<p>x</p>") == "render check skipped: node is not on PATH"
 
 
 def test_more_than_64_parts_is_refused(base, tmp_path):
@@ -154,6 +183,7 @@ def test_the_render_check_skips_json_islands_and_passes_a_built_page(base, tmp_p
 
 
 @needs_node
+@pytest.mark.real_render_check
 def test_a_build_whose_page_throws_is_refused_and_writes_nothing(base, tmp_path, monkeypatch):
     real = build._template
 
@@ -167,15 +197,15 @@ def test_a_build_whose_page_throws_is_refused_and_writes_nothing(base, tmp_path,
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.real_render_check
 def test_without_node_the_build_says_the_check_was_skipped(base, tmp_path, monkeypatch, capsys):
-    import bundle
-
-    monkeypatch.setattr(bundle.shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", "")
     assert run_build(base, decide(), tmp_path / "out")[0] == 0
     assert "render check skipped" in capsys.readouterr().out
 
 
 @needs_node
+@pytest.mark.real_render_check
 def test_with_node_the_build_says_the_check_passed(base, tmp_path, capsys):
     assert run_build(base, decide(), tmp_path / "out")[0] == 0
     assert "render check passed" in capsys.readouterr().out

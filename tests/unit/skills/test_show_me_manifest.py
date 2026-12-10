@@ -222,6 +222,17 @@ def test_a_dot_dot_image_outside_the_folder_is_refused(base, tmp_path):
     assert refused(data, base) == "screens[0].before"
 
 
+@pytest.mark.parametrize("raw", ["\\\\host\\share\\x.png", "//host/share/x.png", "\\\\?\\C:\\x.png",
+                                 "\\\\.\\C:\\x.png", "/\\host\\share\\x.png"])
+def test_a_network_or_device_image_path_is_refused_before_it_is_opened(base, raw):
+    """resolve() on \\\\host\\share contacted the host (an SMB auth leak) before the folder rule refused it."""
+    data = decide()
+    data["items"][0]["images"] = [raw]
+    with pytest.raises(ManifestError) as caught:
+        validate(data, base)
+    assert caught.value.field == "items[0].images[0]" and "network or device path" in str(caught.value)
+
+
 def test_an_image_root_admits_a_folder_outside_the_manifest(base, tmp_path):
     outside = shot(tmp_path / "captures", "secret.png")
     data = decide()

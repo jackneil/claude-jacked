@@ -190,8 +190,8 @@ class Element extends Listeners {
             return;
         }
         if (radio && before !== this) {
-            this.dispatchEvent(new Event("input", { bubbles: true }));
-            this.dispatchEvent(new Event("change", { bubbles: true }));
+            this.dispatchEvent(new Event("input", { bubbles: true, extra: { isTrusted: true } }));
+            this.dispatchEvent(new Event("change", { bubbles: true, extra: { isTrusted: true } }));
         }
         if (this.tagName === "LABEL") {
             const id = this.getAttribute("for");
@@ -317,9 +317,12 @@ function loadPage(html, opts) {
     win.matchMedia = () => ({ matches: !!opts.narrow });
     win.requestAnimationFrame = (fn) => setTimeout(fn, 16);
     fetchStatus = opts.fetchStatus || 200;
+    DOC.visibilityState = "visible";
     Object.assign(global, { window: win, document: DOC, Event, CustomEvent, MouseEvent, KeyboardEvent: MouseEvent });
+    // fetchStatus -1: the fetch rejects, as when the server is gone.
     global.fetch = (url, init) => {
-        fetches.push({ url, method: init.method, headers: init.headers, body: JSON.parse(init.body) });
+        fetches.push({ url, method: init.method, headers: init.headers, body: init.body ? JSON.parse(init.body) : null });
+        if (fetchStatus === -1) return Promise.reject(new TypeError("Failed to fetch"));
         return Promise.resolve({ status: fetchStatus });
     };
     DOC.addEventListener("input", (e) => inputs.push(e.target.name || e.target.id), true);
@@ -338,6 +341,13 @@ const checkedOf = (name) => (byName(name).find((r) => r.checked) || { value: "" 
 const labelFor = (id) => $$("label").find((l) => l.getAttribute("for") === id);
 const state = () => DOC.documentElement.getAttribute("data-state");
 const status = () => $("#send-status").textContent;
+const topNote = () => ($("#top-note").hidden ? "" : $("#top-note").textContent);
+// The person typing into a box: a trusted input event, as a browser sends.
+const typeInto = (field, text) => {
+    field.value = text;
+    field.dispatchEvent(new Event("input", { bubbles: true, extra: { isTrusted: true } }));
+};
+const press = (key, target) => (target || DOC).dispatchEvent(new MouseEvent("keydown", { key, bubbles: true, cancelable: true }));
 """
 
 _LOAD = r"""

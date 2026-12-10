@@ -147,6 +147,34 @@ def test_the_out_dir_must_be_new_or_empty(base, tmp_path):
     assert code == 2 and "empty" in err
 
 
+@pytest.mark.parametrize("made_first", [True, False])
+def test_a_failed_write_cleans_up_so_the_next_build_can_use_the_folder(base, tmp_path, monkeypatch, made_first):
+    """A full disk mid-write left a half-filled OUT_DIR (and a traceback) that every later build refused."""
+    out = tmp_path / "out"
+    if made_first:
+        out.mkdir()
+    real = build._write_json
+
+    def full_disk(path, data):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(build, "_write_json", full_disk)
+    code, err = run_build(base, decide(), out)
+    assert code == 2 and "could not write the page" in err
+    assert (out.exists() and not any(out.iterdir())) if made_first else not out.exists()
+    monkeypatch.setattr(build, "_write_json", real)
+    assert run_build(base, decide(), out)[0] == 0
+
+
+def test_a_lone_surrogate_in_the_manifest_is_refused_not_a_traceback(base, tmp_path):
+    """JSON "\\ud800" in a body made the UTF-8 page write raise UnicodeEncodeError mid-build."""
+    data = decide()
+    data["items"][0]["body"] = "fine \ud800 text"
+    code, err = run_build(base, data, tmp_path / "out")
+    assert code == 2 and "items[0].body" in err and "surrogate" in err
+    assert not (tmp_path / "out").exists()
+
+
 def test_a_banned_word_in_a_label_refuses_the_build(base, tmp_path):
     data = decide(title="Pick a card")
     code, err = run_build(base, data, tmp_path / "out")

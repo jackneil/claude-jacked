@@ -15,10 +15,16 @@
 .decided h2 { font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .decided ul { margin: .35rem 0 0; padding-left: 1.2rem; }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; }
-.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.group { display: inline-flex; align-items: center; gap: .45rem; }
+.lbl { color: var(--muted); font-size: .85rem; }
+/* No overflow clip, so a focus ring shows; the end buttons round their own corners. */
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 8px; }
 .seg button { border: 0; border-radius: 0; min-height: 2.25rem; padding: .35rem .75rem; }
+.seg button:first-child { border-top-left-radius: 7px; border-bottom-left-radius: 7px; }
+.seg button:last-child { border-top-right-radius: 7px; border-bottom-right-radius: 7px; }
 .seg button + button { border-left: 1px solid var(--line); }
-.seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.seg button:focus-visible { position: relative; z-index: 1; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .zoom { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
 .zoom button { min-height: 2.25rem; padding: .35rem .7rem; }
 .zoom button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
@@ -44,7 +50,7 @@
 .pin { position: absolute; transform: translate(-50%, -50%); width: 1.6rem; height: 1.6rem; min-height: 0; padding: 0;
   border-radius: 50%; border: 0; background: #b3681c; color: #fff; font-weight: 700; font-size: .75rem; z-index: 2;
   box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, .35); }
-.pin.active { background: var(--bad); }
+.pin.active { background: var(--bad); color: var(--on-accent); }
 .flags { padding: .55rem .75rem .7rem; border-top: 1px solid var(--line); font-size: .9rem; }
 .flags h3 { font-size: .8rem; color: var(--muted); font-weight: 600; margin-bottom: .25rem; }
 .flags ul { margin: 0; padding-left: 1.1rem; }
@@ -60,7 +66,7 @@
   border: 1px solid var(--line); border-radius: 8px; }
 .option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .option[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
-.hint { color: var(--bad); font-size: .9rem; }
+.hint { color: var(--muted); font-size: .9rem; }
 .note-label, .else-label { font-size: .9rem; font-weight: 600; }
 .pin-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
 .pin-list li { display: grid; grid-template-columns: auto 1fr auto; gap: .5rem; align-items: start;
@@ -77,6 +83,11 @@
   border-radius: var(--radius); box-shadow: 0 8px 28px rgba(0, 0, 0, .22); padding: .7rem; display: grid; gap: .5rem; }
 .pop .row { display: flex; justify-content: flex-end; gap: .5rem; }
 .phone-only { display: none; }
+/* Below about 1100px the answers go under the pictures, which stay side by side. */
+@media (max-width: 1099px) {
+  .work { grid-template-columns: minmax(0, 1fr); }
+  .answers { max-width: 46rem; }
+}
 @media (max-width: 699px) {
   .page { padding: .75rem .6rem 2rem; }
   .work { grid-template-columns: 1fr; }
@@ -92,15 +103,16 @@
 <main class="page">
 <header class="top">
 <h1 id="page-title"></h1>
+<p id="top-note" class="top-note" role="status" hidden></p>
 <p id="intro" class="intro" hidden></p>
 <section id="decided" class="decided" hidden><h2 data-ui="decided"></h2><ul id="decided-list"></ul></section>
 </header>
 <nav class="bar waits">
-<div class="seg" id="screens" role="group" data-ui-label="screens"></div>
-<div class="seg" id="views" role="group" data-ui-label="views">
+<div class="group"><span class="lbl" data-ui="screenLabel" aria-hidden="true"></span><div class="seg" id="screens" role="group" data-ui-label="screens"></div></div>
+<div class="group"><span class="lbl" data-ui="viewLabel" aria-hidden="true"></span><div class="seg" id="views" role="group" data-ui-label="views">
 <button type="button" data-view="both" data-ui="viewBoth"></button><button type="button" data-view="today" data-ui="viewToday"></button><button type="button" data-view="after" data-ui="viewProposed"></button>
-</div>
-<div class="seg" id="afters" role="group" data-ui-label="directions" hidden></div>
+</div></div>
+<div class="group" id="afters-group" hidden><span class="lbl" data-ui="designLabel" aria-hidden="true"></span><div class="seg" id="afters" role="group" data-ui-label="directions"></div></div>
 <div class="zoom">
 <button type="button" id="zoom-out" data-ui="minus" data-ui-label="zoomOut"></button>
 <span id="zoom-level"></span>

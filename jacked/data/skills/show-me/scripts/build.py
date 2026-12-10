@@ -5,9 +5,9 @@ Usage: python -I build.py MANIFEST OUT_DIR [--target local|passerjack] [--image-
 OUT_DIR must be a new or empty folder (one folder per round). The build
 validates the manifest (manifest.py), lints every label, copies each image
 into OUT_DIR/shots under a name it chooses, and writes OUT_DIR/index.html
-plus OUT_DIR/page.json (the files serve.py may serve and the fields wait.py
-checks). --target passerjack also writes OUT_DIR/publish.json (bundle.py).
-The page's script passes a render check in node first, when node is found.
+plus OUT_DIR/page.json (the page's home, the files serve.py may serve and
+the fields wait.py and answers.py check). --target passerjack also writes
+OUT_DIR/publish.json (bundle.py). The page's script passes a render check in node first, when node is found.
 Manifest text goes into the page only as DATA, a JSON island with every "<"
 escaped; the page's script draws it with created nodes.
 """
@@ -134,6 +134,7 @@ def build(manifest_path: Path, out_dir: Path, options: Options = Options(),
     """Validate, lint, check, then copy the images and write the page; return its path.
 
     Nothing is written until every check passed, the render check included.
+    A write that fails removes what this build wrote and is refused.
     """
     if not AGENT_RE.fullmatch(options.agent):
         raise BuildError("--agent must be 1 to 30 letters, digits, spaces, dots, - or _")
@@ -149,23 +150,45 @@ def build(manifest_path: Path, out_dir: Path, options: Options = Options(),
         say(render_check(page))
     except BundleError as exc:
         raise BuildError(str(exc)) from None
-    shots.write(out_dir)
-    target = out_dir / "index.html"
-    target.write_text(page, encoding="utf-8", newline="\n")
-    record = page_record(m, shots)
-    _write_json(out_dir / "page.json", record)
-    if options.target == "passerjack":
-        try:
+    fresh = not out_dir.exists()
+    try:
+        shots.write(out_dir)
+        (out_dir / "index.html").write_text(page, encoding="utf-8", newline="\n")
+        record = page_record(m, shots, options.target)
+        _write_json(out_dir / "page.json", record)
+        if options.target == "passerjack":
             _write_json(out_dir / "publish.json", publish_record(m, options.agent, out_dir, record["files"]))
-        except BundleError as exc:
-            raise BuildError(str(exc)) from None
-    return target
+    except (OSError, UnicodeError, BundleError) as exc:
+        left = _undo(out_dir, shots, fresh)
+        why = str(exc) if isinstance(exc, BundleError) else f"could not write the page into {out_dir}: {exc}"
+        raise BuildError(why + (f" (could not remove {', '.join(left)})" if left else "")) from None
+    return out_dir / "index.html"
 
 
-def page_record(m: dict, shots: Shots) -> dict:
-    """What serve.py and wait.py read about the page: its key, round, files and fields."""
+def _undo(out_dir: Path, shots: Shots, fresh: bool) -> list[str]:
+    """Remove what a failed write left, so the next build finds OUT_DIR new or empty again.
+
+    Only the files this build writes are removed, then shots/, then OUT_DIR
+    itself when this build made it. Returns what could not be removed.
+    """
+    names = ["index.html", "page.json", "publish.json", *(f"shots/{name}" for _, name in shots.copies)]
+    left = []
+    for path in [*(out_dir / name for name in names), out_dir / "shots", *([out_dir] if fresh else [])]:
+        try:
+            if path.is_dir() and not path.is_symlink():
+                path.rmdir()
+            elif path.exists() or path.is_symlink():
+                path.unlink()
+        except OSError:
+            left.append(str(path))
+    return left
+
+
+def page_record(m: dict, shots: Shots, home: str = "local") -> dict:
+    """What serve.py and wait.py read about the page: its home, key, round, files and fields."""
     files = ["index.html", *(f"shots/{name}" for _, name in shots.copies)]
-    return {"key": m["key"], "round": m["round"], "shape": m["shape"], "files": files, "schema": schema(m)}
+    return {"home": home, "key": m["key"], "round": m["round"], "shape": m["shape"], "files": files,
+            "schema": schema(m)}
 
 
 def _write_json(path: Path, data: dict) -> None:

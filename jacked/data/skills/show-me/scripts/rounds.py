@@ -12,8 +12,13 @@ An append-only log of events, folded into the state of each round:
   find        --item-id ID --target T --session-id ID   (exit 0 only for your own open round)
   is-new      --key K --round N (--sent-at ISO | --lines N)   (exit 0 only when newer)
 
-A round is its folder (--cwd, default the current one), key and round. The
-record holds no answers and no token.
+A round is its folder (--cwd, default the current one), key and round; the
+folder and --dir are stored resolved. An add for a round that is already open
+keeps its state when it comes from the same session and item (only its dir
+and server change), and is refused for anyone else. close of a local round
+also writes DIR/closed, which stops its page server. A find that matches
+nothing says on stderr why the nearest round did not match. The record holds
+no answers and no token.
 """
 
 from __future__ import annotations
@@ -27,10 +32,21 @@ import argparse  # noqa: E402
 import datetime as dt  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
-import re  # noqa: E402
-from typing import Iterable  # noqa: E402
+from typing import Iterable, NamedTuple  # noqa: E402
 
-ISO_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
+from answers import SENT_AT_RE, sent_at_time  # noqa: E402
+
+ISO_RE = SENT_AT_RE
+REFUSED_ADD = "round already open for another session"
+
+
+class Press(NamedTuple):
+    """A Send press on PasserJack: the item, the form target, the session and its folder."""
+
+    item_id: str
+    target: str
+    session_id: str
+    cwd: str
 
 
 def home_dir() -> Path:
@@ -53,7 +69,7 @@ def same_folder(path: str) -> str:
 
 
 def sent_time(text: str) -> str:
-    """A sent-at value: an ISO time as the page stamps it; anything else is refused.
+    """A sent-at value: the page's stamp, exactly (answers.SENT_AT_RE); anything else is refused.
 
     >>> sent_time("2026-12-10T10:00:00.000Z")
     '2026-12-10T10:00:00.000Z'
@@ -62,7 +78,7 @@ def sent_time(text: str) -> str:
     ...
     argparse.ArgumentTypeError: not a sent-at time: 'null' (a draft has none, so it is not an answer)
     """
-    if not ISO_RE.fullmatch(text):
+    if sent_at_time(text) is None:
         raise argparse.ArgumentTypeError(f"not a sent-at time: {text!r} (a draft has none, so it is not an answer)")
     return text
 
@@ -107,7 +123,10 @@ def _apply(states: dict, event: dict) -> None:
         rid = round_id(event["cwd"], event["key"], event["round"])
     except (KeyError, TypeError, ValueError):
         return
-    if kind == "add":
+    if kind == "add" and rid in states and not states[rid]["closed"]:
+        if same_owner(states[rid], event.get("sessionId"), event.get("itemId")):
+            states[rid].update(dir=event.get("dir"), server=event.get("server"))
+    elif kind == "add":
         states[rid] = {"key": event["key"], "round": rid[2], "home": event.get("home"),
                        "itemId": event.get("itemId"), "dir": event.get("dir"), "cwd": event["cwd"],
                        "sessionId": event.get("sessionId"), "server": event.get("server"),
@@ -128,15 +147,24 @@ def _update(state: dict, kind: str, event: dict) -> None:
         state["handledLines"] = max(state["handledLines"] or 0, event["handledLines"])
 
 
+def same_owner(state: dict, session_id: str | None, item_id: str | None) -> bool:
+    """Whether an add comes from the session and item that own an open round."""
+    return state["sessionId"] == session_id and state["itemId"] == item_id
+
+
 def fold(events: Iterable[dict]) -> dict:
     """The current state of each round, keyed by (folder, key, round).
 
+    An add over an open round keeps its state for the same owner and is
+    ignored for anyone else (the CLI refuses that add before it is written).
+
     >>> events = [{"event": "add", "cwd": ".", "key": "k", "round": 1, "sessionId": "s1"},
     ...           {"event": "handled", "cwd": ".", "key": "k", "round": 1, "handledLines": 2},
-    ...           {"event": "rebind", "from": "s1", "to": "s2"}]
+    ...           {"event": "rebind", "from": "s1", "to": "s2"},
+    ...           {"event": "add", "cwd": ".", "key": "k", "round": 1, "sessionId": "s2", "dir": "d2"}]
     >>> state = fold(events)[round_id(".", "k", 1)]
-    >>> state["sessionId"], state["handledLines"], state["closed"]
-    ('s2', 2, False)
+    >>> state["sessionId"], state["handledLines"], state["closed"], state["dir"]
+    ('s2', 2, False, 'd2')
     """
     states: dict = {}
     for event in events:
@@ -157,14 +185,34 @@ def is_new(state: dict, sent_at: str | None = None, lines: int | None = None) ->
     return lines is not None and lines > (state["handledLines"] or 0)
 
 
-def find(states: dict, item_id: str, target: str, session_id: str, cwd: str) -> dict | None:
+def misses(state: dict, press: Press) -> list[str]:
+    """Why one round is not the one a press is for, in a fixed order; [] when it is.
+
+    >>> row = {"closed": False, "cwd": ".", "sessionId": "s", "target": None, "itemId": "i"}
+    >>> misses(row, Press("i", "part:index.html", "s", ".")), misses(row, Press("j", "t", "z", "."))
+    ([], ['another session', 'another item'])
+    """
+    checks = (("closed", state["closed"]),
+              ("another folder", same_folder(state["cwd"]) != same_folder(press.cwd)),
+              ("another session", state["sessionId"] != press.session_id),
+              ("another target", state["target"] not in (None, press.target)),
+              ("another item", state["itemId"] != press.item_id))
+    return [reason for reason, failed in checks if failed]
+
+
+def find(states: dict, press: Press) -> dict | None:
     """The open round of this session and folder that a press on (item, target) is for."""
-    folder = same_folder(cwd)
-    for (where, _key, _round), state in states.items():
-        if (not state["closed"] and where == folder and state["itemId"] == item_id
-                and state["sessionId"] == session_id and state["target"] in (None, target)):
-            return state
-    return None
+    return next((state for state in states.values() if not misses(state, press)), None)
+
+
+def miss_reason(states: dict, press: Press) -> str:
+    """Why no round matched: the first miss of the round that missed fewest checks (the first such round).
+
+    >>> miss_reason({}, Press("i", "t", "s", "."))
+    'no row'
+    """
+    found = [misses(state, press) for state in states.values()]
+    return min(found, key=len)[0] if found else "no row"
 
 
 def _round_args(parser: argparse.ArgumentParser) -> None:
@@ -216,28 +264,73 @@ def _known(args: argparse.Namespace) -> dict | None:
     return fold(read_events()).get(round_id(args.cwd, args.key, args.round))
 
 
+def _add_round(args: argparse.Namespace) -> int:
+    """Add a round, or refresh the dir and server of your own open one; refuse anyone else's."""
+    state = _known(args)
+    if state is not None and not state["closed"] and not same_owner(state, args.session_id, args.item_id):
+        print(f"show-me rounds: {REFUSED_ADD}", file=sys.stderr)
+        return 2
+    append(_add(args))
+    return 0
+
+
+def _mark_closed(state: dict) -> int:
+    """Write DIR/closed for a local round whose folder exists, so its page server stops."""
+    folder = Path(state["dir"]) if state.get("home") == "local" and state.get("dir") else None
+    if folder is None or not folder.is_dir():
+        return 0
+    try:
+        (folder / "closed").touch()
+    except OSError as exc:
+        print(f"show-me rounds: the round is closed in the record, but {folder / 'closed'} "
+              f"could not be written, so its page server keeps running: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
-    base = {"key": getattr(args, "key", None), "round": getattr(args, "round", None), "cwd": args.cwd}
-    if args.command == "add":
-        append(_add(args))
-    elif args.command in ("set-target", "close", "handled", "is-new") and _known(args) is None:
+    base = {"key": args.key, "round": args.round, "cwd": args.cwd}
+    state = _known(args)
+    if state is None:
         print(f"show-me rounds: no round {args.key} round {args.round} in {args.cwd}", file=sys.stderr)
         return 2
-    elif args.command == "set-target":
+    if args.command == "set-target":
         append({"event": "set-target", **base, "target": args.target})
     elif args.command == "close":
         append({"event": "close", **base})
+        return _mark_closed(state)
     elif args.command == "handled":
         mark = {"handledSentAt": args.sent_at} if args.sent_at else {"handledLines": args.lines}
         append({"event": "handled", **base, **mark})
     elif args.command == "is-new":
-        return 0 if is_new(_known(args), args.sent_at, args.lines) else 1
+        return 0 if is_new(state, args.sent_at, args.lines) else 1
     return 0
+
+
+def _find(args: argparse.Namespace) -> int:
+    """Print your own open round for a press; else say on stderr why the nearest round missed."""
+    states = fold(read_events())
+    press = Press(args.item_id, args.target, args.session_id, args.cwd)
+    state = find(states, press)
+    if state is None:
+        print(f"show-me rounds: no open round for this press: {miss_reason(states, press)}", file=sys.stderr)
+        return 1
+    print(json.dumps(state, ensure_ascii=True))
+    return 0
+
+
+def _resolve(args: argparse.Namespace) -> argparse.Namespace:
+    """The folder (and --dir) as written to the record: resolved now, not when it is read."""
+    if getattr(args, "cwd", None):
+        args.cwd = str(Path(args.cwd).resolve())
+    if getattr(args, "dir", None):
+        args.dir = str(Path(args.dir).resolve())
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
     """Exit 0 on success; find and is-new exit 1 for "no"; 2 for a refusal."""
-    args = _parser().parse_args(argv)
+    args = _resolve(_parser().parse_args(argv))
     if args.command == "rebind":
         append({"event": "rebind", "from": args.old, "to": args.new})
         return 0
@@ -248,11 +341,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(state, ensure_ascii=True))
         return 0
     if args.command == "find":
-        state = find(fold(read_events()), args.item_id, args.target, args.session_id, args.cwd)
-        if state is None:
-            return 1
-        print(json.dumps(state, ensure_ascii=True))
-        return 0
+        return _find(args)
+    if args.command == "add":
+        return _add_round(args)
     return _run(args)
 
 

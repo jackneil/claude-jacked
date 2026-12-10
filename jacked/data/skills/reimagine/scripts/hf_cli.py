@@ -23,6 +23,7 @@ import urllib.request  # noqa: E402
 from decimal import Decimal, InvalidOperation  # noqa: E402
 
 import manifest  # noqa: E402
+from binpath import find_on_path  # noqa: E402
 
 JS_ENTRY = ("node_modules", "@higgsfield", "cli", "bin", "higgsfield.js")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -40,22 +41,37 @@ class Refused(RuntimeError):
     """A step render.py will not take, with the reason to show the person."""
 
 
-def find_on_path(name: str, path_env: str, *, executable: bool = False) -> Path | None:
-    """The first ``name`` in an absolute PATH folder other than the current one."""
-    here = Path.cwd().resolve()
-    for entry in path_env.split(os.pathsep):
-        if not entry or not os.path.isabs(entry):
-            continue
-        folder = Path(entry)
-        try:
-            if folder.resolve() == here:
-                continue
-        except OSError:
-            continue
-        candidate = folder / name
-        if candidate.is_file() and (not executable or os.access(candidate, os.X_OK)):
-            return candidate
-    return None
+class CliFailed(Refused):
+    """A CLI run that started and gave no clean answer; ``said`` is what it printed."""
+
+    def __init__(self, message: str, said: str) -> None:
+        super().__init__(message)
+        self.said = said
+
+
+SAID_MAX = 2000
+
+
+def _text(stream: object) -> str:
+    """One captured stream as text, whatever type the run left it as.
+
+    >>> [_text(None), _text(b"ok"), _text("ok")]
+    ['', 'ok', 'ok']
+    """
+    if isinstance(stream, bytes):
+        return stream.decode("utf-8", errors="replace")
+    return stream if isinstance(stream, str) else ""
+
+
+def _said(stdout: object, stderr: object) -> str:
+    """What a CLI run printed, stdout then stderr, capped at ``SAID_MAX`` characters.
+
+    >>> _said("out", b"err")
+    'out\\nerr'
+    >>> len(_said("x" * 5000, None))
+    2000
+    """
+    return "\n".join(part for part in (_text(stdout).strip(), _text(stderr).strip()) if part)[:SAID_MAX]
 
 
 def resolve_cli(windows: bool | None = None, path_env: str | None = None) -> list[str]:
@@ -82,19 +98,24 @@ def resolve_cli(windows: bool | None = None, path_env: str | None = None) -> lis
 
 
 def run_cli(cli: list[str], args: list[str], timeout: int = 300) -> object:
-    """Run one CLI command with ``--json`` (list argv, no shell) and parse its answer."""
+    """Run one CLI command with ``--json`` (list argv, no shell) and parse its answer.
+
+    Once the run has started, every failure raises ``CliFailed`` carrying what
+    the CLI printed, so a caller can keep it.
+    """
+    verb = " ".join(args[:2])
     try:
         done = subprocess.run([*cli, *args, "--json"], capture_output=True, text=True,
                               encoding="utf-8", errors="replace", check=False, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        raise Refused(f"higgsfield {' '.join(args[:2])} took over {timeout} s") from None
+    except subprocess.TimeoutExpired as late:
+        raise CliFailed(f"higgsfield {verb} took over {timeout} s", _said(late.stdout, late.stderr)) from None
     if done.returncode != 0:
         said = (done.stderr or done.stdout or "").strip()[:500]
-        raise Refused(f"higgsfield {' '.join(args[:2])} failed: {said}")
+        raise CliFailed(f"higgsfield {verb} failed: {said}", _said(done.stdout, done.stderr))
     try:
         return json.loads(done.stdout)
     except ValueError:
-        raise Refused(f"higgsfield {' '.join(args[:2])} did not answer JSON") from None
+        raise CliFailed(f"higgsfield {verb} did not answer JSON", _said(done.stdout, done.stderr)) from None
 
 
 def credits_of(answer: object) -> Decimal:

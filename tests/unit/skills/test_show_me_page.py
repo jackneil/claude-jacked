@@ -119,11 +119,11 @@ def test_a_passerjack_page_opened_top_level_is_read_only(tmp_path, shape):
     result = run_page(tmp_path, page(tmp_path, shape, "passerjack"), snippet(shape, """
         labelFor(CHOICE + "-" + VALUE).click();
         $("#send").click();
-        out({ state: state(), status: status(), choice: checkedOf(CHOICE), inputs, submits,
+        out({ state: state(), note: topNote(), choice: checkedOf(CHOICE), inputs, submits,
               readOnly: $$("textarea").every((t) => t.readOnly), sendDisabled: $("#send").disabled,
               drawn: $("#page-title").textContent });
     """), top=True)
-    assert result["state"] == "readonly" and result["status"].startswith("This copy is for reading only")
+    assert result["state"] == "readonly" and result["note"].startswith("This copy is for reading only")
     assert result["choice"] != SHAPES[shape]["value"] and result["inputs"] == [] and result["submits"] == []
     assert result["readOnly"] and result["sendDisabled"] and result["drawn"]
 
@@ -291,3 +291,165 @@ def test_the_local_page_applies_the_saved_answers_island(tmp_path, shape):
     """))
     assert result == {"choice": spec["value"], "note": "</script><script>bad()</script>",
                       "other": "</textarea>still text", "inputs": [], "scripts": 2}
+
+
+def test_the_first_edit_after_a_send_empties_sent_at(tmp_path, shape):
+    """Defect: after Send, "Sent" stayed up and sent-at stayed set over answers changed later.
+
+    Only the person's own edit counts: a change the board brings from another
+    device must not undo that device's Send.
+    """
+    result = run_page(tmp_path, page(tmp_path, shape, "passerjack"), snippet(shape, """
+        fire("passerjack:ready", { saves: true });
+        $("#send").click();
+        const remote = byName(NOTE)[0];
+        remote.value = "from the phone";
+        remote.dispatchEvent(new Event("input", { bubbles: true }));
+        const afterRemote = byName("sent-at")[0].value !== "";
+        const before = inputs.length;
+        typeInto(byName(NOTE)[0], "one more thing");
+        const cleared = { sentAt: byName("sent-at")[0].value, announced: inputs.slice(before), status: status() };
+        typeInto(byName(NOTE)[0], "and another");
+        out({ afterRemote, cleared, later: inputs.slice(before + cleared.announced.length) });
+    """))
+    assert result["afterRemote"] is True
+    assert result["cleared"]["sentAt"] == "" and "sent-at" in result["cleared"]["announced"]
+    assert result["cleared"]["status"] == "You changed an answer. Press Send again so Claude gets it."
+    assert "sent-at" not in result["later"]
+
+
+def test_a_load_with_a_stored_sent_at_says_sent_then_resets_on_a_choice(tmp_path, shape):
+    """Defect: a page reopened after a Send showed nothing, and a change kept the old sent-at."""
+    result = run_page(tmp_path, page(tmp_path, shape, "passerjack"), snippet(shape, """
+        byName("sent-at")[0].value = "2026-12-10T10:00:00.000Z";
+        fire("passerjack:ready", { saves: true });
+        const loaded = topNote();
+        labelFor(CHOICE + "-" + VALUE).click();
+        out({ loaded, note: topNote(), sentAt: byName("sent-at")[0].value, status: status() });
+    """))
+    assert result == {"loaded": "Sent. Change anything and press Send again.", "note": "", "sentAt": "",
+                      "status": "You changed an answer. Press Send again so Claude gets it."}
+
+
+@pytest.mark.parametrize(("code", "words"), [
+    (-1, "Not sent: this page lost its link to Claude."),
+    (409, "This round is closed. Tell Claude in the terminal"),
+    (500, "Not sent: the page could not reach Claude."),
+])
+def test_a_failed_local_send_says_why(tmp_path, code, words):
+    """Defect: a gone server, a closed round and a refusal all showed the one sendFailed line."""
+    html = serve.inject(page(tmp_path, "decide"), "tok", None)
+    result = run_page(tmp_path, html, """
+        $("#send").click();
+        await flush();
+        out({ status: status() });
+    """, fetch_status=code)
+    assert result["status"].startswith(words)
+
+
+def test_an_open_local_page_pings_alive_even_when_hidden(tmp_path):
+    """Defect: the page server stopped after its idle time under a page the person still had
+    open, also when the tab was hidden behind a locked screen."""
+    html = serve.inject(page(tmp_path, "decide"), "tok", None)
+    result = run_page(tmp_path, html, """
+        const alive = () => fetches.filter((f) => f.url === "alive").length;
+        const atLoad = alive();
+        await advance(4 * 60 * 1000);
+        const visible = alive();
+        document.visibilityState = "hidden";
+        await advance(4 * 60 * 1000);
+        const hidden = alive();
+        document.visibilityState = "visible";
+        document.dispatchEvent(new Event("visibilitychange"));
+        await flush();
+        out({ atLoad, visible, hidden, back: alive(), method: fetches[0].method });
+    """)
+    assert result == {"atLoad": 0, "visible": 1, "hidden": 2, "back": 3, "method": "GET"}
+
+
+def test_a_board_that_never_says_ready_is_named_and_a_late_ready_still_opens(tmp_path):
+    """Defect: with no passerjack:ready the page said "Opening the page..." forever."""
+    result = run_page(tmp_path, page(tmp_path, "decide", "passerjack"), """
+        await advance(10001);
+        const stuck = { note: topNote(), status: status(), state: state() };
+        fire("passerjack:ready", { saves: true });
+        out({ stuck, note: topNote(), state: state() });
+    """)
+    assert result["stuck"] == {"note": "This page could not connect to PasserJack. Reload the page to try again.",
+                               "status": "", "state": None}
+    assert result["note"] == "" and result["state"] == "ready"
+
+
+def test_a_board_that_keeps_nothing_makes_the_page_read_only(tmp_path, shape):
+    """Defect: on a link that keeps no answers the page took input that was then lost."""
+    result = run_page(tmp_path, page(tmp_path, shape, "passerjack"), snippet(shape, """
+        fire("passerjack:ready", { saves: false });
+        labelFor(CHOICE + "-" + VALUE).click();
+        out({ state: state(), note: topNote(), changed: checkedOf(CHOICE) === VALUE, inputs,
+              readOnly: $$("textarea").every((t) => t.readOnly), sendDisabled: $("#send").disabled });
+    """))
+    assert result == {"state": "readonly", "note": "Answers are not kept on this link, so this copy is for reading only.",
+                      "changed": False, "inputs": [], "readOnly": True, "sendDisabled": True}
+
+
+def test_a_line_break_u2028_in_a_pin_note_keeps_one_pin_line(tmp_path):
+    """Defect: U+2028 survived savePop, so the page's PIN_RE dropped the pin that answers.py kept."""
+    result = run_page(tmp_path, page(tmp_path, "compare"), """
+        const surface = $("#surface-after");
+        surface._w = 400; surface._h = 300;
+        const img = surface.querySelector("img");
+        img.naturalWidth = 800; img.naturalHeight = 600;
+        img.dispatchEvent(new Event("load"));
+        const at = { clientX: 100, clientY: 75, pageX: 100, pageY: 75, pointerType: "mouse", button: 0 };
+        surface.dispatchEvent(new MouseEvent("pointerdown", at));
+        surface.dispatchEvent(new MouseEvent("pointerup", at));
+        await advance(300);
+        $("#pop-box textarea").value = "top\\u2028bottom\\u2029end";
+        $("#pop-save").click();
+        const value = byName("pins-settings")[0].value;
+        out({ value: value.replace(/[\\u2028\\u2029]/g, "?"), rows: $$(".pin-list li").length });
+    """)
+    assert result == {"value": "1 [a] 25%,25%: top bottom end", "rows": 1}
+
+
+def two_screen_page(tmp_path) -> str:
+    """A local compare page of two screens, the second with one design."""
+    base = sample_folder(tmp_path / "src")
+    data = compare()
+    data["screens"].append({"id": "billing", "label": "Billing", "note": "", "before": "shots/retry.png",
+                            "afters": [{"key": "a", "label": "Direction A", "src": "shots/loud.png"}],
+                            "flags": []})
+    code, err = run_build(base, data, tmp_path / "two")
+    assert code == 0, err
+    return serve.inject((tmp_path / "two" / "index.html").read_text(encoding="utf-8"), "tok", None)
+
+
+def test_keys_move_between_screens_and_a_second_screens_send_sends_all(tmp_path):
+    """Defect: no test drove a page of two or more screens (AC2): the keys and the second Send."""
+    result = run_page(tmp_path, two_screen_page(tmp_path), """
+        press("ArrowRight");
+        const shown = $$("fieldset.screen").map((f) => f.hidden);
+        press("2");
+        const today = $("#pane-today").hidden;
+        labelFor("choice-billing-keep").click();
+        $("#screen-billing button.send-here").click();
+        await flush();
+        out({ shown, today, labels: $$("button.send-here").map((b) => b.textContent), submits,
+              fields: fetches[0].body.fields, design: $("#afters-group").hidden });
+    """)
+    assert result["shown"] == [True, False] and result["today"] is True and result["design"] is True
+    assert result["labels"] == ["Send all answers to Claude"] * 2 and result["submits"] == ["send"]
+    assert result["fields"]["choice-billing"] == "keep" and "choice-settings" in result["fields"]
+
+
+def test_a_screen_change_keeps_keyboard_focus_in_the_screen_buttons(tmp_path):
+    """Defect: the screen buttons were rebuilt, so keyboard focus fell off the page."""
+    result = run_page(tmp_path, two_screen_page(tmp_path), """
+        const second = $$("#screens button")[1];
+        second.focus();
+        second.click();
+        const now = document.activeElement;
+        out({ attached: document.contains(now), id: now.getAttribute("data-id"),
+              pressed: now.getAttribute("aria-pressed") });
+    """)
+    assert result == {"attached": True, "id": "1", "pressed": "true"}

@@ -5,6 +5,7 @@ The only real process is this in-process server thread on port 0.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import re
@@ -43,15 +44,22 @@ def out(tmp_path):
     return tmp_path / "out"
 
 
-@pytest.fixture
-def server(out):
-    srv = serve.ShowMeServer(out, idle_seconds=600)
+@contextlib.contextmanager
+def running(srv):
     thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
-    yield srv
-    srv.shutdown()
-    srv.server_close()
-    thread.join(5)
+    try:
+        yield srv
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        thread.join(5)
+
+
+@pytest.fixture
+def server(out):
+    with running(serve.ShowMeServer(out, idle_seconds=600)) as srv:
+        yield srv
 
 
 def good_headers(srv) -> dict:
@@ -91,10 +99,14 @@ def test_a_get_carries_the_token_only_in_memory(server, out):
 
 
 def test_every_answer_has_the_privacy_headers(server):
-    for path in ("/", "/nope", "/shots/auth-retry-1.png"):
+    """Also the anti-framing headers: without them another site can frame the page and click Send."""
+    for path in ("/", "/nope", "/shots/auth-retry-1.png", "/alive"):
         headers = request(server.port, "GET", path)[1]
         assert headers["referrer-policy"] == "no-referrer", path
         assert headers["cache-control"] == "no-store", path
+        assert headers["content-security-policy"] == "frame-ancestors 'none'", path
+        assert headers["x-frame-options"] == "DENY", path
+        assert headers["cross-origin-resource-policy"] == "same-origin", path
 
 
 @pytest.mark.parametrize("host", ["localhost:{port}", "127.0.0.1", "evil.example", "127.0.0.1:{port}.evil.example"])
@@ -151,6 +163,19 @@ def test_a_post_with_a_wrong_host_is_403(server):
 def test_a_body_over_2_mb_is_413(server):
     status = request(server.port, "POST", "/send", headers=good_headers(server), length=2 * 1024 * 1024 + 1)[0]
     assert status == 413
+
+
+def test_a_non_ascii_digit_length_is_411(server):
+    """'²'.isdigit() is True but int('²') raises: the thread died with a traceback and no answer."""
+    headers = {**good_headers(server), "Content-Length": "\xb2"}
+    assert request(server.port, "POST", "/send", headers=headers)[0] == 411
+
+
+def test_a_lone_surrogate_in_an_answer_is_400_and_the_page_still_serves(server):
+    """A Send holding '\\ud800' was saved, then every GET of the page died encoding it to UTF-8."""
+    assert post(server, answer(**{"else": "\ud800"}))[0] == 400
+    assert not (server.folder / "answers.log").exists()
+    assert request(server.port, "GET", "/")[0] == 200
 
 
 def test_a_post_for_another_page_is_400(server):
@@ -224,9 +249,116 @@ def test_main_writes_server_json_and_opens_the_page(out, monkeypatch, capsys):
 
     def stop_at_once(srv, **kwargs):
         seen.update(json.loads((out / "server.json").read_text(encoding="utf-8")))
+        return "idle"
 
     monkeypatch.setattr(serve, "serve_until_idle", stop_at_once)
     assert serve.main([str(out), "--open", "--idle-minutes", "1"]) == 0
     url = capsys.readouterr().out.strip().splitlines()[0]
     assert re.fullmatch(r"http://127\.0\.0\.1:\d+/", url)
     assert opened == [url] and seen["port"] == int(url.rsplit(":", 1)[1].strip("/")) and seen["pid"] > 0
+
+
+@pytest.mark.parametrize("owner", ["ours", "a newer server"])
+def test_main_says_why_it_stopped_and_removes_only_its_own_server_json(out, monkeypatch, capsys, owner):
+    """A silent exit left the agent guessing; an old server deleted the record of the newer one."""
+    monkeypatch.setattr(serve.webbrowser, "open", lambda url: False)
+
+    def stop(srv, **kwargs):
+        if owner != "ours":
+            (out / "server.json").write_text(json.dumps({"pid": -1, "port": 1}), encoding="utf-8")
+        return "round closed"
+
+    monkeypatch.setattr(serve, "serve_until_idle", stop)
+    assert serve.main([str(out), "--open"]) == 0
+    err = capsys.readouterr().err
+    assert "could not open a browser: give the person the URL" in err
+    assert "show-me serve stopped: round closed" in err
+    assert (out / "server.json").exists() is (owner != "ours")
+
+
+def test_a_passerjack_round_is_refused(out, capsys):
+    """serve.py served a PasserJack round's folder, so its answers went to a log nobody reads."""
+    record = json.loads((out / "page.json").read_text(encoding="utf-8"))
+    (out / "page.json").write_text(json.dumps({**record, "home": "passerjack"}), encoding="utf-8")
+    assert serve.main([str(out)]) == 2
+    assert "PasserJack round" in capsys.readouterr().err
+    assert not (out / "server.json").exists()
+
+
+def test_a_closed_round_is_refused_before_it_opens_a_tab(out, capsys, monkeypatch):
+    """serve.py on a closed round wrote server.json, opened a browser tab and only then
+    stopped, handing the person a dead page."""
+    opened = []
+    monkeypatch.setattr(serve.webbrowser, "open", opened.append)
+    (out / "closed").write_text("", encoding="utf-8")
+    assert serve.main([str(out), "--open"]) == 2
+    assert "round closed" in capsys.readouterr().err
+    assert opened == [] and not (out / "server.json").exists()
+
+
+def test_alive_keeps_the_server_up_and_a_wrong_host_does_not(out):
+    """An open page made no request while the person read it, so the server died under it;
+    and a request with a wrong Host refreshed the idle clock before it was refused."""
+    now = [0.0]
+    with running(serve.ShowMeServer(out, idle_seconds=60, clock=lambda: now[0])) as srv:
+        now[0] = 100.0
+        status, _, body = request(srv.port, "GET", "/alive")
+        assert (status, body, srv.last_seen) == (204, b"", 100.0)
+        now[0] = 200.0
+        assert request(srv.port, "GET", "/alive", host="evil.example")[0] == 403
+        assert request(srv.port, "GET", "/", host="localhost")[0] == 403
+        assert srv.last_seen == 100.0
+
+
+def test_a_closed_round_answers_send_409_and_the_server_stops(server):
+    """After rounds.py close, a Send was still taken and the server kept running to its idle end."""
+    (server.folder / "closed").write_text("", encoding="utf-8")
+    status, _, body = post(server, answer())
+    assert (status, body) == (409, b"")
+    assert not (server.folder / "answers.log").exists()
+    assert request(server.port, "GET", "/")[0] == 200
+    assert serve.serve_until_idle(server, tick=0.01) == "round closed"
+
+
+def test_each_refusal_prints_one_line_without_the_token_or_the_body(server, capsys):
+    """Refusals were silent (log_message was a no-op), so a broken Send left no trace; and a
+    path the server does not know is the requester's own words, so it is never printed."""
+    capsys.readouterr()
+    body = json.dumps(answer(**{"else": "SECRET-BODY"})).encode()
+    headers = {**good_headers(server), "Origin": "http://evil.example"}
+    assert request(server.port, "POST", "/send", headers=headers, body=body)[0] == 403
+    assert request(server.port, "GET", "/nope<b>?t=" + server.token)[0] == 404
+    assert request(server.port, "PUT", "/")[0] == 501
+    err = capsys.readouterr().err.splitlines()
+    assert err == ["refused POST 403 wrong origin /send", "refused GET 404 not served other",
+                   "refused PUT 501 Not Implemented /"]
+    assert server.token not in "\n".join(err)
+
+
+def test_two_sends_at_once_leave_answers_json_equal_to_the_last_log_line(server, monkeypatch):
+    """Without a lock, Send A's answers.json write landed after Send B, so the page and the log disagreed."""
+    original = serve.Path.write_text
+    a_inside, b_done = threading.Event(), threading.Event()
+
+    def write_text(self, *args, **kwargs):
+        if self.name == "answers.json" and not a_inside.is_set():
+            a_inside.set()
+            b_done.wait(0.5)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(serve.Path, "write_text", write_text)
+    first = threading.Thread(target=post, args=(server, answer(**{"else": "A"})))
+    first.start()
+    assert a_inside.wait(5)
+    assert post(server, answer(**{"else": "B"}))[0] == 200
+    b_done.set()
+    first.join(5)
+    last = (server.folder / "answers.log").read_text(encoding="utf-8").splitlines()[-1]
+    assert (server.folder / "answers.json").read_text(encoding="utf-8").strip() == last
+
+
+def test_every_image_kind_the_manifest_takes_is_served_with_its_type():
+    """serve.py kept its own extension list, so a kind the manifest accepted could 404 on the page."""
+    for suffix, kind in serve.IMAGE_KINDS.items():
+        assert serve.served_paths([f"shots/a{suffix}"]) == {f"/shots/a{suffix}": f"shots/a{suffix}"}
+        assert serve.TYPES[suffix] == serve.IMAGE_MIME[kind]

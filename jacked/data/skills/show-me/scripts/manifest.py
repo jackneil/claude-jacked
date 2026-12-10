@@ -1,9 +1,9 @@
 """The /show-me manifest: validation, image rules and the plain-word lint.
 
-``build.py`` imports this, and so does /reimagine's ``render.py``. The public
-names are frozen: ``ManifestError``, ``validate``, ``labels``, ``lint`` and
-``BANNED``. Every refusal names the field to fix, as a path such as
-``items[0].images[1]``.
+``build.py`` imports this, and so does /reimagine. The public names are
+frozen: ``ManifestError``, ``validate``, ``labels``, ``lint``, ``BANNED``,
+``sniff``, ``MAX_IMAGE_BYTES``, ``IMAGE_KINDS`` and ``IMAGE_MIME``. Every
+refusal names the field to fix, as a path such as ``items[0].images[1]``.
 """
 
 from __future__ import annotations
@@ -24,6 +24,10 @@ DEFAULT_OPTIONS = ("good", "change", "unsure")
 MAX_IMAGE_BYTES = 15 * 1024 * 1024
 # The kind each allowed extension must hold, as its magic bytes say.
 IMAGE_KINDS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP", ".gif": "GIF"}
+# The content type each kind is served and uploaded as.
+IMAGE_MIME = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
+# Two leading slashes of either kind: a network share (\\host\share) or a device path (\\?\, \\.\).
+REMOTE_RE = re.compile(r"[\\/]{2}")
 EM_DASH = chr(0x2014)
 
 #: Words a label may not use (whole words, any case, plural too).
@@ -66,6 +70,8 @@ def _image(raw: object, field: str, roots: list[Path]) -> Path:
     """The resolved path of one image, after every AC1 image rule."""
     if not isinstance(raw, str) or not raw.strip():
         raise ManifestError(field, "must be an image path")
+    if REMOTE_RE.match(raw.lstrip()):
+        raise ManifestError(field, "a network or device path is not allowed: copy the image into the manifest folder")
     candidate = Path(raw) if Path(raw).is_absolute() else roots[0] / raw
     try:
         path = candidate.resolve(strict=True)
@@ -90,11 +96,23 @@ def _image(raw: object, field: str, roots: list[Path]) -> Path:
 
 
 def _text(value: object, field: str, *, default: str | None = None) -> str:
-    """A string field; ``default`` (when given) stands in for a missing one."""
+    """A string field; ``default`` (when given) stands in for a missing one.
+
+    A lone surrogate (JSON "\\ud800") cannot be written as UTF-8, so it is refused here.
+
+    >>> _text("\\ud800", "title")
+    Traceback (most recent call last):
+    ...
+    manifest.ManifestError: title: holds a broken character (a lone surrogate): retype the text
+    """
     if value is None and default is not None:
         return default
     if not isinstance(value, str) or (default is None and not value.strip()):
         raise ManifestError(field, "must be text" if default is not None else "must be non-empty text")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ManifestError(field, "holds a broken character (a lone surrogate): retype the text") from None
     return value
 
 

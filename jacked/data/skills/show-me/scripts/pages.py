@@ -228,7 +228,7 @@ def _screen_html(screen: dict) -> str:
         '<div class="pins-box"><p class="q" data-ui="pinsHeading"></p><ol class="pin-list"></ol></div>',
         f'<label for="pins-{sid}" data-ui="pins" hidden></label>',
         f'<textarea name="pins-{sid}" id="pins-{sid}" hidden></textarea>',
-        '<button type="button" class="send-here" data-ui="send"></button>',
+        '<button type="button" class="send-here" data-ui="sendAll"></button>',
         '</fieldset>'])
 
 

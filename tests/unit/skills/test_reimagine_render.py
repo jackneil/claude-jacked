@@ -339,14 +339,14 @@ def test_the_jobs_file_is_written_after_each_create_and_a_rerun_skips_done_names
     assert "Pack it tighter." in prompts[0] and "Where people change their plan." in prompts[0]
     assert "Lead with the next action." in prompts[1]
     renders = jobs_of(job)
-    assert sorted(renders) == ["settings.a", "settings.b"]
+    assert sorted(renders) == ["home.a", "settings.a", "settings.b"]
     assert renders["settings.a"]["ids"] == [uid(1)] and renders["settings.b"]["ids"] == [uid(2)]
 
     cli.calls.clear()
     cli.fail_create_at = None
     code, _ = run(capsys, "create", job, "--yes", "--approved-upload", "--max-credits", "3.5")
     assert code == 0
-    assert cli.verbs() == ["cost", "cost", "create", "create"]
+    assert cli.verbs() == ["cost", "create"]
     assert sorted(jobs_of(job)) == ["home.a", "home.b", "settings.a", "settings.b"]
     assert not list(job.parent.glob("*.tmp"))
 

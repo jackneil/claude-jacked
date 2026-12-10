@@ -13,16 +13,22 @@ checks the job and lints the labels of the compare manifest it will become.
   screenshots, so it needs --approved-upload.
 - create prices again, refuses when the total is over --max-credits, then
   creates one job at a time. After each create it writes JOB_STEM.jobs.json,
-  and a rerun skips every render that already has a record.
+  and a rerun skips every render that already has a record. A create that
+  started and gave no clean answer (a timeout, a failure, no JSON) is
+  recorded with outcome "unknown": it may have charged credits, so a rerun
+  skips it and says to check the Higgsfield history first.
 - wait waits for each job and downloads its render (https only, capped,
   magic-checked) to renders/SCREEN/DIRECTION.EXT beside the job file.
 - manifest writes JOB_STEM.manifest.json, a /show-me compare manifest with
   empty flags for the main loop to fill.
 
+create and wait hold JOB_STEM.jobs.lock (holding the pid) while they run; a
+second run on the same job is refused while it exists.
+
 cost and create refuse a private job, and refuse while .claude/reimagine.off
-exists in the repo (the nearest folder holding .git, from the current folder
-up). render.py needs /show-me installed beside it: it imports
-show-me/scripts/manifest.py from the same skills folder.
+exists in the repo (the nearest folder holding .git) of the current folder,
+of the job file, or of any screen image. render.py needs /show-me installed
+beside it: it imports show-me/scripts/manifest.py from the same skills folder.
 """
 
 from __future__ import annotations
@@ -44,12 +50,17 @@ def _show_me_scripts() -> Path | None:
 
 _SHOW_ME = _show_me_scripts()
 if _SHOW_ME is None:
-    sys.exit("/reimagine needs /show-me installed: install both skills into the same skills folder")
+    print("/reimagine needs /show-me installed: install both skills into the same skills folder",
+          file=sys.stderr)
+    sys.exit(2)
 sys.path.insert(1, str(_SHOW_ME))
 
 import argparse  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+import re  # noqa: E402
+from collections.abc import Iterator  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
 from decimal import Decimal, InvalidOperation  # noqa: E402
 
 import hf_cli  # noqa: E402
@@ -88,25 +99,98 @@ def _jobs_path(job_path: Path) -> Path:
     return job_path.with_name(job_path.stem + ".jobs.json")
 
 
+def _temps(path: Path) -> list[Path]:
+    """Temp files a writer of ``path`` left (``NAME.PID.tmp``, digits only), newest first."""
+    pattern = re.compile(re.escape(path.name) + r"\.\d+\.tmp", re.ASCII)
+    found = []
+    for temp in path.parent.glob("*.tmp"):
+        try:
+            if pattern.fullmatch(temp.name):
+                found.append((temp.stat().st_mtime_ns, temp))
+        except OSError:  # renamed or deleted by another writer since the glob
+            continue
+    return [temp for _, temp in sorted(found, reverse=True)]
+
+
+def _parsed(source: Path) -> dict | None:
+    """A jobs file's data, or None when it does not parse as one."""
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("renders"), dict) else None
+
+
 def load_jobs(path: Path) -> dict:
-    """The jobs file; a write that stopped between its unlink and its rename left the temp file."""
-    temp = path.with_name(path.name + ".tmp")
-    source = path if path.is_file() else temp if temp.is_file() else None
-    if source is None:
+    """The jobs file, or a temp file left beside it that parses.
+
+    A write that stopped after its temp file was written and before its
+    rename left the newer record in the temp, so a temp that parses wins,
+    but only when it is not older than the jobs file itself.
+    """
+    main_time = path.stat().st_mtime_ns if path.is_file() else None
+    for temp in _temps(path):
+        try:
+            if main_time is not None and temp.stat().st_mtime_ns < main_time:
+                continue
+        except OSError:
+            continue
+        data = _parsed(temp)
+        if data is not None:
+            return data
+    if not path.is_file():
         return {"renders": {}}
-    data = json.loads(source.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or not isinstance(data.get("renders"), dict):
+    data = _parsed(path)
+    if data is None:
         raise Refused(f"{path.name} is not a jobs file")
     return data
 
 
 def save_jobs(path: Path, data: dict) -> None:
-    """Write the jobs file whole: a temp file, then a rename over the old one."""
-    temp = path.with_name(path.name + ".tmp")
+    """Write the jobs file whole: a temp file for this writer, then a rename over the old one.
+
+    Temps an earlier, stopped writer left are deleted after the rename, so
+    an old one never wins a later load.
+    """
+    temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     if path.exists():
         path.unlink()  # os.rename refuses an existing target on Windows
     os.rename(temp, path)
+    for stale in _temps(path):
+        try:
+            stale.unlink(missing_ok=True)
+        except OSError as exc:  # the save is done; an old temp loses to the newer file anyway
+            print(f"could not delete {stale.name}: {exc}", file=sys.stderr)
+
+
+def _lock_owner(lock: Path) -> str:
+    """The pid written in a lock file, or ``unknown``."""
+    try:
+        text = lock.read_text(encoding="ascii", errors="replace").strip()
+    except OSError:
+        return "unknown"
+    return text if text.isdigit() else "unknown"
+
+
+@contextmanager
+def locked(jobs_path: Path) -> Iterator[None]:
+    """Hold ``STEM.jobs.lock`` beside the jobs file; a second holder is refused."""
+    lock = jobs_path.with_suffix(".lock")
+    try:
+        handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise Refused(f"another render.py run holds {lock} (pid {_lock_owner(lock)}): let it "
+                      "finish; if that run is gone, delete the lock and run again (a render it was "
+                      "creating is marked unknown and is not created again)") from None
+    try:
+        try:
+            os.write(handle, str(os.getpid()).encode("ascii"))
+        finally:
+            os.close(handle)
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 def _renders(job: dict) -> list[tuple[str, dict, dict]]:
@@ -115,12 +199,20 @@ def _renders(job: dict) -> list[tuple[str, dict, dict]]:
             for s in job["screens"] for d in job["directions"]]
 
 
-def _gate(job: dict, approved_upload: bool) -> None:
-    """The privacy gate that cost and create share."""
+def _gate(job: dict, job_path: Path, approved_upload: bool) -> None:
+    """The privacy gate that cost and create share.
+
+    The off switch counts in the repo of the current folder, of the job file
+    and of every screen image, so a run from another folder still sees it.
+    """
     if job["private"]:
         raise Refused("the job is private: its screens never go to an image model")
-    if switched_off(Path.cwd().resolve()):
-        raise Refused(f"{OFF_SWITCH.as_posix()} exists in this repo: /reimagine is turned off here")
+    places = {"the current folder": Path.cwd().resolve(), "the job file": job_path.resolve().parent}
+    places.update((f"screen {s['id']}'s image", Path(s["image"]).resolve().parent) for s in job["screens"])
+    for what, folder in places.items():
+        if switched_off(folder):
+            raise Refused(f"{OFF_SWITCH.as_posix()} exists in the repo of {what}: "
+                          "/reimagine is turned off there")
     if not approved_upload:
         raise Refused("pass --approved-upload once the person said yes to uploading these "
                       "screenshots (pricing uploads them too)")
@@ -128,6 +220,12 @@ def _gate(job: dict, approved_upload: bool) -> None:
 
 def price(job: dict, jobs: dict, cli: list[str]) -> Decimal:
     """Price every render without a record, print each, and return the total."""
+    for name, _, _ in _renders(job):
+        record = jobs["renders"].get(name)
+        if isinstance(record, dict) and record.get("outcome") == "unknown":
+            print(f"{name}: skipped. An earlier create of it stopped without a clean answer, so it "
+                  "may have run and charged credits. Check your Higgsfield history before creating "
+                  f"it again; to create it again, delete \"{name}\" from the jobs file.", flush=True)
     pending = [(name, s, d) for name, s, d in _renders(job) if name not in jobs["renders"]]
     for image in dict.fromkeys(str(s["image"]) for _, s, _ in pending):
         print(f"uploads: {image}")
@@ -142,7 +240,11 @@ def price(job: dict, jobs: dict, cli: list[str]) -> Decimal:
 
 
 def create(job: dict, jobs_path: Path, cli: list[str], max_credits: Decimal) -> None:
-    """Create each render's job, one at a time, recording each before the next."""
+    """Create each render's job, one at a time, recording each before the next.
+
+    A create that started and failed may still have charged, so it is
+    recorded with outcome ``unknown`` before the error goes on.
+    """
     jobs = load_jobs(jobs_path)
     total = price(job, jobs, cli)
     if total > max_credits:
@@ -150,9 +252,23 @@ def create(job: dict, jobs_path: Path, cli: list[str], max_credits: Decimal) -> 
     for name, screen, direction in _renders(job):
         if name in jobs["renders"]:
             continue
-        answer = hf_cli.run_cli(cli, ["generate", "create", *jobspec.render_args(job, screen, direction)])
+        record = {"screen": screen["id"], "direction": direction["key"], "ids": []}
+        # Written before the paid call: a run killed mid-create (no Python exception) leaves it.
+        jobs["renders"][name] = {**record, "outcome": "unknown", "said": "started, no answer recorded"}
+        save_jobs(jobs_path, jobs)
+        try:
+            answer = hf_cli.run_cli(cli, ["generate", "create", *jobspec.render_args(job, screen, direction)])
+        except OSError:  # the CLI never started, so nothing was charged
+            del jobs["renders"][name]
+            save_jobs(jobs_path, jobs)
+            raise
+        except (hf_cli.CliFailed, KeyboardInterrupt) as failed:
+            said = failed.said if isinstance(failed, hf_cli.CliFailed) else "stopped by the person (Ctrl-C)"
+            jobs["renders"][name] = {**record, "outcome": "unknown", "said": said}
+            save_jobs(jobs_path, jobs)
+            raise
         ids = hf_cli.find_ids(answer)
-        record = {"screen": screen["id"], "direction": direction["key"], "ids": ids}
+        record["ids"] = ids
         if not ids:
             record["answer"] = answer
         jobs["renders"][name] = record
@@ -250,18 +366,29 @@ def _run(args: argparse.Namespace) -> None:
         print(write_manifest(job, args.job, args.round, args.image_root))
         return
     if args.mode in ("cost", "create"):
-        _gate(job, args.approved_upload)
+        _gate(job, args.job, args.approved_upload)
     cli = hf_cli.resolve_cli()
     jobs_path = _jobs_path(args.job)
     if args.mode == "cost":
         price(job, load_jobs(jobs_path), cli)
-    elif args.mode == "create":
-        create(job, jobs_path, cli, args.max_credits)
-    else:
-        wait(job, jobs_path, cli)
+        return
+    with locked(jobs_path):
+        if args.mode == "create":
+            create(job, jobs_path, cli, args.max_credits)
+        else:
+            wait(job, jobs_path, cli)
+
+
+def _tolerant_output() -> None:
+    """Print a character the console cannot show as an escape instead of failing after the work."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(errors="backslashreplace")
 
 
 def main(argv: list[str] | None = None) -> int:
+    _tolerant_output()
     args = _parser().parse_args(argv)
     try:
         _run(args)
