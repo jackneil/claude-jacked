@@ -15,7 +15,7 @@ It is also a skills manager for Claude Code: one `jacked install` deploys 20 cur
 
 ## What you get: multi-account Claude Code, live usage tracking, and a skills suite
 
-- **Run multiple Claude accounts without losing account truth.** Add every account you own, watch each account's 5-hour (when its plan has one), 7-day, and per-model usage live, and let auto-swap recommend a fresh account before you hit a limit. Credential changes report what was actually verified, and session cards distinguish where a session started, what configuration was later observed, and whether the provider runtime is still unverified. Works for Codex and Grok accounts too, side by side with Claude. jacked cannot read Grok usage limits, so a Grok account shows no usage.
+- **Run multiple Claude accounts without losing account truth.** Add every account you own, watch each account's 5-hour (when its plan has one), 7-day, and per-model usage live, and let auto-swap recommend a fresh account before you hit a limit. Credential changes report what was actually verified, and session cards distinguish where a session started, what configuration was later observed, and whether the provider runtime is still unverified. Works for Codex, Grok, and Google Antigravity (`agy`) accounts too, side by side with Claude. jacked cannot read Grok usage limits, so a Grok account shows no usage; Antigravity shows Gemini 5h/7d windows plus Claude & GPT model limits via `agy usage --json`.
 - **A menu-bar app that actually earns its pixels.** A live pill shows usage for the account jacked can currently resolve next to the clock (`18%·4%·F9%`, tinted green/yellow/red). Left-click drops the whole fleet down in a compact panel: every account, every org, per-model caps, reset times, and the current credential state. Right-click for actions, or pin the panel to your screen edge. It refreshes within about a second of any account switch or usage change, and it tells you when a new jacked version ships: a badge on the icon, a notification banner, and a one-click update.
 - **A curated skills suite, one command to install.** `jacked install` puts 20 battle-tested slash commands, 30 skills, and 10 review agents into Claude Code (`/dcr` risk-tiered multi-lens review, `/qa`/`/ux` browser testing, `/release`, `/whats-next` roadmap advisor, `/lockdown` supply-chain audit, and more; skills are slash-invocable too, so all 50 answer to a `/name`), plus design-engineering skills for UI animation and polish adapted with credit from [Emil Kowalski's skills](https://github.com/emilkowalski/skills) and a website-cloning skill adapted with credit from [JCodesMore's ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template). When Codex is installed too, the same pass deploys the suite into Codex's native formats: skills into `~/.agents/skills`, commands as both prompts and command-derived skills, the behavioral rules (Codex-adapted) into `~/.codex/AGENTS.md`, the 10 review agents as Codex TOML custom agents, the chrome-devtools MCP server, and a `$qa` suggestion hook, with a few Claude-only helpers held back and everything tracked in a Codex manifest so `jacked uninstall` reverses it. Upgrades diff cleanly: added/changed/removed, never touching your own files. On top of the bundled suite, `jacked install` also installs curated third-party skill packs live from their upstream repos (a 28-skill `marketing` pack and a `design-extras` pack, on by default), opt out with `--no-packs` or `jacked packs disable`.
 - **Manage everything from a web dashboard.** Accounts, usage analytics, feature toggles, appearance themes, swap history, logs, all from your browser. No config files, no terminal commands.
@@ -930,6 +930,21 @@ jacked usage --provider grok
 ```
 
 `jacked grok remove` does not sign out of Grok. To sign out, run `grok logout`.
+
+### Can I manage Google Antigravity accounts and plugins with jacked?
+
+Yes. Antigravity (`agy`) accounts sit alongside Claude, Codex, and Grok with 5-hour/weekly Gemini usage and `Claude & GPT` per-model limits via `agy usage --json`. `jacked install` auto-detects `agy` (or `~/.gemini`) and deploys skills to `~/.agents/skills`, custom agents to `~/.gemini/config/agents/`, a managed rule block into `~/.gemini/GEMINI.md`, `chrome-devtools` MCP into `~/.gemini/config/mcp_config.json`, and a key-safe `"jacked-qa-suggest"` `PostInvocation` hook into `~/.gemini/config/hooks.json` without touching `"passerjack"` or other user hooks (opt out with `--no-antigravity`). Settings > Plugins and the CLI manage Antigravity plugins safely:
+
+```bash
+jacked antigravity add          # import live agy login or run isolated Google OAuth (--login)
+jacked antigravity list         # list tracked Antigravity accounts and active slot
+jacked antigravity use 7        # switch the live agy credential to account 7
+jacked antigravity status       # check agy binary, signed-in email, and PasserJack hook status
+jacked agy plugins list         # inspect Antigravity plugins (agy is an alias for antigravity)
+jacked agy plugins enable NAME  # enable or disable an Antigravity plugin
+jacked agy plugins import-claude # explicitly run `agy plugin import claude`
+jacked usage --provider antigravity
+```
 
 ### What if jacked cannot open the sign-in window for a re-auth?
 

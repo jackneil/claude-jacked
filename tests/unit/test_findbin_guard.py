@@ -31,7 +31,7 @@ PKG = REPO / "jacked"
 # User-installed CLIs: none of them lives in the service's system PATH by
 # default (Homebrew installs do, standalone and npm/uv/pipx installs do not).
 USER_CLIS = frozenset({
-    "agent-browser", "claude", "codex", "firecrawl", "gh", "grok", "jacked",
+    "agent-browser", "agy", "claude", "codex", "firecrawl", "gh", "grok", "jacked",
     "node", "npm", "npx", "pipx", "uv", "uvx",
 })
 

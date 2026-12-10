@@ -43,6 +43,10 @@ logger = logging.getLogger(__name__)
 
 _LOGIN_ARGS = {
     "grok": ("login", "--device-auth"),
+    "antigravity": ("login",),
+}
+_LOGIN_BINS = {
+    "antigravity": "agy",
 }
 # ANSI color sequences. Codex wraps its URL in them, and an escape kept in the
 # match makes the URL invalid.
@@ -256,7 +260,7 @@ def start_provider_login(
 
     # find_bin applies the trusted-path rule to every off-PATH candidate and
     # skips a match in an unlisted current folder on Windows.
-    resolved = binary or find_bin(provider_name)
+    resolved = binary or find_bin(_LOGIN_BINS.get(provider_name, provider_name))
     if not resolved:
         raise LoginStartError(
             f"The {provider_name} CLI is not installed. Install it, then try again."

@@ -254,6 +254,8 @@ def _isolate_home(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("CODEX_HOME", raising=False)
     monkeypatch.delenv("GROK_HOME", raising=False)
     monkeypatch.delenv("JACKED_HOME", raising=False)
+    monkeypatch.delenv("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", raising=False)
+    monkeypatch.setattr("jacked.antigravity.store._FORCE_FILE_OVERRIDE", True)
     for var in CLAUDE_SESSION_ENV:
         monkeypatch.delenv(var, raising=False)
     # The load-budget walk reads CLAUDE.md files up to the filesystem root.

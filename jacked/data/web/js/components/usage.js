@@ -225,7 +225,7 @@ const USAGE_REASON_SHORT_MAX = 14;
 
 // The providers that jacked has a usage reader for. Any other provider
 // (Grok) shows no usage windows: an empty bar would read as 0% used.
-const USAGE_READER_PROVIDERS = ['claude', 'codex'];
+const USAGE_READER_PROVIDERS = ['claude', 'codex', 'antigravity'];
 
 function _usageProviderKey(acct) {
     return String((acct && acct.provider) || 'claude').trim().toLowerCase() || 'claude';
@@ -313,7 +313,7 @@ function windowReason(acct, windowKey, nowMs) {
     // has no reading is "no active window", which is 0% used, so it keeps its
     // bar.
     const value = acct[fields.value];
-    const unreported = (win && win.state === 'unknown') || acct.provider === 'codex';
+    const unreported = (win && win.state === 'unknown') || acct.provider === 'codex' || acct.provider === 'antigravity';
     if (unreported && (value === null || value === undefined) && Number(acct.usage_cached_at) > 0) {
         const provider = usageReporterName(acct);
         return {
@@ -352,7 +352,7 @@ function windowReason(acct, windowKey, nowMs) {
     if (pending && !['keeper_disabled', 'outside_active_hours'].includes(ks.skip_reason)) {
         return reason('window opening', 'muted', stale, 'opening');
     }
-    if (cachedAt > 0 && (acct.provider === 'codex' || stale)) {
+    if (cachedAt > 0 && (acct.provider === 'codex' || acct.provider === 'antigravity' || stale)) {
         const when = _keeperReadDate(cachedAt);
         return reason('last read ' + when, 'muted', stale, 'read ' + when);
     }

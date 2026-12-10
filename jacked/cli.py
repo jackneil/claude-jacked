@@ -28,6 +28,7 @@ from jacked.dcr_settings import EFFORT_CHOICES as _DCR_EFFORT_CHOICES
 from jacked.dcr_settings import ENGINE_CHOICES as _DCR_ENGINE_CHOICES
 from jacked.issues_cli import issues_group
 from jacked.testdiet.commands import recorder_group
+from jacked.antigravity_cli import antigravity_group
 from jacked.provider_cli import grok_group, provider_db as _codex_db
 from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnreadable
 from jacked.memory.settings_io import read_settings as _read_settings_strict
@@ -4492,6 +4493,11 @@ def _write_project_env(repo_path: str, env_path: str) -> bool:
     help="Skip installing skills/commands/rules/gatekeeper into Codex (auto-detected by default)",
 )
 @click.option(
+    "--no-antigravity",
+    is_flag=True,
+    help="Skip installing skills/agents/rules/MCP/hooks into Antigravity (auto-detected by default)",
+)
+@click.option(
     "--packs",
     "packs_csv",
     default=None,
@@ -4510,6 +4516,7 @@ def install(
     force: bool,
     as_json: bool,
     no_codex: bool,
+    no_antigravity: bool,
     packs_csv: str | None,
     no_packs: bool,
 ):
@@ -4661,38 +4668,28 @@ def install(
     _record["kept_in_place"] = _kept_in_place
     _isum.write_last_install(_record, home / ".claude" / "jacked-last-install.json")
 
-    # --- Codex pass (auto-detected) ---
-    # Deploy the same skills/commands/rules into Codex's native locations
-    # (~/.agents/skills, ~/.codex/prompts, ~/.codex/AGENTS.md) with its own
-    # manifest. Best-effort: a Codex failure never fails the Claude install.
-    _codex_summary = None
-    _codex_failed = False
-    _codex_detected = False
-    if not no_codex:
-        try:
-            from jacked.codex import installer as _cdx
+    from jacked.provider_install import (
+        attach_provider_json,
+        render_provider_install_summary,
+        run_provider_installs,
+    )
 
-            if _cdx.codex_present():
-                _codex_detected = True
-                _codex_summary = _cdx.install_codex(
-                    pkg_root,
-                    version=_ver,
-                    now_iso=_now,
-                )
-        except Exception:
-            logger.exception("Codex install pass failed (Claude install unaffected)")
-            _codex_failed = True
+    _prov_info = run_provider_installs(
+        pkg_root,
+        version=_ver,
+        now_iso=_now,
+        no_codex=no_codex,
+        no_antigravity=no_antigravity,
+    )
 
-    # --- Skill packs pass ---
-    # Enable + install/refresh any requested (and any already-enabled) skill
-    # packs. include_codex mirrors the Codex pass condition above (reuse the
-    # detection result, never re-detect). Unknown --packs names were already
-    # rejected up top, so the phase never exits here. Wrap it like the sibling
-    # Codex pass: any failure prints loud but the main install stays unaffected.
     _packs_record: dict = {}
     try:
         _packs_record = _run_packs_phase(
-            home, pkg_root, validated_packs, _codex_detected, as_json,
+            home,
+            pkg_root,
+            validated_packs,
+            _prov_info["codex_detected"] or _prov_info["agy_detected"],
+            as_json,
             no_packs=no_packs,
         )
     except Exception:
@@ -4703,20 +4700,7 @@ def install(
         )
 
     if as_json:
-        if _codex_summary is not None:
-            _record["codex"] = {
-                "skills": _codex_summary.skills,
-                "prompts": _codex_summary.prompts,
-                "agents": _codex_summary.agents,
-                "rules": _codex_summary.rules,
-                "hooks": _codex_summary.hooks,
-                "mcp": _codex_summary.mcp,
-                "removed": _codex_summary.removed,
-                "preserved": _codex_summary.preserved,
-                "changed": _codex_summary.changed,
-            }
-        elif _codex_failed:
-            _record["codex"] = {"failed": True}
+        attach_provider_json(_record, _prov_info)
         if _packs_record:
             _record["packs"] = _packs_record
         click.echo(json.dumps(_record))
@@ -4747,43 +4731,7 @@ def install(
                 "can't confirm it's jacked's old copy, so it was left alone. "
                 "Delete it yourself if it's a pre-0.96 leftover."
             )
-        if _codex_summary is not None:
-            _mcp = _codex_summary.mcp
-            if _mcp in ("added", "updated"):
-                _mcp_suffix = ", chrome-devtools MCP → config.toml"
-            elif _mcp == "preexisting":
-                _mcp_suffix = ", chrome-devtools MCP (kept your existing entry)"
-            elif _mcp == "skipped-unparseable":
-                _mcp_suffix = ", chrome-devtools MCP skipped (config.toml unparseable)"
-            else:
-                _mcp_suffix = ""
-            console.print(
-                f"[green][OK][/green] Codex: {len(_codex_summary.skills)} skills "
-                f"→ ~/.agents/skills, {len(_codex_summary.prompts)} prompts "
-                f"→ ~/.codex/prompts, {len(_codex_summary.agents)} agents "
-                f"→ ~/.codex/agents, rules → AGENTS.md{_mcp_suffix}"
-            )
-            if _codex_summary.removed:
-                console.print(
-                    f"[green][OK][/green] Codex: removed "
-                    f"{len(_codex_summary.removed)} no-longer-shipped: "
-                    + ", ".join(_codex_summary.removed)
-                )
-            for _item in _codex_summary.preserved:
-                console.print(
-                    f"[yellow][!][/yellow] Codex: preserved your existing "
-                    f"~/.agents/{_item} under ~/.agents/jacked-backups/skills/"
-                )
-            if _codex_summary.hooks_added:
-                console.print(
-                    "[yellow][!][/yellow] Codex requires one-time hook trust - "
-                    "run /hooks inside Codex to approve the jacked QA hook."
-                )
-        elif _codex_failed:
-            console.print(
-                "[yellow][WARN][/yellow] Codex pass failed (see logs); "
-                "Claude install unaffected."
-            )
+        render_provider_install_summary(console, _prov_info)
         # Required-plugin blocker only — the full recommendations now live in
         # `jacked doctor`.
         _warn_required_plugins_missing()
@@ -5129,21 +5077,10 @@ def _run_install(
 
 
 def _detect_codex_for_packs() -> bool:
-    """Auto-detect Codex for a standalone skill-pack op (enable/update).
+    """Auto-detect Codex or Antigravity for standalone skill-pack ops."""
+    from jacked.provider_install import detect_agents_skills_runtime
 
-    Mirrors the guard the install path uses: best-effort, and a Codex probe
-    failure just means "don't target Codex" rather than an error.
-    """
-    try:
-        from jacked.codex import installer as _cdx
-
-        return _cdx.codex_present()
-    except Exception:
-        logger.debug(
-            "Codex detection for skill packs failed; targeting claude-code only",
-            exc_info=True,
-        )
-        return False
+    return detect_agents_skills_runtime()
 
 
 def _rich_escape(text: str) -> str:
@@ -6299,24 +6236,9 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     if _last_install_path.exists():
         _last_install_path.unlink()
 
-    # Remove the Codex artifacts too (best-effort; per the Codex manifest).
-    try:
-        from jacked.codex import installer as _cdx
+    from jacked.provider_install import run_provider_uninstalls
 
-        _cdx_out = _cdx.uninstall_codex()
-        _cdx_removed = _cdx_out.get("removed", [])
-        _cdx_kept = _cdx_out.get("skipped", [])
-        if _cdx_removed:
-            console.print(
-                f"[green][OK][/green] Removed {len(_cdx_removed)} Codex artifacts"
-            )
-        if _cdx_kept:
-            console.print(
-                f"[yellow][!][/yellow] Kept {len(_cdx_kept)} Codex skill dir(s) you "
-                f"modified: {', '.join(_cdx_kept)}"
-            )
-    except Exception:
-        logger.exception("Codex uninstall pass failed")
+    run_provider_uninstalls(console)
 
     # Remove enabled skill packs' skills (best-effort), then always drop the
     # pack state file so a fresh install starts clean. npx missing: we can't
@@ -6882,8 +6804,9 @@ def dcr_engine_clear():
         console.print("[dim](No config file was present.)[/dim]")
 
 
-for _group in (issues_group, grok_group, recorder_group):
+for _group in (issues_group, grok_group, antigravity_group, recorder_group):
     main.add_command(_group)
+main.add_command(antigravity_group, name="agy")
 
 
 @main.group(name="memory")
@@ -8851,7 +8774,7 @@ def _render_usage_table(rows: list[dict], summary: dict) -> None:
 @click.option("--json", "as_json", is_flag=True, help="Emit machine-readable JSON.")
 @click.option(
     "--provider", "provider",
-    type=click.Choice(["claude", "codex", "grok"], case_sensitive=False), default=None,
+    type=click.Choice(["claude", "codex", "grok", "antigravity"], case_sensitive=False), default=None,
     help="Show only the accounts of this provider. The summary uses only these accounts.",
 )
 @click.option(
@@ -8870,8 +8793,8 @@ def usage_cmd(as_json, provider, include_inactive):
     This command does not call a provider API. The data is as fresh as the
     last refresh of the dashboard or the menu bar (see cache_age_seconds).
 
-    --provider claude, codex or grok shows only the accounts of that
-    provider, and the summary uses only those accounts. In each JSON row,
+    --provider claude, codex, grok or antigravity shows only the accounts of
+    that provider, and the summary uses only those accounts. In each JSON row,
     "selected" is true for the account jacked last selected for new sessions
     of that provider, and "in_use" is true for the account of the Claude
     Code session that runs this command (from the session tracker, by
@@ -8883,7 +8806,7 @@ def usage_cmd(as_json, provider, include_inactive):
     accounts. A past resets_at makes the cached percent stale headroom.
     tests/unit/test_usage_cmd.py pins the JSON contract.
 
-    >>> # CLI command: jacked usage [--json] [--provider claude|codex|grok] [--include-inactive]
+    >>> # CLI command: jacked usage [--json] [--provider claude|codex|grok|antigravity] [--include-inactive]
     """
     import json as _json
     from datetime import datetime, timezone

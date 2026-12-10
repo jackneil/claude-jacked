@@ -240,7 +240,7 @@ def summarize_account(acct: dict) -> Optional[dict]:
     view = safe_account_view(acct, raw)
     five = view.five_hour_reading() if view is not None else u5
     f5 = None if five is None else _reading(five)
-    if u7 is None and provider == "codex":
+    if u7 is None and provider in ("codex", "antigravity"):
         f7 = None
     else:
         f7 = _reading(u7 or 0.0)

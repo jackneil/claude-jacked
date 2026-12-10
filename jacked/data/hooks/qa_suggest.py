@@ -197,6 +197,12 @@ def _suggestion_message(runtime: str) -> str:
             "Run the $qa skill to browser-test the changes "
             "(or pass the app URL as its argument)."
         )
+    if runtime == "antigravity":
+        return (
+            "UI files were modified in this session. "
+            "Run the /qa skill to browser-test the changes, "
+            "or /qa <url> to specify the app URL."
+        )
     return (
         "UI files were modified in this session. "
         "Run /qa to browser-test the changes, "
@@ -209,10 +215,12 @@ def _parse_runtime(argv=None) -> str:
 
     Tolerant of unknown extra argv (the `jacked _hook` shim may forward stray
     tokens) and never crashes the hook: an unrecognized value falls back to
-    'claude'. Only 'codex' switches the wording.
+    'claude'. Only 'codex' and 'antigravity' switch the runtime.
 
     >>> _parse_runtime(["--runtime", "codex"])
     'codex'
+    >>> _parse_runtime(["--runtime", "antigravity"])
+    'antigravity'
     >>> _parse_runtime([])
     'claude'
     >>> _parse_runtime(["--runtime", "nonsense"])
@@ -224,21 +232,43 @@ def _parse_runtime(argv=None) -> str:
         args, _ = parser.parse_known_args(argv)
     except SystemExit:
         return "claude"
-    return "codex" if args.runtime == "codex" else "claude"
+    if args.runtime in ("codex", "antigravity"):
+        return args.runtime
+    return "claude"
+
+
+def _emit_antigravity_noop(runtime: str) -> None:
+    if runtime == "antigravity":
+        print("{}", flush=True)
 
 
 def _handle_stop(session_id: str, cwd: str, runtime: str = "claude"):
-    """Handle a Stop event: check for UI changes and emit suggestion."""
+    """Handle a Stop / PostInvocation event: check for UI changes and emit suggestion."""
     dedup_path = Path(DEDUP_DIR) / f"jacked-qa-{session_id}"
 
     if not _should_suggest(session_id, cwd, dedup_path):
+        _emit_antigravity_noop(runtime)
         return
 
     # Atomically mark as suggested (race-safe)
     if not _mark_suggested(dedup_path):
+        _emit_antigravity_noop(runtime)
         return
 
-    output = {"systemMessage": _suggestion_message(runtime)}
+    msg = _suggestion_message(runtime)
+    if runtime == "antigravity":
+        output = {
+            "injectSteps": [
+                {
+                    "systemMessage": {
+                        "systemMessage": "",
+                        "metadata": {"user_markdown": msg},
+                    }
+                }
+            ]
+        }
+    else:
+        output = {"systemMessage": msg}
     print(json.dumps(output), flush=True)
 
 
@@ -254,16 +284,20 @@ def main(argv=None):
     try:
         raw = sys.stdin.read()
         if not raw.strip():
+            _emit_antigravity_noop(runtime)
             return
         data = json.loads(raw)
     except (json.JSONDecodeError, OSError):
+        _emit_antigravity_noop(runtime)
         return
 
-    event = data.get("hook_event_name", "")
-    session_id = data.get("session_id", "")
+    event = data.get("hookEventName") or data.get("hook_event_name", "")
+    session_id = data.get("conversationId") or data.get("session_id", "")
     cwd = data.get("cwd", "")
 
-    if event != "Stop" or not session_id or not cwd:
+    valid_event = event in ("PostInvocation", "Stop") if runtime == "antigravity" else event == "Stop"
+    if not valid_event or not session_id or not cwd:
+        _emit_antigravity_noop(runtime)
         return
 
     t = threading.Thread(

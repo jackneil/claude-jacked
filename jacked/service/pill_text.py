@@ -24,7 +24,7 @@ TOOLTIP_MAX_UNITS = 127
 TRAY_TOOLTIP_UNAVAILABLE = "Jacked · usage unavailable"
 USAGE_LINE_UNAVAILABLE = "Usage unavailable"
 USAGE_LINE_EMPTY = "No usage data yet"
-_PROVIDER_NAMES = {"claude": "Claude", "codex": "Codex"}
+_PROVIDER_NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
 
 
 def model_cap_tag(label) -> str:

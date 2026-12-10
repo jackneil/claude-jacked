@@ -80,6 +80,13 @@ def _variant_row(provider, sub, tier, session_reported):
             limits.insert(0, {"kind": "session", "percent": 12})
         raw = {"five_hour": {"utilization": 12.0} if session_reported else None,
                "limits": limits}
+    elif provider == "antigravity":
+        raw = {
+            "source": "agy_usage",
+            "reported": {"five_hour": session_reported, "seven_day": True},
+            "five_hour": ({"utilization": 12.0, "resets_at": "2026-12-31T00:00:00Z"} if session_reported else None),
+            "seven_day": {"utilization": 34.0, "resets_at": "2026-12-31T00:00:00Z"},
+        }
     else:
         week = {"usedPercent": 34, "windowDurationMins": 10080, "resetsAt": 4102444800}
         five = {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": 4102444800}
@@ -133,7 +140,8 @@ class TestPillForEveryCatalogPlan:
                 s = summarize_account(_variant_row(provider, sub, tier, reported))
                 shapes.add((provider, s["five_hour"] is None))
         assert shapes == {("claude", True), ("claude", False),
-                          ("codex", True), ("codex", False)}
+                          ("codex", True), ("codex", False),
+                          ("antigravity", True), ("antigravity", False)}
 
 
 @pytest.mark.usefixtures("_fresh_plan_state")

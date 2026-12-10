@@ -483,6 +483,24 @@ keeps the Codex install idempotent and lets `jacked uninstall` remove exactly wh
 jacked wrote, never a user's own entries. The Claude manifest
 (`~/.claude/jacked-manifest.json`) is separate and untouched.
 
+## Antigravity Integration
+
+When Google Antigravity is present (`agy` binary on PATH or `~/.gemini` exists),
+`jacked install` also deploys artifacts for Antigravity (skip with `--no-antigravity`):
+
+| jacked artifact | Antigravity target | Notes |
+|------|------|------|
+| Skills & command skills | `~/.agents/skills/<name>/SKILL.md` | Shared canonical skills directory with Codex (Claude-only helpers excluded). |
+| Custom agents | `~/.gemini/config/agents/<name>.md` | Claude-specific `model:` and `tools:` frontmatter keys stripped cleanly. |
+| Behavioral rules | Managed block in `~/.gemini/GEMINI.md` | `JACKED_BEHAVIORS_START..END` block with Antigravity runtime adapter (`CLAUDE.md` -> `GEMINI.md`). |
+| chrome-devtools MCP | `mcpServers["chrome-devtools"]` in `~/.gemini/config/mcp_config.json` | Key-safe merge (treats empty 0-byte file as `{}`). Preserves all other servers. |
+| QA-suggest hook | `"jacked-qa-suggest"` in `~/.gemini/config/hooks.json` | Flat `PostInvocation` protojson hook (`--runtime antigravity`). Preserves `"passerjack"` and all user keys. |
+
+Account and plugin CLI: `jacked antigravity` (or alias `jacked agy`) provides
+`add [--login]`, `list`, `use <id>`, `status`, and `plugins {list|enable|disable|import-claude}`.
+`jacked uninstall` removes jacked's Antigravity artifacts while keeping user files,
+PasserJack hooks, and any shared `~/.agents/skills` still claimed by Codex.
+
 ## Guardrails System
 
 Language-specific coding standards enforced through templates and git hooks.

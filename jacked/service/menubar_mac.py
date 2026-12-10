@@ -112,10 +112,10 @@ def _http_send_json(
     return loopback.send_json(url, method, payload, timeout=timeout)
 
 
-# Per-provider accent dot drawn on the pill when the active account isn't Claude.
-# RGB tuples mirror the web provider marks (js/util/provider.js).
+# Per-provider accent dot RGB tuples matching js/util/provider.js.
 _PROVIDER_DOT = {
     "codex": (96, 165, 250, 255),  # blue (matches the web Codex mark)
+    "antigravity": (34, 211, 238, 255),  # cyan (matches the web Antigravity mark)
 }
 
 

@@ -631,8 +631,7 @@ from jacked.api.routes import (  # noqa: E402
     features,
     logs,
     permissions,
-    menubar,
-    packs,
+    menubar, packs, antigravity_plugins,
     skill_listing,
 )
 from jacked.api.routes.settings_swap import router as swap_settings_router  # noqa: E402
@@ -651,6 +650,7 @@ app.include_router(skill_listing.router, prefix="/api", tags=["packs"])
 app.include_router(logs.router, prefix="/api", tags=["logs"])
 app.include_router(permissions.router, prefix="/api", tags=["permissions"])
 app.include_router(menubar.router, prefix="/api", tags=["menubar"])
+app.include_router(antigravity_plugins.router, prefix="/api", tags=["antigravity"])
 
 # Auth routes (includes credential switching + session queries)
 try:

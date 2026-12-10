@@ -30,13 +30,23 @@ observations do not fall back to a database preference or a guessed file stamp.
 
 ## 2. OAuth token model
 
-Credentials for Claude, Codex, and Grok stay on the one machine that runs
-jacked. Jacked does not copy them to another machine, and it does not have to
-survive two machines refreshing one login. The race that matters is two
-processes on this machine: a Claude session and jacked, or the Codex or Grok
-CLI and jacked. The live credential file or keychain on this machine is the
-authority. A stored copy is refreshed only by reading that local credential
-again, never by calling the token endpoint with the copy.
+Credentials for Claude, Codex, Grok, and Google Antigravity (`agy`) stay on the
+one machine that runs jacked. Jacked does not copy them to another machine, and
+it does not have to survive two machines refreshing one login. The race that
+matters is two processes on this machine: a Claude session and jacked, or the
+Codex, Grok, or Antigravity CLI and jacked. The live credential file or keyring
+on this machine is the authority. A stored copy is refreshed only by reading
+that local credential again, never by calling the token endpoint with the copy.
+
+An Antigravity sign-in (Add Account or Re-auth) runs `agy login` in a private
+temporary `HOME` with `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (`jacked/antigravity/login_import.py`),
+leaving live OS keyring (`zalando/go-keyring` `gemini:antigravity`) or
+`~/.gemini/antigravity-cli/antigravity-oauth-token` credentials intact. Lossless
+snapshots stay per-slot under `~/.gemini/antigravity-cli/jacked-accounts/<id>/antigravity-oauth-token`
+with SQLite holding only a managed marker (`__antigravity_managed__`). Switching
+captures outgoing live creds into the current slot first and refuses to overwrite
+an untracked live account. Live usage reads (`agy usage --json`) verify the live
+account identity before and after execution under a TOCTOU fingerprint check.
 
 A Grok sign-in (Add Account or Re-auth) runs `grok login --device-auth` with
 `GROK_HOME` set to a private folder (`<grok home>/jacked-accounts/.sign-in`)
