@@ -27,7 +27,10 @@ import argparse  # noqa: E402
 import datetime as dt  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
+import re  # noqa: E402
 from typing import Iterable  # noqa: E402
+
+ISO_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")
 
 
 def home_dir() -> Path:
@@ -47,6 +50,21 @@ def same_folder(path: str) -> str:
     True
     """
     return os.path.normcase(str(Path(path).resolve()))
+
+
+def sent_time(text: str) -> str:
+    """A sent-at value: an ISO time as the page stamps it; anything else is refused.
+
+    >>> sent_time("2026-12-10T10:00:00.000Z")
+    '2026-12-10T10:00:00.000Z'
+    >>> sent_time("null")
+    Traceback (most recent call last):
+    ...
+    argparse.ArgumentTypeError: not a sent-at time: 'null' (a draft has none, so it is not an answer)
+    """
+    if not ISO_RE.fullmatch(text):
+        raise argparse.ArgumentTypeError(f"not a sent-at time: {text!r} (a draft has none, so it is not an answer)")
+    return text
 
 
 def round_id(cwd: str, key: str, round_: int) -> tuple[str, str, int]:
@@ -173,7 +191,7 @@ def _parser() -> argparse.ArgumentParser:
             cmd.add_argument("--target", required=True)
         if name in ("handled", "is-new"):
             which = cmd.add_mutually_exclusive_group(required=True)
-            which.add_argument("--sent-at")
+            which.add_argument("--sent-at", type=sent_time)
             which.add_argument("--lines", type=int)
     rebind = sub.add_parser("rebind")
     rebind.add_argument("old")

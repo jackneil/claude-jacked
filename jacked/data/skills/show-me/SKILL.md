@@ -156,6 +156,10 @@ reload of the page shows the last answers sent.
   only known ids, values, picks and pin tags, treats missing and `""` alike,
   marks a round with no `sent-at` as a draft, and quotes every note, pin and
   `else`.
+- **A draft is not an answer.** The page saves as the person types, so
+  `read_form` often finds answers with `"draft": true` (no `sent-at`). Do
+  nothing with a draft and keep waiting for Send; never pass it to `is-new`
+  or `handled`.
 - **Act only on new answers.** `rounds.py is-new --key KEY --round N
   --sent-at <sentAt>` exits 0 only when this Send is newer than the one you
   handled. After you act: `rounds.py handled --key KEY --round N --sent-at

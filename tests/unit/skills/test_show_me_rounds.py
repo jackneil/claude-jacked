@@ -122,6 +122,17 @@ def test_a_handled_round_is_new_only_with_a_newer_send():
     assert is_new("--lines", "2") == 1 and is_new("--lines", "3") == 0
 
 
+@pytest.mark.parametrize("command", ["is-new", "handled"])
+@pytest.mark.parametrize("value", ["null", "", "yesterday", "2026-12-10"])
+def test_a_sent_at_that_is_not_a_time_is_refused(command, value):
+    """A draft has no sent-at; "null" must not read as a newer Send."""
+    add()
+    with pytest.raises(SystemExit) as stop:
+        run(command, "--key", "plan", "--round", "1", "--cwd", CWD, "--sent-at", value)
+    assert stop.value.code == 2
+    assert state()["handledSentAt"] is None
+
+
 def test_open_lists_this_folders_open_rounds(capsys):
     add(key="a")
     add(key="b")
