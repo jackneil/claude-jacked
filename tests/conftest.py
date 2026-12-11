@@ -221,15 +221,22 @@ def exec_attempts():
 @pytest.fixture(autouse=True)
 def _no_pypi_lookup_in_upgrade(monkeypatch):
     """Every upgrade path (`jacked upgrade`, the tray updater, the dashboard)
-    reads the package index before it installs; no test may reach the network
-    for it. A test that needs index answers patches the probe explicitly, and
-    `upgrade_guard._probe_index_versions_impl` is the real probe."""
+    reads the package index (or GitHub Releases for native builds) before it
+    installs; no test may reach the network for it. A test that needs answers
+    patches the probe explicitly, and `upgrade_guard._probe_index_versions_impl`
+    is the real probe."""
     from jacked import upgrade_guard
+    from jacked.native_update import releases as native_releases
 
     monkeypatch.setattr(
         upgrade_guard,
         "probe_index_versions",
         lambda timeout=upgrade_guard.PROBE_TIMEOUT_SECONDS: upgrade_guard.IndexVersions(),
+    )
+    monkeypatch.setattr(
+        native_releases,
+        "get_latest_github_release",
+        lambda *args, **kwargs: None,
     )
 
 
