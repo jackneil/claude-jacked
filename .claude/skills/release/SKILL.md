@@ -184,7 +184,7 @@ If push fails on upstream changes, stop and ask (never force-push without explic
 
 ### 7. PUBLISH (per model)
 
-- **pypi:** create the GitHub Release — this triggers the publish workflow (`gh release create vX.Y.Z --title "vX.Y.Z" --generate-notes --latest`). Then watch it: find the run for THIS tag (`gh run list --workflow=<publish>.yml` and select the one whose `headBranch` == `vX.Y.Z` — do not grab a stale prior run) and `gh run watch <id> --exit-status`.
+- **pypi:** create the GitHub Release — this triggers the publish workflow (`gh release create vX.Y.Z --title "vX.Y.Z" --generate-notes --latest`). Then watch it: find the run for THIS tag (`gh run list --workflow=<publish>.yml` and select the one whose `headBranch` == `vX.Y.Z` — do not grab a stale prior run) and `gh run watch <id> --exit-status`. If the repo also defines a native release workflow (such as `.github/workflows/release-native.yml`), watch that workflow run for `vX.Y.Z` as well.
 - **npm / calver:** if a workflow publishes on Release/tag, cut the Release and watch that run as above. If publishing is manual, run the repo's publish (`npm publish` / `pnpm -r publish`) with the right registry/OTP.
 - **npm-changesets:** `pnpm changeset publish` (or let the Changesets Action open/merge the version PR, then publish) — follow the repo's setup; watch the action.
 - **cargo:** `cargo publish` (per crate, in dependency order for a workspace).
@@ -204,6 +204,7 @@ A green workflow means "the job succeeded," not "it's live." Confirm reality:
   # and the /simple/ index (what installers resolve) — it can lag the JSON API by a minute
   # then, from a NEUTRAL dir (outside the repo, to avoid a pinned exclude-newer): uv tool install "${NAME}@X.Y.Z" --force --refresh
   ```
+  If `.github/workflows/release-native.yml` ran, also confirm `gh release view vX.Y.Z --json assets --jq '.assets[].name'` lists `SHA256SUMS.txt` and all native installers/archives before declaring done.
 - **npm / calver:** `npm view <pkg>@X.Y.Z version` until it resolves (and `npm install` in a throwaway dir for the strong proof).
 - **cargo:** `cargo search <crate>` / crates.io shows the version.
 - **go-module-tag:** `go list -m <module>@vX.Y.Z` resolves via the proxy.

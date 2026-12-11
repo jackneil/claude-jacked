@@ -25,7 +25,21 @@ It is also a skills manager for Claude Code: one `jacked install` deploys 20 cur
 
 ## Quick start: install jacked and add your Claude accounts
 
-### Option 1: Let Claude Install It
+### Native Installers (Recommended, no Python or uv required)
+
+Self-contained bundles with a pinned Python runtime and instant atomic self-updates (`jacked upgrade` or one-click tray updates):
+
+- **Windows (x64):** Download and run [`Jacked-Setup.exe`](https://github.com/jackneil/claude-jacked/releases/latest/download/Jacked-Setup.exe) (per-user installer, no admin prompt needed, adds `jacked` to PATH, registers hooks and starts the tray). A portable [`Jacked-windows-x64.zip`](https://github.com/jackneil/claude-jacked/releases/latest/download/Jacked-windows-x64.zip) is also published alongside each release.
+- **macOS (Apple Silicon):** Download [`Jacked-macos-arm64.dmg`](https://github.com/jackneil/claude-jacked/releases/latest/download/Jacked-macos-arm64.dmg), drag **Jacked.app** to `/Applications`, and open it (includes `/Applications/Jacked.app/Contents/MacOS/jacked`).
+- **Linux (x64 & arm64):**
+  ```bash
+  curl -fsSL https://github.com/jackneil/claude-jacked/releases/latest/download/install.sh | sh
+  ```
+- **Migrating an existing `uv` or `pip` install:** Run `jacked upgrade --to-native` to switch to the native installer cleanly while keeping your `~/.claude/jacked.db` and accounts intact.
+
+---
+
+### Option 1: Let Claude Install It (uv/PyPI fallback)
 
 Paste this into Claude Code and it handles everything:
 

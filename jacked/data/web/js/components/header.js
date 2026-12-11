@@ -20,18 +20,20 @@ function _timeUntil(isoStr) {
     return `in ${Math.round(diff / 86400)}d`;
 }
 
-function _buildTooltip(current, latest, outdated, ahead, checkedAt, nextCheckAt) {
+function _buildTooltip(current, latest, outdated, ahead, checkedAt, nextCheckAt, installMethod) {
     const lines = [];
+    const isNative = installMethod === 'native';
+    const sourceLabel = isNative ? 'GitHub Releases' : 'PyPI';
     if (outdated && latest) {
         lines.push(`Update available: v${current} \u2192 v${latest}`);
-        lines.push('uv tool upgrade claude-jacked');
+        lines.push(isNative ? 'Click Update or run: jacked upgrade' : 'uv tool upgrade claude-jacked');
     } else if (ahead && latest) {
-        lines.push(`v${current} - ahead of PyPI (v${latest})`);
+        lines.push(`v${current} - ahead of ${sourceLabel} (v${latest})`);
         lines.push('Running unreleased build');
     } else if (latest) {
         lines.push(`v${current} - latest`);
     } else {
-        lines.push('Could not reach PyPI');
+        lines.push(isNative ? 'Could not check for updates' : 'Could not reach PyPI');
     }
     const ago = _timeAgo(checkedAt);
     if (ago) lines.push(`Checked: ${ago}`);
@@ -211,8 +213,9 @@ function updateVersionDisplay(versionData) {
     const ahead = versionData.ahead || false;
     const checkedAt = versionData.checked_at || '';
     const nextCheckAt = versionData.next_check_at || '';
+    const installMethod = versionData.install_method || '';
 
-    const tooltip = _buildTooltip(current, latest, outdated, ahead, checkedAt, nextCheckAt);
+    const tooltip = _buildTooltip(current, latest, outdated, ahead, checkedAt, nextCheckAt, installMethod);
 
     const refresh = `<button id="version-refresh-btn" class="version-refresh" onclick="_refreshVersion()" title="Check now">\u21bb</button>`;
     const upgrade = `<button id="version-upgrade-btn" class="version-upgrade-btn" onclick="startUpgrade()" title="Install update">\u2B06</button>`;

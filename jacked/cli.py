@@ -34,7 +34,7 @@ from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnread
 from jacked.memory.settings_io import read_settings as _read_settings_strict
 from jacked.hook_entries import is_managed_hook_path as _is_jacked_managed_hook_path
 from jacked.service import REPLACEMENT_READY_TIMEOUT
-from jacked import retired_integrity  # the files of the retired settings integrity check (#99i)
+from jacked import __version__ as _JACKED_VERSION, retired_integrity  # the files of the retired settings integrity check (#99i)
 
 
 # Windows legacy consoles (cp1252 / cp437 OEM) can't encode glyphs like → or −;
@@ -113,6 +113,7 @@ def _log_to_db(table: str, **kwargs):
 
 
 @click.group(invoke_without_command=True)
+@click.version_option(version=_JACKED_VERSION, prog_name="jacked")
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose logging")
 @click.pass_context
 def main(ctx, verbose: bool):
@@ -121,7 +122,6 @@ def main(ctx, verbose: bool):
     # the `jacked.exe` console-script entry point skips __main__.py entirely,
     # and a GUI-spawned exe can also land here with None std streams.
     from jacked.headless import ensure_std_streams
-
     ensure_std_streams()
     setup_logging(verbose)
     # First-run nudge: `pip`/`uv tool install` run no code, so this is the
@@ -794,25 +794,20 @@ def check_version():
     is_flag=True,
     help="Keep the new version installed even when its service preflight or restart fails.",
 )
-def upgrade(extras: str, skip_service: bool, no_rollback: bool):
-    """Upgrade claude-jacked end-to-end.
-
-    Runs all three steps the tray 'Update' button would do:
-      1. uv tool install 'claude-jacked[<extras>]' --force  (new code on disk)
-      2. jacked install --force                              (migrate settings.json)
-      3. jacked service restart                              (reload running service)
-
-    On POSIX (macOS, Linux): runs inline. Inode semantics let us replace
-    ourselves safely while the interpreter keeps running.
-
-    On Windows: spawns a detached cmd.exe helper that waits for this
-    process to exit before running the install. Windows can't overwrite
-    a running .exe, so we have to step out of the way. This process
-    exits cleanly and the helper takes over.
-    """
+@click.option(
+    "--to-native",
+    is_flag=True,
+    help="Migrate from uv/pipx to the self-updating native bundle for this OS.",
+)
+def upgrade(extras: str, skip_service: bool, no_rollback: bool, to_native: bool):
+    """Upgrade claude-jacked end-to-end."""
     from jacked import __version__, upgrade_guard
     from jacked.findbin import find_bin
     from jacked.install_method import can_auto_upgrade, detect_install_method
+    if to_native or detect_install_method() == "native":
+        from jacked.native_update.cli_ops import maybe_handle_native_upgrade
+        if (code := maybe_handle_native_upgrade(skip_service=skip_service, no_rollback=no_rollback, to_native=to_native)) is not None:
+            sys.exit(code)
     from jacked.service import DEFAULT_HOST, DEFAULT_PORT, PID_FILE
 
     # Pre-flight: refuse editable / pip installs before touching the service.
@@ -906,10 +901,7 @@ def _refuse_downgrade(refusal: str, installed: str, target: str | None) -> None:
 
 
 def _status_target(previous: str, target: str | None) -> str:
-    """The update-status ``to_version``: the target only when it is NEWER than
-    the running build. The update page treats a running build that equals
-    to_version as done, so a reinstall of the current version (an extras
-    change, or the index already caught up) keeps "next".
+    """The update-status ``to_version``: target when newer than previous.
 
     >>> _status_target("0.107.0", "0.107.1"), _status_target("0.107.1", "0.107.1")
     ('0.107.1', 'next')
@@ -920,7 +912,7 @@ def _status_target(previous: str, target: str | None) -> str:
 
 
 def _index_lag(installed: str, target: str | None) -> bool:
-    """True when ``installed`` is older than the ``target`` the index named.
+    """True when ``installed`` is older than ``target``.
 
     >>> _index_lag("0.107.0", "0.107.1"), _index_lag("0.107.1", "0.107.1")
     (True, False)
@@ -929,14 +921,13 @@ def _index_lag(installed: str, target: str | None) -> bool:
     >>> _index_lag("0.109.0.dev3", "0.109.0"), _index_lag("0.109.0rc1", "0.109.0")
     (True, True)
     """
-    # PEP 440 ordering (pre-releases and dev builds sort before the release).
     from jacked.upgrade_guard import is_older
 
     return is_older(installed, target)
 
 
 def _index_lag_message(installed: str, target: str, changed: bool) -> str:
-    """The user-facing lag message (Simplified Technical English, no dash).
+    """User-facing lag message.
 
     >>> _index_lag_message("0.107.0", "0.107.1", changed=False)
     'Already on v0.107.0. The package index does not serve v0.107.1 yet. Try again in a few minutes.'
@@ -6807,6 +6798,8 @@ def dcr_engine_clear():
 for _group in (issues_group, grok_group, antigravity_group, recorder_group):
     main.add_command(_group)
 main.add_command(antigravity_group, name="agy")
+from jacked.native_update.commands import register_native_commands as _reg_native  # noqa: E402
+_reg_native(main)
 
 
 @main.group(name="memory")

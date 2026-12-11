@@ -117,6 +117,14 @@ async def _stop_child(proc) -> None:
                 drain.cancel()
 
 
+async def _upgrade_broadcast(ws_registry, event: str, payload: dict) -> None:
+    if ws_registry:
+        try:
+            await ws_registry.broadcast(event, payload)
+        except Exception:
+            logger.exception("Failed to broadcast %s", event)
+
+
 async def _drain(stream) -> None:
     """Read a pipe to EOF, discarding the data."""
     while await stream.read(65536):

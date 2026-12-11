@@ -49,10 +49,15 @@ def _is_path_under_any_site_packages(target: Path) -> bool:
 
 
 def detect_install_method() -> str:
-    """Return 'uv', 'pipx', 'editable', or 'pip' based on install markers.
+    """Return 'native', 'uv', 'pipx', 'editable', or 'pip' based on install markers.
 
-    Detection order: uv -> pipx -> editable -> pip (fallback).
+    Detection order: native -> uv -> pipx -> editable -> pip (fallback).
     """
+    from jacked.native_update.bundle import detect_native_bundle
+
+    if detect_native_bundle(prefix=sys.prefix, executable=sys.executable) is not None:
+        return "native"
+
     # IMPORTANT: use `sys.prefix` (venv root), not `Path(sys.executable).resolve()`.
     # `.resolve()` follows symlinks; uv-tool venvs on macOS typically symlink
     # `bin/python` to the real interpreter binary (e.g. miniconda's). After
@@ -133,7 +138,7 @@ def can_auto_upgrade() -> tuple[bool, str]:
             "Could not detect install method. Auto-update is disabled. "
             "Try: `uv tool install \"claude-jacked[tray]\" --force`.",
         )
-    if method in ("uv", "pipx"):
+    if method in ("native", "uv", "pipx"):
         return True, ""
     if method == "editable":
         return (
@@ -159,6 +164,8 @@ def upgrade_command(extras: str = "tray") -> list[str]:
     with 'No module named pip' in uv-managed venvs (the 0.41.17 bug).
     """
     method = detect_install_method()
+    if method == "native":
+        return ["jacked", "upgrade"]
     if method == "uv":
         # `--refresh` is critical: without it uv may return cached package
         # metadata and a `--force` reinstall stays on the cached version even
@@ -220,8 +227,9 @@ def rollback_command(extras: str = "tray", version: str = "") -> list[str]:
     """
     _validated_version(version)
     method = detect_install_method()
+    if method == "native":
+        raise ValueError("native installs roll back atomically via version slot switch")
     if method == "uv":
-        # `--refresh` for the same reason the upgrade path needs it: a cached
         # index entry must not decide which artifact we pin back to.
         return [
             "uv", "tool", "install", f"claude-jacked[{extras}]=={version}",
@@ -245,6 +253,8 @@ def rollback_command_label(extras: str = "tray", version: str = "") -> str:
     """
     _validated_version(version)
     method = detect_install_method()
+    if method == "native":
+        raise ValueError("native installs roll back atomically via version slot switch")
     if method == "uv":
         return (
             f'uv tool install "claude-jacked[{extras}]=={version}" --force --refresh'
@@ -263,6 +273,8 @@ def upgrade_command_label(extras: str = "tray") -> str:
     Raises ValueError for non-uv/pipx methods — same contract as upgrade_command.
     """
     method = detect_install_method()
+    if method == "native":
+        return "jacked upgrade"
     if method == "uv":
         return f'uv tool install "claude-jacked[{extras}]" --force --refresh'
     if method == "pipx":

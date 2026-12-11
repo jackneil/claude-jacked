@@ -181,4 +181,8 @@ def _isolate_doctest_home(request, tmp_path_factory, monkeypatch):
 
     monkeypatch.setattr(subprocess, "Popen", _GuardedPopen)
     monkeypatch.setattr(subprocess, "run", _guarded_run)
+
+    from jacked.native_update import releases as native_releases
+
+    monkeypatch.setattr(native_releases, "get_latest_github_release", lambda *a, **kw: None)
     yield

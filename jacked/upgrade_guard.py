@@ -74,13 +74,28 @@ def _safe(version: str | None) -> str | None:
 
 
 def probe_index_versions(timeout: float = PROBE_TIMEOUT_SECONDS) -> IndexVersions:
-    """Read the JSON API and the simple index at the same time.
+    """Read the JSON API and the simple index at the same time (or GitHub Releases for native).
 
     Best effort: a probe that fails logs its own failure and gives no answer.
     Offline, both fields are None and each caller continues as before. The
     version floor in the install command still prevents a downgrade.
     """
     from concurrent.futures import ThreadPoolExecutor
+
+    from jacked.install_method import detect_install_method
+
+    if detect_install_method() == "native":
+        from jacked.native_update.bundle import detect_native_bundle
+        from jacked.native_update.releases import get_latest_github_release
+
+        bundle = detect_native_bundle()
+        rel = get_latest_github_release(
+            repo=bundle.repo if bundle else "jackneil/claude-jacked",
+            timeout=timeout,
+            platform_tag=bundle.platform if bundle else None,
+        )
+        ver = _safe(rel.version) if rel else None
+        return IndexVersions(target=ver, installable=ver)
 
     from jacked import version_check
 

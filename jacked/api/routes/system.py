@@ -24,7 +24,7 @@ from jacked.api.project_paths import (
 from jacked.api.remote_access import REASON_OUTSIDE_SCOPE, REASON_REMOTE_ACCESS_OFF
 from jacked.api.routes.debug import router as debug_router
 from jacked.api.routes.settings_swap import SWAP_SETTING_KEYS
-from jacked.api.upgrade_steps import UpgradeStepError, _drain, _stop_child, _upgrade_run_cmd  # noqa: F401
+from jacked.api.upgrade_steps import UpgradeStepError, _drain, _stop_child, _upgrade_broadcast, _upgrade_run_cmd  # noqa: F401
 from jacked.findbin import find_bin
 from jacked.install_summary import last_install_path
 from jacked.memory.vault import atomic_write_text
@@ -55,6 +55,7 @@ class VersionResponse(BaseModel):
     checked_at: Optional[str] = None
     next_check_at: Optional[str] = None
     update_status_file: Optional[str] = None
+    install_method: Optional[str] = None
 
 
 class InstallationResponse(BaseModel):
@@ -161,6 +162,7 @@ def _version_response(result: dict | None) -> "VersionResponse":
         checked_at=checked_iso,
         next_check_at=next_iso,
         update_status_file=str(_update_status_mod.UPDATE_STATUS_FILE),
+        install_method=result.get("install_method"),
     )
 
 
@@ -745,14 +747,6 @@ async def cancel_running_upgrade() -> None:
             logger.warning("Upgrade task ended with %s during shutdown", type(exc).__name__)
 
 
-async def _upgrade_broadcast(ws_registry, event: str, payload: dict) -> None:
-    if ws_registry:
-        try:
-            await ws_registry.broadcast(event, payload)
-        except Exception:
-            logger.exception("Failed to broadcast %s", event)
-
-
 # Reason-keyed denial copy for a refused remote upgrade. The two denials
 # have different fixes, so they get different sentences. No em-dashes
 # (user-facing). The codes are the policy reasons themselves.
@@ -824,14 +818,19 @@ async def _do_upgrade(ws_registry, client_host: str | None = None) -> None:
                 )
                 return
             logger.info("Upgrade started (requested by client %s)", client_host)
-            await _run_upgrade_steps(ws_registry)
+            await _run_upgrade_steps(ws_registry, port=int(os.environ.get("JACKED_PORT", "8321")))
 
 
-async def _run_upgrade_steps(ws_registry) -> None:
+async def _run_upgrade_steps(ws_registry, *, port: int = 8321) -> None:
     """Upgrade, reinstall, then replace this process. Caller holds both leases."""
     stage = "upgrade"
     try:
         await _upgrade_broadcast(ws_registry, "upgrade_started", {})
+        from jacked.install_method import detect_install_method
+        if await asyncio.to_thread(detect_install_method) == "native":
+            from jacked.native_update.api_ops import run_dashboard_native_upgrade
+            await run_dashboard_native_upgrade(ws_registry, port=port)
+            return
         # #295i: never install an older version. A refusal is a no-op, not a failure.
         if refusal := await asyncio.to_thread(upgrade_guard.current_refusal):
             await _upgrade_broadcast(ws_registry, "upgrade_noop", {"message": refusal})
