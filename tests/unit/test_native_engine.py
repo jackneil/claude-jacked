@@ -151,6 +151,8 @@ def test_apply_native_update_windows_happy_path_and_prunes(tmp_path):
         assert (install_root / "versions" / "0.118.0").exists()
         steps = [c.args[1] for c in mock_step.call_args_list]
         assert steps == ["preflight", "install"]
+        install_argv = mock_step.call_args_list[1].args[0]
+        assert "--no-tray" in install_argv
     finally:
         server.shutdown()
 
@@ -277,13 +279,15 @@ def test_defer_handoff_spawns_native_finish_handoff(tmp_path):
                 "jacked.native_update.engine.get_latest_github_release",
                 side_effect=rel_mod._get_latest_github_release_impl,
             ),
-            patch("jacked.native_update.engine._run_step"),
+            patch("jacked.native_update.engine._run_step") as mock_step,
             patch("jacked.native_update.engine._spawn_detached") as mock_spawn,
         ):
             res = apply_native_update(
                 bundle, defer_handoff=True, port=8321, _base_url=base, _allow_loopback=True
             )
         assert res.ok and res.handoff_spawned is True
+        install_argv = [c.args[0] for c in mock_step.call_args_list if c.args[1] == "install"][0]
+        assert "--no-tray" not in install_argv
         argv = mock_spawn.call_args.args[0]
         assert "_native_finish_handoff" in argv
         assert "--new-version" in argv and "0.118.0" in argv

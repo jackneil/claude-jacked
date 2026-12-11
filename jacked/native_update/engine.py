@@ -111,6 +111,8 @@ def _rollback_pointer_and_settings(
     bundle: BundleInfo,
     old_py: Path,
     staged_app: Path | None = None,
+    *,
+    skip_service: bool = False,
 ) -> None:
     if bundle.is_macos_app:
         apps_dir = bundle.install_root
@@ -124,12 +126,11 @@ def _rollback_pointer_and_settings(
             shutil.rmtree(staged_app, ignore_errors=True)
     else:
         set_current_version(bundle.install_root, bundle.version, bundle.platform)
+    install_argv = [str(old_py), "-I", "-m", "jacked", "install", "--force", "--no-packs"]
+    if skip_service:
+        install_argv.append("--no-tray")
     try:
-        subprocess.run(
-            [str(old_py), "-I", "-m", "jacked", "install", "--force", "--no-packs"],
-            capture_output=True,
-            timeout=120,
-        )
+        subprocess.run(install_argv, capture_output=True, timeout=120)
     except Exception:
         logger.debug("Rollback install step raised", exc_info=True)
 
@@ -247,16 +248,19 @@ def apply_native_update(
             set_current_version(bundle.install_root, release.version, bundle.platform)
         switched = True
 
+        install_argv = [str(new_py), "-I", "-m", "jacked", "install", "--force", "--no-packs"]
+        if skip_service:
+            install_argv.append("--no-tray")
         try:
             _run_step(
-                [str(new_py), "-I", "-m", "jacked", "install", "--force", "--no-packs"],
+                install_argv,
                 "install",
                 timeout=120,
             )
         except Exception:
             _us.end_phase(_us.UPDATE_STATUS_FILE, "migrating_settings", status="failed", error="install failed")
             if not no_rollback:
-                _rollback_pointer_and_settings(bundle, bundle.python_exe)
+                _rollback_pointer_and_settings(bundle, bundle.python_exe, skip_service=skip_service)
             _us.mark_failed(_us.UPDATE_STATUS_FILE, error="settings migration failed", recovery="jacked install --force")
             return UpdateResult(
                 ok=False,
@@ -307,7 +311,7 @@ def apply_native_update(
         except Exception:
             _us.end_phase(_us.UPDATE_STATUS_FILE, "starting_service", status="failed", error="restart failed")
             if not no_rollback:
-                _rollback_pointer_and_settings(bundle, bundle.python_exe)
+                _rollback_pointer_and_settings(bundle, bundle.python_exe, skip_service=skip_service)
                 try:
                     _run_step([str(bundle.python_exe), "-I", "-m", "jacked", "service", "restart"], "rollback restart", timeout=120)
                 except Exception:
@@ -325,7 +329,7 @@ def apply_native_update(
         if not _verify_service_up(port, release.version, timeout=25.0):
             _us.end_phase(_us.UPDATE_STATUS_FILE, "verifying_service", status="failed", error="verify failed")
             if not no_rollback:
-                _rollback_pointer_and_settings(bundle, bundle.python_exe)
+                _rollback_pointer_and_settings(bundle, bundle.python_exe, skip_service=skip_service)
                 try:
                     _run_step([str(bundle.python_exe), "-I", "-m", "jacked", "service", "restart"], "rollback restart", timeout=120)
                 except Exception:
@@ -360,7 +364,7 @@ def apply_native_update(
     except Exception as exc:
         logger.exception("Native self-update failed")
         if switched and not no_rollback:
-            _rollback_pointer_and_settings(bundle, bundle.python_exe)
+            _rollback_pointer_and_settings(bundle, bundle.python_exe, skip_service=skip_service)
         _us.mark_failed(_us.UPDATE_STATUS_FILE, error=type(exc).__name__, recovery="jacked upgrade")
         return UpdateResult(
             ok=False,
