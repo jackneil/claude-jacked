@@ -21,11 +21,13 @@ _WIN_VENDOR_LOCALAPPDATA: dict[str, tuple[str, ...]] = {
     "claude": ("Programs", "claude"),
     "agy": ("agy", "bin"),
     "codex": ("Programs", "OpenAI", "Codex", "bin"),
+    "jacked": ("Jacked", "bin"),
 }
 
 # CLIs bundled inside macOS .app bundles.
 _MAC_VENDOR_APP_BINS: dict[str, tuple[str, ...]] = {
     "codex": ("Codex.app", "Contents", "Resources"),
+    "jacked": ("Jacked.app", "Contents", "MacOS"),
 }
 
 _WIN_KNOWN_EXTS = frozenset({".exe", ".cmd", ".bat", ".com"})

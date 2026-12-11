@@ -1597,26 +1597,15 @@ def spawn_updater_from_tray(
     target_version: "str | None" = None,
     port: int = 8321,
 ) -> None:
-    """Called by the tray on update click. Spawns the detached helper.
+    """Called by the tray on update click. Spawns the detached helper."""
+    from jacked.native_update.bundle import detect_native_bundle
 
-    POSIX: detached Python subprocess running this module. `uv tool install`
-    can atomically replace the venv while our interpreter stays valid via
-    its open file descriptor on the binary.
+    if detect_native_bundle() is not None:
+        from jacked.native_update.tray_ops import spawn_native_tray_updater
 
-    Windows: Python subprocess doesn't work — `uv tool install --force`
-    can't replace python.exe while this interpreter is using it (classic
-    Windows exclusive-file-lock). Instead spawn a detached cmd.exe batch
-    that:
-      1. Waits for the tray PID to exit.
-      2. Runs `jacked _release_install` (old build): no service may hold
-         the tool venv. A failure starts the previous service again.
-      3. Runs `uv tool install --force`, up to PACKAGE_ATTEMPTS times; the
-         last failure rolls back to the running version.
-      4. Runs `jacked install --force`.
-      5. Runs `jacked service start` (detached).
-    cmd.exe is a system binary we don't own, so it survives whatever uv
-    does to the jacked venv. Same trick as `jacked upgrade` on Windows.
-    """
+        spawn_native_tray_updater(parent_pid, target_version=target_version, port=port)
+        return
+
     if sys.platform == "win32":
         _spawn_windows_tray_updater(
             parent_pid, extras, target_version=target_version, port=port

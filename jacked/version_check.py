@@ -247,19 +247,15 @@ def _cache_ttl(pypi_latest, simple_latest, installable, current_version) -> int:
 
 
 def check_version_cached(current_version: str, force: bool = False) -> dict | None:
-    """Check PyPI with a 12 h cache (see CACHE_TTL). Returns dict with keys:
-       latest (alias for installable_latest, kept for back-compat),
-       installable_latest, pypi_latest, simple_latest, outdated, checked_at, next_check_at.
-
-    Both /pypi/json and /simple/ are probed. outdated is true only when both
-    answer and the simple index's version (what uv installs, see
-    installable_version) is newer than current_version. This prevents a
-    phantom 'Update available' badge while /simple/ still propagates a new
-    release, and the badge names the version that the update installs while
-    the JSON API lags.
-    """
+    """Check PyPI (or GitHub Releases for native bundles) with a 12 h cache."""
     try:
         now = time.time()
+        try:
+            from jacked.install_method import detect_install_method
+
+            method = detect_install_method()
+        except Exception:
+            method = "unknown"
 
         if not force:
             try:
@@ -280,7 +276,14 @@ def check_version_cached(current_version: str, force: bool = False) -> dict | No
                     # and an upgraded service would show "dev" until the TTL.
                     recorded = cache.get("current")
                     same_install = recorded is None or recorded == current_version
-                    if same_install and 0 <= age < cache_ttl:
+                    expected_source = "github" if method == "native" else "pypi"
+                    cached_source = cache.get("source")
+                    same_source = (
+                        cached_source == "github"
+                        if method == "native"
+                        else cached_source in (None, expected_source)
+                    )
+                    if same_install and same_source and 0 <= age < cache_ttl:
                         # New-schema cache hit
                         if installable:
                             return {
@@ -292,22 +295,37 @@ def check_version_cached(current_version: str, force: bool = False) -> dict | No
                                 "ahead": is_newer(current_version, installable),
                                 "checked_at": checked_at,
                                 "next_check_at": checked_at + cache_ttl,
+                                "install_method": method,
                             }
                         # Old schema (just 'latest') — treat as miss, re-fetch
             except Exception:
                 pass
 
-        pypi_latest = get_latest_pypi_version()
-        simple_latest = get_latest_from_simple_index()
+        if method == "native":
+            from jacked.native_update.bundle import detect_native_bundle
+            from jacked.native_update.releases import get_latest_github_release
 
-        # The badge's own conservative rule: when either probe failed or gave
-        # an unparseable version (a corrupted cache or proxy could), installable
-        # stays the running version and no update shows. When both answer, the
-        # version is the simple index's answer (installable_version), which is
-        # what uv installs, also when the JSON API leads or lags that index.
-        installable = current_version
-        if pypi_latest and _parse_version_tuple(pypi_latest):
-            installable = installable_version(simple_latest) or current_version
+            bundle = detect_native_bundle()
+            rel = get_latest_github_release(
+                repo=bundle.repo if bundle else "jackneil/claude-jacked",
+                platform_tag=bundle.platform if bundle else None,
+            )
+            gh_ver = rel.version if rel else None
+            pypi_latest = gh_ver
+            simple_latest = gh_ver
+            installable = gh_ver or current_version
+        else:
+            pypi_latest = get_latest_pypi_version()
+            simple_latest = get_latest_from_simple_index()
+
+            # The badge's own conservative rule: when either probe failed or gave
+            # an unparseable version (a corrupted cache or proxy could), installable
+            # stays the running version and no update shows. When both answer, the
+            # version is the simple index's answer (installable_version), which is
+            # what uv installs, also when the JSON API leads or lags that index.
+            installable = current_version
+            if pypi_latest and _parse_version_tuple(pypi_latest):
+                installable = installable_version(simple_latest) or current_version
 
         outdated = is_newer(installable, current_version)
 
@@ -319,6 +337,7 @@ def check_version_cached(current_version: str, force: bool = False) -> dict | No
             "latest": installable,          # back-compat for downgrade to pre-v0.45.4
             "current": current_version,
             "outdated": outdated,
+            "source": "github" if method == "native" else "pypi",
         }
         # Shorter TTL when a probe failed or the answer says "ahead" (see
         # _cache_ttl): bounce back faster instead of pretending we know.
@@ -342,6 +361,7 @@ def check_version_cached(current_version: str, force: bool = False) -> dict | No
             "ahead": is_newer(current_version, installable),
             "checked_at": now,
             "next_check_at": now + effective_ttl,
+            "install_method": method,
         }
     except Exception:
         return None
