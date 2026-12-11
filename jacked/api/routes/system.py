@@ -792,7 +792,7 @@ def _refusal_message(refusal: str) -> str:
     return _LEASE_UNAVAILABLE if refusal == "unusable" else _SWITCH_IN_PROGRESS
 
 
-async def _do_upgrade(ws_registry, client_host: str | None = None, port: int = 8321) -> None:
+async def _do_upgrade(ws_registry, client_host: str | None = None) -> None:
     if _upgrade_lock.locked():
         # The route checked the lock before scheduling, but two requests can
         # both pass that check on one loop tick; the second must not queue
@@ -818,7 +818,7 @@ async def _do_upgrade(ws_registry, client_host: str | None = None, port: int = 8
                 )
                 return
             logger.info("Upgrade started (requested by client %s)", client_host)
-            await _run_upgrade_steps(ws_registry, port=port)
+            await _run_upgrade_steps(ws_registry, port=int(os.environ.get("JACKED_PORT", "8321")))
 
 
 async def _run_upgrade_steps(ws_registry, *, port: int = 8321) -> None:
@@ -909,7 +909,7 @@ async def system_upgrade(request: Request):
         )
         return JSONResponse(status_code=409, content={"detail": _SWITCH_IN_PROGRESS}, headers={"Cache-Control": "no-store"})
     ws_registry = getattr(request.app.state, "ws_registry", None)
-    task = asyncio.create_task(_do_upgrade(ws_registry, host, getattr(request.app.state, "port", 8321)))
+    task = asyncio.create_task(_do_upgrade(ws_registry, host))
     _upgrade_tasks.add(task)
     task.add_done_callback(_upgrade_tasks.discard)
     return {"status": "started"}

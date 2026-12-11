@@ -51,7 +51,7 @@ function Invoke-CompileLaunchers {
     } elseif (Get-Command clang -ErrorAction SilentlyContinue) {
         & clang -O2 -Wall -Wextra -Werror -municode -o $cliOut $src -lshell32
         if ($LASTEXITCODE -ne 0) { throw "clang CLI compile failed" }
-        & clang -O2 -Wall -Wextra -Werror -municode -DJACKED_GUI -Wl,/SUBSYSTEM:WINDOWS -o $guiOut $src -lshell32
+        & clang -O2 -Wall -Wextra -Werror -municode -DJACKED_GUI "-Wl,/SUBSYSTEM:WINDOWS" -o $guiOut $src -lshell32
         if ($LASTEXITCODE -ne 0) { throw "clang GUI compile failed" }
     } elseif (Get-Command gcc -ErrorAction SilentlyContinue) {
         & gcc -O2 -Wall -Wextra -Werror -municode -o $cliOut $src -lshell32

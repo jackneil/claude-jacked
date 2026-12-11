@@ -29,7 +29,9 @@ python3 "${BUILD_ARGS[@]}"
 
 clang -arch arm64 -mmacosx-version-min=12.0 -O2 -Wall -Wextra -Werror \
   -o "$APP/Contents/MacOS/Jacked" "$REPO_ROOT/packaging/launchers/mac_launcher.c"
-ln -sf Jacked "$APP/Contents/MacOS/jacked"
+if [ ! -e "$APP/Contents/MacOS/jacked" ]; then
+  ln -sf Jacked "$APP/Contents/MacOS/jacked"
+fi
 
 ICONSET="$OUT_DIR/Jacked.iconset"
 "$APP/Contents/Resources/runtime/bin/python3" -I "$REPO_ROOT/packaging/icons.py" --iconset "$ICONSET"

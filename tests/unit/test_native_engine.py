@@ -322,6 +322,7 @@ def test_finish_handoff_failure_rolls_back_without_crashing(tmp_path, monkeypatc
     from jacked.native_update import app_launch
 
     install_root = tmp_path / "Jacked"
+    old_bundle = _current_win_bundle(install_root, "0.118.0")
     old_py = install_root / "versions" / "0.117.0" / "runtime" / "python.exe"
     old_py.parent.mkdir(parents=True)
     old_py.write_bytes(b"old-py")
@@ -332,6 +333,7 @@ def test_finish_handoff_failure_rolls_back_without_crashing(tmp_path, monkeypatc
     from types import SimpleNamespace
 
     with (
+        patch("jacked.native_update.app_launch.detect_native_bundle", return_value=old_bundle),
         patch("jacked.native_update.app_launch.wait_for_exit", return_value=True),
         patch("jacked.native_update.app_launch.subprocess.run", side_effect=[
             SimpleNamespace(returncode=0),  # post-exit install

@@ -34,7 +34,7 @@ from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnread
 from jacked.memory.settings_io import read_settings as _read_settings_strict
 from jacked.hook_entries import is_managed_hook_path as _is_jacked_managed_hook_path
 from jacked.service import REPLACEMENT_READY_TIMEOUT
-from jacked import retired_integrity  # the files of the retired settings integrity check (#99i)
+from jacked import __version__ as _JACKED_VERSION, retired_integrity  # the files of the retired settings integrity check (#99i)
 
 
 # Windows legacy consoles (cp1252 / cp437 OEM) can't encode glyphs like → or −;
@@ -113,6 +113,7 @@ def _log_to_db(table: str, **kwargs):
 
 
 @click.group(invoke_without_command=True)
+@click.version_option(version=_JACKED_VERSION, prog_name="jacked")
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose logging")
 @click.pass_context
 def main(ctx, verbose: bool):
@@ -121,7 +122,6 @@ def main(ctx, verbose: bool):
     # the `jacked.exe` console-script entry point skips __main__.py entirely,
     # and a GUI-spawned exe can also land here with None std streams.
     from jacked.headless import ensure_std_streams
-
     ensure_std_streams()
     setup_logging(verbose)
     # First-run nudge: `pip`/`uv tool install` run no code, so this is the
