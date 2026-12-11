@@ -114,6 +114,14 @@ jobs:
     permissions:
       contents: read
 
+  native-rehearsal:
+    name: Native installers rehearsal (Win + macOS + Linux x64/arm64)
+    uses: $/.github/workflows/build-native.yml
+    permissions:
+      contents: read
+    with:
+      upload: false
+
   supply-chain:
     # Blocks a merge on a known advisory in any locked package (OSV) and on a
     # workflow finding (zizmor). One Linux runner, a few minutes.

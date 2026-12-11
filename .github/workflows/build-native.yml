@@ -1,0 +1,264 @@
+name: Build Native Installables
+
+on:
+  workflow_call:
+    inputs:
+      upload:
+        description: Upload unsigned native bundles and installers for a release workflow.
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  build-wheel:
+    name: Build universal wheel
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install hash-locked build backend
+        run: |
+          python -m venv --without-pip "$RUNNER_TEMP/pub"
+          python -m pip --python "$RUNNER_TEMP/pub/bin/python" install --require-hashes --only-binary=:all: -r .github/requirements/ci-publish.txt
+
+      - name: Build universal wheel
+        run: |
+          "$RUNNER_TEMP/pub/bin/python" -m build --no-isolation --wheel
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-wheel
+          path: dist/*.whl
+          retention-days: 1
+
+  build-windows:
+    name: Build native Windows (x64)
+    needs: build-wheel
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install hash-locked uv
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/ci-uv.txt
+
+      - name: Download built wheel
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-wheel
+          path: ${{ runner.temp }}/wheel
+
+      - name: Build Windows bundle, installer, and portable zip
+        env:
+          WHEEL_DIR: ${{ runner.temp }}/wheel
+        shell: pwsh
+        run: |
+          $whl = (Get-ChildItem "$env:WHEEL_DIR" -Filter "*.whl" | Select-Object -First 1).FullName
+          if (-not $whl) { throw "Missing native wheel artifact" }
+          & packaging/windows/build_windows.ps1 -Stage package -WheelPath $whl -OutDir dist/native -StageDir dist/native/win-stage
+          & packaging/windows/build_windows.ps1 -Stage verify -OutDir dist/native -StageDir dist/native/win-stage
+
+      - name: Verify Windows self-update & rollback E2E
+        shell: pwsh
+        run: |
+          $ver = (& python packaging/build_bundle.py --print-version).Trim()
+          if (-not $ver) { throw "Could not determine version" }
+          $py = "dist/native/win-stage/versions/$ver/runtime/python.exe"
+          $cli = "dist/native/win-stage/bin/jacked.exe"
+          & $py -I packaging/verify/e2e_update.py --platform windows-x64 --archive dist/native/Jacked-windows-x64.zip --version $ver --launcher $cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Archive Windows stage for optional release signing
+        if: ${{ inputs.upload }}
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist/native/win-stage/* -DestinationPath dist/native/win-stage-unsigned.zip -CompressionLevel Optimal
+
+      - name: Upload unsigned Windows artifacts
+        if: ${{ inputs.upload }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-windows-unsigned
+          path: |
+            dist/native/Jacked-Setup.exe
+            dist/native/Jacked-windows-x64.zip
+            dist/native/win-stage-unsigned.zip
+          retention-days: 1
+
+  build-macos:
+    name: Build native macOS (arm64)
+    needs: build-wheel
+    runs-on: macos-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install hash-locked uv
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/ci-uv.txt
+
+      - name: Download built wheel
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-wheel
+          path: ${{ runner.temp }}/wheel
+
+      - name: Build macOS app bundle and DMG
+        env:
+          WHEEL_DIR: ${{ runner.temp }}/wheel
+        run: |
+          VERSION=$(python packaging/build_bundle.py --print-version)
+          WHEEL=$(find "$WHEEL_DIR" -maxdepth 1 -name '*.whl' | head -n1)
+          [ -n "$WHEEL" ] || { echo "Missing native wheel artifact" >&2; exit 1; }
+          bash packaging/macos/build_macos.sh dist/native/mac-stage dist/native/Jacked-macos-arm64.dmg "$VERSION" "$WHEEL"
+
+      - name: Verify macOS self-update E2E
+        run: |
+          VERSION=$(python packaging/build_bundle.py --print-version)
+          dist/native/mac-stage/Jacked.app/Contents/Resources/runtime/bin/python3 -I packaging/verify/e2e_update.py \
+            --platform macos-arm64 \
+            --archive dist/native/Jacked-macos-arm64.dmg \
+            --version "$VERSION"
+
+      - name: Archive unsigned .app preserving symlinks
+        if: ${{ inputs.upload }}
+        run: |
+          tar -C dist/native/mac-stage -cf dist/native/Jacked-unsigned-app.tar Jacked.app
+
+      - name: Upload unsigned macOS artifacts
+        if: ${{ inputs.upload }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-macos-unsigned
+          path: |
+            dist/native/Jacked-unsigned-app.tar
+            dist/native/Jacked-macos-arm64.dmg
+          retention-days: 1
+
+  build-linux:
+    name: Build native Linux (${{ matrix.arch }})
+    needs: build-wheel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: linux-x64
+          - os: ubuntu-24.04-arm
+            arch: linux-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install hash-locked uv
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/ci-uv.txt
+
+      - name: Download built wheel
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-wheel
+          path: ${{ runner.temp }}/wheel
+
+      - name: Build Linux native bundle tarball
+        env:
+          ARCH_TAG: ${{ matrix.arch }}
+          WHEEL_DIR: ${{ runner.temp }}/wheel
+        run: |
+          VERSION=$(python packaging/build_bundle.py --print-version)
+          WHEEL=$(find "$WHEEL_DIR" -maxdepth 1 -name '*.whl' | head -n1)
+          [ -n "$WHEEL" ] || { echo "Missing native wheel artifact" >&2; exit 1; }
+          bash packaging/linux/build_linux.sh "$ARCH_TAG" dist/native "$VERSION" "$WHEEL"
+
+      - name: Verify Linux self-update & rollback E2E
+        env:
+          ARCH_TAG: ${{ matrix.arch }}
+        run: |
+          VERSION=$(python packaging/build_bundle.py --print-version)
+          mkdir -p "$RUNNER_TEMP/e2e-rt"
+          tar -xzf "dist/native/jacked-${ARCH_TAG}.tar.gz" -C "$RUNNER_TEMP/e2e-rt"
+          "$RUNNER_TEMP/e2e-rt/$VERSION/runtime/bin/python3" -I packaging/verify/e2e_update.py \
+            --platform "$ARCH_TAG" \
+            --archive "dist/native/jacked-${ARCH_TAG}.tar.gz" \
+            --version "$VERSION"
+
+      - name: Upload Linux archive
+        if: ${{ inputs.upload }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-${{ matrix.arch }}
+          path: dist/native/jacked-*.tar.gz
+          retention-days: 1
+
+      - name: Upload Linux install script
+        if: ${{ inputs.upload && matrix.arch == 'linux-x64' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-linux-installer
+          path: packaging/linux/install.sh
+          retention-days: 1

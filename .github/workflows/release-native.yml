@@ -1,0 +1,311 @@
+name: Release Native Installables
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach native installables to (e.g. v0.118.0)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  build:
+    uses: $/.github/workflows/build-native.yml
+    permissions:
+      contents: read
+    with:
+      upload: true
+
+  sign-windows:
+    name: Sign Windows installables
+    needs: build
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 25
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download unsigned Windows artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-windows-unsigned
+          path: ${{ runner.temp }}/win-in
+
+      - name: Prepare Windows stage and catalog for Azure Artifact Signing
+        if: ${{ vars.WINDOWS_SIGNING == 'true' }}
+        env:
+          IN_DIR: ${{ runner.temp }}/win-in
+          STAGE_DIR: ${{ runner.temp }}/win-stage
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:STAGE_DIR | Out-Null
+          Expand-Archive -Path "$env:IN_DIR/win-stage-unsigned.zip" -DestinationPath $env:STAGE_DIR -Force
+          $ver = (Get-ChildItem (Join-Path $env:STAGE_DIR 'versions') -Directory | Select-Object -First 1).Name
+          if (-not $ver) { throw "Could not detect version directory in win-stage" }
+          "WIN_VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $markerPath = Join-Path $env:STAGE_DIR "versions\$ver\jacked-bundle.json"
+          $marker = Get-Content $markerPath -Raw | ConvertFrom-Json
+          $marker.require_signature = $true
+          ($marker | ConvertTo-Json -Depth 4) + "`n" | Set-Content -Path $markerPath -Encoding utf8 -NoNewline
+          $baseLen = ([IO.Path]::GetFullPath($env:STAGE_DIR).TrimEnd('\')).Length + 1
+          $toSign = Get-ChildItem -Path $env:STAGE_DIR -Recurse -File -Include *.exe, *.dll, *.pyd |
+            Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid' } |
+            ForEach-Object { $_.FullName.Substring($baseLen) }
+          $catalog = Join-Path $env:STAGE_DIR 'unsigned-catalog.txt'
+          Set-Content -Path $catalog -Value $toSign -Encoding utf8
+
+      - name: Azure login for Artifact Signing
+        if: ${{ vars.WINDOWS_SIGNING == 'true' }}
+        uses: Azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign Windows runtime and launcher binaries
+        if: ${{ vars.WINDOWS_SIGNING == 'true' }}
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGN_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGN_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGN_PROFILE }}
+          files-catalog: ${{ runner.temp }}/win-stage/unsigned-catalog.txt
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Rebuild signed Windows zip and installer
+        if: ${{ vars.WINDOWS_SIGNING == 'true' }}
+        env:
+          STAGE_DIR: ${{ runner.temp }}/win-stage
+          OUT_DIR: ${{ runner.temp }}/win-out
+        shell: pwsh
+        run: |
+          Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:STAGE_DIR 'unsigned-catalog.txt')
+          & packaging/windows/build_windows.ps1 -Stage package -Version $env:WIN_VER -StageDir $env:STAGE_DIR -OutDir $env:OUT_DIR
+
+      - name: Sign Windows setup executable
+        if: ${{ vars.WINDOWS_SIGNING == 'true' }}
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGN_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGN_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGN_PROFILE }}
+          files: ${{ runner.temp }}/win-out/Jacked-Setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Verify signed Windows setup executable
+        if: ${{ vars.WINDOWS_SIGNING == 'true' }}
+        env:
+          OUT_DIR: ${{ runner.temp }}/win-out
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature (Join-Path $env:OUT_DIR 'Jacked-Setup.exe')
+          if ($sig.Status -ne 'Valid') { throw "Invalid signature on Jacked-Setup.exe: $($sig.Status)" }
+
+      - name: Pass through unsigned Windows assets when signing is not enabled
+        if: ${{ vars.WINDOWS_SIGNING != 'true' }}
+        env:
+          IN_DIR: ${{ runner.temp }}/win-in
+          OUT_DIR: ${{ runner.temp }}/win-out
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:OUT_DIR | Out-Null
+          Copy-Item (Join-Path $env:IN_DIR 'Jacked-Setup.exe') $env:OUT_DIR -Force
+          Copy-Item (Join-Path $env:IN_DIR 'Jacked-windows-x64.zip') $env:OUT_DIR -Force
+
+      - name: Upload Windows release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: |
+            ${{ runner.temp }}/win-out/Jacked-Setup.exe
+            ${{ runner.temp }}/win-out/Jacked-windows-x64.zip
+          retention-days: 1
+
+  sign-mac:
+    name: Sign and notarize macOS app
+    needs: build
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download unsigned macOS bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-macos-unsigned
+          path: ${{ runner.temp }}/mac-in
+
+      - name: Extract unsigned app bundle
+        env:
+          IN_DIR: ${{ runner.temp }}/mac-in
+          STAGE_DIR: ${{ runner.temp }}/mac-stage
+          OUT_DIR: ${{ runner.temp }}/mac-out
+        run: |
+          mkdir -p "$STAGE_DIR" "$OUT_DIR"
+          tar -xf "$IN_DIR/Jacked-unsigned-app.tar" -C "$STAGE_DIR"
+
+      - name: Developer ID sign and notarize macOS DMG
+        if: ${{ vars.MAC_SIGNING == 'true' }}
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASS: ${{ secrets.MAC_CERT_PASS }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          APPLE_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
+          STAGE_DIR: ${{ runner.temp }}/mac-stage
+          OUT_DIR: ${{ runner.temp }}/mac-out
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/jacked-sign.keychain-db"
+          KC_PASS=$(openssl rand -hex 24)
+          P12_FILE="$RUNNER_TEMP/cert.p12"
+          P8_FILE="$RUNNER_TEMP/notary.p8"
+          printf '%s' "$MAC_CERT_P12" | base64 -d > "$P12_FILE"
+          if printf '%s' "$APPLE_NOTARY_KEY" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "$APPLE_NOTARY_KEY" > "$P8_FILE"
+          else
+            printf '%s' "$APPLE_NOTARY_KEY" | base64 -d > "$P8_FILE"
+          fi
+          chmod 600 "$P12_FILE" "$P8_FILE"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$P12_FILE" -P "$MAC_CERT_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          KIT_KEYCHAIN="$KEYCHAIN" \
+          KIT_SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:-}" \
+          KIT_NOTARY_KEY="$P8_FILE" \
+          KIT_NOTARY_KEY_ID="$APPLE_NOTARY_KEY_ID" \
+          KIT_NOTARY_ISSUER="$APPLE_NOTARY_ISSUER" \
+            bash packaging/macos/sign_macos.sh --sign "$STAGE_DIR" "$OUT_DIR/Jacked-macos-arm64.dmg"
+
+      - name: Clean up temporary macOS signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/notary.p8"
+          if [ -f "$RUNNER_TEMP/jacked-sign.keychain-db" ]; then
+            security delete-keychain "$RUNNER_TEMP/jacked-sign.keychain-db" || true
+          fi
+
+      - name: Ad-hoc sign macOS DMG when signing is not enabled
+        if: ${{ vars.MAC_SIGNING != 'true' }}
+        env:
+          STAGE_DIR: ${{ runner.temp }}/mac-stage
+          OUT_DIR: ${{ runner.temp }}/mac-out
+        run: |
+          bash packaging/macos/sign_macos.sh --adhoc "$STAGE_DIR" "$OUT_DIR/Jacked-macos-arm64.dmg"
+
+      - name: Upload macOS release DMG
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-macos
+          path: ${{ runner.temp }}/mac-out/Jacked-macos-arm64.dmg
+          retention-days: 1
+
+  publish-assets:
+    name: Assemble SHA256SUMS and upload to GitHub Release
+    needs: [build, sign-windows, sign-mac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Download Windows assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-windows
+          path: ${{ runner.temp }}/dl/win
+
+      - name: Download macOS asset
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-macos
+          path: ${{ runner.temp }}/dl/mac
+
+      - name: Download Linux x64 archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-linux-x64
+          path: ${{ runner.temp }}/dl/linux-x64
+
+      - name: Download Linux arm64 archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-linux-arm64
+          path: ${{ runner.temp }}/dl/linux-arm64
+
+      - name: Download Linux install.sh
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-linux-installer
+          path: ${{ runner.temp }}/dl/linux-installer
+
+      - name: Verify canonical release set and generate SHA256SUMS.txt
+        run: |
+          OUT="$RUNNER_TEMP/release-assets"
+          mkdir -p "$OUT"
+          cp "$RUNNER_TEMP/dl/win/Jacked-Setup.exe" "$OUT/Jacked-Setup.exe"
+          cp "$RUNNER_TEMP/dl/win/Jacked-windows-x64.zip" "$OUT/Jacked-windows-x64.zip"
+          cp "$RUNNER_TEMP/dl/mac/Jacked-macos-arm64.dmg" "$OUT/Jacked-macos-arm64.dmg"
+          cp "$RUNNER_TEMP/dl/linux-x64/jacked-linux-x64.tar.gz" "$OUT/jacked-linux-x64.tar.gz"
+          cp "$RUNNER_TEMP/dl/linux-arm64/jacked-linux-arm64.tar.gz" "$OUT/jacked-linux-arm64.tar.gz"
+          cp "$RUNNER_TEMP/dl/linux-installer/install.sh" "$OUT/install.sh"
+          chmod 755 "$OUT/install.sh"
+          python packaging/sums.py "$OUT"
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+        run: |
+          case "$RELEASE_TAG" in
+            ""|*..*|*/*|*\\*) echo "Invalid release tag: $RELEASE_TAG" >&2; exit 1 ;;
+          esac
+          printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9A-Za-z._+-]+$'
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/release-assets/"* --clobber
