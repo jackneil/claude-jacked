@@ -27,12 +27,12 @@ _ICONSET_SPECS = [
 def _render_badge(src_png: Path, size: int) -> Image.Image:
     """Place the silhouette mark centered on a clean rounded-square badge."""
     bg = Image.new("RGBA", (size, size), (22, 27, 34, 255))
-    mark = Image.open(src_png).convert("RGBA")
+    mark = Image.open(src_png).convert("L")
     pad = max(2, int(size * 0.14))
     inner = size - 2 * pad
     resized = mark.resize((inner, inner), Image.Resampling.LANCZOS)
     tinted = Image.new("RGBA", (inner, inner), (34, 197, 94, 255))
-    bg.paste(tinted, (pad, pad), resized.getchannel("A"))
+    bg.paste(tinted, (pad, pad), resized)
     return bg
 
 

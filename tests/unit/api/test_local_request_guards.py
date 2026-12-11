@@ -43,6 +43,10 @@ NOT_A_CLIENT_CHECK = {
         "Finds the bind addresses of a bind plan that other machines can reach. "
         "It reads bind addresses, not a client."
     ),
+    ("jacked/native_update/releases.py", "_is_loopback_host"): (
+        "Checks outbound download URL hosts when test suites opt into allow_loopback=True; "
+        "not an incoming client authorization check."
+    ),
 }
 
 
@@ -176,6 +180,10 @@ CLIENT_READERS = {
         "The host goes into an audit line only, after the gate decided. Under a "
         "raw TCP forward with a forwarding header it is 'relayed' when the socket "
         "peer is this machine (L-F11, R3-d)."
+    ),
+    ("jacked/native_update/releases.py", "_is_loopback_host"): (
+        "Checks outbound download URL hosts when test suites opt into allow_loopback=True; "
+        "not an incoming client authorization check."
     ),
 }
 

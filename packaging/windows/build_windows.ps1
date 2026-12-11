@@ -7,7 +7,8 @@ param(
     [string]$WheelPath = '',
     [string]$CacheDir = '',
     [switch]$RequireSignature,
-    [switch]$SkipPreflight
+    [switch]$SkipPreflight,
+    [switch]$NoInstallInno
 )
 
 $ErrorActionPreference = 'Stop'
@@ -98,7 +99,8 @@ if ($Stage -eq 'package') {
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
     Compress-Archive -Path (Join-Path $verDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
 
-    $iscc = & (Join-Path $PSScriptRoot 'install_inno.ps1')
+    $innoScript = Join-Path $PSScriptRoot 'install_inno.ps1'
+    $iscc = if ($NoInstallInno) { & $innoScript -NoInstall } else { & $innoScript }
     $iscc = ($iscc | Select-Object -Last 1).Trim()
     & $iscc "/DAppVersion=$Version" "/DSourceDir=$StageDir" "/DOutputDir=$OutDir" (Join-Path $PSScriptRoot 'installer.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed (exit $LASTEXITCODE)" }

@@ -123,6 +123,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     Exec(ExpandConstant('{app}\bin\jacked.exe'), 'service stop', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{app}\bin\jacked.exe'), 'service uninstall', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     RemoveUserPathEntry(ExpandConstant('{app}\bin'));
   end;
 end;

@@ -15,7 +15,7 @@ from jacked.native_update.verify import (
     safe_extract_tar_gz,
     safe_extract_zip,
     verify_macos_app,
-    verify_windows_signature,
+    verify_windows_bundle_signatures,
 )
 
 
@@ -46,8 +46,21 @@ def refresh_windows_launchers(staged_bin_dir: Path, root_bin_dir: Path) -> None:
                 # Shim still locked elsewhere and old launcher still dispatches current.txt.
                 continue
         tmp = root_bin_dir / f".{exe_name}.{os.getpid()}.tmp"
-        shutil.copy2(src, tmp)
-        replace_with_retry(tmp, dst)
+        old = root_bin_dir / f"{exe_name}.old"
+        try:
+            shutil.copy2(src, tmp)
+            replace_with_retry(tmp, dst)
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if old.exists() and not dst.exists():
+                try:
+                    replace_with_retry(old, dst)
+                except OSError:
+                    pass
+            continue
 
 
 def stage_archive_bundle(
@@ -95,10 +108,7 @@ def stage_archive_bundle(
         if not py_exe.is_file():
             raise ValueError("staged runtime python binary is missing")
         if platform_tag.startswith("windows"):
-            sig_target = staging / "bin" / "jacked.exe"
-            if not sig_target.is_file():
-                sig_target = py_exe
-            sig = verify_windows_signature(sig_target, require_signature=require_signature)
+            sig = verify_windows_bundle_signatures(staging, require_signature=require_signature)
             if not sig.ok:
                 raise ValueError(sig.reason)
         if slot.exists():

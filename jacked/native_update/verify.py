@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import plistlib
+import re
 import stat
 import subprocess
 import tarfile
@@ -177,9 +178,48 @@ def verify_windows_signature(
     subject = str(data.get("subject") or "")
     if status_val != "Valid":
         return VerifyResult(False, "authenticode", f"signature status is {status_val or 'Unknown'}")
-    if f"CN={expected_publisher}" not in subject:
+    if not re.search(rf"(?:^|,\s*)CN={re.escape(expected_publisher)}(?=,|$)", subject):
         return VerifyResult(False, "authenticode", "unexpected signer subject")
     return VerifyResult(True, "authenticode", subject)
+
+
+def verify_windows_bundle_signatures(
+    bundle_dir: Path,
+    *,
+    expected_publisher: str = WINDOWS_PUBLISHER,
+    require_signature: bool = False,
+) -> VerifyResult:
+    """Verify Authenticode across all critical PE binaries in a staged Windows bundle."""
+    if not require_signature:
+        return VerifyResult(True, "checksum-only", "Authenticode enforcement disabled")
+
+    targets: list[Path] = [bundle_dir / "runtime" / "python.exe"]
+    pyw = bundle_dir / "runtime" / "pythonw.exe"
+    if pyw.is_file():
+        targets.append(pyw)
+    for exe_name in ("jacked.exe", "jackedw.exe"):
+        candidate = bundle_dir / "bin" / exe_name
+        if candidate.is_file():
+            targets.append(candidate)
+    runtime_dir = bundle_dir / "runtime"
+    if runtime_dir.is_dir():
+        targets.extend(sorted(runtime_dir.glob("*.dll")))
+
+    seen: set[Path] = set()
+    last_ok = VerifyResult(True, "authenticode", "")
+    for target in targets:
+        if target in seen:
+            continue
+        seen.add(target)
+        res = verify_windows_signature(
+            target,
+            expected_publisher=expected_publisher,
+            require_signature=require_signature,
+        )
+        if not res.ok:
+            return res
+        last_ok = res
+    return last_ok
 
 
 def verify_macos_app(

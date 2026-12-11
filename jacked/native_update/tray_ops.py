@@ -48,7 +48,9 @@ def run_native_tray_update(
         logger.error("Native tray update invoked outside a native bundle")
         return 2
 
-    wait_for_exit(parent_pid, timeout=20.0)
+    if not wait_for_exit(parent_pid, timeout=20.0):
+        logger.warning("Parent tray PID %d did not exit within 20s; attempting update carefully", parent_pid)
+
     result = apply_native_update(
         bundle,
         target_version=target_version,
@@ -57,6 +59,19 @@ def run_native_tray_update(
         defer_handoff=False,
     )
     if result.ok:
+        if result.noop:
+            try:
+                subprocess.run(
+                    [sys.executable, "-I", "-m", "jacked", "service", "restart"],
+                    capture_output=True,
+                    timeout=120,
+                )
+            except Exception:
+                logger.debug("Noop service restart failed", exc_info=True)
+            try:
+                _us.mark_succeeded(_us.UPDATE_STATUS_FILE)
+            except Exception:
+                pass
         return 0
 
     try:
@@ -68,10 +83,14 @@ def run_native_tray_update(
         )
     except OSError:
         pass
-    # Ensure a healthy service returns on the previous slot if apply aborted early.
+    # Restart the previous slot in detached mode if apply aborted before restarting.
     if not result.rolled_back:
         try:
-            subprocess.run([sys.executable, "-I", "-m", "jacked", "service", "start"], timeout=60)
+            subprocess.run(
+                [sys.executable, "-I", "-m", "jacked", "service", "restart"],
+                capture_output=True,
+                timeout=120,
+            )
         except Exception:
             pass
     try:

@@ -72,10 +72,33 @@ def test_verify_windows_signature_modes(tmp_path):
         bad = verify.verify_windows_signature(target, require_signature=True)
         assert not bad.ok and "unexpected signer" in bad.reason
 
+    # Valid signature with prefix-spoofed CN is rejected by exact RDN boundary check
+    with patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=json.dumps({"status": "Valid", "subject": "CN=JackMD LLC Holdings, O=Attacker"}))):
+        spoofed = verify.verify_windows_signature(target, require_signature=True)
+        assert not spoofed.ok and "unexpected signer" in spoofed.reason
+
     # Valid signature with expected publisher passes
     with patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=json.dumps({"status": "Valid", "subject": "CN=JackMD LLC, O=JackMD LLC"}))):
         ok = verify.verify_windows_signature(target, require_signature=True)
         assert ok.ok and ok.mode == "authenticode"
+
+
+def test_verify_windows_bundle_signatures_checks_runtime_and_launchers(tmp_path):
+    (tmp_path / "runtime").mkdir()
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "runtime" / "python.exe").write_bytes(b"py")
+    (tmp_path / "bin" / "jacked.exe").write_bytes(b"cli")
+    (tmp_path / "bin" / "jackedw.exe").write_bytes(b"gui")
+
+    # Fails if runtime/python.exe is unsigned even when bin/jacked.exe is validly signed.
+    def _fake_sig(path, **_kw):
+        if path.name == "python.exe":
+            return verify.VerifyResult(False, "authenticode", "signature status is NotSigned")
+        return verify.VerifyResult(True, "authenticode", "CN=JackMD LLC")
+
+    with patch("jacked.native_update.verify.verify_windows_signature", side_effect=_fake_sig):
+        res = verify.verify_windows_bundle_signatures(tmp_path, require_signature=True)
+    assert not res.ok and "NotSigned" in res.reason
 
 
 def test_verify_macos_app_bundle_id_and_signature(tmp_path):

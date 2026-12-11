@@ -93,18 +93,39 @@ def _run_step(argv: list[str], label: str, timeout: int = 120) -> None:
 def _verify_service_up(port: int, expected_version: str, timeout: float = 25.0) -> bool:
     import urllib.request
 
+    from jacked.service.updater import LISTENER_JACKED, VERSION_READ_TIMEOUT_SECONDS, classify_jacked_listener
+
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     deadline = time.monotonic() + timeout
+    known_mismatch: str | None = None
     while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        read_budget = min(VERSION_READ_TIMEOUT_SECONDS, max(1.0, remaining))
         try:
-            with opener.open(f"http://127.0.0.1:{port}/api/version", timeout=3.0) as resp:
+            with opener.open(f"http://127.0.0.1:{port}/api/version", timeout=read_budget) as resp:
                 data = json.loads(resp.read(4096))
-                if isinstance(data, dict) and data.get("current") == expected_version:
-                    return True
+                if isinstance(data, dict) and data.get("current"):
+                    seen = str(data.get("current"))
+                    if seen == expected_version:
+                        return True
+                    known_mismatch = seen
         except Exception:
-            pass
+            if known_mismatch is None:
+                verdict, _ = classify_jacked_listener(port, min(2.0, max(0.2, deadline - time.monotonic())))
+                if verdict == LISTENER_JACKED:
+                    return True
         time.sleep(0.5)
     return False
+
+
+def _write_recovery_note(text: str) -> None:
+    try:
+        from jacked.service.updater import RECOVERY_FILE
+
+        RECOVERY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        RECOVERY_FILE.write_text(text, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _rollback_pointer_and_settings(
@@ -168,7 +189,15 @@ def apply_native_update(
     if not _version_is_newer(release.version, bundle.version):
         return UpdateResult(ok=True, from_version=bundle.version, to_version=release.version, noop=True)
 
-    lock_handle = _us.acquire_update_lock(_us.UPDATE_STATUS_FILE)
+    try:
+        lock_handle = _us.acquire_update_lock(_us.UPDATE_STATUS_FILE)
+    except OSError as exc:
+        return UpdateResult(
+            ok=False,
+            from_version=bundle.version,
+            to_version=release.version,
+            error=f"Could not acquire update lock ({type(exc).__name__}).",
+        )
     if lock_handle is None:
         return UpdateResult(
             ok=False,
@@ -186,6 +215,13 @@ def apply_native_update(
                 from_version=bundle.version,
                 to_version=release.version,
                 method="native",
+            )
+        except _us.LockBusy:
+            return UpdateResult(
+                ok=False,
+                from_version=bundle.version,
+                to_version=release.version,
+                error="Another jacked update is already running.",
             )
         except Exception:
             pass
@@ -237,6 +273,7 @@ def apply_native_update(
             live_app = bundle.install_root / "Jacked.app"
             prev_app = bundle.install_root / ".Jacked.app.prev"
             shutil.rmtree(prev_app, ignore_errors=True)
+            switched = True
             if live_app.exists():
                 shutil.move(str(live_app), str(prev_app))
             assert staged_slot_or_app is not None
@@ -246,10 +283,11 @@ def apply_native_update(
             if bundle.platform.startswith("windows") and staged_slot_or_app is not None:
                 _refresh_windows_launchers(staged_slot_or_app / "bin", bundle.install_root / "bin")
             set_current_version(bundle.install_root, release.version, bundle.platform)
-        switched = True
+            switched = True
 
+        no_tray_install = skip_service or defer_handoff
         install_argv = [str(new_py), "-I", "-m", "jacked", "install", "--force", "--no-packs"]
-        if skip_service:
+        if no_tray_install:
             install_argv.append("--no-tray")
         try:
             _run_step(
@@ -260,7 +298,12 @@ def apply_native_update(
         except Exception:
             _us.end_phase(_us.UPDATE_STATUS_FILE, "migrating_settings", status="failed", error="install failed")
             if not no_rollback:
-                _rollback_pointer_and_settings(bundle, bundle.python_exe, skip_service=skip_service)
+                _rollback_pointer_and_settings(
+                    bundle,
+                    bundle.python_exe,
+                    staged_slot_or_app if bundle.is_macos_app else None,
+                    skip_service=no_tray_install,
+                )
             _us.mark_failed(_us.UPDATE_STATUS_FILE, error="settings migration failed", recovery="jacked install --force")
             return UpdateResult(
                 ok=False,
@@ -310,36 +353,46 @@ def apply_native_update(
             _us.end_phase(_us.UPDATE_STATUS_FILE, "starting_service", status="ok")
         except Exception:
             _us.end_phase(_us.UPDATE_STATUS_FILE, "starting_service", status="failed", error="restart failed")
+            rolled = False
             if not no_rollback:
                 _rollback_pointer_and_settings(bundle, bundle.python_exe, skip_service=skip_service)
                 try:
                     _run_step([str(bundle.python_exe), "-I", "-m", "jacked", "service", "restart"], "rollback restart", timeout=120)
+                    rolled = _verify_service_up(port, bundle.version, timeout=15.0)
                 except Exception:
-                    pass
+                    rolled = False
+            _write_recovery_note(
+                f"Jacked update to v{release.version} failed on service restart (rolled_back={rolled}).\n"
+            )
             _us.mark_failed(_us.UPDATE_STATUS_FILE, error="service restart failed", recovery="jacked service restart")
             return UpdateResult(
                 ok=False,
                 from_version=bundle.version,
                 to_version=release.version,
-                rolled_back=not no_rollback,
+                rolled_back=rolled,
                 error=f"Service restart failed on v{release.version}",
             )
 
         _us.begin_phase(_us.UPDATE_STATUS_FILE, "verifying_service")
         if not _verify_service_up(port, release.version, timeout=25.0):
             _us.end_phase(_us.UPDATE_STATUS_FILE, "verifying_service", status="failed", error="verify failed")
+            rolled = False
             if not no_rollback:
                 _rollback_pointer_and_settings(bundle, bundle.python_exe, skip_service=skip_service)
                 try:
                     _run_step([str(bundle.python_exe), "-I", "-m", "jacked", "service", "restart"], "rollback restart", timeout=120)
+                    rolled = _verify_service_up(port, bundle.version, timeout=15.0)
                 except Exception:
-                    pass
+                    rolled = False
+            _write_recovery_note(
+                f"Jacked update to v{release.version} failed health check (rolled_back={rolled}).\n"
+            )
             _us.mark_failed(_us.UPDATE_STATUS_FILE, error="service did not verify", recovery="jacked service status")
             return UpdateResult(
                 ok=False,
                 from_version=bundle.version,
                 to_version=release.version,
-                rolled_back=not no_rollback,
+                rolled_back=rolled,
                 error=f"v{release.version} did not answer /api/version cleanly",
             )
         _us.end_phase(_us.UPDATE_STATUS_FILE, "verifying_service", status="ok")

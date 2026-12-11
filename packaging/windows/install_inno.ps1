@@ -1,4 +1,5 @@
 # Locate or install Inno Setup 6 (ISCC.exe) on Windows.
+param([switch]$NoInstall)
 $ErrorActionPreference = 'Stop'
 
 function Find-Iscc {
@@ -19,6 +20,9 @@ $existing = Find-Iscc
 if ($existing) {
     Write-Output $existing
     exit 0
+}
+if ($NoInstall) {
+    throw "ISCC.exe not found on PATH and -NoInstall was specified."
 }
 
 Write-Host "Installing Inno Setup 6..."

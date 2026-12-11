@@ -89,6 +89,20 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
+      - name: Verify signed Windows binaries in stage before packaging
+        if: ${{ vars.WINDOWS_SIGNING == 'true' }}
+        env:
+          STAGE_DIR: ${{ runner.temp }}/win-stage
+        shell: pwsh
+        run: |
+          $targets = @()
+          $targets += Get-ChildItem (Join-Path $env:STAGE_DIR 'bin') -Filter '*.exe'
+          $targets += Get-ChildItem (Join-Path $env:STAGE_DIR "versions\$($env:WIN_VER)\runtime") -Filter '*.exe'
+          foreach ($f in $targets) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -ne 'Valid') { throw "Unsigned or invalid signature on $($f.FullName): $($sig.Status)" }
+          }
+
       - name: Rebuild signed Windows zip and installer
         if: ${{ vars.WINDOWS_SIGNING == 'true' }}
         env:
@@ -97,7 +111,7 @@ jobs:
         shell: pwsh
         run: |
           Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $env:STAGE_DIR 'unsigned-catalog.txt')
-          & packaging/windows/build_windows.ps1 -Stage package -Version $env:WIN_VER -StageDir $env:STAGE_DIR -OutDir $env:OUT_DIR
+          & packaging/windows/build_windows.ps1 -Stage package -Version $env:WIN_VER -StageDir $env:STAGE_DIR -OutDir $env:OUT_DIR -NoInstallInno
 
       - name: Sign Windows setup executable
         if: ${{ vars.WINDOWS_SIGNING == 'true' }}

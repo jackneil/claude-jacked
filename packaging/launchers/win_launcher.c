@@ -18,9 +18,14 @@ static int is_valid_version_char(wchar_t c) {
            c == L'+' || c == L'-';
 }
 
+static int is_alnum_ascii(wchar_t c) {
+    return (c >= L'0' && c <= L'9') || (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z');
+}
+
 static int validate_version_token(const wchar_t *v) {
     size_t n = wcslen(v);
     if (n == 0 || n > 64) return 0;
+    if (!is_alnum_ascii(v[0])) return 0;
     for (size_t i = 0; i < n; i++) {
         if (!is_valid_version_char(v[i])) return 0;
         if (i + 1 < n && v[i] == L'.' && v[i + 1] == L'.') return 0;
@@ -34,6 +39,12 @@ static int path_is_safe_file(const wchar_t *path) {
     if (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
     return 1;
 }
+
+#ifndef JACKED_GUI
+static BOOL WINAPI ignore_ctrl_c(DWORD ctrl_type) {
+    return (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT) ? TRUE : FALSE;
+}
+#endif
 
 static int dir_is_safe(const wchar_t *path) {
     DWORD attrs = GetFileAttributesW(path);
@@ -198,9 +209,6 @@ static int run_launcher(int argc, wchar_t **argv) {
     ZeroMemory(&pi, sizeof(pi));
     si.cb = sizeof(si);
 
-#ifndef JACKED_GUI
-    SetConsoleCtrlHandler(NULL, TRUE);
-#endif
     if (!CreateProcessW(target, cmd, NULL, NULL, TRUE, flags, NULL, NULL, &si, &pi)) {
         return 127;
     }
@@ -209,6 +217,7 @@ static int run_launcher(int argc, wchar_t **argv) {
     CloseHandle(pi.hProcess);
     return 0;
 #else
+    SetConsoleCtrlHandler(ignore_ctrl_c, TRUE);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD exit_code = 1;
     GetExitCodeProcess(pi.hProcess, &exit_code);

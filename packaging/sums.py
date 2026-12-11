@@ -54,7 +54,7 @@ def write_sums(folder: Path, *, platform_tag: str | None = None) -> Path:
         raise ValueError(f"unexpected file(s) in release folder: {', '.join(extra)}")
 
     lines = [f"{sha256_file(folder / name)}  {name}" for name in expected]
-    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return out_path
 
 

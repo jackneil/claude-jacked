@@ -132,6 +132,16 @@ def run_cli_migrate_to_native() -> int:
             ver_dir = install_root / "versions" / release.version
             shutil.rmtree(ver_dir, ignore_errors=True)
             safe_extract_zip(downloaded, ver_dir)
+            py_exe = ver_dir / "runtime" / "python.exe"
+            pre = subprocess.run(
+                [str(py_exe), "-I", "-m", "jacked", "service", "preflight", "--timeout", "120"],
+                capture_output=True,
+                check=False,
+            )
+            if pre.returncode != 0:
+                shutil.rmtree(ver_dir, ignore_errors=True)
+                console.print("[red]Downloaded native bundle failed service preflight.[/red]")
+                return 1
             bin_dst = install_root / "bin"
             bin_dst.mkdir(parents=True, exist_ok=True)
             for exe_name in ("jacked.exe", "jackedw.exe"):
@@ -142,11 +152,15 @@ def run_cli_migrate_to_native() -> int:
 
             set_current_version(install_root, release.version, "windows-x64")
             cli_exe = bin_dst / "jacked.exe"
-            if not cli_exe.is_file():
-                cli_exe = ver_dir / "runtime" / "python.exe"
-                subprocess.run([str(cli_exe), "-I", "-m", "jacked", "install", "--force"], check=False)
-            else:
-                subprocess.run([str(cli_exe), "install", "--force"], check=False)
+            cmd = (
+                [str(cli_exe), "install", "--force"]
+                if cli_exe.is_file()
+                else [str(py_exe), "-I", "-m", "jacked", "install", "--force"]
+            )
+            inst_proc = subprocess.run(cmd, check=False)
+            if inst_proc.returncode != 0:
+                console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
+                return 1
         elif downloaded.name.endswith(".tar.gz"):
             install_root = Path.home() / ".local" / "share" / "jacked"
             ver_dir = install_root / "versions" / release.version
@@ -157,6 +171,16 @@ def run_cli_migrate_to_native() -> int:
                 for child in nested.iterdir():
                     shutil.move(str(child), str(ver_dir / child.name))
                 nested.rmdir()
+            py_exe = ver_dir / "runtime" / "bin" / "python3"
+            pre = subprocess.run(
+                [str(py_exe), "-I", "-m", "jacked", "service", "preflight", "--timeout", "120"],
+                capture_output=True,
+                check=False,
+            )
+            if pre.returncode != 0:
+                shutil.rmtree(ver_dir, ignore_errors=True)
+                console.print("[red]Downloaded native bundle failed service preflight.[/red]")
+                return 1
             cur = install_root / "current"
             if cur.is_symlink() or cur.exists():
                 cur.unlink()
@@ -167,19 +191,36 @@ def run_cli_migrate_to_native() -> int:
             if dst_cli.is_symlink() or dst_cli.exists():
                 dst_cli.unlink()
             os.symlink(cur / "bin" / "jacked", dst_cli)
-            subprocess.run([str(dst_cli), "install", "--force"], check=False)
+            inst_proc = subprocess.run([str(dst_cli), "install", "--force"], check=False)
+            if inst_proc.returncode != 0:
+                console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
+                return 1
         elif downloaded.name.endswith(".dmg"):
             apps = Path("/Applications")
             target_apps = apps if os.access(apps, os.W_OK) else (Path.home() / "Applications")
             target_apps.mkdir(parents=True, exist_ok=True)
             from jacked.native_update.staging import stage_macos_app
 
-            staged, _py = stage_macos_app(downloaded, target_apps, release.version, False)
+            staged, py_exe = stage_macos_app(downloaded, target_apps, release.version, False)
+            pre = subprocess.run(
+                [str(py_exe), "-I", "-m", "jacked", "service", "preflight", "--timeout", "120"],
+                capture_output=True,
+                check=False,
+            )
+            if pre.returncode != 0:
+                shutil.rmtree(staged, ignore_errors=True)
+                console.print("[red]Downloaded native bundle failed service preflight.[/red]")
+                return 1
             live = target_apps / "Jacked.app"
             shutil.rmtree(live, ignore_errors=True)
             shutil.move(str(staged), str(live))
-            ensure_macos_cli_symlink(live)
-            subprocess.run([str(live / "Contents" / "MacOS" / "jacked"), "install", "--force"], check=False)
+            ok_link, link_msg = ensure_macos_cli_symlink(live, replace_existing=True)
+            if not ok_link:
+                console.print(f"[yellow]CLI symlink warning: {link_msg}[/yellow]")
+            inst_proc = subprocess.run([str(live / "Contents" / "MacOS" / "jacked"), "install", "--force"], check=False)
+            if inst_proc.returncode != 0:
+                console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
+                return 1
 
     console.print("[green]Native installation complete.[/green]")
     console.print("[dim]You can remove the old uv copy after restarting your shell: uv tool uninstall claude-jacked[/dim]")

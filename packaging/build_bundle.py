@@ -279,14 +279,22 @@ def build_bundle(
         raise RuntimeError(f"bundle smoke import check failed:\n{probe.stderr}\n{probe.stdout}")
 
     if not skip_preflight:
-        preflight = subprocess.run(
-            [str(py_exe), "-I", "-m", "jacked", "service", "preflight", "--timeout", "120"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if preflight.returncode != 0:
-            raise RuntimeError(f"bundle service preflight failed:\n{preflight.stdout}\n{preflight.stderr}")
+        with tempfile.TemporaryDirectory(prefix="jacked-preflight-home-") as pf_home:
+            pf_env = {
+                **os.environ,
+                "HOME": pf_home,
+                "USERPROFILE": pf_home,
+                "JACKED_HOME": pf_home,
+            }
+            preflight = subprocess.run(
+                [str(py_exe), "-I", "-m", "jacked", "service", "preflight", "--timeout", "120"],
+                capture_output=True,
+                text=True,
+                env=pf_env,
+                check=False,
+            )
+            if preflight.returncode != 0:
+                raise RuntimeError(f"bundle service preflight failed:\n{preflight.stdout}\n{preflight.stderr}")
 
     return out_dir
 

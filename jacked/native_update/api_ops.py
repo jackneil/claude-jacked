@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 async def run_dashboard_native_upgrade(ws_registry, *, port: int = 8321) -> None:
     """Download, preflight, migrate, spawn handoff, and cleanly exit the server."""
-    bundle = detect_native_bundle()
+    bundle = await asyncio.to_thread(detect_native_bundle)
     if bundle is None:
         raise UpgradeStepError("Native bundle marker missing for native upgrade.")
 

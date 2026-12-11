@@ -75,6 +75,13 @@ def test_icons_generates_ico_iconset_and_png(tmp_path):
 
     png = icons_mod.make_png(icons_mod.DEFAULT_SRC, tmp_path / "jacked.png")
     assert png.is_file() and png.stat().st_size > 0
+    # Verify rendered PNG keeps both dark badge pixels and green foreground silhouette pixels.
+    from PIL import Image
+
+    with Image.open(png) as rendered:
+        raw_colors = rendered.convert("RGB").getcolors(maxcolors=65536) or []
+        colors = {rgb for _count, rgb in raw_colors}
+    assert len(colors) >= 2 and (22, 27, 34) in colors and (34, 197, 94) in colors
 
 
 def test_build_bundle_version_and_split_rumps_requirement(tmp_path):
