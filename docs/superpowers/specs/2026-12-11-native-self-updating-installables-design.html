@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Self-Updating Native Installables for Windows, macOS, and Linux</title>
+<meta name="jacked:type" content="spec">
+<meta name="jacked:status" content="approved">
+<meta name="jacked:branch" content="feat/native-self-updating-installables">
+<meta name="jacked:date" content="2026-12-11">
+<meta name="jacked:project" content="claude-jacked">
+<style>
+  :root { --fg:#1a1a1a; --fg-muted:#555; --bg:#fafaf7; --bg-card:#fff; --accent:#2266aa; --accent-bg:#e7f0fa;
+    --warn:#b3681c; --warn-bg:#fcf3e7; --ok:#1f7a3f; --ok-bg:#e8f4ec; --border:#d8d4cc; --code-bg:#f3efe8;
+    --radius:6px; --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e8e6e1; --fg-muted:#a8a5a0; --bg:#161616; --bg-card:#1f1f1f;
+    --accent:#6aa8e8; --accent-bg:#1a2935; --warn:#e0a85b; --warn-bg:#3a2d18; --ok:#6acd8e; --ok-bg:#1c3327;
+    --border:#2e2e2e; --code-bg:#232323; } }
+  * { box-sizing: border-box; }
+  body { font-family: var(--sans); font-size: 16px; line-height: 1.6; color: var(--fg); background: var(--bg); margin: 0; padding: 2rem 1rem; }
+  .wrap { max-width: 920px; margin: 0 auto; }
+  h1 { font-size: 1.9rem; margin: 0 0 .25rem; line-height: 1.2; }
+  h2 { font-size: 1.35rem; margin: 2.2rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.05rem; margin: 1.4rem 0 .5rem; color: var(--fg-muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 2rem; padding: .75rem 1rem; background: var(--bg-card);
+    border: 1px solid var(--border); border-radius: var(--radius); font-size: .9rem; }
+  .meta .k { color: var(--fg-muted); } .meta .v { font-family: var(--mono); }
+  aside.callout { margin: 1rem 0; padding: .9rem 1.1rem; border-left: 4px solid var(--accent); background: var(--accent-bg); border-radius: 0 var(--radius) var(--radius) 0; }
+  aside.callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+  aside.callout.ok { border-color: var(--ok); background: var(--ok-bg); }
+  code { font-family: var(--mono); font-size: .92em; background: var(--code-bg); padding: .12em .35em; border-radius: 3px; }
+  pre { font-family: var(--mono); font-size: .86rem; background: var(--code-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: .9rem 1rem; overflow-x: auto; }
+  pre code { background: transparent; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: var(--bg-card); }
+  th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-size: .9rem; }
+  li { margin: .3rem 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Self-Updating Native Installables for Windows, macOS, and Linux</h1>
+<div class="meta">
+  <div><span class="k">Status:</span> <span class="v">approved (2026-12-11)</span></div>
+  <div><span class="k">Branch:</span> <span class="v">feat/native-self-updating-installables</span></div>
+  <div><span class="k">Type:</span> <span class="v">spec</span></div>
+</div>
+
+<h2 id="goal">1. User-Facing Goal</h2>
+<p>Eliminate external Python, <code>uv</code>, <code>pip</code>, and <code>pipx</code> friction for end users by shipping self-contained, self-updating native installables for Windows x64, macOS Apple Silicon (<code>arm64</code>), and Linux (<code>x64</code> and <code>arm64</code>) through GitHub Releases, while keeping PyPI publishing intact for Python workflows and enabling seamless one-command migration from existing <code>uv</code> installs.</p>
+
+<aside class="callout ok">
+  <strong>Why Relocatable Standalone Bundles + Side-by-Side Versioning:</strong>
+  <ul>
+    <li>Hooks run <code>jacked _hook ...</code> on every AI agent turn; PyInstaller onefile decompression lag (1-3s per invocation) and temp bloat are unacceptable.</li>
+    <li>Windows holds file locks on open executables and DLLs during concurrent CLI/test/hook runs (as experienced with <code>uv tool install --force</code> Access Denied errors). Installing into immutable <code>versions/&lt;ver&gt;/</code> slots with an atomic <code>current.txt</code> / <code>current</code> symlink switch and thin native launchers eliminates in-use file overwrite failures and enables instant zero-network rollback.</li>
+    <li>Using Astral <code>python-build-standalone</code> (3.11.18+20261201, SHA-256 pinned) + hash-locked wheels preserves 100% compatibility with <code>ServiceSpec</code> isolated mode (<code>-I -m jacked</code>), <code>preflight_probe</code>, <code>Path(__file__).parent / "data"</code> asset discovery, and macOS <code>rumps</code> / <code>PyObjC</code> frameworks.</li>
+  </ul>
+</aside>
+
+<h2 id="decisions">2. Decisions</h2>
+<table>
+  <thead><tr><th>#</th><th>Decision</th><th>Rationale</th></tr></thead>
+  <tbody>
+    <tr><td>D1</td><td><strong>Signing &amp; promotion policy:</strong> Ship GitHub Releases directly to <code>latest</code> now with strict <code>SHA256SUMS.txt</code> verification everywhere. Wire macOS Developer ID signing/notarization (Team ID <code>H8935EWUM5</code>, Bundle ID <code>ai.hank.jacked</code>) and Windows Azure Artifact Signing (Publisher <code>JackMD LLC</code>) behind protected <code>release</code> environment variables (<code>MAC_SIGNING</code>, <code>WINDOWS_SIGNING</code>) and automatically flip <code>require_signature</code> in <code>jacked-bundle.json</code> when signed.</td><td>Unblocks immediate distribution while enabling cryptographic publisher enforcement with zero workflow edits once CI credentials are provisioned.</td></tr>
+    <tr><td>D2</td><td><strong>Targets &amp; formats:</strong> Windows x64 (per-user Inno Setup <code>Jacked-Setup.exe</code> + <code>Jacked-windows-x64.zip</code>), macOS arm64 (<code>Jacked-macos-arm64.dmg</code> with <code>Jacked.app</code>), Linux x64 + arm64 (<code>jacked-linux-x64.tar.gz</code>, <code>jacked-linux-arm64.tar.gz</code>, + <code>install.sh</code>).</td><td>Zero UAC on Windows, native menu-bar app + CLI on macOS, zero FUSE2/root requirement on Ubuntu 24.04+, WSL2, and headless Linux servers.</td></tr>
+    <tr><td>D3</td><td><strong>Coexistence &amp; migration:</strong> PyPI workflow (<code>publish.yml</code>) continues running in parallel on every published GitHub Release. Existing <code>uv</code>/<code>pipx</code> users can migrate cleanly via <code>jacked upgrade --to-native</code> without losing <code>~/.claude/jacked.db</code> or accounts.</td><td>Zero disruption to existing users and CI ecosystems.</td></tr>
+    <tr><td>D4</td><td><strong>Pure POSIX shell launcher on Linux:</strong> <code>packaging/launchers/linux_launcher.sh</code> rather than a compiled C binary on ubuntu-24.04.</td><td>Avoids glibc version coupling across older/varied Linux distros while resolving symlinks cleanly to <code>current/runtime/bin/python3 -I -m jacked</code>.</td></tr>
+    <tr><td>D5</td><td><strong>Pipeline trust boundaries:</strong> <code>build-native.yml</code> runs with zero secrets, zero <code>id-token</code>, and zero protected environments. Signing jobs run zero Python/pip/uv/build code, only vendor signing tools. Only <code>publish-assets</code> holds <code>contents: write</code>. All actions pinned by 40-hex commit SHA.</td><td>A compromised build dependency never gains access to signing keys or OIDC tokens.</td></tr>
+  </tbody>
+</table>
+
+<h2 id="layout">3. Bundle Layouts &amp; Release Assets</h2>
+<table>
+  <thead><tr><th>Platform</th><th>Installed Layout</th><th>Release Assets</th></tr></thead>
+  <tbody>
+    <tr><td>Windows x64</td><td><code>%LOCALAPPDATA%\Jacked\{bin\{jacked,jackedw}.exe, current.txt, versions\&lt;ver&gt;\{runtime\, jacked-bundle.json, Jacked.ico}}</code></td><td><code>Jacked-Setup.exe</code>, <code>Jacked-windows-x64.zip</code></td></tr>
+    <tr><td>macOS arm64</td><td><code>/Applications/Jacked.app</code> (or <code>~/Applications/Jacked.app</code>) + <code>~/.local/bin/jacked</code> symlink</td><td><code>Jacked-macos-arm64.dmg</code></td></tr>
+    <tr><td>Linux x64 / arm64</td><td><code>~/.local/share/jacked/{current -&gt; versions/&lt;ver&gt;, versions/&lt;ver&gt;/{runtime/, bin/jacked, jacked-bundle.json}}</code> + <code>~/.local/bin/jacked</code></td><td><code>jacked-linux-x64.tar.gz</code>, <code>jacked-linux-arm64.tar.gz</code>, <code>install.sh</code></td></tr>
+  </tbody>
+</table>
+<p>Single canonical <code>SHA256SUMS.txt</code> covers all 6 assets and is written by <code>packaging/sums.py</code>.</p>
+
+<h2 id="ac">4. Acceptance Criteria</h2>
+<ol>
+  <li><strong>AC1 Detection &amp; Isolation:</strong> <code>detect_install_method()</code> returns <code>"native"</code> only when valid <code>jacked-bundle.json</code> is present; all existing unit tests remain isolated from real network via <code>tests/conftest.py</code> and root <code>conftest.py</code>.</li>
+  <li><strong>AC2 Version &amp; Asset Checks:</strong> GitHub Release version checker requires BOTH <code>SHA256SUMS.txt</code> and the OS asset to exist before advertising an update; redirects enforce HTTPS and pinned GitHub host allowlist; downloads verify SHA-256 and delete corrupt temp files; archive extractors block Zip Slip / Tar Slip / symlink escapes.</li>
+  <li><strong>AC3 Atomic Self-Update &amp; Zero-Network Rollback:</strong> Updates stage in <code>versions/&lt;new&gt;.staging</code>, run <code>service preflight</code> BEFORE flipping <code>current</code>, atomically switch versions, migrate settings, hand off the service cleanly, and instantaneously roll back to the previous version on preflight/migration/verify failure.</li>
+  <li><strong>AC4 Cross-OS Build &amp; E2E Proof:</strong> All 4 OS/architecture legs build in CI on every PR (<code>native-rehearsal</code>) and run <code>packaging/verify/e2e_update.py</code> against loopback release artifacts.</li>
+  <li><strong>AC5 Pipeline Security &amp; Guardrails:</strong> Dedicated AST/YAML workflow security tests plus full <code>pytest -n auto</code>, <code>ruff</code>, <code>zizmor</code>, and existing package-wide ratchets pass green.</li>
+</ol>
+
+</div>
+</body>
+</html>

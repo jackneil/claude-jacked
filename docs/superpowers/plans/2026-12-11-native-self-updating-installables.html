@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Implementation Plan: Self-Updating Native Installables</title>
+<meta name="jacked:type" content="plan">
+<meta name="jacked:status" content="in-progress">
+<meta name="jacked:branch" content="feat/native-self-updating-installables">
+<meta name="jacked:date" content="2026-12-11">
+<meta name="jacked:project" content="claude-jacked">
+<style>
+  :root { --fg:#1a1a1a; --fg-muted:#555; --bg:#fafaf7; --bg-card:#fff; --accent:#2266aa; --accent-bg:#e7f0fa;
+    --warn:#b3681c; --warn-bg:#fcf3e7; --ok:#1f7a3f; --ok-bg:#e8f4ec; --border:#d8d4cc; --code-bg:#f3efe8;
+    --radius:6px; --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif; }
+  @media (prefers-color-scheme: dark) { :root { --fg:#e8e6e1; --fg-muted:#a8a5a0; --bg:#161616; --bg-card:#1f1f1f;
+    --accent:#6aa8e8; --accent-bg:#1a2935; --warn:#e0a85b; --warn-bg:#3a2d18; --ok:#6acd8e; --ok-bg:#1c3327;
+    --border:#2e2e2e; --code-bg:#232323; } }
+  * { box-sizing: border-box; }
+  body { font-family: var(--sans); font-size: 16px; line-height: 1.6; color: var(--fg); background: var(--bg); margin: 0; padding: 2rem 1rem; }
+  .wrap { max-width: 940px; margin: 0 auto; }
+  h1 { font-size: 1.9rem; margin: 0 0 .25rem; line-height: 1.2; }
+  h2 { font-size: 1.35rem; margin: 2.2rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.08rem; margin: 1.6rem 0 .5rem; }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 2rem; padding: .75rem 1rem; background: var(--bg-card);
+    border: 1px solid var(--border); border-radius: var(--radius); font-size: .9rem; }
+  .meta .k { color: var(--fg-muted); } .meta .v { font-family: var(--mono); }
+  code { font-family: var(--mono); font-size: .9em; background: var(--code-bg); padding: .12em .35em; border-radius: 3px; }
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: var(--bg-card); }
+  th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-size: .9rem; }
+  ul.tasks { list-style: none; padding-left: 0; } ul.tasks li { padding: .2rem 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Implementation Plan: Self-Updating Native Installables</h1>
+<div class="meta">
+  <div><span class="k">Spec:</span> <span class="v">docs/superpowers/specs/2026-12-11-native-self-updating-installables-design.html</span></div>
+  <div><span class="k">Branch:</span> <span class="v">feat/native-self-updating-installables</span></div>
+  <div><span class="k">Type:</span> <span class="v">plan</span></div>
+</div>
+
+<h2 id="milestones">Milestones</h2>
+<table>
+  <thead><tr><th>Milestone</th><th>Scope</th><th>Gate</th></tr></thead>
+  <tbody>
+    <tr><td>M1</td><td><code>jacked/native_update/{__init__,bundle,releases,verify}.py</code> + conftest isolation + unit tests</td><td>Targeted unit tests + all repo guardrail tests</td></tr>
+    <tr><td>M2</td><td><code>jacked/native_update/{engine,app_launch,cli_ops,tray_ops,api_ops,migrate}.py</code> + <code>upgrade_helpers.py</code> + integration into CLI/tray/API/web + unit tests</td><td>Targeted native + upgrade/updater/tray/findbin tests + ratchets</td></tr>
+    <tr><td>M3</td><td><code>packaging/</code> bundle builder, C/POSIX launchers, Windows Inno Setup, macOS DMG/sign scripts, Linux tarball/<code>install.sh</code>, <code>sums.py</code>, <code>verify/e2e_update.py</code> + local Windows proof</td><td>Local Windows bundle build + E2E loopback update &amp; rollback + packaging unit tests</td></tr>
+    <tr><td>M4</td><td><code>.github/workflows/{build-native,release-native}.yml</code>, <code>tests.yml</code> rehearsal, workflow trust-boundary tests, <code>README.md</code> &amp; release skill docs</td><td>Full <code>pytest -n auto</code> + <code>/dcr</code> + <code>/cso</code> + history sweep + PR checks</td></tr>
+  </tbody>
+</table>
+
+<h2 id="details">Execution Checklist</h2>
+<h3>M1: Core Bundle, Release Fetcher, Archive &amp; Signature Verification</h3>
+<ul class="tasks">
+  <li>Implement <code>bundle.py</code> (platform mapping, asset names, marker detection, atomic version pointer, old-version pruning).</li>
+  <li>Implement <code>releases.py</code> (strict host allowlist on every redirect, <code>ALLOW_LOOPBACK = False</code>, <code>SHA256SUMS.txt</code> + asset co-presence gate, size caps, streaming SHA-256 verification).</li>
+  <li>Implement <code>verify.py</code> (Zip Slip / Tar Slip / symlink escape guards, Windows Authenticode &amp; macOS codesign designated requirement checks).</li>
+  <li>Stub <code>get_latest_github_release</code> in both <code>tests/conftest.py</code> and root <code>conftest.py</code>.</li>
+</ul>
+
+<h3>M2: Self-Update Engine &amp; Runtime Integration</h3>
+<ul class="tasks">
+  <li>Implement <code>engine.py</code> (stage -&gt; signature/hash verify -&gt; preflight -&gt; atomic flip -&gt; settings migration -&gt; handoff -&gt; zero-network rollback).</li>
+  <li>Implement <code>app_launch.py</code>, <code>cli_ops.py</code> (including <code>--to-native</code>), <code>tray_ops.py</code>, <code>api_ops.py</code>, <code>migrate.py</code>.</li>
+  <li>Wire <code>install_method.py</code>, <code>version_check.py</code>, <code>upgrade_guard.py</code>, <code>_findbin_paths.py</code>, <code>cli.py</code>, <code>updater.py</code>, <code>routes/system.py</code>, <code>header.js</code> without exceeding any line-count ratchet.</li>
+</ul>
+
+<h3>M3: Packaging Tooling, Native Launchers &amp; Installers</h3>
+<ul class="tasks">
+  <li>Pin Astral <code>python-build-standalone</code> <code>20261201</code> in <code>packaging/python-standalone.json</code>.</li>
+  <li>Write <code>build_bundle.py</code>, <code>icons.py</code>, <code>sums.py</code>, and native launchers (<code>win_launcher.c</code>, <code>mac_launcher.c</code>, <code>linux_launcher.sh</code>).</li>
+  <li>Write platform packaging (<code>windows/installer.iss</code>, <code>build_windows.ps1</code>, <code>install_inno.ps1</code>; <code>macos/build_macos.sh</code>, <code>sign_macos.sh</code>, <code>Info.plist.template</code>, <code>entitlements.plist</code>; <code>linux/build_linux.sh</code>, <code>install.sh</code>).</li>
+  <li>Write <code>packaging/verify/e2e_update.py</code> and prove end-to-end build + loopback update + rollback on Windows.</li>
+</ul>
+
+<h3>M4: CI/CD Release Workflows &amp; Documentation</h3>
+<ul class="tasks">
+  <li>Add <code>build-native.yml</code> (secrets-free) and <code>release-native.yml</code> (tag-only protected <code>release</code> env signing, single <code>SHA256SUMS.txt</code> upload).</li>
+  <li>Add <code>native-rehearsal</code> job in <code>tests.yml</code> and strict trust-boundary test <code>tests/unit/test_native_release_workflow.py</code>.</li>
+  <li>Update <code>README.md</code> and <code>jacked/data/skills/release/SKILL.md</code>.</li>
+</ul>
+
+</div>
+</body>
+</html>
