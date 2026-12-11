@@ -19,8 +19,18 @@ if (-not $Version) {
         throw "Could not determine version from packaging\build_bundle.py --print-version"
     }
 }
+function Resolve-AbsPath {
+    param([string]$Value)
+    if ([System.IO.Path]::IsPathRooted($Value)) {
+        return [System.IO.Path]::GetFullPath($Value)
+    }
+    return [System.IO.Path]::GetFullPath((Join-Path (Get-Location).ProviderPath $Value))
+}
+
 if (-not $OutDir) { $OutDir = Join-Path $RepoRoot 'dist\native' }
+$OutDir = Resolve-AbsPath $OutDir
 if (-not $StageDir) { $StageDir = Join-Path $OutDir 'win-stage' }
+$StageDir = Resolve-AbsPath $StageDir
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
@@ -97,7 +107,8 @@ if ($Stage -eq 'package') {
     $verDir = Join-Path $StageDir "versions\$Version"
     $zipPath = Join-Path $OutDir 'Jacked-windows-x64.zip'
     if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-    Compress-Archive -Path (Join-Path $verDir '*') -DestinationPath $zipPath -CompressionLevel Optimal
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($verDir, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
     $innoScript = Join-Path $PSScriptRoot 'install_inno.ps1'
     $iscc = if ($NoInstallInno) { & $innoScript -NoInstall } else { & $innoScript }

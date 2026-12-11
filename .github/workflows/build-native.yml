@@ -106,7 +106,11 @@ jobs:
         if: ${{ inputs.upload }}
         shell: pwsh
         run: |
-          Compress-Archive -Path dist/native/win-stage/* -DestinationPath dist/native/win-stage-unsigned.zip -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $src = [System.IO.Path]::GetFullPath('dist\native\win-stage')
+          $dst = [System.IO.Path]::GetFullPath('dist\native\win-stage-unsigned.zip')
+          if (Test-Path $dst) { Remove-Item -Force $dst }
+          [System.IO.Compression.ZipFile]::CreateFromDirectory($src, $dst, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
       - name: Upload unsigned Windows artifacts
         if: ${{ inputs.upload }}
