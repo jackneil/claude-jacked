@@ -24,7 +24,7 @@ from jacked.api.project_paths import (
 from jacked.api.remote_access import REASON_OUTSIDE_SCOPE, REASON_REMOTE_ACCESS_OFF
 from jacked.api.routes.debug import router as debug_router
 from jacked.api.routes.settings_swap import SWAP_SETTING_KEYS
-from jacked.api.upgrade_steps import UpgradeStepError, _drain, _stop_child, _upgrade_broadcast, _upgrade_run_cmd  # noqa: F401
+from jacked.api.upgrade_steps import UpgradeStepError, _drain, _stop_child, _upgrade_broadcast, _upgrade_run_cmd, run_package_step  # noqa: F401
 from jacked.findbin import find_bin
 from jacked.install_summary import last_install_path
 from jacked.memory.vault import atomic_write_text
@@ -840,7 +840,7 @@ async def _run_upgrade_steps(ws_registry, *, port: int = 8321) -> None:
             raise UpgradeStepError("uv not found on PATH. Cannot upgrade.")
         await _upgrade_broadcast(ws_registry, "upgrade_progress",
                                  {"step": "upgrade", "message": "Upgrading claude-jacked\u2026"})
-        await _upgrade_run_cmd([uv_bin, "tool", "upgrade", "claude-jacked"])
+        await run_package_step(_upgrade_run_cmd, [uv_bin, "tool", "upgrade", "claude-jacked"])
 
         stage = "reinstall"
         jacked_bin = await asyncio.to_thread(find_bin, "jacked")
