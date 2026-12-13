@@ -13,68 +13,139 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from jacked.native_update import cli_ops
+from jacked.native_update import migrate_finish as mf
+from jacked.service.autostart import AutostartInspection, AutostartState
 
-CLI = Path("C:/Users/u/AppData/Local/Jacked/bin/jacked.exe")
+
+@pytest.fixture
+def native(tmp_path):
+    exe = tmp_path / "Jacked" / "bin" / "jacked.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    return [str(exe)]
 
 
-def _run_with(returncode=0, raises=None):
+def _finish(capsys, native_cmd, *, run=None, removable=(True, ""), can_start=True):
     calls = []
 
     def fake_run(argv, **kwargs):
         calls.append((argv, kwargs))
-        if raises is not None:
-            raise raises
-        return SimpleNamespace(returncode=returncode)
+        if isinstance(run, BaseException):
+            raise run
+        return SimpleNamespace(returncode=run or 0)
 
-    return fake_run, calls
+    seen = {}
 
+    def fake_removable(*, service_running):
+        seen["service_running"] = service_running
+        return removable
 
-def _finish(capsys, *, run, drift=None):
-    with patch.object(cli_ops.subprocess, "run", run), patch.object(
-        cli_ops, "_autostart_drift", return_value=drift
-    ):
-        code = cli_ops.finish_migration(CLI)
+    with patch.object(mf.subprocess, "run", fake_run), patch.object(
+        mf, "uv_copy_removable", fake_removable
+    ), patch.object(mf, "_service_can_start_here", return_value=can_start):
+        code = mf.finish_migration(native_cmd)
     # Rich wraps at the console width; compare the words, not the line breaks.
-    return code, " ".join(capsys.readouterr().out.split())
+    return code, " ".join(capsys.readouterr().out.split()), calls, seen
 
 
-def test_restarts_the_service_through_the_native_cli_from_home(capsys):
-    run, calls = _run_with(0)
-
-    code, out = _finish(capsys, run=run)
+def test_restarts_through_the_native_jacked_and_then_offers_the_uninstall(capsys, native):
+    code, out, calls, seen = _finish(capsys, native)
 
     assert code == 0
-    argv, kwargs = calls[0]
-    assert argv == [str(CLI), "service", "restart"]
-    assert kwargs["cwd"] == str(Path.home())
-    assert "uv tool uninstall claude-jacked" in out
+    assert calls[0][0] == [*native, "service", "restart"]
+    assert seen == {"service_running": True}
+    assert "You can remove the old uv copy" in out
 
 
-def test_a_failed_restart_fails_the_migration_and_never_says_complete(capsys):
-    for run in (_run_with(1)[0], _run_with(raises=subprocess.TimeoutExpired("x", 1))[0]):
-        code, out = _finish(capsys, run=run)
+@pytest.mark.parametrize("run", [1, subprocess.TimeoutExpired("x", 1), FileNotFoundError()])
+def test_a_failed_restart_fails_the_migration_and_never_says_complete(capsys, native, run):
+    code, out, _, seen = _finish(capsys, native, run=run)
 
-        assert code == 1
-        assert "complete" not in out.lower()
-        assert "service restart" in out
-        assert "uv tool uninstall" not in out
+    assert code == 1
+    assert "complete" not in out.lower()
+    assert "uv tool uninstall" not in out
+    assert seen == {}
 
 
-def test_autostart_that_still_starts_the_old_install_keeps_the_uv_copy(capsys):
-    code, out = _finish(
-        capsys, run=_run_with(0)[0], drift="the running service is under a manual supervisor"
-    )
+def test_a_missing_native_jacked_is_named_and_not_run(capsys, tmp_path):
+    missing = str(tmp_path / "elsewhere" / "jacked.exe")
+    code, out, calls, _ = _finish(capsys, [missing])
+
+    assert code == 1
+    assert calls == []
+    assert missing in out.replace(" ", "")  # Rich can break a long path mid-word
+
+
+def test_where_no_service_can_run_it_restarts_nothing_and_still_succeeds(capsys, native):
+    """Headless Linux: install skips the tray on purpose, so a restart only times out."""
+    code, out, calls, seen = _finish(capsys, native, can_start=False, removable=(True, ""))
+
+    assert code == 0
+    assert calls == []
+    assert seen == {"service_running": False}
+
+
+def test_autostart_that_still_starts_the_old_install_keeps_the_uv_copy(capsys, native):
+    why = "autostart does not start the native install yet (the running service is under a manual supervisor)"
+    code, out, _, _ = _finish(capsys, native, removable=(False, why))
 
     assert code == 0
     assert "Keep the uv copy" in out
     assert "manual supervisor" in out
-    assert "service install" in out
+    assert "service install" in out and "stops the running service first" in out
     assert "You can remove the old uv copy" not in out
 
 
-def test_a_probe_that_fails_reads_as_drift():
-    with patch(
-        "jacked.service.supervision_drift.supervision_drift", side_effect=RuntimeError("boom")
+def _removable(state, *, drift=None, running=True, generation=None):
+    inspection = AutostartInspection(state=state, generation=generation)
+    with patch("jacked.service.platform.inspect_autostart", return_value=inspection), patch(
+        "jacked.service.supervision_drift.supervision_drift", return_value=drift
     ):
-        assert cli_ops._autostart_drift() == "autostart could not be checked"
+        return mf.uv_copy_removable(service_running=running)
+
+
+def test_only_no_autostart_or_supervising_autostart_frees_the_uv_copy():
+    assert _removable(AutostartState.ABSENT, running=False) == (True, "")
+    assert _removable(AutostartState.OWNED_ENABLED) == (True, "")
+    for state in (
+        AutostartState.UNKNOWN, AutostartState.LEGACY, AutostartState.DUPLICATE,
+        AutostartState.FOREIGN, AutostartState.OWNED_DISABLED,
+    ):
+        assert _removable(state)[0] is False, state
+    assert _removable(AutostartState.OWNED_ENABLED, drift="manual supervisor")[0] is False
+    # supervision_drift cannot compare without a live service; that is not proof.
+    assert _removable(AutostartState.OWNED_ENABLED, running=False)[0] is False
+
+
+def test_a_probe_that_fails_keeps_the_uv_copy():
+    with patch("jacked.service.platform.inspect_autostart", side_effect=RuntimeError("boom")):
+        assert mf.uv_copy_removable(service_running=True) == (
+            False, "autostart could not be checked (RuntimeError)"
+        )
+
+
+def test_the_windows_setup_branch_hands_its_installed_jacked_to_the_finish(tmp_path):
+    """The call that issue item 2 depends on: Setup, then finish with the installed launcher."""
+    setup = tmp_path / "Jacked-Setup.exe"
+    setup.write_bytes(b"")
+    root = tmp_path / "Jacked"
+    finished = []
+    with patch.object(cli_ops, "current_platform_tag", return_value="windows-x64"), patch.object(
+        cli_ops, "get_latest_github_release", return_value=SimpleNamespace(version="0.118.0")
+    ), patch.object(cli_ops, "_resolve_installer_release", return_value=None), patch.object(
+        cli_ops, "download_verified_asset", return_value=setup
+    ), patch.object(
+        cli_ops.subprocess, "run", return_value=SimpleNamespace(returncode=0)
+    ), patch.object(cli_ops, "windows_install_root", return_value=root), patch.object(
+        cli_ops, "finish_migration", side_effect=lambda cmd: finished.append(cmd) or 0
+    ):
+        assert cli_ops.run_cli_migrate_to_native() == 0
+
+    assert finished == [[str(root / "bin" / "jacked.exe")]]
+
+
+def test_shown_quotes_only_the_program():
+    assert mf.shown([str(Path("a b") / "jacked.exe"), "-I"]).startswith('"a b')

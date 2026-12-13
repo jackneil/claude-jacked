@@ -39,7 +39,7 @@ STATE_PATH_NAME = "jacked-statusline.json"
 STATE_VERSION = 1
 
 # Substring that marks a statusLine command as jacked-managed. Both the
-# current form ("<python>" -m jacked.statusline) and any future wrapper
+# current form ("<python>" -I -m jacked.statusline) and any future wrapper
 # must keep it, or uninstall would strand the entry.
 COMMAND_MARKER = "-m jacked.statusline"
 

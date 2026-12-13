@@ -19,6 +19,7 @@ from jacked.native_update.bundle import (
     native_asset_name,
 )
 from jacked.native_update.engine import apply_native_update
+from jacked.native_update.migrate_finish import finish_migration, windows_install_root
 from jacked.native_update.migrate import detect_shadowed_legacy_install
 from jacked.native_update.releases import download_verified_asset, get_latest_github_release, validate_download_url
 from jacked.native_update.verify import safe_extract_tar_gz, safe_extract_zip
@@ -119,7 +120,7 @@ def run_cli_migrate_to_native() -> int:
     db_path = CLAUDE_DIR / "jacked.db"
     console.print(f"[dim]Preserving existing state and accounts at {db_path}[/dim]")
 
-    native_cli: Path | None = None
+    native_cmd: list[str] | None = None  # how to run the native jacked once it is installed
     with tempfile.TemporaryDirectory(prefix="jacked-migrate-") as tmp:
         downloaded = download_verified_asset(setup_rel, Path(tmp))
         if downloaded.name.endswith(".exe"):
@@ -127,9 +128,9 @@ def run_cli_migrate_to_native() -> int:
             if proc.returncode != 0:
                 console.print(f"[red]Installer failed with exit {proc.returncode}[/red]")
                 return 1
-            native_cli = _windows_install_root() / "bin" / "jacked.exe"
+            native_cmd = [str(windows_install_root() / "bin" / "jacked.exe")]
         elif downloaded.name.endswith(".zip"):
-            install_root = _windows_install_root()
+            install_root = windows_install_root()
             ver_dir = install_root / "versions" / release.version
             shutil.rmtree(ver_dir, ignore_errors=True)
             safe_extract_zip(downloaded, ver_dir)
@@ -162,7 +163,7 @@ def run_cli_migrate_to_native() -> int:
             if inst_proc.returncode != 0:
                 console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
                 return 1
-            native_cli = cli_exe
+            native_cmd = cmd[:-2]  # the program that ran "install --force"
         elif downloaded.name.endswith(".tar.gz"):
             install_root = Path.home() / ".local" / "share" / "jacked"
             ver_dir = install_root / "versions" / release.version
@@ -197,7 +198,7 @@ def run_cli_migrate_to_native() -> int:
             if inst_proc.returncode != 0:
                 console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
                 return 1
-            native_cli = dst_cli
+            native_cmd = [str(dst_cli)]
         elif downloaded.name.endswith(".dmg"):
             apps = Path("/Applications")
             target_apps = apps if os.access(apps, os.W_OK) else (Path.home() / "Applications")
@@ -225,79 +226,12 @@ def run_cli_migrate_to_native() -> int:
             if inst_proc.returncode != 0:
                 console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
                 return 1
+            native_cmd = [str(native_cli)]
 
-    if native_cli is None:
+    if native_cmd is None:
         console.print(f"[red]The release asset {downloaded.name} is not an installer this OS can run.[/red]")
         return 1
-    return finish_migration(native_cli)
-
-
-def _windows_install_root() -> Path:
-    """The per-user install folder of the Windows bundle (Setup's ``DefaultDirName``)."""
-    local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(local_app) / "Jacked"
-
-
-def finish_migration(native_cli: Path) -> int:
-    """Bring the native service up, then say whether the uv copy can go (#427).
-
-    The native ``install --force`` stops the service the uv copy ran. Where it
-    cannot register autostart (Task Scheduler refuses on a locked-down
-    Windows box) nothing starts the native one, so restart it here and fail
-    loudly when that does not work. Autostart that still starts the old
-    install means the uv copy must stay: removing it would leave nothing to
-    start at the next login.
-    """
-    console.print("[dim]Starting the native service...[/dim]")
-    try:
-        restart = subprocess.run(
-            [str(native_cli), "service", "restart"],
-            cwd=str(Path.home()),
-            check=False,
-            timeout=_SERVICE_RESTART_TIMEOUT_S,
-        )
-        restarted = restart.returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        restarted = False
-    if not restarted:
-        console.print("[red]Native install done, but the native service did not start.[/red]")
-        console.print(f'Run: "{native_cli}" service restart')
-        return 1
-
-    drift = _autostart_drift()
-    console.print("[green]Native installation complete; the service runs from the native install.[/green]")
-    if drift:
-        console.print(
-            f"[yellow]Autostart does not start the native install yet ({drift}). "
-            "Keep the uv copy for now: removing it leaves nothing to start jacked at login.[/yellow]"
-        )
-        console.print(
-            f'Repair autostart with: "{native_cli}" service install   '
-            "then: uv tool uninstall claude-jacked"
-        )
-        return 0
-    console.print(
-        "[dim]You can remove the old uv copy after restarting your shell: "
-        "uv tool uninstall claude-jacked[/dim]"
-    )
-    return 0
-
-
-_SERVICE_RESTART_TIMEOUT_S = 180
-
-
-def _autostart_drift() -> str | None:
-    """Why autostart does not supervise the running service, or None.
-
-    A probe that fails reads as drift: keeping the uv copy one more time is
-    cheap, and losing autostart is not.
-    """
-    try:
-        from jacked.service.supervision_drift import supervision_drift
-
-        return supervision_drift()
-    except Exception:  # noqa: BLE001 - any probe failure is "not proven"
-        return "autostart could not be checked"
+    return finish_migration(native_cmd)
 
 
 def _resolve_installer_release(plat: str, installer_name: str):

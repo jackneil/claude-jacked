@@ -13,7 +13,7 @@ gateway, never the user's own /model choice (see _served_segment). It is
 absent on every normally-served session, and it clears itself the moment the
 user switches models deliberately.
 
-The installer registers it as `"<abs-python>" -m jacked.statusline` with
+The installer registers it as `"<abs-python>" -I -m jacked.statusline` with
 the absolute interpreter path resolved at install time (never a bare
 `python`/`python3` name -- name resolution is the cross-platform failure
 mode this design avoids).
