@@ -2737,23 +2737,7 @@ def _jacked_home() -> Path:
     return Path(_os.getenv("JACKED_HOME") or Path.home())
 
 
-def _build_hook_command(hook_name: str) -> str:
-    """Build the settings.json command for a jacked hook.
-
-    Prefers the `jacked _hook <name>` shim (upgrade-safe via uv's stable
-    binary path). Falls back to `{python} -m jacked _hook <name>` when
-    `jacked` isn't on PATH (dev/editable installs). Never writes a bare
-    site-packages path — that's the stale-path bug this exists to fix.
-    """
-    from jacked.findbin import find_bin
-
-    jacked_bin = find_bin("jacked")
-    if jacked_bin:
-        return f'"{jacked_bin}" _hook {hook_name}'
-
-    # Fallback for dev/editable without the shim on PATH.
-    python_exe = sys.executable or shutil.which("python3") or shutil.which("python")
-    return f'"{python_exe}" -m jacked _hook {hook_name}'
+from jacked.hook_command import build_hook_command as _build_hook_command  # noqa: E402,F401
 
 
 def _snapshot_settings(settings_path: Path) -> Path | None:

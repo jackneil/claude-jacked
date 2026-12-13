@@ -88,6 +88,28 @@ class TestBuildHookCommand:
         assert "_hook security_gatekeeper" in cmd
 
     @patch("jacked.findbin.find_bin")
+    def test_native_bundle_uses_its_own_cli_over_an_earlier_path_hit(self, mock_find, tmp_path):
+        """#427: a uv copy earlier on PATH must not win in a native install.
+
+        The migration tells the user to uninstall that copy, which would
+        then break every hook.
+        """
+        from types import SimpleNamespace
+
+        from jacked.cli import _build_hook_command
+
+        own = tmp_path / "Jacked" / "bin" / "jacked.exe"
+        own.parent.mkdir(parents=True)
+        own.write_bytes(b"")
+        mock_find.return_value = "/home/u/.local/bin/jacked"
+        with patch(
+            "jacked.native_update.bundle.detect_native_bundle",
+            return_value=SimpleNamespace(cli_bin=own),
+        ):
+            cmd = _build_hook_command("session_start")
+        assert cmd == f'"{own}" _hook session_start'
+
+    @patch("jacked.findbin.find_bin")
     def test_falls_back_to_python_m_when_jacked_missing(self, mock_find):
         from jacked.cli import _build_hook_command
 

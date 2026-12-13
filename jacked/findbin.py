@@ -413,6 +413,10 @@ def find_on_path(name: str) -> str | None:
 
     On Windows a hit that ``shutil.which`` found only in the current folder
     is skipped (see ``_is_unlisted_cwd_hit``). A path-shaped name returns None.
+
+    The hit is always absolute. A relative PATH entry such as ``.`` makes
+    ``shutil.which`` answer ``.\\jacked.EXE``, and callers persist the answer
+    (hook commands in settings.json) for processes that run in other folders.
     """
     if not _is_bare_name(name):
         return None
@@ -420,7 +424,9 @@ def find_on_path(name: str) -> str | None:
     if found and _is_unlisted_cwd_hit(found):
         logger.debug("find_bin: skipped a %s in the current folder, which is not on PATH", name)
         found = _which_on_path(name)
-    return found or None
+    if not found:
+        return None
+    return found if os.path.isabs(found) else os.path.abspath(found)
 
 
 def fallback_candidates(name: str, *, home: str | None = None) -> list[str]:

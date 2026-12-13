@@ -702,6 +702,21 @@ def test_windows_keeps_a_cwd_hit_when_the_cwd_is_on_path(win_repo, tmp_path, mon
     assert find_bin("git", home=str(tmp_path / "home")) == str(repo / "git.cmd")
 
 
+def test_a_relative_path_entry_still_gives_an_absolute_path(win_repo, tmp_path, monkeypatch):
+    """A '.' PATH entry lists the cwd, so its hit stays, but as an absolute path (#427).
+
+    `jacked install` writes this into settings.json, and hooks run from another
+    folder: a relative '.\\jacked.EXE' broke every hook on a migrated machine.
+    """
+    import jacked.findbin as fb
+
+    repo, bindir = win_repo
+    monkeypatch.setenv("PATH", os.pathsep.join([os.curdir, str(bindir)]))
+    monkeypatch.setattr(fb.shutil, "which", lambda name, *a, **k: os.path.join(os.curdir, "git.cmd"))
+
+    assert find_bin("git", home=str(tmp_path / "home")) == str(repo / "git.cmd")
+
+
 def test_posix_keeps_a_cwd_hit(win_repo, tmp_path, monkeypatch):
     """POSIX which never searches the cwd unless PATH names it, so a hit stays."""
     import jacked.findbin as fb

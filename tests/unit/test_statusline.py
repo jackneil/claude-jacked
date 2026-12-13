@@ -767,7 +767,9 @@ def test_build_command_is_an_absolute_quoted_module_invocation():
     command = statusline_setup.build_command()
     assert command.startswith('"')
     assert sys.executable in command
-    assert command.endswith('" -m jacked.statusline')
+    # -I: run from a claude-jacked checkout, the statusline must not import
+    # the checkout's jacked/ in place of the installed one (#427, #392).
+    assert command.endswith('" -I -m jacked.statusline')
     assert statusline_setup.is_ours(command)
 
 
