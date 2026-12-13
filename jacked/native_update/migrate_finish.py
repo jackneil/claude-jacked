@@ -33,11 +33,7 @@ SERVICE_RESTART_TIMEOUT_S = 420
 
 
 def windows_install_root() -> Path:
-    """The folder the Windows installer used: its registry record, else Setup's default.
-
-    >>> windows_install_root().name
-    'Jacked'
-    """
+    """The folder the Windows installer used: its registry record, else Setup's default."""
     try:
         import winreg
 
@@ -46,21 +42,33 @@ def windows_install_root() -> Path:
             location, _ = winreg.QueryValueEx(handle, "InstallLocation")
         if location:
             return Path(location)
-    except (ImportError, OSError):
-        pass
+    except (ImportError, OSError) as exc:  # no winreg off Windows; no key before a Setup install
+        logger.debug("no Jacked install record in the registry (%s)", type(exc).__name__)
     local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     return Path(local_app) / "Jacked"
 
 
-def shown(native_cmd: list[str]) -> str:
-    """The native command as the user would type it.
+def shown(native_cmd: list[str], *, platform: str | None = None) -> str:
+    """The native command as the user would type it in the shell they have.
 
-    >>> shown(["C:/J/bin/jacked.exe"])
-    '"C:/J/bin/jacked.exe"'
-    >>> shown(["/rt/python3", "-I", "-m", "jacked"])
+    PowerShell, the default Windows 11 shell, reads a line that starts with a
+    quoted string as an expression ("Unexpected token 'service'"). So on
+    Windows a path without spaces stays bare (cmd.exe and PowerShell both run
+    it), and one with spaces gets PowerShell's call operator.
+
+    >>> shown(["C:/J/bin/jacked.exe", "service", "install"], platform="win32")
+    'C:/J/bin/jacked.exe service install'
+    >>> shown(["C:/Users/A B/J/bin/jacked.exe"], platform="win32")
+    '& "C:/Users/A B/J/bin/jacked.exe"'
+    >>> shown(["/rt/python3", "-I", "-m", "jacked"], platform="linux")
     '"/rt/python3" -I -m jacked'
     """
-    return " ".join([f'"{native_cmd[0]}"', *native_cmd[1:]])
+    program = native_cmd[0]
+    if (sys.platform if platform is None else platform) == "win32":
+        head = f'& "{program}"' if " " in program else program
+    else:
+        head = f'"{program}"'
+    return " ".join([head, *native_cmd[1:]])
 
 
 def finish_migration(native_cmd: list[str]) -> int:
@@ -90,14 +98,22 @@ def finish_migration(native_cmd: list[str]) -> int:
         f"[yellow]Keep the uv copy for now: {why}. Removing it can leave nothing "
         "to start jacked at login.[/yellow]"
     )
+    if not running:
+        # `service install` refuses where no service can run, so it is no fix here.
+        console.print(
+            "Remove the uv copy only after `jacked service status` shows autostart "
+            "supervising the native install."
+        )
+        return 0
     rights = (
         " from an elevated prompt (it needs Task Scheduler rights)"
         if sys.platform == "win32" else ""
     )
     console.print(
-        f"To move autostart to the native install, run {shown(native_cmd)} service install"
-        f"{rights}. It stops the running service first. Remove the uv copy only after "
-        "`jacked service status` shows autostart supervising the native install."
+        f"To move autostart to the native install, run {shown([*native_cmd, 'service', 'install'])}"
+        f"{rights}. It stops the running service first; if it is refused, bring the "
+        f"service back with {shown([*native_cmd, 'service', 'restart'])}. Remove the uv copy "
+        "only after `jacked service status` shows autostart supervising the native install."
     )
     return 0
 
@@ -123,11 +139,12 @@ def _restart_native_service(native_cmd: list[str]) -> int | None:
     if not program.is_file():
         console.print(
             f"[red]Native install done, but the native jacked is not at {program}.[/red] "
-            "Run `jacked service restart` from the folder the installer used."
+            "Run `service restart` with the jacked.exe in the folder the installer used, "
+            "by its full path: a bare `jacked` can still be the uv copy."
         )
         return 1
     console.print("[dim]Starting the native service...[/dim]")
-    retry = f"{shown(native_cmd)} service restart"
+    retry = shown([*native_cmd, "service", "restart"])
     try:
         # A neutral folder: a checkout's jacked/ in the cwd never shadows the install (#392).
         result = subprocess.run(
@@ -139,7 +156,7 @@ def _restart_native_service(native_cmd: list[str]) -> int | None:
     except subprocess.TimeoutExpired:
         console.print(
             f"[yellow]The native service is still starting after {SERVICE_RESTART_TIMEOUT_S} s.[/yellow] "
-            f"Check it with {shown(native_cmd)} service status before you run {retry}."
+            f"Check it with {shown([*native_cmd, 'service', 'status'])} before you run {retry}."
         )
         return 1
     except OSError as exc:
@@ -172,7 +189,8 @@ def uv_copy_removable(*, service_running: bool) -> tuple[bool, str]:
         if inspection.state is AutostartState.ABSENT:
             return True, ""
         if inspection.state is not AutostartState.OWNED_ENABLED:
-            return False, f"autostart is {inspection.state.value}"
+            reason = f": {inspection.reason}" if inspection.reason else ""
+            return False, f"autostart is {inspection.state.value}{reason}"
         if not service_running:
             return False, "no service runs here to compare autostart with"
         drift = supervision_drift(inspection=inspection)

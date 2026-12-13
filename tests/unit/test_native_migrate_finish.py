@@ -43,9 +43,14 @@ def _finish(capsys, native_cmd, *, run=None, removable=(True, ""), can_start=Tru
         seen["service_running"] = service_running
         return removable
 
+    gate = (
+        patch.object(mf, "_service_can_start_here", return_value=can_start)
+        if can_start is not None
+        else patch("jacked.cli._is_headless", return_value=True)  # the real check, headless
+    )
     with patch.object(mf.subprocess, "run", fake_run), patch.object(
         mf, "uv_copy_removable", fake_removable
-    ), patch.object(mf, "_service_can_start_here", return_value=can_start):
+    ), gate:
         code = mf.finish_migration(native_cmd)
     # Rich wraps at the console width; compare the words, not the line breaks.
     return code, " ".join(capsys.readouterr().out.split()), calls, seen
@@ -80,12 +85,19 @@ def test_a_missing_native_jacked_is_named_and_not_run(capsys, tmp_path):
 
 
 def test_where_no_service_can_run_it_restarts_nothing_and_still_succeeds(capsys, native):
-    """Headless Linux: install skips the tray on purpose, so a restart only times out."""
-    code, out, calls, seen = _finish(capsys, native, can_start=False, removable=(True, ""))
+    """Headless Linux: install skips the tray on purpose, so a restart only times out.
+
+    Driven through jacked.cli's own display check, not a mocked seam.
+    """
+    why = "no service runs here to compare autostart with"
+    code, out, calls, seen = _finish(capsys, native, can_start=None, removable=(False, why))
 
     assert code == 0
     assert calls == []
     assert seen == {"service_running": False}
+    assert "Keep the uv copy" in out
+    # service install refuses where no service can run, so it is not offered here.
+    assert "service install" not in out
 
 
 def test_autostart_that_still_starts_the_old_install_keeps_the_uv_copy(capsys, native):
@@ -96,6 +108,7 @@ def test_autostart_that_still_starts_the_old_install_keeps_the_uv_copy(capsys, n
     assert "Keep the uv copy" in out
     assert "manual supervisor" in out
     assert "service install" in out and "stops the running service first" in out
+    assert "if it is refused" in out and "service restart" in out
     assert "You can remove the old uv copy" not in out
 
 
@@ -147,5 +160,27 @@ def test_the_windows_setup_branch_hands_its_installed_jacked_to_the_finish(tmp_p
     assert finished == [[str(root / "bin" / "jacked.exe")]]
 
 
-def test_shown_quotes_only_the_program():
-    assert mf.shown([str(Path("a b") / "jacked.exe"), "-I"]).startswith('"a b')
+def test_the_install_folder_comes_from_the_installer_record(monkeypatch, tmp_path):
+    """Inno reuses an earlier install folder, so the record beats the default."""
+    import sys
+    from contextlib import contextmanager
+
+    record = {}
+
+    @contextmanager
+    def open_key(_hive, _key):
+        if "location" not in record:
+            raise FileNotFoundError
+        yield None
+
+    fake = SimpleNamespace(
+        HKEY_CURRENT_USER=object(),
+        OpenKey=open_key,
+        QueryValueEx=lambda _h, _name: (record["location"], 1),
+    )
+    monkeypatch.setitem(sys.modules, "winreg", fake)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+
+    assert mf.windows_install_root() == tmp_path / "Local" / "Jacked"
+    record["location"] = str(tmp_path / "Custom" / "Jacked") + "\\"
+    assert mf.windows_install_root() == Path(record["location"])
