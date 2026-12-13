@@ -88,6 +88,46 @@ async def _upgrade_run_cmd(cmd: list[str]) -> None:
         )
 
 
+def package_landed() -> str | None:
+    """The newer claude-jacked version on disk, or None when nothing newer landed.
+
+    ``uv tool upgrade`` installs into the tool venv first and copies the
+    launchers last. On Windows any running ``jacked.exe`` (another session's
+    ``jacked tests run``, a hook) locks ``~/.local/bin/jacked.exe``, so uv
+    exits 1 after the new version is already installed (#426). The old
+    launcher is a trampoline into the same venv, so the new version is what
+    runs. This asks the installed metadata, never uv's error text.
+    """
+    import importlib
+
+    import jacked
+    from jacked import upgrade_guard
+
+    importlib.invalidate_caches()
+    on_disk = upgrade_guard.installed_version()
+    return on_disk if upgrade_guard.is_older(jacked.__version__, on_disk) else None
+
+
+async def run_package_step(run_cmd, cmd: list[str]) -> None:
+    """Run the package step through ``run_cmd``; go on when the package landed anyway.
+
+    ``run_cmd`` is the caller's step runner, passed at call time so a test
+    that replaces the runner on the route module still reaches this step.
+    A failure that installed nothing still raises.
+    """
+    try:
+        await run_cmd(cmd)
+    except UpgradeStepError:
+        landed = await asyncio.to_thread(package_landed)
+        if not landed:
+            raise
+        logger.warning(
+            "Upgrade step %s exited non-zero, but claude-jacked %s is installed; "
+            "continuing. A running jacked.exe that locks the launcher is the usual cause.",
+            step_label(cmd), landed,
+        )
+
+
 async def _stop_child(proc) -> None:
     """Terminate a child and wait for it, escalating to kill after 5 s.
 
