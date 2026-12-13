@@ -32,6 +32,7 @@ from jacked.antigravity_cli import antigravity_group
 from jacked.provider_cli import grok_group, provider_db as _codex_db
 from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnreadable
 from jacked.memory.settings_io import read_settings as _read_settings_strict
+from jacked.hook_command import build_hook_command as _build_hook_command
 from jacked.hook_entries import is_managed_hook_path as _is_jacked_managed_hook_path
 from jacked.service import REPLACEMENT_READY_TIMEOUT
 from jacked import __version__ as _JACKED_VERSION, retired_integrity  # the files of the retired settings integrity check (#99i)
@@ -2737,25 +2738,6 @@ def _jacked_home() -> Path:
     return Path(_os.getenv("JACKED_HOME") or Path.home())
 
 
-def _build_hook_command(hook_name: str) -> str:
-    """Build the settings.json command for a jacked hook.
-
-    Prefers the `jacked _hook <name>` shim (upgrade-safe via uv's stable
-    binary path). Falls back to `{python} -m jacked _hook <name>` when
-    `jacked` isn't on PATH (dev/editable installs). Never writes a bare
-    site-packages path — that's the stale-path bug this exists to fix.
-    """
-    from jacked.findbin import find_bin
-
-    jacked_bin = find_bin("jacked")
-    if jacked_bin:
-        return f'"{jacked_bin}" _hook {hook_name}'
-
-    # Fallback for dev/editable without the shim on PATH.
-    python_exe = sys.executable or shutil.which("python3") or shutil.which("python")
-    return f'"{python_exe}" -m jacked _hook {hook_name}'
-
-
 def _snapshot_settings(settings_path: Path) -> Path | None:
     """Copy settings.json to a timestamped backup. Returns backup path or None.
 
@@ -4993,7 +4975,7 @@ def _run_install(
     # (upgrade parity; install never enables the feature itself).
     _rewire_memory_hooks_on_install(home, existing, settings_path)
 
-    # Statusline: ON by default. Registers `"<abs-python>" -m jacked.statusline`
+    # Statusline: ON by default. Registers `"<abs-python>" -I -m jacked.statusline`
     # under statusLine, migrating a stale jacked-owned command in place. Never
     # replaces a foreign statusLine and never overrides an explicit disable
     # (dashboard toggle / `jacked statusline disable`).

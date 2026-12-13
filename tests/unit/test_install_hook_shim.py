@@ -1,6 +1,7 @@
 """Tests for install writing _hook shim form and settings backup."""
 
 import json
+import os
 from unittest.mock import patch
 
 
@@ -86,6 +87,61 @@ class TestBuildHookCommand:
         cmd = _build_hook_command("security_gatekeeper")
         assert "/fake/bin/jacked" in cmd
         assert "_hook security_gatekeeper" in cmd
+
+    @patch("jacked.findbin.find_bin")
+    def test_native_bundle_uses_its_own_cli_over_an_earlier_path_hit(self, mock_find, tmp_path):
+        """#427: a uv copy earlier on PATH must not win in a native install.
+
+        The migration tells the user to uninstall that copy, which would
+        then break every hook.
+        """
+        from types import SimpleNamespace
+
+        from jacked.cli import _build_hook_command
+
+        own = tmp_path / "Jacked" / "bin" / "jacked.exe"
+        own.parent.mkdir(parents=True)
+        own.write_bytes(b"")
+        mock_find.return_value = "/home/u/.local/bin/jacked"
+        bundle = SimpleNamespace(
+            platform="windows-x64", cli_bin=own, install_root=tmp_path / "Jacked",
+            python_exe=tmp_path / "rt" / "python.exe",
+        )
+        with patch("jacked.native_update.bundle.detect_native_bundle", return_value=bundle):
+            cmd = _build_hook_command("session_start")
+        assert cmd == f'"{own}" _hook session_start'
+
+    def test_linux_bundle_writes_the_current_link_not_a_version_folder(self, tmp_path):
+        """The updater prunes all but two versions; a hook a live session holds must survive."""
+        from types import SimpleNamespace
+
+        from jacked.cli import _build_hook_command
+
+        root = tmp_path / "share" / "jacked"
+        versioned = root / "versions" / "0.118.0" / "bin" / "jacked"
+        stable = root / "current" / "bin" / "jacked"
+        for exe in (versioned, stable):
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"")
+        bundle = SimpleNamespace(
+            platform="linux-x64", cli_bin=versioned, install_root=root,
+            python_exe=root / "versions" / "0.118.0" / "runtime" / "bin" / "python3",
+        )
+        with patch("jacked.native_update.bundle.detect_native_bundle", return_value=bundle):
+            cmd = _build_hook_command("session_start")
+        assert cmd == f'"{stable}" _hook session_start'
+
+    @patch("jacked.findbin.find_bin", return_value=None)
+    def test_the_python_fallback_is_absolute_and_isolated(self, _find, monkeypatch, tmp_path):
+        """No sys.executable and a relative which() answer must still persist an absolute path."""
+        import jacked.hook_command as hc
+        from jacked.cli import _build_hook_command
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(hc.sys, "executable", "")
+        monkeypatch.setattr(hc.shutil, "which", lambda name: os.path.join(os.curdir, "python3"))
+        cmd = _build_hook_command("session_start")
+        assert cmd == f'"{tmp_path / "python3"}" -I -m jacked _hook session_start'
 
     @patch("jacked.findbin.find_bin")
     def test_falls_back_to_python_m_when_jacked_missing(self, mock_find):

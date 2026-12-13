@@ -5,7 +5,7 @@ the dashboard Features toggle, so the registered command can never drift
 between surfaces (the memory-vault setup module is the precedent).
 
 Design contracts:
-- The registered command is `"<abs-python>" -m jacked.statusline` with
+- The registered command is `"<abs-python>" -I -m jacked.statusline` with
   the absolute path of the interpreter running this code. Never a bare
   `python`/`python3`/`py` name: the statusline spawns through the OS
   shell, and name resolution is exactly what breaks across machines.
@@ -39,7 +39,7 @@ STATE_PATH_NAME = "jacked-statusline.json"
 STATE_VERSION = 1
 
 # Substring that marks a statusLine command as jacked-managed. Both the
-# current form ("<python>" -m jacked.statusline) and any future wrapper
+# current form ("<python>" -I -m jacked.statusline) and any future wrapper
 # must keep it, or uninstall would strand the entry.
 COMMAND_MARKER = "-m jacked.statusline"
 
@@ -66,8 +66,12 @@ def build_command() -> str:
     `sys.executable` is the uv tool venv's interpreter (or the dev venv's),
     already absolute on every platform. Quoting with plain double quotes is
     correct for both POSIX `sh -c` and Windows `cmd /c` spawns.
+
+    ``-I``: Claude Code runs the statusline with the session folder as its
+    cwd, and in a claude-jacked checkout a plain ``-m`` imports that
+    checkout's ``jacked/`` in place of the installed package (#392, #427).
     """
-    return f'"{sys.executable}" -m jacked.statusline'
+    return f'"{sys.executable}" -I -m jacked.statusline'
 
 
 def is_ours(command: object) -> bool:

@@ -19,6 +19,7 @@ from jacked.native_update.bundle import (
     native_asset_name,
 )
 from jacked.native_update.engine import apply_native_update
+from jacked.native_update.migrate_finish import finish_migration, windows_install_root
 from jacked.native_update.migrate import detect_shadowed_legacy_install
 from jacked.native_update.releases import download_verified_asset, get_latest_github_release, validate_download_url
 from jacked.native_update.verify import safe_extract_tar_gz, safe_extract_zip
@@ -119,6 +120,7 @@ def run_cli_migrate_to_native() -> int:
     db_path = CLAUDE_DIR / "jacked.db"
     console.print(f"[dim]Preserving existing state and accounts at {db_path}[/dim]")
 
+    native_cmd: list[str] | None = None  # how to run the native jacked once it is installed
     with tempfile.TemporaryDirectory(prefix="jacked-migrate-") as tmp:
         downloaded = download_verified_asset(setup_rel, Path(tmp))
         if downloaded.name.endswith(".exe"):
@@ -126,9 +128,9 @@ def run_cli_migrate_to_native() -> int:
             if proc.returncode != 0:
                 console.print(f"[red]Installer failed with exit {proc.returncode}[/red]")
                 return 1
+            native_cmd = [str(windows_install_root() / "bin" / "jacked.exe")]
         elif downloaded.name.endswith(".zip"):
-            local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-            install_root = Path(local_app) / "Jacked"
+            install_root = windows_install_root()
             ver_dir = install_root / "versions" / release.version
             shutil.rmtree(ver_dir, ignore_errors=True)
             safe_extract_zip(downloaded, ver_dir)
@@ -161,6 +163,7 @@ def run_cli_migrate_to_native() -> int:
             if inst_proc.returncode != 0:
                 console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
                 return 1
+            native_cmd = cmd[:-2]  # the program that ran "install --force"
         elif downloaded.name.endswith(".tar.gz"):
             install_root = Path.home() / ".local" / "share" / "jacked"
             ver_dir = install_root / "versions" / release.version
@@ -195,6 +198,7 @@ def run_cli_migrate_to_native() -> int:
             if inst_proc.returncode != 0:
                 console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
                 return 1
+            native_cmd = [str(dst_cli)]
         elif downloaded.name.endswith(".dmg"):
             apps = Path("/Applications")
             target_apps = apps if os.access(apps, os.W_OK) else (Path.home() / "Applications")
@@ -217,14 +221,17 @@ def run_cli_migrate_to_native() -> int:
             ok_link, link_msg = ensure_macos_cli_symlink(live, replace_existing=True)
             if not ok_link:
                 console.print(f"[yellow]CLI symlink warning: {link_msg}[/yellow]")
-            inst_proc = subprocess.run([str(live / "Contents" / "MacOS" / "jacked"), "install", "--force"], check=False)
+            native_cli = live / "Contents" / "MacOS" / "jacked"
+            inst_proc = subprocess.run([str(native_cli), "install", "--force"], check=False)
             if inst_proc.returncode != 0:
                 console.print(f"[red]Native install step failed with exit {inst_proc.returncode}[/red]")
                 return 1
+            native_cmd = [str(native_cli)]
 
-    console.print("[green]Native installation complete.[/green]")
-    console.print("[dim]You can remove the old uv copy after restarting your shell: uv tool uninstall claude-jacked[/dim]")
-    return 0
+    if native_cmd is None:
+        console.print(f"[red]The release asset {downloaded.name} is not an installer this OS can run.[/red]")
+        return 1
+    return finish_migration(native_cmd)
 
 
 def _resolve_installer_release(plat: str, installer_name: str):
