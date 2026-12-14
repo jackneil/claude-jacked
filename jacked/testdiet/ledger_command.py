@@ -34,6 +34,7 @@ from jacked.testdiet.ledger import (
 )
 from jacked.testdiet.ledger_model import LedgerError, LedgerPlace, LinkError, Problem, is_run_folder, row_digest
 from jacked.testdiet.model import emit, error_text, one_line
+from jacked.testdiet.public_words import with_public
 
 #: What the line of a ledger that is not the committed one tells the user to do.
 _COMMIT = "ledger verify reads the committed ledger, so commit the ledger, then run ledger verify"
@@ -139,7 +140,7 @@ def baseline_command(path: Path) -> int:
         return 1
     value, place, folder = opened
     # It writes the evidence and the ledger, so first the full privacy check of the ledger and each proof patch.
-    machine = privacy.machine_values()
+    machine = with_public(privacy.machine_values(), place.top, value.get("base_tree"))
     private = (ledger_rows.privacy_problems(value, machine)
                + ledger_proofs.patch_privacy_problems(Path(place.ledger_dir), machine))
     if private:

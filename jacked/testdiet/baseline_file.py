@@ -26,11 +26,11 @@ import hashlib
 import json
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from jacked.atomic_io import atomic_write_bytes
-from jacked.testdiet import history, privacy, treefiles
+from jacked.testdiet import history, privacy, public_words, treefiles
 from jacked.testdiet.ledger_json import parse_object
 from jacked.testdiet.ledger_model import (
     LEDGER_WORDS,
@@ -79,14 +79,16 @@ def evidence_bytes(value: Mapping) -> bytes:
     return (json.dumps(value, indent=1, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
 
 
-def private_line(data: bytes, *, full: bool = False) -> str | None:
+def private_line(data: bytes, *, full: bool = False, public: frozenset[str] = frozenset()) -> str | None:
     """The line for evidence that holds a private value of this machine, else None.
 
     ``full`` is True for the writer and for verify on the recording machine:
     each private value of this machine. Else the home path and the host name
-    only (``privacy.check_values``).
+    only (``privacy.check_values``). ``public`` holds the host words that the
+    base tree publishes (``public_words.public_host_words``): they are not a hit.
     """
     machine = privacy.check_values(full)
+    machine = replace(machine, public=public) if public else machine
     if privacy.private_hits(data.decode("utf-8", "replace"), machine, allowed=_WORDS):
         return "the baseline evidence holds a private value of this machine"
     return None
@@ -127,8 +129,9 @@ def head_evidence(check: Check) -> tuple[dict | None, str]:
         # A file of the work tree that is not committed needs the commit; with no file, the writer runs first.
         here = (Path(check.place.ledger_dir) / EVIDENCE_NAME).is_file()
         return None, f"HEAD holds no {one_line(rel)}, the baseline evidence: {_COMMIT if here else _WRITE}"
+    public = public_words.public_host_words(top, ledger.get("base_tree"), privacy.machine_values().host)
     return evidence_fields(EvidenceBytes(data, _work_tree_bytes(Path(check.place.ledger_dir)), rel), ledger,
-                           full=check.full_privacy)
+                           full=check.full_privacy, public=public)
 
 
 @dataclass(frozen=True)
@@ -144,10 +147,11 @@ class EvidenceBytes:
     rel: str
 
 
-def evidence_fields(found: EvidenceBytes, ledger: Mapping, *, full: bool) -> tuple[dict | None, str]:
+def evidence_fields(found: EvidenceBytes, ledger: Mapping, *, full: bool,
+                    public: frozenset[str] = frozenset()) -> tuple[dict | None, str]:
     """The fields of the baseline from the evidence ``found``, or None and the reason, as one line. No git.
 
-    ``full`` is the full privacy check (``private_line``).
+    ``full`` is the full privacy check and ``public`` its public host words (``private_line``).
     """
     data, here, rel = found.data, found.here, found.rel
     try:
@@ -161,7 +165,7 @@ def evidence_fields(found: EvidenceBytes, ledger: Mapping, *, full: bool) -> tup
         return None, f"the ledger has no baseline_sha, the SHA-256 of the baseline evidence: {_WRITE}"
     if hashlib.sha256(data).hexdigest() != ledger.get("baseline_sha"):
         return None, f"the SHA-256 of {one_line(rel)} is not the baseline_sha of the ledger: {_WRITE}"
-    line = private_line(data, full=full)
+    line = private_line(data, full=full, public=public)
     return _fields(value, ledger) if line is None else (None, line)
 
 

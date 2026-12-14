@@ -39,6 +39,7 @@ from jacked.testdiet.idset import Sides
 from jacked.testdiet.ledger import parse_batches
 from jacked.testdiet.ledger_model import CUTS, Check, LedgerPlace, Problem
 from jacked.testdiet.model import error_text, one_line
+from jacked.testdiet.public_words import with_public
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,8 @@ def check_batch(sides: Sides, ledger: Mapping, batch: int,
     try:
         found += rule_problems(check, sides, batch, Path(place.top))
         # The full privacy check of every proof patch, on the machine that records them.
-        found += ledger_proofs.patch_privacy_problems(Path(place.ledger_dir), privacy.machine_values())
+        machine = with_public(privacy.machine_values(), place.top, ledger.get("base_tree"))
+        found += ledger_proofs.patch_privacy_problems(Path(place.ledger_dir), machine)
         found += _baseline_coverage(sides, batch, base)
         found += _dead_target_problems(sides, check, batch, base) + deleted_problems(sides, check, batch, base.get)
         found += renamegate.rename_problems(renamegate.GateRun(place, ledger, sides, batch), check.rows)

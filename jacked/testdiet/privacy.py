@@ -13,7 +13,7 @@ import getpass
 import logging
 import re
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -26,11 +26,17 @@ REDACTED = "(private value)"
 
 @dataclass(frozen=True)
 class Machine:
-    """The private values of one machine. An empty value is not looked for."""
+    """The private values of one machine. An empty value is not looked for.
+
+    ``public`` holds the host words (lowercase) that the repository already
+    publishes, so they are not a hit (``public_words.with_public``). It never
+    applies to the login or the home path.
+    """
 
     host: str
     login: str
     home: str
+    public: frozenset[str] = field(default_factory=frozenset)
 
 
 def _is_root(home: str) -> bool:
@@ -48,7 +54,7 @@ def _patterns(machine: Machine, allowed: frozenset[str]) -> list[tuple[str, re.P
             found.append((home, re.compile(re.escape(form), re.IGNORECASE)))
     host = machine.host
     for word in ([host, host.split(".", 1)[0]] if host else []):
-        if word and word.lower() not in allowed:
+        if word and word.lower() not in allowed and word.lower() not in machine.public:
             found.append((word, re.compile(_WORD_EDGE_BEFORE + re.escape(word) + _WORD_EDGE_AFTER, re.IGNORECASE)))
     login = machine.login
     if login:
@@ -79,6 +85,12 @@ def private_hits(text: str, machine: Machine, *, allowed: frozenset[str] = froze
     ([], [])
     >>> private_hits("see /srv/jack/x and jack@h", box)
     ['jack']
+
+    A host word in ``machine.public`` is not a hit either; the login and the home path still are:
+
+    >>> named = Machine(host="ppman", login="zed", home="/srv/zed", public=frozenset({"ppman"}))
+    >>> private_hits("ppman.service, mail zed@h", named), private_hits("ppman.service in /srv/zed", named)
+    (['zed'], ['/srv/zed', 'zed'])
     """
     hits: list[str] = []
     for value, pattern in _patterns(machine, allowed):

@@ -49,6 +49,7 @@ from jacked.testdiet.ledger_model import (
 from jacked.testdiet.ledger_rows import check_static
 from jacked.testdiet.loss import LossError, loss_report
 from jacked.testdiet.model import RunData, RunMeta, error_text, one_line
+from jacked.testdiet.public_words import with_public
 
 #: The folder of the common git directory that holds the candidate ledgers of ``/test-diet report``.
 CANDIDATES = "jacked-test-diet"
@@ -256,7 +257,8 @@ def report_command(ledger_path: Path, after: str | None, out: Path) -> int:
             return 1
         _check_out(out, place)
         inputs = _inputs(ledger, place, folder, after)
-        if private_fields(_values(inputs), privacy.check_values(True)):
+        if private_fields(_values(inputs), with_public(privacy.check_values(True), place.top,
+                                                       ledger.get("base_tree"))):
             raise _Refused("a value of the report (a run, a loss line or a file name) holds a private value of this "
                            "machine; the report is not written")
         _write(out, place, render_report(inputs).encode("utf-8"))
