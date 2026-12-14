@@ -50,6 +50,7 @@ from jacked.testdiet.ledger_model import (
     unknown_fields,
 )
 from jacked.testdiet.model import one_line
+from jacked.testdiet.public_words import check_machine
 
 #: The row fields that are text or null.
 _TEXT_FIELDS = (*EVIDENCE, "kind", "area", "dead_target", "keeper", "protected", "tier_runner", "tier_cadence",
@@ -364,7 +365,7 @@ def _privacy(check: Check) -> None:
     (``ids``, and verify on the recording machine); else the home path and
     the host name only (``privacy.check_values``).
     """
-    found = privacy_problems(check.ledger, privacy.check_values(check.full_privacy))
+    found = privacy_problems(check.ledger, check_machine(check))
     check.private += found
     check.problems += found
 

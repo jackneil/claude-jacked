@@ -43,6 +43,7 @@ from jacked.testdiet.ledger_model import (
 )
 from jacked.regular_file import NotRegularFileError
 from jacked.testdiet.model import error_text, one_line
+from jacked.testdiet.public_words import check_machine
 
 #: The proof of each kind of cut: the methods, and the results of each method.
 _CUT_PROOFS: dict[str, dict[str, dict[str, str]]] = {
@@ -94,7 +95,7 @@ def check_proofs(check: Check) -> None:
                              "the result")
         head = None if check.folder is None else (Path(check.place.top), check.folder)
         problem = patch_problem(check.place.ledger_dir, row["key"], proof,
-                                PatchWhere(head=head, machine=privacy.check_values(check.full_privacy)))
+                                PatchWhere(head=head, machine=check_machine(check)))
         if problem is not None:
             check.add(label, problem)
         _commits(check, label, row)

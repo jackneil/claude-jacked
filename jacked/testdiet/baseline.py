@@ -22,7 +22,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from jacked.testdiet import baseline_file, deadtarget, history, record, store
+from jacked.testdiet import baseline_file, deadtarget, history, privacy, public_words, record, store
 from jacked.testdiet.ledger_model import BASELINE_MARKS, CUTS, SHA256_RE, Check, LedgerError, has_text, is_hex
 from jacked.testdiet.model import RunMeta, TreeId, error_text, one_line
 
@@ -155,7 +155,8 @@ def write_evidence(where: EvidencePlace, value: dict, *, when_changed: bool = Fa
     sha = hashlib.sha256(data).hexdigest()
     if when_changed and value.get("baseline_sha") == sha and baseline_file.head_bytes(where.top, where.folder) == data:
         return False, None
-    line = baseline_file.private_line(data, full=True)
+    public = public_words.public_host_words(where.top, value.get("base_tree"), privacy.machine_values().host)
+    line = baseline_file.private_line(data, full=True, public=public)
     if line is not None:
         return False, line
     try:

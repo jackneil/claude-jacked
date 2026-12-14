@@ -48,6 +48,7 @@ from jacked.testdiet.ledger_model import (
     private_fields,
 )
 from jacked.testdiet.model import JUnitError, error_text, one_line
+from jacked.testdiet.public_words import with_public
 
 __all__ = ["Cobertura", "CoverageError", "CoverageSide", "CovdiffOptions", "Resolved", "compare", "coverage_block",
            "covdiff_command", "held_files", "left_out", "parse_cobertura", "resolve_cobertura"]
@@ -331,7 +332,7 @@ def covdiff_command(options: CovdiffOptions) -> int:
             print_problems([Problem(None, f"covdiff made a coverage block that ledger verify refuses ({shape[0]}); "
                                           "nothing is written")])
             return 1
-        if private_fields(block, privacy.check_values(True)):
+        if private_fields(block, with_public(privacy.check_values(True), place.top, value.get("base_tree"))):
             print_problems([Problem(None, "the coverage block holds a private value of this machine (a file name of a "
                                           "Cobertura file); nothing is written")])
             return 1
