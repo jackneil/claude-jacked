@@ -83,14 +83,18 @@ from jacked.statusline_common import (
     _round_pct,
     _sum_usage,
 )
-from jacked.statusline_hints import SWAP_PAUSED, pace_arrow, swap_pause_until
+from jacked.statusline_hints import (
+    SWAP_PAUSED,
+    pace_arrow,
+    swap_pause_until,
+    usage_source_signature,
+)
 from jacked.statusline_transcript import _cost_segment, _served_segment
 
 _USAGE_CACHE_VERSION = 2
 _WINDOW_SECONDS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
 _USAGE_FRESH_SECONDS = 2 * 3600
 _USAGE_MAX_AGE_SECONDS = 24 * 3600
-_USAGE_CACHE_BUCKET_SECONDS = 600
 
 
 def _home() -> str:
@@ -196,34 +200,6 @@ def _scoped_bucket(limits, model_name) -> "dict | None":
         if active is None and entry.get("is_active") is True:
             active = entry
     return active
-
-
-def _usage_source_signature(
-    stat_result,
-    email: str,
-    org_uuid: str,
-    model_name: str,
-    now: float,
-) -> dict:
-    """Revision key for the model-scoped usage segment.
-
-    Deliberately stats the database rather than digesting it: jacked.db
-    reaches tens of megabytes and hashing it on every refresh would cost
-    more than the query it is meant to avoid. Every jacked write bumps
-    mtime_ns, which is the revision signal that matters. The account and
-    the model are part of the key because switching either one changes
-    which number is correct, and the wall-clock bucket is part of it so a
-    cached segment cannot claim to be fresh forever.
-    """
-    return {
-        "mtime_ns": stat_result.st_mtime_ns,
-        "size": stat_result.st_size,
-        "device": stat_result.st_dev,
-        "inode": stat_result.st_ino,
-        "account": email + "\x00" + org_uuid,
-        "model": model_name,
-        "clock": int(now // _USAGE_CACHE_BUCKET_SECONDS),
-    }
 
 
 def _read_usage_cache(cache_path: str, source: dict) -> "tuple | None":
@@ -356,8 +332,8 @@ def _model_usage_segment(home: str, facts: dict, model_name: str, now: float) ->
     db_path = os.path.join(home, ".claude", "jacked.db")
     cache_path = os.path.join(home, ".claude", "statusline-usage.cache")
     try:
-        source = _usage_source_signature(
-            os.stat(db_path), email, org_uuid, model_name, now
+        source = usage_source_signature(
+            db_path, email + "\x00" + org_uuid, model_name, now
         )
     except (OSError, ValueError):
         return "", None

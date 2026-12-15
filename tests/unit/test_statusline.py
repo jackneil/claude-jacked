@@ -2875,6 +2875,32 @@ def test_a_cached_pause_drops_the_tag_the_moment_it_ends(home, monkeypatch):
     assert SWAP_PAUSED not in _render(payload, home, now=end + 1)
 
 
+def test_a_resume_the_running_service_writes_drops_the_tag_at_once(home):
+    """The service holds jacked.db open in WAL mode, so a Resume lands in
+    jacked.db-wal and the main file keeps its mtime until a checkpoint. A
+    cache keyed on the main file alone kept "[swap paused]" up for the rest
+    of its 600-second bucket after the user resumed."""
+    from jacked.web.database import Database
+
+    db = Database(str(home / ".claude" / "jacked.db"))
+    try:
+        acct = db.create_account(EMAIL, "not-a-real-token", 0, organization_uuid=ORG)
+        db.update_account(
+            acct["id"], cached_usage_raw=_raw(_weekly_scoped("Fable", 96)), usage_cached_at=FRESH_AT
+        )
+        db.set_setting("auto_swap_enabled", "true")
+        db.set_setting("auto_swap_paused_until", _iso(NOW + 1800))
+        _write_account(home, emailAddress=EMAIL, organizationUuid=ORG)
+        payload = {"model": {"display_name": "Fable 5"}}
+        assert SWAP_PAUSED in _render(payload, home)
+
+        db.set_setting("auto_swap_paused_until", "")  # what POST /swap-resume writes
+
+        assert SWAP_PAUSED not in _render(payload, home)
+    finally:
+        db.close()
+
+
 # --- safety and security contracts ----------------------------------------- #
 
 

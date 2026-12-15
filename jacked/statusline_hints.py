@@ -1,4 +1,4 @@
-"""Pace arrow and auto-swap pause hints for the Claude statusline.
+"""Pace arrow, auto-swap pause hint and usage cache key for the Claude statusline.
 
 Stdlib only, like the rest of the renderer (see jacked/statusline.py): it
 runs on every Claude Code refresh, so nothing heavy is imported here.
@@ -7,6 +7,7 @@ runs on every Claude Code refresh, so nothing heavy is imported here.
 from __future__ import annotations
 
 import math
+import os
 
 from jacked.statusline_common import DIM, RESET
 
@@ -15,6 +16,42 @@ PACE_UP = "↑"
 # into a 5-hour window, any usage at all "outpaces" the clock.
 PACE_MIN_ELAPSED = 0.05
 SWAP_PAUSED = f"{DIM}[swap paused]{RESET}"
+USAGE_CACHE_BUCKET_SECONDS = 600
+
+
+def _revision(path: str) -> "list | None":
+    """[mtime_ns, size] of *path*, or None when it cannot be read."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return [st.st_mtime_ns, st.st_size]
+
+
+def usage_source_signature(db_path: str, account: str, model_name: str, now: float) -> dict:
+    """Revision key for the cached model usage segment and pause end.
+
+    Stats the database rather than digesting it: jacked.db reaches tens of
+    megabytes, and hashing it on every refresh would cost more than the query
+    it saves. The database runs in WAL mode, so a jacked write lands in
+    ``jacked.db-wal`` and leaves the main file alone until a checkpoint: the
+    WAL's revision is part of the key, or a Resume would leave
+    "[swap paused]" up until the clock bucket rolled. The account and the
+    model are part of the key because switching either changes which number
+    is correct, and the clock bucket keeps a cached segment from claiming to
+    be fresh forever. Raises OSError when the database itself is missing.
+    """
+    st = os.stat(db_path)
+    return {
+        "mtime_ns": st.st_mtime_ns,
+        "size": st.st_size,
+        "device": st.st_dev,
+        "inode": st.st_ino,
+        "wal": _revision(db_path + "-wal"),
+        "account": account,
+        "model": model_name,
+        "clock": int(now // USAGE_CACHE_BUCKET_SECONDS),
+    }
 
 
 def _number(value) -> "float | None":
