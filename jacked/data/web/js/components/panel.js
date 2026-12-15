@@ -16,6 +16,8 @@
  */
 
 const PANEL_REFRESH_MS = 15000;
+const PANEL_WS_HEARTBEAT_MS = 60000;
+let _lastPanelLoadAt = 0;
 
 // Color theme. This webview is created inside the jacked process, so its
 // localStorage is a DIFFERENT store from the browser the dashboard runs in — a
@@ -109,8 +111,8 @@ function orgBarsHtml(org) {
 }
 
 /** Trailing meta on an identity line: plan badge, active marker, freshness age,
- * and — for the active account — a live "next refresh" countdown. */
-function orgMetaHtml(org, nextRefreshAt) {
+ * active-account countdown, plus quick-control chips/buttons from panel-controls.js. */
+function orgMetaHtml(org, nextRefreshAt, panelOpts) {
     const plan = planLabel(org);
     // The former plan name rides the hover ("Formerly Max 20x").
     const formerly = org.plan && org.plan.formerly ? 'Formerly ' + org.plan.formerly : '';
@@ -136,11 +138,20 @@ function orgMetaHtml(org, nextRefreshAt) {
             `<span class="next-refresh" data-next-at="${nextRefreshAt}"` +
             ` title="Next automatic usage refresh">${escapeHtml(formatCountdown(nextRefreshAt))}</span>`;
     }
-    return `${planHtml}${activeHtml}${blockHtml}<span class="meta-spacer"></span>${ageHtml}${nextHtml}`;
+    const meta = panelOpts && panelOpts.metaById && org.id != null ? panelOpts.metaById.get(org.id) : null;
+    const mergedOrg = meta ? Object.assign({}, org, {
+        needs_reauth: meta.needs_reauth,
+        live_session_count: meta.live_session_count,
+        is_active_account: meta.is_active_account,
+    }) : org;
+    const actionsHtml = typeof renderPanelAccountActions === 'function'
+        ? renderPanelAccountActions(mergedOrg, !!(panelOpts && panelOpts.remoteLocked))
+        : '';
+    return `${planHtml}${activeHtml}${blockHtml}<span class="meta-spacer"></span>${ageHtml}${nextHtml}${actionsHtml}`;
 }
 
 /** Single-org login → one compact identity line (email-primary) + bars. */
-function buildSingleAccountHtml(group, nextRefreshAt) {
+function buildSingleAccountHtml(group, nextRefreshAt, panelOpts) {
     const org = group.orgs[0];
     // Show a real org name inline; "Personal" is implied by a lone account, omit it.
     const orgTag =
@@ -154,14 +165,14 @@ function buildSingleAccountHtml(group, nextRefreshAt) {
                 ${providerBadge(provider)}
                 <span class="acct-email" title="${escapeHtml(group.email)}">${escapeHtml(group.email)}</span>
                 ${orgTag}
-                ${orgMetaHtml(org, nextRefreshAt)}
+                ${orgMetaHtml(org, nextRefreshAt, panelOpts)}
             </div>
             <div class="org-bars">${orgBarsHtml(org)}</div>
         </section>`;
 }
 
 /** Multi-org login → email header (+ "N orgs" chip + rail) and per-org rows. */
-function buildMultiOrgLoginHtml(group, nextRefreshAt) {
+function buildMultiOrgLoginHtml(group, nextRefreshAt, panelOpts) {
     const rows = group.orgs
         .map(
             (org) => `
@@ -169,7 +180,7 @@ function buildMultiOrgLoginHtml(group, nextRefreshAt) {
                 <div class="org-row-head">
                     ${providerBadge(org.provider || 'claude')}
                     <span class="org-name" title="${escapeHtml(org.orgLabel)}">${escapeHtml(org.orgLabel)}</span>
-                    ${orgMetaHtml(org, nextRefreshAt)}
+                    ${orgMetaHtml(org, nextRefreshAt, panelOpts)}
                 </div>
                 <div class="org-bars">${orgBarsHtml(org)}</div>
             </div>`
@@ -186,17 +197,17 @@ function buildMultiOrgLoginHtml(group, nextRefreshAt) {
 }
 
 /** One login group — collapsed when single-org, header+rail when multi-org. */
-function buildLoginGroupHtml(group, nextRefreshAt) {
+function buildLoginGroupHtml(group, nextRefreshAt, panelOpts) {
     return group.orgCount > 1
-        ? buildMultiOrgLoginHtml(group, nextRefreshAt)
-        : buildSingleAccountHtml(group, nextRefreshAt);
+        ? buildMultiOrgLoginHtml(group, nextRefreshAt, panelOpts)
+        : buildSingleAccountHtml(group, nextRefreshAt, panelOpts);
 }
 
 /** Full panel body from grouped accounts (empty state when none). nextRefreshAt
  * is the active account's next scheduled refresh (unix seconds) or null. */
-function buildPanelHtml(groups, nextRefreshAt) {
+function buildPanelHtml(groups, nextRefreshAt, panelOpts) {
     if (!groups || groups.length === 0) return panelEmptyHtml();
-    return groups.map((g) => buildLoginGroupHtml(g, nextRefreshAt)).join('');
+    return groups.map((g) => buildLoginGroupHtml(g, nextRefreshAt, panelOpts)).join('');
 }
 
 function panelEmptyHtml() {
@@ -245,8 +256,23 @@ async function loadPanel(container) {
             summary && summary.active && summary.active.next_refresh_at != null
                 ? summary.active.next_refresh_at
                 : null;
+        const metaById = new Map(
+            (summary && Array.isArray(summary.accounts) ? summary.accounts : [])
+                .filter((a) => a && a.id != null)
+                .map((a) => [a.id, a])
+        );
+        const remoteLocked = !!(summary && summary.remote_locked);
         const groups = groupAccountsByLogin(accounts, activeId);
-        container.innerHTML = buildPanelHtml(groups, nextRefreshAt);
+        container.innerHTML = buildPanelHtml(groups, nextRefreshAt, { metaById, remoteLocked });
+        _lastPanelLoadAt = Date.now();
+        const footerEl = document.getElementById('panel-footer');
+        if (footerEl && typeof renderPanelAutoSwapFooter === 'function') {
+            footerEl.innerHTML = renderPanelAutoSwapFooter(summary && summary.auto_swap, remoteLocked);
+            footerEl.hidden = false;
+        }
+        if (typeof bindPanelControlHandlers === 'function') {
+            bindPanelControlHandlers(container, footerEl, () => loadPanel(container));
+        }
     } catch (err) {
         if (seq !== _loadSeq) return; // superseded — don't clobber a good render
         container.innerHTML = panelErrorHtml(err && err.message ? err.message : String(err));
@@ -360,7 +386,14 @@ function startPanel() {
     setupMenuButton();
     setupRefreshButton();
     loadPanel(container);
-    setInterval(() => loadPanel(container), PANEL_REFRESH_MS);
+    if (typeof connectPanelLiveSocket === 'function') {
+        connectPanelLiveSocket(() => loadPanel(container));
+    }
+    setInterval(() => {
+        const wsOpen = typeof isPanelSocketOpen === 'function' && isPanelSocketOpen();
+        if (wsOpen && Date.now() - _lastPanelLoadAt < PANEL_WS_HEARTBEAT_MS) return;
+        loadPanel(container);
+    }, PANEL_REFRESH_MS);
     startCountdownTicker();
     // WKWebView suspends this page's timers while the popover/panel is
     // offscreen, so the interval alone goes stale. The native agent calls

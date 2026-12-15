@@ -109,24 +109,41 @@ def apply_overlay_settings(db, updates: dict[str, Any]) -> dict[str, Any]:
     return read_overlay_settings(db)
 
 
+def _emit_event(request, topic: str, payload: dict[str, Any]) -> None:
+    app = getattr(request, "app", None)
+    ws = getattr(getattr(app, "state", None), "ws_registry", None)
+    if ws is not None and hasattr(ws, "broadcast_threadsafe"):
+        ws.broadcast_threadsafe(topic, payload)
+        return
+    if ws is not None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is not None and not loop.is_closed():
+            loop.create_task(ws.broadcast(topic, payload))
+            return
+    from jacked import desktop_events
+
+    desktop_events.publish(topic, payload)
+
+
 def on_setting_updated(request, key: str, value: Any) -> None:
     """Publish ``settings_updated`` to desktop overlays and connected WebSockets."""
     if key not in OVERLAY_SETTING_KEYS and key != "color_theme":
         return
-    from jacked import desktop_events
+    _emit_event(request, "settings_updated", {"key": key, "value": value})
 
-    payload = {"key": key, "value": value}
-    desktop_events.publish("settings_updated", payload)
-    app = getattr(request, "app", None)
-    ws = getattr(getattr(app, "state", None), "ws_registry", None)
-    if ws is None:
-        return
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return
-    if not loop.is_closed():
-        loop.create_task(ws.broadcast("settings_updated", payload))
+
+def on_swap_pause_changed(
+    request, *, paused: bool, paused_until: Optional[str]
+) -> None:
+    """Bump local usage events and push auto-swap pause state changes."""
+    from jacked import usage_events
+
+    usage_events.bump()
+    topic = "auto_swap_paused" if paused else "auto_swap_resumed"
+    _emit_event(request, topic, {"paused": paused, "paused_until": paused_until})
 
 
 def _auto_swap_context(db, rows: list[dict], active_id: Optional[int]) -> dict[str, Any]:

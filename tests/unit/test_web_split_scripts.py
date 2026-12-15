@@ -24,6 +24,7 @@ SPLITS = {
     "/js/account-push.js": ("/js/websocket.js", ()),
     "/js/usage-card-patch.js": ("/js/websocket.js", ()),
     "/js/components/usage-windows.js": ("/js/components/usage.js", ("/js/components/panel.js",)),
+    "/js/components/panel-controls.js": ("/js/components/panel.js", ()),
     "/js/components/account-status.js": ("/js/components/accounts.js", ()),
     "/js/components/account-switch-hint.js": ("/js/components/accounts.js", ()),
     "/js/components/auto-swap-pause.js": ("/js/components/auto-swap.js", ()),

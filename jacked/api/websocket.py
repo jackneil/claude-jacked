@@ -37,6 +37,7 @@ class WebSocketRegistry:
 
     def __init__(self):
         self._clients: dict[WebSocket, set[str]] = {}
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     async def connect(self, ws: WebSocket, topics: Optional[list[str]] = None):
         """Register a WebSocket client with optional topic subscriptions.
@@ -46,6 +47,30 @@ class WebSocketRegistry:
         >>> # connect() is async, tested via unit tests
         """
         self._clients[ws] = set(topics or ["*"])
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+
+    def broadcast_threadsafe(
+        self, topic: str, payload: Optional[dict] = None, source: Optional[str] = None
+    ) -> None:
+        """Schedule a broadcast from sync or worker-thread callers.
+
+        Falls back to publishing straight to ``jacked.desktop_events`` when no
+        open event loop has active WebSocket clients yet.
+        """
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            coro = self.broadcast(topic, payload, source=source)
+            try:
+                asyncio.run_coroutine_threadsafe(coro, loop)
+                return
+            except RuntimeError:
+                coro.close()
+        from jacked import desktop_events
+
+        desktop_events.publish(topic, payload or {})
 
     def disconnect(self, ws: WebSocket):
         """Remove a WebSocket client from the registry.

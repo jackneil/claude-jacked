@@ -19,6 +19,7 @@ USAGE_JS = WEB_JS / "components" / "usage.js"
 USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 GROUPING_JS = WEB_JS / "util" / "account-grouping.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
+PANEL_CONTROLS_JS = WEB_JS / "components" / "panel-controls.js"
 PROVIDER_JS = WEB_JS / "util" / "provider.js"
 
 pytestmark = pytest.mark.skipif(
@@ -60,7 +61,7 @@ def _run(tmp_path, snippet):
 
 
 @pytest.mark.parametrize(
-    "js_file", [PROVIDER_JS, USAGE_JS, GROUPING_JS, PANEL_JS], ids=lambda p: p.name
+    "js_file", [PROVIDER_JS, USAGE_JS, GROUPING_JS, PANEL_JS, PANEL_CONTROLS_JS], ids=lambda p: p.name
 )
 def test_node_syntax_check(js_file):
     proc = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
@@ -404,3 +405,118 @@ out({meta: orgMetaHtml(org, null), bars: orgBarsHtml(org), open: orgMetaHtml({id
     five = result["bars"].split("reset-caption")[0]
     assert ">n/a</span>" in result["bars"]
     assert 'class="fill' not in five
+
+
+def _run_controls(tmp_path, snippet):
+    program = (
+        _HARNESS
+        .replace("__PROVIDER__", json.dumps(str(PROVIDER_JS)))
+        .replace("__USAGE__", json.dumps([str(USAGE_JS), str(USAGE_WINDOWS_JS)]))
+        .replace("__GROUPING__", json.dumps(str(GROUPING_JS)))
+        .replace("__PANEL__", json.dumps(str(PANEL_JS)))
+        + f"\neval(fs.readFileSync({json.dumps(str(PANEL_CONTROLS_JS))}, 'utf8'));\n"
+        + snippet
+    )
+    script = tmp_path / "harness_controls.js"
+    script.write_text(program, encoding="utf-8")
+    proc = subprocess.run(
+        ["node", str(script)], capture_output=True, text=True,
+        encoding="utf-8", timeout=30,
+    )
+    assert proc.returncode == 0, f"node failed:\nstderr={proc.stderr}\nstdout={proc.stdout}"
+    lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
+    return json.loads(lines[-1])
+
+
+def test_panel_controls_render_actions_badges_and_remote_lock(tmp_path):
+    result = _run_controls(tmp_path, """
+const accts = [
+    { id: 1, email: 'active@x.com', organization_uuid: '', priority: 0,
+      cached_usage_5h: 30, cached_usage_7d: 20 },
+    { id: 2, email: 'idle@x.com', organization_uuid: '', priority: 1,
+      cached_usage_5h: 5, cached_usage_7d: 10 },
+];
+const metaById = new Map([
+    [1, { id: 1, is_active_account: true, live_session_count: 2, needs_reauth: false }],
+    [2, { id: 2, is_active_account: false, live_session_count: 0, needs_reauth: true }],
+]);
+const unlocked = buildPanelHtml(groupAccountsByLogin(accts, 1), null, { metaById, remoteLocked: false });
+const locked = buildPanelHtml(groupAccountsByLogin(accts, 1), null, { metaById, remoteLocked: true });
+out({ unlocked, locked });
+""")
+    assert 'data-panel-use-id="2"' in result["unlocked"]
+    assert "2 live" in result["unlocked"]
+    assert "re-auth" in result["unlocked"]
+    assert "panel-chip-warn" in result["unlocked"]
+    assert "panel-use-btn" in result["locked"] and "disabled" in result["locked"]
+    assert "data-panel-use-id=" not in result["locked"]
+
+
+def test_panel_footer_states_and_xss_escaping(tmp_path):
+    result = _run_controls(tmp_path, """
+out({
+    on: renderPanelAutoSwapFooter({
+        enabled: true, paused: false,
+        next_target: { id: 2, label: '<img src=x>', five_hour: 12.4 }
+    }, false),
+    paused: renderPanelAutoSwapFooter({
+        enabled: true, paused: true, pause_remaining_seconds: 1500
+    }, false),
+    offLocked: renderPanelAutoSwapFooter({ enabled: true, paused: false }, true),
+});
+""")
+    assert "Auto-swap ON" in result["on"]
+    assert "&lt;img src=x&gt; 12%" in result["on"] and "<img" not in result["on"]
+    assert 'data-panel-swap-action="pause"' in result["on"]
+    assert "Paused 25m" in result["paused"]
+    assert 'data-panel-swap-action="resume"' in result["paused"]
+    assert "disabled" in result["offLocked"]
+    assert "Dashboard" in result["on"]
+
+
+def test_panel_controls_click_posts_exact_endpoints_and_ws_refreshes(tmp_path):
+    result = _run_controls(tmp_path, """
+(async () => {
+const fetches = [];
+const statusEl = { hidden: true, className: '', textContent: '' };
+global.document = { getElementById: (id) => (id === 'panel-status-msg' ? statusEl : null) };
+global.fetch = async (url, opts) => {
+    fetches.push({ url, method: opts && opts.method });
+    return { ok: true, json: async () => ({ message: 'Switched!' }) };
+};
+const listeners = {};
+const fakeRoot = { addEventListener: (e, fn) => { listeners.root = fn; } };
+const fakeFooter = { addEventListener: (e, fn) => { listeners.footer = fn; } };
+let refreshed = 0;
+bindPanelControlHandlers(fakeRoot, fakeFooter, async () => { refreshed++; });
+
+function makeBtn(attrs) {
+    return {
+        disabled: false,
+        _attrs: attrs,
+        closest: () => makeBtn(attrs),
+        hasAttribute: (k) => k in attrs,
+        getAttribute: (k) => (k in attrs ? attrs[k] : null),
+        classList: { contains: () => false },
+    };
+}
+await listeners.root({ target: makeBtn({ 'data-panel-use-id': '7' }) });
+await listeners.footer({ target: makeBtn({ 'data-panel-swap-action': 'pause' }) });
+await listeners.footer({ target: makeBtn({ 'data-panel-swap-action': 'resume' }) });
+
+let wsRefreshed = 0;
+global.setTimeout = (fn) => { fn(); return 1; };
+global.clearTimeout = () => {};
+const matched = handlePanelSocketMessage(JSON.stringify({ type: 'auto_swap_paused', payload: {} }), () => { wsRefreshed++; });
+const ignored = handlePanelSocketMessage(JSON.stringify({ type: 'unrelated_topic', payload: {} }), () => { wsRefreshed++; });
+
+out({ fetches, refreshed, statusText: statusEl.textContent, matched, ignored, wsRefreshed });
+})();
+""")
+    assert result["fetches"] == [
+        {"url": "/api/auth/accounts/7/use", "method": "POST"},
+        {"url": "/api/settings/swap-pause?minutes=30", "method": "POST"},
+        {"url": "/api/settings/swap-resume", "method": "POST"},
+    ]
+    assert result["refreshed"] == 3
+    assert result["matched"] is True and result["ignored"] is False and result["wsRefreshed"] == 1

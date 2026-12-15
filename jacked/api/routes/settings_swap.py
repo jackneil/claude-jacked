@@ -374,6 +374,9 @@ def pause_auto_swap(
         return {"error": "DB unavailable"}
     pause_until = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
     db.set_setting("auto_swap_paused_until", pause_until)
+    from jacked.service.menubar_context import on_swap_pause_changed
+
+    on_swap_pause_changed(request, paused=True, paused_until=pause_until)
     return {"paused_until": pause_until, "minutes": minutes}
 
 
@@ -387,6 +390,9 @@ def resume_auto_swap(request: Request):
     if db is None:
         return {"error": "DB unavailable"}
     db.set_setting("auto_swap_paused_until", "")
+    from jacked.service.menubar_context import on_swap_pause_changed
+
+    on_swap_pause_changed(request, paused=False, paused_until=None)
     return {"resumed": True}
 
 
