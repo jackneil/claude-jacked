@@ -184,20 +184,83 @@ def test_codex_reauth_verifies_identity_match(db, codex_env, codex_logins):
         encoding="utf-8",
     )
     acct = import_codex_account(db, home=codex_env, make_active=True)
+    live_before = (codex_env / "auth.json").read_bytes()
+    slot_before = codex_slot_auth_path(acct["id"], codex_env).read_bytes()
 
-    prepare, _on_exit = (lambda n: (lambda: cli_login.prepare_login_env(codex_env, name=n), None))(
-        cli_login.new_login_name()
+    payload = _finish_isolated(
+        db, codex_env, _auth_json(email="wrong@example.com", account_id="acct-w"), target_id=acct["id"]
     )
-    name = cli_login.new_login_name()
-    env, _ = cli_login.prepare_login_env(codex_env, name=name)
-    (Path(env["CODEX_HOME"]) / "auth.json").write_text(
-        json.dumps(_auth_json(email="wrong@example.com", account_id="acct-w")),
-        encoding="utf-8",
-    )
-    payload = cli_login.finish_login(db, "signed_in", target_id=acct["id"], home=codex_env, name=name)
     assert payload["ok"] is False
     assert "wrong@example.com" in payload["message"]
     assert "right@example.com" in payload["message"]
+    assert (codex_env / "auth.json").read_bytes() == live_before
+    assert codex_slot_auth_path(acct["id"], codex_env).read_bytes() == slot_before
+
+
+def _finish_isolated(db, codex_env, auth, target_id=None):
+    """Run one isolated sign-in that wrote *auth*, and finish it."""
+    name = cli_login.new_login_name()
+    env, _ = cli_login.prepare_login_env(codex_env, name=name)
+    (Path(env["CODEX_HOME"]) / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+    return cli_login.finish_login(db, "signed_in", target_id=target_id, home=codex_env, name=name)
+
+
+@pytest.mark.parametrize(
+    "email, workspace",
+    [("two@example.com", "acct-1"), ("one@example.com", "acct-2")],
+    ids=["another-seat-same-workspace", "same-email-another-workspace"],
+)
+def test_a_new_sign_in_never_writes_over_another_account(db, codex_env, email, workspace):
+    """An Add that matches a stored row on email or workspace alone is a new account.
+
+    Two seats of one ChatGPT Team share chatgpt_account_id, and one person can
+    sign in to two workspaces: matching on either alone wrote the new login's
+    tokens into the first account's slot and over the live login.
+    """
+    (codex_env / "config.toml").write_text('cli_auth_credentials_store = "file"\n', encoding="utf-8")
+    (codex_env / "auth.json").write_text(
+        json.dumps(_auth_json(email="one@example.com", account_id="acct-1")), encoding="utf-8"
+    )
+    first = import_codex_account(db, home=codex_env, make_active=True)
+    live_before = (codex_env / "auth.json").read_bytes()
+
+    payload = _finish_isolated(db, codex_env, _auth_json(email=email, account_id=workspace))
+
+    assert payload["ok"] is True and payload["created"] is True and payload["live"] is False
+    assert payload["account_id"] != first["id"]
+    kept = json.loads(codex_slot_auth_path(first["id"], codex_env).read_text(encoding="utf-8"))
+    assert kept["tokens"]["account_id"] == "acct-1"
+    assert db.get_account(first["id"])["organization_uuid"] == "acct-1"
+    assert (codex_env / "auth.json").read_bytes() == live_before
+    # The live login is the second account now: the swap's capture and the
+    # usage poll must map it to its own row, not to the first.
+    from jacked.codex.credentials import extract_identity
+    from jacked.codex.switching import find_codex_account_id
+
+    ident = extract_identity(_auth_json(email=email, account_id=workspace))
+    assert find_codex_account_id(db, ident) == payload["account_id"]
+
+
+@pytest.mark.parametrize(
+    "config, live",
+    [('cli_auth_credentials_store = "auto"\n', None), ('cli_auth_credentials_store = "file"\n', b"{not json")],
+    ids=["auto-store-login-in-keyring", "live-auth-json-mid-write"],
+)
+def test_a_sign_in_never_replaces_a_live_login_it_cannot_read(db, codex_env, config, live):
+    """"No readable auth.json" is not "nobody is signed in": leave the live login and config alone."""
+    (codex_env / "config.toml").write_text(config, encoding="utf-8")
+    if live is not None:
+        (codex_env / "auth.json").write_bytes(live)
+    config_before = (codex_env / "config.toml").read_bytes()
+
+    payload = _finish_isolated(db, codex_env, _auth_json(email="iso@example.com", account_id="acct-iso"))
+
+    assert payload["ok"] is True and payload["live"] is False
+    assert (codex_env / "config.toml").read_bytes() == config_before
+    if live is None:
+        assert not (codex_env / "auth.json").exists()
+    else:
+        assert (codex_env / "auth.json").read_bytes() == live
 
 
 def test_keyring_root_store_is_never_overwritten_during_isolated_login(db, codex_env):

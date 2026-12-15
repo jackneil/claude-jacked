@@ -239,23 +239,21 @@ def _read_live_root(root_path: Path) -> Optional[dict]:
 def find_codex_account_id(db, identity) -> Optional[int]:
     """Match a decoded Codex identity to a stored Codex account id.
 
-    Prefers the org/workspace sentinel (account_id), then falls back to email
-    (case-insensitive) — so personal/no-workspace accounts (account_id == "")
-    still resolve to their slot instead of being silently dropped. A disabled
-    row counts: it still owns its slot, so a swap must capture its live login
-    and the timer copy must keep its slot current.
+    The rule lives in ``row_match``: the same email and workspace first, then
+    a legacy row with no workspace on one side. Another seat of the same
+    workspace, or the same email in another workspace, is not a match: either
+    would capture one account's single-use tokens into another's slot. A
+    disabled row counts: it still owns its slot, so a swap must capture its
+    live login and the timer copy must keep its slot current.
     """
-    org = identity.account_id
-    email = (identity.email or "").lower()
-    by_email: Optional[int] = None
-    for a in db.list_accounts(include_inactive=True):
-        if a.get("provider") != "codex":
-            continue
-        if org and (a.get("organization_uuid") or "") == org:
-            return a["id"]
-        if email and (a.get("email") or "").lower() == email:
-            by_email = a["id"]
-    return by_email
+    from .row_match import pick_codex_row
+
+    rows = [a for a in db.list_accounts(include_inactive=True) if a.get("provider") == "codex"]
+    row = pick_codex_row(
+        rows, identity.email, identity.account_id,
+        key=lambda a: (a.get("email"), a.get("organization_uuid")),
+    )
+    return row["id"] if row else None
 
 
 # ---------------------------------------------------------------------------

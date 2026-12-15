@@ -27,6 +27,7 @@ from jacked.codex.credentials import (
     extract_identity,
     read_auth_json,
 )
+from jacked.codex.row_match import EXACT, codex_row_match
 from jacked.codex.switching import (
     _atomic_write_json,
     _codex_swap_lock,
@@ -95,7 +96,11 @@ def _discard_abandoned(root: Path, keep: str) -> None:
     if not parent.is_dir():
         return
     cutoff = time.time() - _ABANDONED_SECONDS
-    for entry in parent.iterdir():
+    try:
+        entries = list(parent.iterdir())
+    except OSError:
+        return
+    for entry in entries:
         if not entry.name.startswith(DASHBOARD) or entry.name == keep:
             continue
         try:
@@ -153,21 +158,8 @@ def _same_codex_identity(account: dict, ident: CodexIdentity) -> bool:
     return bool(stored_email) and stored_email == login_email
 
 
-def store_signed_in_login(
-    db,
-    *,
-    target_id: Optional[int] = None,
-    home: Optional[Path] = None,
-    name: str = DASHBOARD,
-) -> dict:
-    """Store the signed-in Codex auth.json from the isolated login home.
-
-    Writes the account's slot under ``$CODEX_HOME/accounts/<id>/auth.json`` and
-    updates the shared live ``auth.json`` ONLY when the live store is not
-    ``keyring`` and either has no active credential or belongs to the same account.
-    """
-    root = home if home is not None else codex_home()
-    sign_in_home = login_dir(root, name)
+def _read_signed_in_login(sign_in_home: Path) -> tuple[dict, CodexIdentity]:
+    """The auth.json the sign-in wrote and its identity, or CodexImportError."""
     data = read_auth_json(sign_in_home) or {}
     tokens = data.get("tokens") or {}
     if not (tokens.get("access_token") or data.get("OPENAI_API_KEY")):
@@ -179,7 +171,17 @@ def store_signed_in_login(
         raise CodexImportError(
             "Signed in to Codex, but no email was found in the login token."
         )
+    return data, ident
 
+
+def _resolve_account_id(db, target_id: Optional[int], ident: CodexIdentity) -> Optional[int]:
+    """The row this sign-in writes, or None for a new row.
+
+    A re-auth writes its target, and only when the login is that account. An
+    Add writes the row with the same email AND workspace, the key the
+    accounts table enforces: a second seat of the same workspace, or the same
+    email in another workspace, is a new account, never an overwrite.
+    """
     if target_id is not None:
         target = db.get_account(target_id)
         if not target or provider_of(target) != CODEX:
@@ -190,49 +192,90 @@ def store_signed_in_login(
                 "jacked did not change the account. Re-auth again and sign in as "
                 f"{target.get('email')}."
             )
-        account_id: Optional[int] = target_id
-    else:
-        account_id = find_codex_account_id(db, ident)
+        return target_id
+    for row in db.list_accounts(include_inactive=True):
+        if provider_of(row) == CODEX and codex_row_match(
+            row.get("email"), row.get("organization_uuid"), ident.email, ident.account_id
+        ) == EXACT:
+            return row["id"]
+    return None
 
-    created = False
+
+def _upsert_row(db, account_id: Optional[int], ident: CodexIdentity) -> tuple[int, bool]:
+    """(account id, created) after writing the login's plan and workspace."""
+    if account_id is not None:
+        db.update_account(
+            account_id, subscription_type=ident.plan, organization_uuid=ident.account_id
+        )
+        return account_id, False
+    row = db.create_account(
+        email=ident.email,
+        access_token="codex-managed",
+        expires_at=CODEX_EXPIRES_SENTINEL,
+        refresh_token=None,
+        subscription_type=ident.plan,
+        organization_uuid=ident.account_id,
+        provider=CODEX,
+    )
+    return row["id"], True
+
+
+def _live_owner(db, status: CodexCredentialStatus) -> Optional[int]:
+    """The account the live login belongs to, or None (unknown or unreadable)."""
+    ident = status.identity
+    if status.swappable and ident is not None and ident.email:
+        return find_codex_account_id(db, ident)
+    return None
+
+
+def _may_write_live(
+    root: Path, status: CodexCredentialStatus, owner: Optional[int], account_id: int
+) -> bool:
+    """Whether this sign-in may replace the live ``~/.codex/auth.json``.
+
+    Only into a file store, and only over nothing or over this same account.
+    A live auth.json that does not parse is somebody's login mid-write, not
+    an empty slot, and "auto" with no auth.json keeps its login in the OS
+    keyring: neither is overwritten, and the user's config.toml stays as is.
+    """
+    if status.store_mode == "keyring":
+        return False
+    if (root / "auth.json").exists():
+        return status.present and owner == account_id
+    return status.store_mode == "file"
+
+
+def store_signed_in_login(
+    db,
+    *,
+    target_id: Optional[int] = None,
+    home: Optional[Path] = None,
+    name: str = DASHBOARD,
+) -> dict:
+    """Store the signed-in Codex auth.json from the isolated login home.
+
+    Writes the account's slot under ``$CODEX_HOME/accounts/<id>/auth.json``,
+    and the shared live ``auth.json`` only when :func:`_may_write_live` says so.
+    """
+    root = home if home is not None else codex_home()
+    data, ident = _read_signed_in_login(login_dir(root, name))
+    account_id = _resolve_account_id(db, target_id, ident)
     with _codex_swap_lock(root) as acquired:
         if not acquired:
             raise CodexImportError(
                 "Codex switch lock is busy. Wait a moment and try again."
             )
         root_status = detect_codex_account(root)
-        live_owner = (
-            find_codex_account_id(db, root_status.identity)
-            if root_status.swappable and root_status.identity and root_status.identity.email
-            else None
-        )
-        if account_id is None:
-            row = db.create_account(
-                email=ident.email,
-                access_token="codex-managed",
-                expires_at=CODEX_EXPIRES_SENTINEL,
-                refresh_token=None,
-                subscription_type=ident.plan,
-                organization_uuid=ident.account_id,
-                provider=CODEX,
-            )
-            account_id = row["id"]
-            created = True
-        else:
-            db.update_account(
-                account_id,
-                subscription_type=ident.plan,
-                organization_uuid=ident.account_id,
-            )
-
-        slot_home = codex_account_home(account_id, root)
-        _atomic_write_json(codex_slot_auth_path(account_id, root), data)
-        ensure_file_storage(slot_home)
-
-        make_live = (
-            root_status.store_mode != "keyring"
-            and (not root_status.present or live_owner == account_id)
-        )
+        live_owner = _live_owner(db, root_status)
+        account_id, created = _upsert_row(db, account_id, ident)
+        try:
+            _atomic_write_json(codex_slot_auth_path(account_id, root), data)
+            ensure_file_storage(codex_account_home(account_id, root))
+        except OSError:
+            if created:  # no card that has no login behind it
+                db.delete_account(account_id)
+            raise
+        make_live = _may_write_live(root, root_status, live_owner, account_id)
         if make_live:
             ensure_file_storage(root)
             _atomic_write_json(root / "auth.json", data)
@@ -246,23 +289,21 @@ def store_signed_in_login(
         "Stored Codex sign-in for account %s (created=%s, live=%s)",
         account_id, created, make_live,
     )
-    return {
-        "account": account,
-        "created": created,
-        "live": make_live,
-        "store_unswitchable": root_status.store_mode == "keyring",
-    }
+    unswitchable = root_status.store_mode == "keyring" or (
+        root_status.store_mode == "auto" and not (root / "auth.json").exists()
+    )
+    return {"account": account, "created": created, "live": make_live, "store_unswitchable": unswitchable}
 
 
 def _cleanup_pending_profile(email: str) -> None:
-    """Adopt pending Codex profile to ``email``, removing unused pending dir."""
-    from jacked.web import browser_launch
-    from jacked.web.pending_profile import adopt_pending_profile, pending_login_account
+    """Adopt the pending Codex browser profile under ``email``.
+
+    A profile the browser still holds stays pending (adopt's own contract):
+    deleting it here would tear a live profile out from under the browser.
+    """
+    from jacked.web.pending_profile import adopt_pending_profile
 
     adopt_pending_profile(CODEX, email)
-    pending = browser_launch.profile_dir_for(pending_login_account(CODEX))
-    if pending is not None and pending.exists():
-        shutil.rmtree(pending, ignore_errors=True)
 
 
 def finish_login(
