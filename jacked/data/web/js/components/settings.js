@@ -2404,8 +2404,8 @@ function renderAppearanceTab(container) {
             ${option('classic', 'Classic', 'The original green / amber / red usage palette.', ['#22c55e', '#eab308', '#ef4444'])}
         </div>
     `;
-
     _bindAppearanceEvents(container);
+    if (typeof renderOverlayAppearanceSection === 'function') renderOverlayAppearanceSection(container);
 }
 
 function _bindAppearanceEvents(container) {

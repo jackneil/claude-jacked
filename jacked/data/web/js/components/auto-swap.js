@@ -550,7 +550,7 @@ function showDrainAdvisorBanner(data) {
     close.onclick = function() { banner.remove(); };
     banner.appendChild(text);
     banner.appendChild(close);
-    document.body.appendChild(banner);
+    (typeof mountTopAlertBanner === 'function' ? mountTopAlertBanner : (b) => document.body.appendChild(b))(banner);
 }
 
 function clearDrainAdvisor(accountId) {

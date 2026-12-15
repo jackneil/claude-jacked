@@ -99,9 +99,12 @@ def test_menubar_summary_lists_accounts_off_the_loop(monkeypatch):
     db = _RecordingDB()
     result, loop_thread = _run_on_loop(lambda: menubar_summary(_request(db)))
 
-    assert result == {"active": None, "active_account_id": None,
-                      "worst": None, "account_count": 0}
-    assert [name for name, _ in db.threads] == ["list_accounts"]
+    base = {key: result[key] for key in ("active", "active_account_id", "worst", "account_count")}
+    assert base == {"active": None, "active_account_id": None, "worst": None, "account_count": 0}
+    # The quick-control context (overlay settings, auto-swap state) reads
+    # settings too; every one of those reads must stay off the loop as well.
+    names = [name for name, _ in db.threads]
+    assert names[0] == "list_accounts" and any(n.startswith("get_setting") for n in names)
     assert all(t != loop_thread for _, t in db.threads)
 
 
