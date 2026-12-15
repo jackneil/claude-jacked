@@ -157,24 +157,15 @@ function _setPanelStatusMsg(text, isError) {
     if (!isError) _panelStatusTimer = setTimeout(() => _setPanelStatusMsg('', false), 5000);
 }
 
-// The ids the dashboard's own switch sends (account-actions.js mintSwitchIds).
-// The server refuses a Claude switch without a page-session id, and the
-// action and operation ids make a retried click safe.
+// The ids the dashboard's own switch sends (utils.js mintSwitchIds). The
+// server refuses a Claude switch without a page-session id, and the action
+// and operation ids make a retried click safe.
 function panelSwitchHeaders() {
-    let session = null;
-    try {
-        session = sessionStorage.getItem('jacked-page-session-id');
-        if (!session) {
-            session = generateUuid();  // utils.js: works over plain-http remote access too
-            sessionStorage.setItem('jacked-page-session-id', session);
-        }
-    } catch (e) {
-        session = session || generateUuid();
-    }
+    const ids = mintSwitchIds();
     return {
-        'X-Jacked-Action-Id': generateUuid(),
-        'X-Jacked-Operation-Id': generateUuid(),
-        'X-Jacked-Page-Session': session,
+        'X-Jacked-Action-Id': ids.actionId,
+        'X-Jacked-Operation-Id': ids.operationId,
+        'X-Jacked-Page-Session': ids.pageSessionId,
     };
 }
 
@@ -191,8 +182,10 @@ async function _panelPostJson(url, extraHeaders) {
     }
     if (!resp.ok) {
         // A refused switch carries its notice at the top level (the switch
-        // result), every other refusal under error.message.
-        const msg = (body && body.error && body.error.message)
+        // result), every other refusal under error.message. A refusal code
+        // whose message is engine detail gets the dashboard's own words.
+        const msg = (body && body.code === 'CC_REAUTH_REQUIRED' && CC_REAUTH_REQUIRED_NOTICE)
+            || (body && body.error && body.error.message)
             || (body && body.message)
             || ('Request failed (HTTP ' + resp.status + ')');
         throw new Error(msg);

@@ -38,6 +38,21 @@ _ACTION_TIMEOUT_S = 30.0
 # One page session for every HUD switch of this process, like a dashboard tab.
 _PAGE_SESSION = "hud-" + uuid.uuid4().hex
 _OVERLAY_SETTING = "desktop_overlay_enabled"
+_NOT_READY = "The jacked service is not ready yet. Try again in a moment."
+_UNREACHABLE = "jacked could not reach its own service."
+_REFUSAL_TITLES = {
+    "use_account": "Switch failed",
+    "toggle_overlay": "Mini-HUD setting not saved",
+}
+# A refusal code whose server message is engine detail, and the words that
+# say the fix. The dashboard's longer notice for the same code is
+# CC_REAUTH_REQUIRED_NOTICE in utils.js.
+_REFUSAL_FIXES = {
+    "CC_REAUTH_REQUIRED": (
+        "Try again shortly. If it fails again, authorize its Claude Code "
+        "token in the dashboard account menu."
+    ),
+}
 
 
 @lru_cache(maxsize=16)
@@ -101,12 +116,16 @@ def refusal_message(exc: urllib.error.HTTPError) -> str:
     'Approve the prompt.'
     >>> refusal_message(refused(b'not json'))
     'The jacked service answered HTTP 403.'
+    >>> refusal_message(refused(b'{"code": "CC_REAUTH_REQUIRED", "message": "not publishing a null token"}'))[:17]
+    'Try again shortly'
     """
     try:
         body = json.loads(exc.read(loopback.MAX_BODY_BYTES) or b"{}")
     except (OSError, ValueError):
         body = {}
     if isinstance(body, dict):
+        if body.get("code") in _REFUSAL_FIXES:
+            return _REFUSAL_FIXES[body["code"]]
         error = body.get("error")
         message = (error.get("message") if isinstance(error, dict) else None) or body.get("message")
         if isinstance(message, str) and message.strip():
@@ -180,7 +199,9 @@ class OverlayRuntime:
         self._push_to_controller(data)
 
     def on_unavailable(self) -> None:
-        """The summary did not read: the HUD shows its numbers as stale."""
+        """The summary did not read: the HUD shows its numbers as stale, and
+        the tray icon drops its usage tint (the tooltip says "unavailable")."""
+        self._apply_tinted_icon("default")
         if self._controller is None:
             return
         try:
@@ -227,11 +248,17 @@ class OverlayRuntime:
         base = self._get_base_url()
         if not base:
             logger.warning("Mini-HUD toggle skipped: the jacked service is not ready")
+            self._report_refusal("toggle_overlay", _NOT_READY)
             return
         try:
             loopback.send_json(f"{base}/api/settings/{_OVERLAY_SETTING}", "PUT", {"value": enabled})
+        except urllib.error.HTTPError as exc:
+            logger.warning("Desktop overlay: saving the Mini-HUD setting refused (HTTP %s)", exc.code)
+            self._report_refusal("toggle_overlay", refusal_message(exc))
+            return
         except Exception as exc:  # noqa: BLE001 - reported, the menu keeps the old label
             self._note_failure("saving the Mini-HUD setting", exc)
+            self._report_refusal("toggle_overlay", _UNREACHABLE)
             return
         self.on_summary({**(self._last_summary or {}), "overlay_enabled": enabled})
         icon = self._get_icon()
@@ -252,7 +279,7 @@ class OverlayRuntime:
             return
         base = self._get_base_url()
         if not base:
-            self._report_refusal(action, "The jacked service is not ready yet. Try again in a moment.")
+            self._report_refusal(action, _NOT_READY)
             return
         path, headers = request
         try:
@@ -263,14 +290,14 @@ class OverlayRuntime:
             return
         except Exception as exc:  # noqa: BLE001 - the user still gets a notice
             logger.warning("Desktop overlay: %s failed (%s)", action, type(exc).__name__)
-            self._report_refusal(action, "jacked could not reach its own service.")
+            self._report_refusal(action, _UNREACHABLE)
             return
         from jacked import usage_events
 
         usage_events.bump()
 
     def _report_refusal(self, action: str, message: str) -> None:
-        title = "Switch failed" if action == "use_account" else "Auto-swap change failed"
+        title = _REFUSAL_TITLES.get(action, "Auto-swap change failed")
         if self._controller is not None:
             try:
                 self._controller.show_notice(title, message)

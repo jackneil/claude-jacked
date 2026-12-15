@@ -5,8 +5,11 @@
  * place after a pause change. Load it right after auto-swap.js.
  */
 
-// True while the pause in swap settings *s* has time left. The panel and the
-// Ctrl+K palette both read the pause through this, so they never disagree.
+// True while the stored pause in swap settings *s* has time left. The panel
+// and the Ctrl+K palette both read the pause through this, so they never
+// disagree. The panel shows the stored pause even with auto-swap off (it is
+// where the pause is set); whether the pause holds anything back also needs
+// auto-swap on (statusline_hints.swap_pause_until).
 function isSwapPaused(s) {
     const until = s && s.auto_swap_paused_until;
     return !!until && new Date(until).getTime() > Date.now();

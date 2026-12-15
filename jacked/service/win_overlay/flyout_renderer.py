@@ -93,6 +93,7 @@ class _Canvas:
         self.draw = ImageDraw.Draw(self.img)
         self.hits: list[theme.HitRect] = []
         self.chip_w = 0  # width of the badge drawn last
+        self.stale = False  # the last summary read failed
         sc = self.sc
         self.f_title = theme.load_font(sc(11) * _SS, "bold")
         self.f_sub = theme.load_font(sc(10) * _SS, "regular")
@@ -137,6 +138,7 @@ def render_flyout(
     extra_h = sc(18) if hidden_count > 0 else 0
     body_h = len(visible) * row_h + max(0, len(visible) - 1) * row_gap if visible else sc(58)
     c = _Canvas(sc(348), head_h + pad // 2 + body_h + extra_h + sc(10) + foot_h, scale, hovered_action)
+    c.stale = bool(data.get("stale"))
     c.rect((0, 0, c.w - 1, c.h - 1), radius=sc(12) * _SS, fill=theme.GLASS_BG, outline=theme.BORDER_LIGHT, width=_SS)
 
     _draw_header(c, data)
@@ -156,10 +158,13 @@ def _draw_header(c: _Canvas, data: dict[str, Any]) -> None:
     sc, pad = c.sc, c.sc(12)
     theme.draw_icon(c.draw, "dot", (pad * _SS, sc(15) * _SS, (pad + sc(7)) * _SS, sc(22) * _SS), theme.TEAL)
     c.draw.text(((pad + sc(13)) * _SS, sc(11) * _SS), "JACKED", font=c.f_title, fill=theme.TEXT_MUTED)
-    cd = _countdown_label(data.get("active"))
+    # Stale: the last read failed, so these numbers are not current, and no
+    # refresh is coming on its schedule.
+    cd = "usage not current" if c.stale else _countdown_label(data.get("active"))
     if cd:
         cd_w = int(c.draw.textlength(cd, font=c.f_sub))
-        c.draw.text((c.w - pad * _SS - sc(26) * _SS - cd_w, sc(12) * _SS), cd, font=c.f_sub, fill=theme.TEXT_DIM)
+        cd_col = theme.YELLOW if c.stale else theme.TEXT_DIM
+        c.draw.text((c.w - pad * _SS - sc(26) * _SS - cd_w, sc(12) * _SS), cd, font=c.f_sub, fill=cd_col)
 
     close_x, close_y, close_sz = c.w_log - pad - sc(18), sc(10), sc(18)
     if c.hovered == "close":
@@ -191,7 +196,9 @@ def _draw_row(c: _Canvas, acct: dict[str, Any], ry: int, remote_locked: bool) ->
     if acct.get("needs_reauth"):
         right_x = _draw_chip(c, "re-auth", (right_x, ry, sc(44), sc(5)), (251, 191, 36, 38), theme.YELLOW)
         # Re-auth runs on the dashboard: the badge opens it.
-        c.hits.append(theme.HitRect(right_x + sc(5), ry + sc(8), c.chip_w, sc(16), "open_dashboard"))
+        c.hits.append(theme.HitRect(
+            right_x + sc(5), ry + sc(8), c.chip_w, sc(16), "open_dashboard", {"hover": f"reauth:{acct.get('id')}"}
+        ))
 
     label_x = rx + sc(21)
     max_lbl_px = max(sc(60), right_x - label_x - sc(4)) * _SS
@@ -300,11 +307,15 @@ def _draw_mini_bar(c: _Canvas, place: tuple[int, int, int], label: str, pct_val,
     sc = c.sc
     c.draw.text((x * _SS, y * _SS), label, font=c.f_mono, fill=theme.TEXT_DIM)
     num = finite_number(pct_val)
-    col = theme.RED if blocked else theme.status_color(usage_color_class(num))
+    if c.stale:
+        col = theme.TEXT_UNKNOWN
+    else:
+        col = theme.RED if blocked else theme.status_color(usage_color_class(num))
     bar_x, bar_w = x + sc(20), max(sc(24), width - sc(52))
     bar_y, bar_h = y + sc(4), sc(5)
     c.rect(_box(bar_x, bar_y, bar_x + bar_w, bar_y + bar_h), radius=max(2, (bar_h * _SS) // 2), fill=theme.BAR_TRACK)
     if num is not None and num > 0:
         fill_w = max(sc(3), int(round(bar_w * min(100.0, num) / 100.0)))
         c.rect(_box(bar_x, bar_y, bar_x + fill_w, bar_y + bar_h), radius=max(2, (bar_h * _SS) // 2), fill=col)
-    c.draw.text(((bar_x + bar_w + sc(6)) * _SS, y * _SS), _pct_str(pct_val), font=c.f_mono, fill=theme.TEXT_PRIMARY)
+    pct_col = theme.TEXT_DIM if c.stale else theme.TEXT_PRIMARY
+    c.draw.text(((bar_x + bar_w + sc(6)) * _SS, y * _SS), _pct_str(pct_val), font=c.f_mono, fill=pct_col)

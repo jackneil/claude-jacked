@@ -43,13 +43,24 @@ def test_save_and_load_position_roundtrip(tmp_path):
     assert load_saved_position(pos_file) == (1234, 567)
 
 
-def test_a_refused_click_gets_a_notice_even_with_alerts_off():
+def test_a_refused_click_gets_a_notice_even_with_alerts_off(monkeypatch):
     """The notice answers the user's own click: alerts off silences event
     toasts, not the one saying the switch did not go through."""
+    from types import SimpleNamespace
+
+    from jacked.service.win_overlay import hud_messages
+    from jacked.service.win_overlay.toast_renderer import build_toast_spec
+
+    monkeypatch.setattr(hud_messages, "_user32", lambda: SimpleNamespace(SetTimer=lambda *a: 1))
     ctrl = WinOverlayController(lambda *_: None, alerts_enabled=False)
+
+    ctrl._pending_toast = build_toast_spec("auto_swap_triggered", {"to_email": "b@x.com"})
+    ctrl._on_show_toast(0, 0)
+    assert ctrl._toast_spec is None  # an event toast, alerts off: silent
+
     ctrl.show_notice("Switch failed", "Locked for remote access.")
-    assert ctrl._pending_toast["notice"] is True
-    assert ctrl._pending_toast["subtitle"] == "Locked for remote access."
+    ctrl._on_show_toast(0, 0)
+    assert ctrl._toast_spec["subtitle"] == "Locked for remote access."
 
 
 def test_a_failed_read_marks_the_last_numbers_stale_once():

@@ -224,7 +224,8 @@ def test_palette_offers_only_the_pause_command_that_does_something(tmp_path):
 const recorded = [];
 recordSwapPause = (until) => recorded.push(until);  // the Auto-swap panel is not loaded here
 const pauseLabels = () => buildPaletteCommands().map(c => c.label).filter(l => /auto-swap/i.test(l));
-window.jackedState.swapSettings = { auto_swap_enabled: false };
+// Off, with the 15-minute hold a manual switch sets: no pause (the server's rule).
+window.jackedState.swapSettings = { auto_swap_enabled: false, auto_swap_paused_until: '2099-01-01T00:00:00Z' };
 const off = pauseLabels();
 window.jackedState.swapSettings = { auto_swap_enabled: true };
 const on = pauseLabels();

@@ -40,13 +40,16 @@ async function _paletteSwapCall(resume) {
     }
 }
 
-// Resume while a pause runs, Pause while auto-swap is on: never a command
-// that does nothing.
+// Resume while a pause holds auto-swap back, Pause while it runs: never a
+// command that does nothing. With auto-swap off there is neither, as the
+// server rules (swap_pause_until): a manual switch's 15-minute hold is no
+// pause then, and /panel, the HUD and the statusline show none.
 function _swapPauseCommand(ss) {
-    const paused = typeof isSwapPaused === 'function' && isSwapPaused(ss);
-    if (paused) return { label: 'Resume auto-swap', hint: 'Auto-swap', run: () => _paletteSwapCall(true) };
-    if (ss && ss.auto_swap_enabled) return { label: 'Pause auto-swap for 30 minutes', hint: 'Auto-swap', run: () => _paletteSwapCall(false) };
-    return null;
+    if (!ss || !ss.auto_swap_enabled) return null;
+    if (typeof isSwapPaused === 'function' && isSwapPaused(ss)) {
+        return { label: 'Resume auto-swap', hint: 'Auto-swap', run: () => _paletteSwapCall(true) };
+    }
+    return { label: 'Pause auto-swap for 30 minutes', hint: 'Auto-swap', run: () => _paletteSwapCall(false) };
 }
 
 /** Every command, in display order. Account switches come last. */
@@ -195,7 +198,7 @@ function openCommandPalette() {
     input.type = 'text';
     input.placeholder = 'Type a command or an account name';
     input.setAttribute('aria-label', 'Search commands');
-    input.className = 'w-full border-b border-slate-700 bg-transparent px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none';
+    input.className = 'w-full border-b border-slate-700 bg-transparent px-4 py-3 text-sm text-white placeholder-slate-400 focus:outline-none';
     const list = document.createElement('div');
     list.setAttribute('role', 'listbox');
     list.className = 'max-h-80 overflow-y-auto p-1.5';

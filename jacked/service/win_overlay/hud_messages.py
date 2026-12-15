@@ -52,6 +52,29 @@ _TOAST_DURATION_S = 4.0
 _DRAG_THRESHOLD_PX = 5
 
 
+def hover_key(hit: Optional[HitRect]) -> Optional[str]:
+    """What hovering *hit* lights up in the flyout.
+
+    A Use button by its account, a target with its own ``hover`` key (a
+    row's re-auth badge opens the dashboard too, but must not light the
+    footer's Dashboard button), else the action.
+
+    >>> hover_key(HitRect(0, 0, 1, 1, "use_account", {"account_id": 7}))
+    'use:7'
+    >>> hover_key(HitRect(0, 0, 1, 1, "open_dashboard", {"hover": "reauth:7"}))
+    'reauth:7'
+    >>> hover_key(HitRect(0, 0, 1, 1, "open_dashboard")), hover_key(None)
+    ('open_dashboard', None)
+    """
+    if hit is None:
+        return None
+    if "hover" in hit.payload:
+        return hit.payload["hover"]
+    if hit.action == "use_account":
+        return f"use:{hit.payload.get('account_id')}"
+    return hit.action
+
+
 def _user32():
     import ctypes
 
@@ -199,7 +222,7 @@ class _HudWindows:
         if not self._toast_spec or not self._toast_win:
             return
         elapsed = time.monotonic() - self._toast_started_at
-        rem = 1.0 if self._toast_paused else max(0.0, 1.0 - elapsed / _TOAST_DURATION_S)
+        rem = 1.0 if self._toast_paused else max(0.0, 1.0 - elapsed / self._toast_duration())
         img, self._toast_hits = render_toast(
             self._toast_spec, progress=rem, scale=self._scale, hovered_action=self._toast_hover
         )
@@ -223,6 +246,11 @@ class _HudWindows:
             self._flyout_win.hide()
         if hwnd:
             _user32().KillTimer(hwnd, _TIMER_OUTSIDE)
+            # Opening undimmed the pill; dim it again after the idle time.
+            _user32().SetTimer(hwnd, _TIMER_IDLE_DIM, _IDLE_DIM_MS, None)
+
+    def _toast_duration(self) -> float:
+        return float((self._toast_spec or {}).get("duration") or _TOAST_DURATION_S)
 
     def _dispatch_action(self, action: str, payload: dict[str, Any]) -> None:
         if action == "close":
@@ -311,7 +339,7 @@ class HudMessages(_HudWindows):
             self._render_and_position_pill()
             _user32().KillTimer(hwnd, _TIMER_IDLE_DIM)  # the next hover re-arms it
         elif wparam == _TIMER_TOAST and self._toast_spec and not self._toast_paused:
-            if (time.monotonic() - self._toast_started_at) >= _TOAST_DURATION_S:
+            if (time.monotonic() - self._toast_started_at) >= self._toast_duration():
                 self._hide_toast()
             else:
                 self._render_toast_window()
@@ -380,8 +408,7 @@ class HudMessages(_HudWindows):
 
         if msg == WM_MOUSEMOVE and self._flyout_win:
             self._flyout_win.track_mouse_leave()
-            hit = hit_test(self._flyout_hits, *signed_coords(lparam))
-            key = f"use:{hit.payload.get('account_id')}" if hit and hit.action == "use_account" else (hit.action if hit else None)
+            key = hover_key(hit_test(self._flyout_hits, *signed_coords(lparam)))
             if key != self._flyout_hover:
                 self._flyout_hover = key
                 self._render_flyout_panel()

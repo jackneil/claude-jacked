@@ -339,15 +339,6 @@ function sessionsFollowCopy(result, email, lead) {
     return `${lead} ${tail}`;
 }
 
-// Shown when the engine refuses a switch with code CC_REAUTH_REQUIRED: jacked's
-// row holds no working Claude Code refresh token for the account while a live
-// session still does, and the engine does not publish a null token over it.
-// One retry can help: the authority can carry the account's rotation under
-// another stamp until the guard pass adopts it (about 10 s). A second refusal
-// needs a new Claude Code authorization, from the account menu row that
-// accounts.js renders for every Claude account.
-const CC_REAUTH_REQUIRED_NOTICE = 'Try the switch again in a moment. If jacked refuses it again, authorize the Claude Code token for this account again from the account menu (Authorize Claude Code Token). A running session holds a working token, and jacked does not replace it.';
-
 // The one renderer for a switch result. The direct answer and the result the
 // poll reads back after a timed-out POST both come here, so a refusal code
 // reads the same on both paths.
@@ -417,19 +408,6 @@ async function pollCredentialOperation(actionId, operationId, pageSessionId, ema
         await new Promise(resolve => setTimeout(resolve, 1500));
     }
     showToast(`Credential operation ${operationId} is still running. Check again before starting another switch.`, 'warning', 10000);
-}
-
-// Mint the three idempotency ids for one credential switch. The page-session
-// id outlives the switch, so it is persisted; the other two are per-attempt.
-function mintSwitchIds() {
-    const actionId = generateUuid();
-    const operationId = generateUuid();
-    let pageSessionId = sessionStorage.getItem('jacked-page-session-id');
-    if (!pageSessionId) {
-        pageSessionId = generateUuid();
-        sessionStorage.setItem('jacked-page-session-id', pageSessionId);
-    }
-    return { actionId, operationId, pageSessionId };
 }
 
 // Send the switch and turn whatever comes back into one truthful message.

@@ -22,9 +22,12 @@ HIGH_SIGNAL_TOAST_TOPICS = frozenset({
 def notice_spec(title: str, message: str) -> dict[str, Any]:
     """A toast that answers the user's own HUD click (a refused switch, say).
 
+    It stays 8 s, twice an event toast: it carries the fix, which takes
+    longer to read.
+
     >>> spec = notice_spec("Switch failed", "Locked for remote access.")
-    >>> spec["notice"], spec["title"], spec["actions"]
-    (True, 'Switch failed', [])
+    >>> spec["notice"], spec["title"], spec["actions"], spec["duration"]
+    (True, 'Switch failed', [], 8.0)
     """
     return {
         "topic": "notice",
@@ -34,6 +37,7 @@ def notice_spec(title: str, message: str) -> dict[str, Any]:
         "subtitle": message,
         "actions": [],
         "notice": True,
+        "duration": 8.0,
     }
 
 
@@ -141,6 +145,21 @@ def _wrap_text(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> str:
     return s + "..."
 
 
+def _two_lines(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> str:
+    """*text* on up to two lines, broken at a space; the second is cut short.
+
+    A notice says what went wrong and what to do; one cut line lost the fix.
+    """
+    if draw.textlength(text, font=font) <= max_w:
+        return text
+    words, first = text.split(" "), ""
+    while words and draw.textlength((first + " " + words[0]).strip(), font=font) <= max_w:
+        first = (first + " " + words.pop(0)).strip()
+    if not first or not words:
+        return _wrap_text(draw, text, font, max_w)
+    return first + "\n" + _wrap_text(draw, " ".join(words), font, max_w)
+
+
 class _Toast:
     """One toast being drawn: the supersampled image, its scale and its hit list."""
 
@@ -217,9 +236,11 @@ def _draw_text(t: _Toast, spec: dict[str, Any], close_x: int) -> None:
     max_txt_w = (close_x - text_x - sc(6)) * _SS
     raw_title = theme.drawable_label(str(spec.get("title") or ""), spec.get("title_fallback"), f_title)
     title = _wrap_text(draw, raw_title, f_title, max_txt_w)
-    sub = _wrap_text(draw, str(spec.get("subtitle") or ""), f_sub, max_txt_w)
+    # The second line takes the room the buttons would: only without them.
+    fit = _wrap_text if spec.get("actions") else _two_lines
+    sub = fit(draw, str(spec.get("subtitle") or ""), f_sub, max_txt_w)
     draw.text((text_x * _SS, sc(10) * _SS), title, font=f_title, fill=theme.TEXT_PRIMARY)
-    draw.text((text_x * _SS, sc(29) * _SS), sub, font=f_sub, fill=theme.TEXT_MUTED)
+    draw.multiline_text((text_x * _SS, sc(29) * _SS), sub, font=f_sub, fill=theme.TEXT_MUTED, spacing=sc(2) * _SS)
 
 
 def _draw_actions(t: _Toast, actions: list[dict[str, Any]]) -> None:
