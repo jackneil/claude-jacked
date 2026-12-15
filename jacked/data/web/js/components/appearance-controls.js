@@ -39,7 +39,7 @@ function _overlaySectionHtml(state) {
     const toggles = _OVERLAY_TOGGLES.map(([key, title, desc]) => `
             <div class="flex items-start justify-between gap-4 py-3 border-t border-slate-700/60 first:border-t-0">
                 <div class="min-w-0"><div class="text-sm font-medium text-white">${title}</div><p class="text-xs text-slate-400 mt-0.5">${desc}</p></div>
-                <label class="toggle-switch shrink-0"><input type="checkbox" class="overlay-toggle" data-setting="${key}" ${state[key] ? 'checked' : ''}><span class="toggle-slider"></span></label>
+                <label class="toggle-switch shrink-0"><input type="checkbox" class="overlay-toggle" data-setting="${key}" aria-label="${title}" ${state[key] ? 'checked' : ''}><span class="toggle-slider"></span></label>
             </div>`).join('');
     return `
         <h3 class="text-sm font-semibold text-slate-200 mt-8 mb-1">Menu-bar pill</h3>

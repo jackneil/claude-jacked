@@ -778,19 +778,9 @@ function bindAccountEvents() {
 // Priority reorder
 // ---------------------------------------------------------------------------
 async function handlePriorityMove(accountId, direction) {
-    const sorted = [...window.jackedState.accounts]
-        .filter(a => !a.is_deleted)
-        .sort((a, b) => (a.priority || 0) - (b.priority || 0));
-
-    const idx = sorted.findIndex(a => String(a.id) === String(accountId));
-    if (idx < 0) return;
-
-    const newIdx = idx + direction;
-    if (newIdx < 0 || newIdx >= sorted.length) return;
-
-    // Swap
-    [sorted[idx], sorted[newIdx]] = [sorted[newIdx], sorted[idx]];
-    const order = sorted.map(a => a.id);
+    // accounts-polish.js: under a provider filter, the move skips hidden accounts.
+    const order = priorityOrderAfterMove(window.jackedState.accounts, accountId, direction);
+    if (!order) return;
 
     try {
         await api.post('/api/auth/accounts/reorder', { order });

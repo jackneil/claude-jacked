@@ -42,6 +42,26 @@ function filterAccountsByProvider(accounts) {
     return kept;
 }
 
+/**
+ * The account id order after moving one card up (-1) or down (+1), or null
+ * when it cannot move. Under a provider filter the card trades places with
+ * the next card that is SHOWN, never with a hidden account of another
+ * provider (that swap would change nothing on screen).
+ */
+function priorityOrderAfterMove(accounts, accountId, direction) {
+    const sorted = (Array.isArray(accounts) ? accounts : [])
+        .filter((a) => !a.is_deleted)
+        .sort((a, b) => (a.priority || 0) - (b.priority || 0));
+    const shown = filterAccountsByProvider(sorted);
+    const pos = shown.findIndex((a) => String(a.id) === String(accountId));
+    const neighbor = pos < 0 ? undefined : shown[pos + direction];
+    if (!neighbor) return null;
+    const i = sorted.indexOf(shown[pos]);
+    const j = sorted.indexOf(neighbor);
+    [sorted[i], sorted[j]] = [sorted[j], sorted[i]];
+    return sorted.map((a) => a.id);
+}
+
 /** Filter chips, shown only when the accounts span two or more providers. */
 function renderProviderFilterBar(accounts) {
     const counts = {};
@@ -84,8 +104,22 @@ function _onProviderFilterClick(ev) {
     if (typeof rerenderAccountsView === 'function') rerenderAccountsView();
 }
 
+// Session ids whose evidence details are open. Every refresh rebuilds the
+// cards; without this an open details toggle snaps shut under the reader.
+const _openSessionEvidence = new Set();
+
+/** The ` open` attribute of a session's evidence details (sessions.js), or ''. */
+function sessionEvidenceOpenAttr(sessionId) {
+    return sessionId && _openSessionEvidence.has(String(sessionId)) ? ' open' : '';
+}
+
 function _onAccordionToggle(ev) {
     const el = ev.target;
+    const sid = el && el.getAttribute ? el.getAttribute('data-session-id') : null;
+    if (sid && el.classList && el.classList.contains('session-evidence-details')) {
+        if (el.open) _openSessionEvidence.add(sid); else _openSessionEvidence.delete(sid);
+        return;
+    }
     const key = el && el.getAttribute ? el.getAttribute('data-accordion') : null;
     const storageKey = key ? _ACCORDION_STORAGE_KEYS[key] : null;
     if (!storageKey) return;
@@ -103,5 +137,7 @@ if (typeof document !== 'undefined' && document.addEventListener) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { filterAccountsByProvider, renderProviderFilterBar, accordionOpenAttr };
+    module.exports = {
+        filterAccountsByProvider, renderProviderFilterBar, accordionOpenAttr, priorityOrderAfterMove, sessionEvidenceOpenAttr,
+    };
 }

@@ -9,8 +9,9 @@
  * where the banner keeps its own fixed position classes.
  */
 
-// Per-banner positioning classes that the stack column replaces.
-const _ALERT_POSITION_CLASSES = ['fixed', 'top-4', 'top-16', 'left-1/2', '-translate-x-1/2', 'z-50'];
+// Per-banner position and width classes that the stack column replaces (the
+// column sets one width, so every banner in it lines up on both edges).
+const _ALERT_POSITION_CLASSES = ['fixed', 'top-4', 'top-16', 'left-1/2', '-translate-x-1/2', 'z-50', 'max-w-lg', 'max-w-xl'];
 
 /**
  * Put a banner element into the top alert stack (or document.body).

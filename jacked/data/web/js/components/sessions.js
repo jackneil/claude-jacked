@@ -210,8 +210,10 @@ function _renderSessionTruth(s) {
     const axes = items
         .map(([cls, text]) => `<span class="${cls}">${escapeHtml(text)}</span>`)
         .join('<span class="text-slate-700">\u00b7</span>');
+    const sid = String(s.session_id || '');
+    const open = typeof sessionEvidenceOpenAttr === 'function' ? sessionEvidenceOpenAttr(sid) : '';
     return `<span class="session-status-badge ${_SESSION_STATUS_CLASSES[status]}">${status}</span>` +
-        '<details class="session-evidence-details"><summary title="Show the session evidence">details</summary>' +
+        `<details class="session-evidence-details" data-session-id="${escapeHtml(sid)}"${open}><summary title="Show the session evidence">details</summary>` +
         `<span class="session-truth ml-1 inline-flex flex-wrap gap-x-1">${axes}</span></details>`;
 }
 

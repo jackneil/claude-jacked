@@ -96,14 +96,14 @@ mountTopAlertBanner(fallback);
 const toBody = fallback.parentNode === body && fallback.classList.contains('fixed');
 const stack = makeEl('div'); stack.id = 'alert-banner-stack'; body.appendChild(stack);
 const banner = makeEl('div');
-banner.classList.add('fixed', 'top-4', 'left-1/2', '-translate-x-1/2', 'z-50', 'bg-teal-900/95');
+banner.classList.add('fixed', 'top-4', 'left-1/2', '-translate-x-1/2', 'z-50', 'max-w-lg', 'bg-teal-900/95');
 mountTopAlertBanner(banner);
 out({ toBody, inStack: banner.parentNode === stack,
       classes: Array.from(banner._classes) });
 """)
     assert result["toBody"] is True
     assert result["inStack"] is True
-    assert "fixed" not in result["classes"] and "top-4" not in result["classes"]
+    assert not {"fixed", "top-4", "max-w-lg"} & set(result["classes"])
     assert "bg-teal-900/95" in result["classes"] and "pointer-events-auto" in result["classes"]
 
 
@@ -124,9 +124,18 @@ docListeners.click[0]({ target: { closest: () => chip } });
 const afterClick = window.jackedState.providerFilter;
 const details = { open: true, getAttribute: (k) => (k === 'data-accordion' ? 'swap-history' : null) };
 docListeners.toggle[0]({ target: details });
+const evidence = makeEl('details');
+evidence.classList.add('session-evidence-details');
+evidence.setAttribute('data-session-id', 'abc123');
+evidence.open = true;
+docListeners.toggle[0]({ target: evidence });
+const sessionOpen = sessionEvidenceOpenAttr('abc123');
+evidence.open = false;
+docListeners.toggle[0]({ target: evidence });
 out({ single, bar, codexOnly, healed, healedFilter, afterClick, rerenders,
       stored: localStorage.getItem('jacked_accordion_swap_history'),
-      openAttr: accordionOpenAttr('swap-history'), closedAttr: accordionOpenAttr('decision-log') });
+      openAttr: accordionOpenAttr('swap-history'), closedAttr: accordionOpenAttr('decision-log'),
+      sessionOpen, sessionClosed: sessionEvidenceOpenAttr('abc123'), otherSession: sessionEvidenceOpenAttr('zzz') });
 """)
     assert result["single"] == ""
     assert 'data-provider-filter="all"' in result["bar"] and 'aria-pressed="true"' in result["bar"]
@@ -136,6 +145,28 @@ out({ single, bar, codexOnly, healed, healedFilter, afterClick, rerenders,
     assert result["afterClick"] == "claude" and result["rerenders"] == 1
     assert result["stored"] == "1"
     assert result["openAttr"] == " open" and result["closedAttr"] == ""
+    # An open session evidence toggle survives the card rebuild of a refresh.
+    assert result["sessionOpen"] == " open"
+    assert result["sessionClosed"] == "" and result["otherSession"] == ""
+
+
+def test_priority_move_under_a_filter_skips_hidden_accounts(tmp_path):
+    """With Claude shown, moving card 4 up must trade places with card 2 (the
+    next SHOWN card), not with the hidden Codex account 3 between them."""
+    result = _run(tmp_path, [POLISH_JS], r"""
+const accts = [
+    { id: 1, provider: 'claude', priority: 0 }, { id: 2, provider: 'claude', priority: 1 },
+    { id: 3, provider: 'codex', priority: 2 }, { id: 4, provider: 'claude', priority: 3 },
+    { id: 5, provider: 'claude', priority: 4, is_deleted: true },
+];
+const unfiltered = priorityOrderAfterMove(accts, 4, -1);
+window.jackedState.providerFilter = 'claude';
+out({ unfiltered, filtered: priorityOrderAfterMove(accts, 4, -1),
+      top: priorityOrderAfterMove(accts, 1, -1), bottom: priorityOrderAfterMove(accts, 4, 1) });
+""")
+    assert result["unfiltered"] == [1, 2, 4, 3]
+    assert result["filtered"] == [1, 4, 3, 2]
+    assert result["top"] is None and result["bottom"] is None
 
 
 def test_command_palette_commands_filtering_and_safe_labels(tmp_path):
@@ -202,7 +233,7 @@ const html = _overlaySectionHtml(state);
     }
     assert result["fallback"]["menubar_pill_mode"] == "active"
     assert 'data-pill-mode="icon" aria-pressed="true"' in result["html"]
-    assert 'data-setting="desktop_overlay_enabled" ' in result["html"]
+    assert 'data-setting="desktop_overlay_enabled" aria-label="Floating Mini-HUD"' in result["html"]
     assert ["PUT", "/api/settings/menubar_pill_mode", {"value": "worst"}] in result["calls"]
     assert ["PUT", "/api/settings/desktop_overlay_enabled", {"value": True}] in result["calls"]
     assert "\u2014" not in result["html"]
