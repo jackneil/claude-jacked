@@ -29,14 +29,25 @@ function _clickWhenReady(id) {
     setTimeout(() => { const el = document.getElementById(id); if (el) el.click(); }, 250);
 }
 
-async function _paletteSwapCall(path, okText) {
+// Pause for 30 minutes, or resume. The change is recorded the way the
+// Auto-swap panel records its own (recordSwapPause, auto-swap.js).
+async function _paletteSwapCall(resume) {
     try {
-        await api.post(path);
-        showToast(okText, 'success');
-        if (typeof refreshAndRender === 'function') await refreshAndRender();
+        const res = await api.post(resume ? '/api/settings/swap-resume' : '/api/settings/swap-pause?minutes=30');
+        if (typeof recordSwapPause === 'function') recordSwapPause(resume ? null : (res && res.paused_until) || null);
+        showToast(resume ? 'Auto-swap resumed' : 'Auto-swap paused for 30 minutes', 'success');
     } catch (e) {
         showToast((e && e.message) || 'The auto-swap change failed.', 'error');
     }
+}
+
+// Resume while a pause runs, Pause while auto-swap is on: never a command
+// that does nothing.
+function _swapPauseCommand(ss) {
+    const paused = typeof isSwapPaused === 'function' && isSwapPaused(ss);
+    if (paused) return { label: 'Resume auto-swap', hint: 'Auto-swap', run: () => _paletteSwapCall(true) };
+    if (ss && ss.auto_swap_enabled) return { label: 'Pause auto-swap for 30 minutes', hint: 'Auto-swap', run: () => _paletteSwapCall(false) };
+    return null;
 }
 
 /** Every command, in display order. Account switches come last. */
@@ -44,14 +55,14 @@ function buildPaletteCommands() {
     const cmds = _PALETTE_ROUTES.map(([route, label]) => ({
         label, hint: 'Navigate', run: () => navigateTo(route),
     }));
+    const st = window.jackedState || {};
     cmds.push(
         { label: 'Add account', hint: 'Action', run: () => _clickWhenReady('btn-add-account') },
         { label: 'Refresh all usage', hint: 'Action', run: () => _clickWhenReady('btn-refresh-all-usage') },
-        { label: 'Pause auto-swap for 30 minutes', hint: 'Auto-swap', run: () => _paletteSwapCall('/api/settings/swap-pause?minutes=30', 'Auto-swap paused for 30 minutes') },
-        { label: 'Resume auto-swap', hint: 'Auto-swap', run: () => _paletteSwapCall('/api/settings/swap-resume', 'Auto-swap resumed') },
-        { label: 'Open quick panel', hint: 'Window', run: () => window.open('/panel', '_blank', 'noopener') },
     );
-    const st = window.jackedState || {};
+    const pauseCmd = _swapPauseCommand(st.swapSettings);
+    if (pauseCmd) cmds.push(pauseCmd);
+    cmds.push({ label: 'Open quick panel', hint: 'Window', run: () => window.open('/panel', '_blank', 'noopener') });
     if (st.credentialActivationAllowed !== false && typeof activateAccountFromDashboard === 'function') {
         (st.accounts || []).forEach((a) => {
             // The accounts whose card shows Use Account (accounts.js
@@ -85,7 +96,7 @@ function _renderPaletteList(list, query) {
     list.textContent = '';
     if (!_paletteItems.length) {
         const empty = document.createElement('div');
-        empty.className = 'px-4 py-6 text-center text-sm text-slate-500';
+        empty.className = 'px-4 py-6 text-center text-sm text-slate-400';
         empty.textContent = 'No matching command';
         list.appendChild(empty);
         return;
@@ -93,6 +104,7 @@ function _renderPaletteList(list, query) {
     _paletteItems.forEach((cmd, i) => {
         const row = document.createElement('button');
         row.type = 'button';
+        row.tabIndex = -1;  // the arrows move the selection; Tab stays in the input
         row.setAttribute('role', 'option');
         row.setAttribute('aria-selected', i === _paletteIndex ? 'true' : 'false');
         row.className = 'w-full flex items-center justify-between gap-3 px-4 py-2 text-left text-sm rounded-md '
@@ -101,11 +113,17 @@ function _renderPaletteList(list, query) {
         label.className = 'truncate';
         label.textContent = cmd.label;
         const hint = document.createElement('span');
-        hint.className = 'shrink-0 text-xs text-slate-500';
+        hint.className = 'shrink-0 text-xs text-slate-400';
         hint.textContent = cmd.hint || '';
         row.appendChild(label);
         row.appendChild(hint);
-        row.addEventListener('mouseenter', () => { _paletteIndex = i; _syncPaletteSelection(list); });
+        // mousemove, not mouseenter: a list drawn or scrolled under a still
+        // pointer fires mouseenter, and Enter then ran the row under the mouse.
+        row.addEventListener('mousemove', () => {
+            if (_paletteIndex === i) return;
+            _paletteIndex = i;
+            _syncPaletteSelection(list);
+        });
         row.addEventListener('click', () => runPaletteCommand(i));
         list.appendChild(row);
     });
@@ -139,8 +157,31 @@ function closeCommandPalette() {
     _paletteReturnFocus = null;
 }
 
+// Keys anywhere in the dialog: the arrows, Enter and Escape act on the
+// list, and Tab stays inside (aria-modal promises the page behind is inert).
+function _onPaletteKey(e, input, list) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!_paletteItems.length) return;
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        _paletteIndex = (_paletteIndex + step + _paletteItems.length) % _paletteItems.length;
+        _syncPaletteSelection(list);
+    } else if (e.key === 'Enter') {
+        e.preventDefault();
+        runPaletteCommand(_paletteIndex);
+    } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCommandPalette();
+    } else if (e.key === 'Tab') {
+        e.preventDefault();
+        input.focus();
+    }
+}
+
 function openCommandPalette() {
     if (_paletteEl) { closeCommandPalette(); return; }
+    // A SweetAlert dialog owns the keyboard: a palette under it would take keys it cannot show.
+    if (typeof Swal !== 'undefined' && Swal.isVisible && Swal.isVisible()) return;
     _paletteReturnFocus = document.activeElement;
     _paletteIndex = 0;
     const overlay = document.createElement('div');
@@ -161,21 +202,7 @@ function openCommandPalette() {
     list.setAttribute('role', 'listbox');
     list.className = 'max-h-80 overflow-y-auto p-1.5';
     input.addEventListener('input', () => { _paletteIndex = 0; _renderPaletteList(list, input.value); });
-    input.addEventListener('keydown', (e) => {
-        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            if (!_paletteItems.length) return;
-            const step = e.key === 'ArrowDown' ? 1 : -1;
-            _paletteIndex = (_paletteIndex + step + _paletteItems.length) % _paletteItems.length;
-            _syncPaletteSelection(list);
-        } else if (e.key === 'Enter') {
-            e.preventDefault();
-            runPaletteCommand(_paletteIndex);
-        } else if (e.key === 'Escape') {
-            e.preventDefault();
-            closeCommandPalette();
-        }
-    });
+    dialog.addEventListener('keydown', (e) => _onPaletteKey(e, input, list));
     dialog.appendChild(input);
     dialog.appendChild(list);
     overlay.appendChild(dialog);
@@ -202,7 +229,7 @@ function _mountPaletteTrigger() {
     const label = document.createElement('span');
     label.textContent = 'Search';
     const kbd = document.createElement('kbd');
-    kbd.className = 'font-mono text-[10px] text-slate-500';
+    kbd.className = 'font-mono text-[10px] text-slate-400';
     kbd.textContent = /Mac|iPhone|iPad/.test(navigator.platform || '') ? 'Cmd K' : 'Ctrl K';
     btn.appendChild(label);
     btn.appendChild(kbd);

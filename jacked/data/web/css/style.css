@@ -949,7 +949,7 @@ thead, tfoot {
     list-style: none;
     cursor: pointer;
     font-size: 10px;
-    color: #64748b;
+    color: #94a3b8;
     margin-left: 4px;
 }
 .session-evidence-details > summary::-webkit-details-marker { display: none; }

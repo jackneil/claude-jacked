@@ -609,11 +609,8 @@ function _bindSwapPauseEvents() {
             if (!minutes) return;
             try {
                 const res = await api.post(`/api/settings/swap-pause?minutes=${minutes}`);
-                window.jackedState.swapSettings.auto_swap_paused_until = res.paused_until;
-                window.jackedState._uiPauseUntil = res.paused_until;
-                _swapPauseEpoch++;
+                recordSwapPause(res.paused_until);
                 showToast(`Auto-swap paused for ${minutes} min`, 'success', 3000);
-                _refreshSwapPauseState();
             } catch (e) {
                 showToast(e.message || 'Failed to pause', 'error');
             }
@@ -624,11 +621,8 @@ function _bindSwapPauseEvents() {
         resumeBtn.addEventListener('click', async () => {
             try {
                 await api.post('/api/settings/swap-resume');
-                window.jackedState.swapSettings.auto_swap_paused_until = null;
-                window.jackedState._uiPauseUntil = null;
-                _swapPauseEpoch++;
+                recordSwapPause(null);
                 showToast('Auto-swap resumed', 'success', 2000);
-                _refreshSwapPauseState();
             } catch (e) {
                 showToast(e.message || 'Failed to resume', 'error');
             }

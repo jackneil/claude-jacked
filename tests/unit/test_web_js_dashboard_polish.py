@@ -15,6 +15,7 @@ COMPONENTS = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web" / "
 ALERT_STACK_JS = COMPONENTS / "alert-stack.js"
 POLISH_JS = COMPONENTS / "accounts-polish.js"
 PALETTE_JS = COMPONENTS / "command-palette.js"
+PAUSE_JS = COMPONENTS / "auto-swap-pause.js"
 APPEARANCE_JS = COMPONENTS / "appearance-controls.js"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
@@ -181,6 +182,7 @@ window.jackedState.accounts = [
     { id: 7, email: 'off@x.com', is_active: 0 },
 ];
 window.jackedState.activeCredentialAccountId = 6;
+window.jackedState.swapSettings = { auto_swap_enabled: true };
 const labels = buildPaletteCommands().map(c => c.label);
 const filtered = filterPaletteCommands(buildPaletteCommands(), 'pause auto').map(c => c.label);
 docListeners.keydown[0]({ ctrlKey: true, key: 'k', preventDefault() {} });
@@ -209,6 +211,63 @@ out({ labels, filtered, dialogRole: dialog.attributes.role, useIdx, closed, swit
     assert not any(label.startswith("Use ") for label in result["lockedLabels"])
     assert ["POST", "/api/settings/swap-pause?minutes=30"] in result["calls"]
     assert all("\u2014" not in label for label in result["labels"])
+
+
+def test_palette_offers_only_the_pause_command_that_does_something(tmp_path):
+    """It offered Pause and Resume whatever the state, and its pause skipped the
+    bookkeeping the Auto-swap panel does, so the dashboard then called the
+    user's own pause "(manual switch)"."""
+    result = _run(tmp_path, [PAUSE_JS, PALETTE_JS], r"""
+(async () => {
+const recorded = [];
+recordSwapPause = (until) => recorded.push(until);  // the Auto-swap panel is not loaded here
+const pauseLabels = () => buildPaletteCommands().map(c => c.label).filter(l => /auto-swap/i.test(l));
+window.jackedState.swapSettings = { auto_swap_enabled: false };
+const off = pauseLabels();
+window.jackedState.swapSettings = { auto_swap_enabled: true };
+const on = pauseLabels();
+api.post = async (p) => { calls.push(['POST', p]); return { paused_until: '2099-01-01T00:00:00Z' }; };
+await filterPaletteCommands(buildPaletteCommands(), 'pause')[0].run();
+window.jackedState.swapSettings = { auto_swap_enabled: true, auto_swap_paused_until: '2099-01-01T00:00:00Z' };
+const paused = pauseLabels();
+await filterPaletteCommands(buildPaletteCommands(), 'resume')[0].run();
+out({ off, on, paused, recorded, calls });
+})();
+""")
+    assert result["off"] == []
+    assert result["on"] == ["Pause auto-swap for 30 minutes"]
+    assert result["paused"] == ["Resume auto-swap"]
+    assert result["recorded"] == ["2099-01-01T00:00:00Z", None]
+    assert result["calls"] == [["POST", "/api/settings/swap-pause?minutes=30"], ["POST", "/api/settings/swap-resume"]]
+
+
+def test_palette_keys_work_from_any_row_and_hover_needs_a_real_move(tmp_path):
+    """Keys were bound to the input only, Tab walked out of an aria-modal
+    dialog, and mouseenter (which fires when the list is drawn under a still
+    pointer) moved the selection, so Enter ran the row under the mouse."""
+    result = _run(tmp_path, [PALETTE_JS], r"""
+window.jackedState.swapSettings = {};
+openCommandPalette();
+const dialog = document.getElementById('command-palette').children[0];
+const [input, list] = dialog.children;
+const key = (k) => { let stopped = false; dialog._l.keydown[0]({ key: k, preventDefault() { stopped = true; } }); return stopped; };
+key('ArrowDown');
+const afterArrow = list.children.map(r => r.attributes['aria-selected']).indexOf('true');
+global.__focused = null;
+const tabKept = key('Tab') && global.__focused === input;
+const rowTab = list.children[0].tabIndex;
+const hoverEvents = Object.keys(list.children[3]._l);
+list.children[3]._l.mousemove[0]();
+const afterMove = list.children.map(r => r.attributes['aria-selected']).indexOf('true');
+key('Escape');
+global.Swal = { isVisible: () => true };
+openCommandPalette();
+out({ afterArrow, tabKept, rowTab, hoverEvents, afterMove, underSwal: !!document.getElementById('command-palette') });
+""")
+    assert result["afterArrow"] == 1
+    assert result["tabKept"] is True and result["rowTab"] == -1
+    assert "mouseenter" not in result["hoverEvents"] and result["afterMove"] == 3
+    assert result["underSwal"] is False
 
 
 def test_command_palette_has_no_open_animation():

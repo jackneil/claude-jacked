@@ -43,7 +43,7 @@ function _overlaySectionHtml(state) {
             </div>`).join('');
     return `
         <h3 class="text-sm font-semibold text-slate-200 mt-8 mb-1">Menu-bar pill</h3>
-        <p class="text-xs text-slate-500 mb-3">What the tray and menu-bar pill show at a glance.</p>
+        <p class="text-xs text-slate-400 mb-3">What the tray and menu-bar pill show at a glance.</p>
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">${modes}</div>
         <h3 class="text-sm font-semibold text-slate-200 mt-8 mb-1">Desktop overlays</h3>
         <div class="bg-slate-800/60 border border-slate-700 rounded-lg px-4">${toggles}</div>`;
