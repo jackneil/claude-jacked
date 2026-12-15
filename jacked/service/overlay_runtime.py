@@ -8,6 +8,7 @@ overlay controller in Milestone 4) with clean shutdown and zero extra threads.
 from __future__ import annotations
 
 import logging
+import sys
 from functools import lru_cache
 from typing import Any, Callable, Optional
 
@@ -59,6 +60,7 @@ class OverlayRuntime:
         self._running_state = "starting"
         self._unsubscribe: Optional[Callable[[], None]] = None
         self._overlay_visible = True
+        self._last_summary: Optional[dict] = None
         self._controller: Any = None
 
     def set_service_state(self, state: str, *, update_available: Optional[bool] = None) -> None:
@@ -87,6 +89,7 @@ class OverlayRuntime:
 
     def on_summary(self, data: dict) -> None:
         """Handle a fresh ``/api/menubar-summary`` payload."""
+        self._last_summary = data
         summary = select_display_summary(data)
         color = summary.get("color") if isinstance(summary, dict) else None
         self._apply_tinted_icon(color if color in _USAGE_TINT_RGBA else "default")
@@ -127,9 +130,51 @@ class OverlayRuntime:
             except Exception:
                 pass
 
+    def _handle_overlay_action(self, action: str, payload: dict) -> None:
+        """Execute 1-click flyout/toast actions against the local jacked server."""
+        if action == "open_dashboard":
+            if self._on_open_dashboard is not None:
+                self._on_open_dashboard()
+            return
+        base = self._get_base_url()
+        if not base:
+            return
+        import urllib.request
+
+        path = None
+        if action == "use_account" and payload.get("account_id") is not None:
+            path = f"/api/auth/accounts/{int(payload['account_id'])}/use"
+        elif action == "pause_30m":
+            path = "/api/settings/swap-pause?minutes=30"
+        elif action == "toggle_pause":
+            paused = bool((self._last_summary or {}).get("auto_swap", {}).get("paused"))
+            path = "/api/settings/swap-resume" if paused else "/api/settings/swap-pause?minutes=30"
+        if path is None:
+            return
+        req = urllib.request.Request(base + path, data=b"", method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=5):
+                pass
+            from jacked import usage_events
+
+            usage_events.bump()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Overlay action HTTP call failed (%s)", type(exc).__name__)
+
     def _start_platform_controller(self) -> None:
-        """Platform hook wired in Milestone 4 for Windows native HUD."""
-        return None
+        """Start the native Win32 Mini-HUD controller on Windows."""
+        if sys.platform != "win32" or self._controller is not None:
+            return
+        try:
+            from jacked.service.win_overlay import WinOverlayController
+
+            self._controller = WinOverlayController(
+                self._get_base_url, self._handle_overlay_action
+            )
+            self._controller.start()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("WinOverlayController start skipped (%s)", type(exc).__name__)
+            self._controller = None
 
     def start(self) -> None:
         """Subscribe to ``desktop_events`` and start any platform HUD controller."""

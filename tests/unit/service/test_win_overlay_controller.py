@@ -1,0 +1,57 @@
+"""Controller and geometry tests for win_overlay (cross-platform)."""
+
+from __future__ import annotations
+
+from jacked.service.win_overlay.controller import WinOverlayController
+from jacked.service.win_overlay.win32_api import (
+    clamp_and_snap_position,
+    compute_flyout_position,
+    compute_toast_position,
+    load_saved_position,
+    save_position,
+)
+
+
+def test_clamp_and_snap_position_handles_offscreen_and_edges():
+    work = (0, 0, 1920, 1040)
+    # Offscreen clamps inside work area
+    assert clamp_and_snap_position(-500, -200, 140, 30, work, snap_px=0, margin=12) == (0, 0)
+    assert clamp_and_snap_position(5000, 5000, 140, 30, work, snap_px=0, margin=12) == (1780, 1010)
+    # Near bottom-right snaps cleanly within 16px
+    assert clamp_and_snap_position(1760, 992, 140, 30, work, snap_px=16, margin=12) == (1768, 998)
+
+
+def test_compute_flyout_and_toast_positions_stay_in_work_area():
+    work = (0, 0, 1920, 1040)
+    fx, fy = compute_flyout_position((1750, 990, 140, 30), 348, 280, work)
+    assert 0 <= fx <= 1920 - 348
+    assert 0 <= fy < 990  # opens upward above pill
+
+    # Pill near top -> flyout opens downward below pill
+    fx2, fy2 = compute_flyout_position((1750, 12, 140, 30), 348, 280, work)
+    assert fy2 >= 42 and fy2 + 280 <= 1040
+    assert fx2 <= 1920 - 348
+
+    tx, ty = compute_toast_position(332, 96, work)
+    assert 0 <= tx <= 1920 - 332 and 0 <= ty <= 1040 - 96
+
+
+def test_save_and_load_position_roundtrip(tmp_path):
+    pos_file = tmp_path / "pos.json"
+    assert load_saved_position(pos_file) is None
+    save_position(1234, 567, pos_file)
+    assert load_saved_position(pos_file) == (1234, 567)
+
+
+def test_controller_suppresses_toasts_when_alerts_disabled():
+    ctrl = WinOverlayController(lambda: "http://127.0.0.1:8321", lambda *_: None, alerts_enabled=False)
+    ctrl.on_desktop_event("auto_swap_triggered", {"to_email": "b@x.com"})
+    assert ctrl._pending_toast is None
+
+    ctrl.push_summary({"alerts_enabled": True, "overlay_enabled": True})
+    ctrl.on_desktop_event("usage_poll_updated", {})
+    assert ctrl._pending_toast is None  # low-signal topic ignored
+
+    ctrl.on_desktop_event("auto_swap_triggered", {"to_email": "b@x.com"})
+    assert ctrl._pending_toast is not None
+    assert ctrl._pending_toast["title"] == "Auto-swapped to b@x.com"
