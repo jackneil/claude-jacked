@@ -414,6 +414,8 @@ def _run_controls(tmp_path, snippet):
         .replace("__USAGE__", json.dumps([str(USAGE_JS), str(USAGE_WINDOWS_JS)]))
         .replace("__GROUPING__", json.dumps(str(GROUPING_JS)))
         .replace("__PANEL__", json.dumps(str(PANEL_JS)))
+        # utils.js (loaded first by panel.html) provides generateUuid
+        + "\nglobal.generateUuid = () => require('node:crypto').randomUUID();\n"
         + f"\neval(fs.readFileSync({json.dumps(str(PANEL_CONTROLS_JS))}, 'utf8'));\n"
         + snippet
     )

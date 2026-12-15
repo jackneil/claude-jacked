@@ -157,12 +157,6 @@ function _setPanelStatusMsg(text, isError) {
     if (!isError) _panelStatusTimer = setTimeout(() => _setPanelStatusMsg('', false), 5000);
 }
 
-function _panelId() {
-    if (typeof generateUuid === 'function') return generateUuid();
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-    return Date.now().toString(16) + '-' + Math.random().toString(16).slice(2, 12);
-}
-
 // The ids the dashboard's own switch sends (account-actions.js mintSwitchIds).
 // The server refuses a Claude switch without a page-session id, and the
 // action and operation ids make a retried click safe.
@@ -171,15 +165,15 @@ function panelSwitchHeaders() {
     try {
         session = sessionStorage.getItem('jacked-page-session-id');
         if (!session) {
-            session = _panelId();
+            session = generateUuid();  // utils.js: works over plain-http remote access too
             sessionStorage.setItem('jacked-page-session-id', session);
         }
     } catch (e) {
-        session = session || _panelId();
+        session = session || generateUuid();
     }
     return {
-        'X-Jacked-Action-Id': _panelId(),
-        'X-Jacked-Operation-Id': _panelId(),
+        'X-Jacked-Action-Id': generateUuid(),
+        'X-Jacked-Operation-Id': generateUuid(),
         'X-Jacked-Page-Session': session,
     };
 }
