@@ -42,6 +42,7 @@ from jacked.winproc import NO_WINDOW
 logger = logging.getLogger(__name__)
 
 _LOGIN_ARGS = {
+    "codex": ("login", "--device-auth"),
     "grok": ("login", "--device-auth"),
     "antigravity": ("login",),
 }
@@ -52,6 +53,9 @@ _LOGIN_BINS = {
 # match makes the URL invalid.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _URL_RE = re.compile(r"https://[^\s\"'<>\x1b]+")
+# Codex prints a standalone uppercase device code line (e.g. 2A1D-EFVFL)
+# right after the verification URL. Never log matched user codes.
+_DEVICE_CODE_RE = re.compile(r"^[A-Z0-9]{3,6}-[A-Z0-9]{3,6}$")
 # xAI device codes expire after 15 minutes. The watcher stops a login that
 # runs longer, with one minute of margin for a slow final poll.
 LOGIN_TIMEOUT_SECONDS = 16 * 60
@@ -134,16 +138,38 @@ def _first_url(line: str) -> Optional[str]:
     return match.group(0) if match else None
 
 
-def _watch_for_url(proc, account: dict, db) -> bool:
+def _extract_device_code(line: str) -> Optional[str]:
+    """Return a standalone device-auth user code from ``line``, or None.
+
+    >>> _extract_device_code("   \\x1b[94m2A1D-EFVFL\\x1b[0m\\n")
+    '2A1D-EFVFL'
+    >>> _extract_device_code("Enter this one-time code") is None
+    True
+    """
+    clean = _ANSI_RE.sub("", line).strip()
+    match = _DEVICE_CODE_RE.match(clean)
+    return match.group(0) if match else None
+
+
+def _watch_for_url(
+    proc,
+    account: dict,
+    db,
+    *,
+    on_code: Optional[Callable[[str, str], None]] = None,
+) -> bool:
     """Read the CLI output to its end. Open the first https URL in the profile.
 
     The output is read until the CLI closes it, so a CLI that prints more
     lines never blocks on a full pipe. Returns False when a URL was printed
-    and no browser could open it, else True.
+    and no browser could open it, else True. If ``on_code`` is given, the
+    first standalone device code printed after the URL is passed to it once.
     """
     from jacked.web.browser_launch import open_auth_url
 
     opened = False
+    opened_url: Optional[str] = None
+    code_sent = False
     usable = True
     stream = proc.stdout
     try:
@@ -154,11 +180,23 @@ def _watch_for_url(proc, account: dict, db) -> bool:
                 # so a loop that waits for poll() would spin a core.
                 break
             if opened:
+                if on_code is not None and not code_sent:
+                    code = _extract_device_code(line)
+                    if code is not None:
+                        code_sent = True
+                        try:
+                            on_code(opened_url or "", code)
+                        except Exception as exc:
+                            logger.debug(
+                                "Provider login code callback failed: %s",
+                                type(exc).__name__,
+                            )
                 continue
             url = _first_url(line)
             if url is None:
                 continue
             opened = True
+            opened_url = url
             result = open_auth_url(url, account, db)
             if getattr(result, "mode", None) == "manual":
                 # Nobody can see the URL, so the sign-in cannot finish.
@@ -183,7 +221,16 @@ def _stop(proc) -> None:
         logger.debug("Could not stop a provider login", exc_info=True)
 
 
-def _watch_login(proc, account: dict, db, provider: str, on_exit) -> None:
+def _watch_login(
+    proc,
+    account: dict,
+    db,
+    provider: str,
+    on_exit,
+    *,
+    on_code: Optional[Callable[[str, str], None]] = None,
+    code_ready: Optional[threading.Event] = None,
+) -> None:
     """Follow one login process to its end, then report how it ended.
 
     A timer stops the process after ``LOGIN_TIMEOUT_SECONDS``. ``on_exit``
@@ -201,13 +248,17 @@ def _watch_login(proc, account: dict, db, provider: str, on_exit) -> None:
     timer.daemon = True
     timer.start()
     try:
-        usable = _watch_for_url(proc, account, db)
+        usable = _watch_for_url(proc, account, db, on_code=on_code)
+        if code_ready is not None:
+            code_ready.set()
         try:
             code = proc.wait(timeout=_EXIT_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
             _stop(proc)
             code = proc.wait()
     finally:
+        if code_ready is not None:
+            code_ready.set()
         timer.cancel()
     if not usable:
         outcome = NO_BROWSER
@@ -236,6 +287,8 @@ def start_provider_login(
     binary: Optional[str] = None,
     prepare: Optional[Callable[[], tuple[Mapping[str, str], Sequence[str]]]] = None,
     on_exit: Optional[Callable[[str], None]] = None,
+    on_code: Optional[Callable[[str, str], None]] = None,
+    wait_for_code_seconds: float = 0.0,
 ) -> dict:
     """Start the ``provider`` CLI sign-in and aim its browser at this account's profile.
 
@@ -305,10 +358,23 @@ def start_provider_login(
                 f"Could not start {provider_name} CLI ({type(exc).__name__})."
             ) from exc
         _live_logins[provider_name] = proc
+    captured_code: dict[str, Optional[str]] = {"url": None, "code": None}
+    code_ready = threading.Event() if wait_for_code_seconds > 0 else None
+
+    def _handle_code(url: str, code: str) -> None:
+        captured_code["url"] = url
+        captured_code["code"] = code
+        if code_ready is not None:
+            code_ready.set()
+        if on_code is not None:
+            on_code(url, code)
+
+    code_cb = _handle_code if (on_code is not None or code_ready is not None) else None
     try:
         threading.Thread(
             target=_watch_login,
             args=(proc, target, db, provider_name, on_exit),
+            kwargs={"on_code": code_cb, "code_ready": code_ready},
             daemon=True,
             name=f"jacked-{provider_name}-login",
         ).start()
@@ -322,8 +388,10 @@ def start_provider_login(
         raise LoginStartError(
             f"jacked could not follow the {provider_name.capitalize()} sign-in. Try again."
         ) from None
+    if code_ready is not None:
+        code_ready.wait(timeout=wait_for_code_seconds)
     logger.info("Started %s sign-in (pid %s)", provider_name, proc.pid)
-    return {
+    result = {
         "profile_login": True,
         "provider": provider_name,
         "message": (
@@ -332,3 +400,8 @@ def start_provider_login(
             "sign-in is done."
         ),
     }
+    if captured_code["url"]:
+        result["verification_url"] = captured_code["url"]
+    if captured_code["code"]:
+        result["user_code"] = captured_code["code"]
+    return result

@@ -30,6 +30,7 @@ SPLITS = {
     "/js/components/decision-detail.js": ("/js/components/auto-swap.js", ()),
     "/js/components/swap-log.js": ("/js/components/auto-swap.js", ()),
     "/js/components/installations-lessons.js": ("/js/components/installations.js", ()),
+    "/js/components/add-account-modal.js": ("/js/components/account-actions.js", ()),
 }
 
 

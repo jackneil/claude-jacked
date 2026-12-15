@@ -130,14 +130,16 @@ def test_disabled_account_still_gets_reauth(tmp_path):
     assert _reauth_item(html) is not None, "escape hatch stays available on disabled accounts"
 
 
-def test_codex_account_never_gets_reauth(tmp_path):
+def test_codex_account_gets_isolated_reauth(tmp_path):
     for status in ("valid", "invalid"):
         html = _render_actions(tmp_path, {
             "id": 5, "email": "e@x.com", "provider": "codex", "is_active": True,
             "validation_status": status,
         })
-        assert _reauth_item(html) is None, (
-            f"Codex ({status}) must not render browser-OAuth Re-auth; its re-auth is `codex login`"
+        panel = _menu_panel(html)
+        assert 'class="btn-reauth ' not in panel, "Codex must not render Claude btn-reauth"
+        assert 'class="btn-reauth-codex ' in panel, (
+            f"Codex ({status}) must render isolated btn-reauth-codex menu item"
         )
 
 

@@ -301,11 +301,9 @@ function renderAccountMenu(acct) {
         hasCustomLabel ? 'Rename' : 'Add label',
     );
 
-    // Browser re-auth flows for Grok and Antigravity.
-    if (provider === 'grok') {
-        items += renderAccountMenuItem('btn-reauth-grok', `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="Sign in to this Grok account again, in its browser profile."`, 'reauth', 'Re-auth');
-    } else if (provider === 'antigravity') {
-        items += renderAccountMenuItem('btn-reauth-antigravity', `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="Sign in to this Antigravity Google account again."`, 'reauth', 'Re-auth');
+    const cliReauthTitles = { codex: 'Sign in to this Codex account again, in its browser profile.', grok: 'Sign in to this Grok account again, in its browser profile.', antigravity: 'Sign in to this Antigravity Google account again.' };
+    if (cliReauthTitles[provider]) {
+        items += renderAccountMenuItem(`btn-reauth-${provider}`, `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="${cliReauthTitles[provider]}"`, 'reauth', 'Re-auth');
     }
     if (provider === 'claude') {
         const emailAttr = `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}"`;

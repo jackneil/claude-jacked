@@ -135,6 +135,12 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
     if (allPatched && typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(snapshot, ids, true);
 });
 
+// One-time device-auth code for CLI sign-ins (Codex): updates the active
+// banner without requiring another HTTP poll.
+jackedWS.on('provider_login_code', (msg) => {
+    if (typeof handleCodexLoginCode === 'function') handleCodexLoginCode(msg);
+});
+
 // The remote-access setting changed. The event carries no value, because
 // the answer (may this page switch accounts?) depends on the address of
 // each page: the page asks the server again.

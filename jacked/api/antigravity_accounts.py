@@ -100,7 +100,9 @@ def schedule_initial_usage_fetch_threadsafe(app, db, account_id: int | None, loo
         return
 
 
-async def add_antigravity(db, remote: bool, notify=None, app=None):
+async def add_antigravity(
+    db, remote: bool, notify=None, app=None, new_login: bool = False
+):
     """Import live ``agy`` sign-in or launch isolated-home Google OAuth sign-in."""
     from jacked.antigravity.accounts import (
         AntigravityAuthError,
@@ -109,22 +111,23 @@ async def add_antigravity(db, remote: bool, notify=None, app=None):
     )
     from jacked.web.pending_profile import adopt_pending_profile, pending_login_account
 
-    signed_in, owner = await asyncio.to_thread(live_login_owner, db)
-    if signed_in and owner is None:
-        try:
-            acct, _ = await asyncio.to_thread(import_live_antigravity, db)
-        except AntigravityAuthError as exc:
-            return antigravity_login_required(
-                f"{exc.public_message} {_ANTIGRAVITY_LOGIN_ON_HOST}"
-            )
-        await asyncio.to_thread(adopt_pending_profile, ANTIGRAVITY, acct.get("email") or "")
-        schedule_initial_usage_fetch(app, db, acct.get("id"))
-        return {
-            "provider": ANTIGRAVITY,
-            "imported": True,
-            "account_id": acct["id"],
-            "email": acct["email"],
-        }
+    if not new_login:
+        signed_in, owner = await asyncio.to_thread(live_login_owner, db)
+        if signed_in and owner is None:
+            try:
+                acct, _ = await asyncio.to_thread(import_live_antigravity, db)
+            except AntigravityAuthError as exc:
+                return antigravity_login_required(
+                    f"{exc.public_message} {_ANTIGRAVITY_LOGIN_ON_HOST}"
+                )
+            await asyncio.to_thread(adopt_pending_profile, ANTIGRAVITY, acct.get("email") or "")
+            schedule_initial_usage_fetch(app, db, acct.get("id"))
+            return {
+                "provider": ANTIGRAVITY,
+                "imported": True,
+                "account_id": acct["id"],
+                "email": acct["email"],
+            }
 
     if remote:
         logger.info("Antigravity add from remote dashboard: no new live login to import")
@@ -219,17 +222,25 @@ async def switch_antigravity(db, account_id: int) -> JSONResponse:
     )
 
 
-async def add_provider_account(provider: str, db, request, remote: bool):
+async def add_provider_account(
+    provider: str, db, request, remote: bool, new_login: bool = False
+):
     """Dispatch non-Claude account add requests."""
     from jacked.api import provider_accounts
 
     app = getattr(request, "app", None)
-    if provider == CODEX:
-        return await provider_accounts.add_codex(db, app=app)
     notify = provider_accounts.ws_notifier(app) if app is not None else None
+    if provider == CODEX:
+        return await provider_accounts.add_codex(
+            db, remote=remote, notify=notify, app=app, new_login=new_login
+        )
     if provider == GROK:
-        return await provider_accounts.add_grok(db, remote, notify)
-    return await add_antigravity(db, remote, notify, app=app)
+        return await provider_accounts.add_grok(
+            db, remote, notify, new_login=new_login
+        )
+    return await add_antigravity(
+        db, remote, notify, app=app, new_login=new_login
+    )
 
 
 async def reauth_non_claude(account: dict, db, request, remote: bool):
@@ -237,9 +248,11 @@ async def reauth_non_claude(account: dict, db, request, remote: bool):
     from jacked.api import provider_accounts
 
     provider = provider_of(account)
-    if provider in (GROK, ANTIGRAVITY):
+    if provider in (CODEX, GROK, ANTIGRAVITY):
         app = getattr(request, "app", None)
         notify = provider_accounts.ws_notifier(app) if app is not None else None
+        if provider == CODEX:
+            return await provider_accounts.reauth_codex(db, account, remote, notify, app=app)
         if provider == GROK:
             return await provider_accounts.reauth_grok(db, account, remote, notify)
         return await reauth_antigravity(db, account, remote, notify, app=app)

@@ -275,13 +275,16 @@ def test_reauth_from_a_remote_browser_is_refused(client, db, home, logins):
     assert logins == []
 
 
-def test_codex_reauth_keeps_the_terminal_flow(client, db, logins):
+def test_codex_reauth_starts_isolated_login_and_refuses_remote(client, db, logins):
     acct = db.create_account("r@x.com", "codex-managed", 4102444800,
                              provider="codex", organization_uuid="acct-R")
-    resp = client.post(f"/api/auth/accounts/{acct['id']}/reauth")
-    assert resp.status_code == 400
-    assert resp.json()["error"]["code"] == "CODEX_NOT_OAUTH"
+    remote = client.post(f"/api/auth/accounts/{acct['id']}/reauth?remote=true")
+    assert remote.status_code == 400
     assert logins == []
+    resp = client.post(f"/api/auth/accounts/{acct['id']}/reauth")
+    assert resp.status_code == 200
+    assert resp.json()["profile_login"] is True
+    assert logins == [("codex", acct["id"], "r@x.com")]
 
 
 def test_cc_auth_is_refused_for_a_grok_account(client, db, home):

@@ -52,9 +52,11 @@ async function _runGrokRequest(path, busyText, onImported) {
 }
 
 async function startAddGrokFlow() {
+    const opts = arguments[0] || {};
+    const qs = opts.newLogin ? '&new_login=true' : '';
     return _runGrokRequest(
-        '/api/auth/accounts/add?provider=grok',
-        'Checking your signed-in Grok account…',
+        '/api/auth/accounts/add?provider=grok' + qs,
+        opts.newLogin ? 'Opening Grok sign-in in a new browser profile…' : 'Checking your signed-in Grok account…',
         async (result) => {
             showToast(`Added Grok account ${result.email || ''}`.trim(), 'success');
             await refreshAndRender();
@@ -76,6 +78,9 @@ async function startGrokReauthFlow(id, email) {
  */
 async function handleProviderLoginFinished(msg) {
     const result = (msg && msg.payload) || {};
+    if (result.provider === 'codex' && typeof handleCodexLoginFinished === 'function') {
+        return handleCodexLoginFinished(msg);
+    }
     if (result.provider === 'antigravity' && typeof handleAntigravityLoginFinished === 'function') {
         return handleAntigravityLoginFinished(msg);
     }

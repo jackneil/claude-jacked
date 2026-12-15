@@ -61,26 +61,8 @@ function _formatCountdown(seconds) {
 
 // ---------------------------------------------------------------------------
 // SweetAlert confirmation helpers for auth flows
+// _confirmAddAccount() lives in add-account-modal.js.
 // ---------------------------------------------------------------------------
-// Resolves to 'claude', 'codex', 'grok', or null when the user cancels.
-async function _confirmAddAccount() {
-    const result = await Swal.fire({
-        title: 'Add account',
-        html: `Which provider?<br><br>
-               <b>Claude</b>: opens browser tabs to authorize (usage + Claude Code tokens).<br><br>
-               <b>Codex</b>: imports your signed-in OpenAI Codex account (run <code>codex login</code> first).<br><br>
-               <b>Grok</b>: imports or opens Grok sign-in in a browser profile.<br><br>
-               <b>Antigravity</b>: imports or opens Google sign-in for Gemini Antigravity (<code>agy</code>).`,
-        input: 'radio',
-        inputOptions: { claude: 'Claude', codex: 'Codex', grok: 'Grok', antigravity: 'Antigravity' },
-        inputValue: 'claude',
-        inputValidator: (value) => (value ? undefined : 'Select a provider.'),
-        showCancelButton: true,
-        confirmButtonText: 'Continue',
-        cancelButtonText: 'Cancel',
-    });
-    return result.isConfirmed ? (result.value || null) : null;
-}
 
 async function _confirmReauth(email) {
     return Swal.fire({
@@ -585,18 +567,21 @@ function bindAccountEvents() {
                 return;
             }
             try {
-                const provider = await _confirmAddAccount();
-                if (!provider) return;  // cancelled
+                const choice = await _confirmAddAccount();
+                if (!choice) return;  // cancelled
+                const provider = typeof choice === 'string' ? choice : choice.provider;
+                const newLogin = !!(choice && choice.newLogin);
+                if (!provider) return;
                 if (window.jackedState._accountActionInFlight) {
                     showToast('Another action started. Try again.', 'warning', 2000);
                     return;
                 }
                 if (provider === 'codex') {
-                    startAddCodexFlow();
+                    startAddCodexFlow({ newLogin });
                 } else if (provider === 'grok') {
-                    startAddGrokFlow();
+                    startAddGrokFlow({ newLogin });
                 } else if (provider === 'antigravity') {
-                    startAddAntigravityFlow();
+                    startAddAntigravityFlow({ newLogin });
                 } else {
                     startAddAccountFlow();
                 }
@@ -618,7 +603,11 @@ function bindAccountEvents() {
     });
 
     // CLI Re-auth rows open isolated browser sign-in instead of Claude OAuth.
-    [['.btn-reauth-grok', (id, email) => startGrokReauthFlow(id, email)], ['.btn-reauth-antigravity', (id, email) => startReauthAntigravityFlow(id, email)]].forEach(([sel, fn]) => {
+    [
+        ['.btn-reauth-codex', (id, email) => startCodexReauthFlow(id, email)],
+        ['.btn-reauth-grok', (id, email) => startGrokReauthFlow(id, email)],
+        ['.btn-reauth-antigravity', (id, email) => startReauthAntigravityFlow(id, email)],
+    ].forEach(([sel, fn]) => {
         document.querySelectorAll(sel).forEach(btn => btn.addEventListener('click', () => {
             if (window.jackedState._accountActionInFlight) { showToast('Another action is in progress', 'warning', 2000); return; }
             fn(btn.dataset.id, btn.dataset.email || '');

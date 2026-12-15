@@ -279,13 +279,35 @@ def test_route_imports_codex_account(client, db, tmp_path, monkeypatch):
     assert len(codex) == 1
 
 
-def test_reauth_route_rejects_codex(client, db):
-    """POST /accounts/{id}/reauth must not start a Claude OAuth flow for Codex."""
+def test_reauth_route_starts_isolated_codex_login(client, db, tmp_path, monkeypatch):
+    """POST /accounts/{id}/reauth starts isolated Codex device-auth sign-in."""
+    base = tmp_path / ".codex"
+    base.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(base))
+    monkeypatch.setattr("jacked.web.browser_launch.PROFILE_ROOT", tmp_path / "profiles")
     acct = db.create_account("r@x.com", "codex-managed", 4102444800,
                              provider="codex", organization_uuid="acct-R")
+    started = []
+    monkeypatch.setattr(
+        "jacked.web.external_login.start_provider_login",
+        lambda prov, account, _db, **_k: started.append((prov, account["id"])) or {
+            "profile_login": True, "provider": prov, "user_code": "REAU-1234",
+            "verification_url": "https://auth.openai.com/codex/device", "message": "opened",
+        },
+    )
     resp = client.post(f"/api/auth/accounts/{acct['id']}/reauth")
+    assert resp.status_code == 200
+    assert resp.json()["profile_login"] is True
+    assert started == [("codex", acct["id"])]
+
+
+def test_reauth_route_rejects_remote_codex(client, db):
+    """Remote dashboard gets terminal codex login instructions instead of opening host browser."""
+    acct = db.create_account("r@x.com", "codex-managed", 4102444800,
+                             provider="codex", organization_uuid="acct-R")
+    resp = client.post(f"/api/auth/accounts/{acct['id']}/reauth?remote=true")
     assert resp.status_code == 400
-    assert resp.json()["error"]["code"] == "CODEX_NOT_OAUTH"
+    assert resp.json()["error"]["code"] == "CODEX_LOGIN_REQUIRED"
 
 
 def test_cc_auth_route_rejects_codex(client, db):
