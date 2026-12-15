@@ -89,13 +89,13 @@ def percent_reading(value) -> Optional[float]:
     return finite_number(value)
 
 
-def _pct(value: float) -> str:
+def percent_label(value: float) -> str:
     """A percent label, rounded half up like ``Math.round`` in usage.js.
 
     Python's ``round`` rounds half to even, so 40.5 would show 40% in the
     pill and 41% on the dashboard.
 
-    >>> _pct(40.5), _pct(40.4), _pct(0), _pct(100.0)
+    >>> percent_label(40.5), percent_label(40.4), percent_label(0), percent_label(100.0)
     ('41%', '40%', '0%', '100%')
     """
     return f"{math.floor(value + 0.5)}%"
@@ -156,15 +156,15 @@ def menubar_title(summary: Optional[dict]) -> str:
     """
     five, week, model = _limits(summary)
     if five is not None and week is not None:
-        slots = [_pct(five), _pct(week)]
+        slots = [percent_label(five), percent_label(week)]
     elif week is not None:
-        slots = [f"7d {_pct(week)}"]
+        slots = [f"7d {percent_label(week)}"]
     elif five is not None:
-        slots = [f"5h {_pct(five)}"]
+        slots = [f"5h {percent_label(five)}"]
     else:
         slots = []
     if model is not None:
-        slots.append(f"{model_cap_tag(model[0])}{_pct(model[1])}")
+        slots.append(f"{model_cap_tag(model[0])}{percent_label(model[1])}")
     return "·".join(slots) or "-"
 
 
@@ -194,11 +194,11 @@ def usage_line(summary: Optional[dict]) -> Optional[str]:
     five, week, model = _limits(summary)
     parts = []
     if five is not None:
-        parts.append(f"5h {_pct(five)}")
+        parts.append(f"5h {percent_label(five)}")
     if week is not None:
-        parts.append(f"7d {_pct(week)}")
+        parts.append(f"7d {percent_label(week)}")
     if model is not None:
-        parts.append(f"{model[0]} {_pct(model[1])}")
+        parts.append(f"{model[0]} {percent_label(model[1])}")
     if not parts:
         return None
     if summary.get("blocked") is True:

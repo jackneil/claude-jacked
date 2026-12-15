@@ -301,11 +301,9 @@ function renderAccountMenu(acct) {
         hasCustomLabel ? 'Rename' : 'Add label',
     );
 
-    // Browser re-auth flows for Grok and Antigravity.
-    if (provider === 'grok') {
-        items += renderAccountMenuItem('btn-reauth-grok', `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="Sign in to this Grok account again, in its browser profile."`, 'reauth', 'Re-auth');
-    } else if (provider === 'antigravity') {
-        items += renderAccountMenuItem('btn-reauth-antigravity', `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="Sign in to this Antigravity Google account again."`, 'reauth', 'Re-auth');
+    const cliReauthTitles = { codex: 'Sign in to this Codex account again, in its browser profile.', grok: 'Sign in to this Grok account again, in its browser profile.', antigravity: 'Sign in to this Antigravity Google account again.' };
+    if (cliReauthTitles[provider]) {
+        items += renderAccountMenuItem(`btn-reauth-${provider}`, `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="${cliReauthTitles[provider]}"`, 'reauth', 'Re-auth');
     }
     if (provider === 'claude') {
         const emailAttr = `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}"`;
@@ -551,7 +549,8 @@ function renderAccounts(accounts) {
         ? `<div id="credential-switch-hint" class="text-xs text-slate-400 mb-4">${credentialSwitchHint()}</div>`
         : '';
 
-    const sorted = [...visible].sort((a, b) => (a.priority || 0) - (b.priority || 0));
+    const shown = typeof filterAccountsByProvider === 'function' ? filterAccountsByProvider(visible) : visible;
+    const sorted = [...shown].sort((a, b) => (a.priority || 0) - (b.priority || 0));
     const cardsHtml = sorted.map((acct, idx) => renderAccountCard(acct, idx, sorted.length)).join('');
 
     return `
@@ -583,26 +582,24 @@ function renderAccounts(accounts) {
             ${typeof renderSessionControls === 'function' ? renderSessionControls() : ''}
             ${typeof renderSessionLookupResult === 'function' ? renderSessionLookupResult() : ''}
             ${typeof renderUnknownSessions === 'function' ? renderUnknownSessions() : ''}
-            <!-- Responsive card grid: see .accounts-grid in style.css.
-                 Reflows to 2 columns only when each card can be a comfortable
-                 width; the wrapper's max-width caps the flow at 2. -->
+            ${typeof renderProviderFilterBar === 'function' ? renderProviderFilterBar(visible) : ''}
+            <!-- Responsive card grid (.accounts-grid in style.css): 2 columns only
+                 when each card has a comfortable width. -->
             <div id="accounts-list" class="accounts-grid">
                 ${cardsHtml}
             </div>
-
-            <div class="mt-6 bg-slate-800 border border-slate-700 rounded-lg p-4">
-                <h3 class="text-sm font-medium text-slate-300 mb-3">Swap History</h3>
-                <div id="swap-history-container" class="overflow-x-auto">
+            <details class="mt-6 bg-slate-800 border border-slate-700 rounded-lg p-4" data-accordion="swap-history"${typeof accordionOpenAttr === 'function' ? accordionOpenAttr('swap-history') : ' open'}>
+                <summary class="text-sm font-medium text-slate-300 cursor-pointer select-none">Swap History</summary>
+                <div id="swap-history-container" class="overflow-x-auto mt-3">
                     <div class="text-xs text-slate-500">Loading...</div>
                 </div>
-            </div>
-
-            <div class="mt-6 bg-slate-800 border border-slate-700 rounded-lg p-4">
-                <h3 class="text-sm font-medium text-slate-300 mb-3">Decision Log</h3>
-                <div id="decision-log-container" class="overflow-x-auto" data-show-all="false">
+            </details>
+            <details class="mt-6 bg-slate-800 border border-slate-700 rounded-lg p-4" data-accordion="decision-log"${typeof accordionOpenAttr === 'function' ? accordionOpenAttr('decision-log') : ' open'}>
+                <summary class="text-sm font-medium text-slate-300 cursor-pointer select-none">Decision Log</summary>
+                <div id="decision-log-container" class="overflow-x-auto mt-3" data-show-all="false">
                     <div class="text-xs text-slate-500">Loading...</div>
                 </div>
-            </div>
+            </details>
         </div>
     `;
 }

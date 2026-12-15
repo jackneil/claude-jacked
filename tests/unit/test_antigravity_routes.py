@@ -167,7 +167,10 @@ def test_add_antigravity_and_codex_schedule_initial_usage_fetch_and_broadcast(cl
         assert res_agy.status_code == 200
         assert sched.called
 
-    with patch("jacked.codex.accounts.add_codex_account", return_value={"id": row["id"], "email": "codex@example.com"}), \
+    from types import SimpleNamespace
+
+    with patch("jacked.codex.login_import.live_codex_login_owner", return_value=(True, None, SimpleNamespace(store_mode="file", reason=None))), \
+            patch("jacked.codex.accounts.add_codex_account", return_value={"id": row["id"], "email": "codex@example.com"}), \
             patch("jacked.api.antigravity_accounts.schedule_initial_usage_fetch") as sched_codex:
         res_codex = local.post("/api/auth/accounts/add?provider=codex")
         assert res_codex.status_code == 200

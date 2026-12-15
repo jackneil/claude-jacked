@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>UX, Native Screen Overlays, and Codex Multi-Account Login Spec</title>
+
+<meta name="jacked:type" content="spec">
+<meta name="jacked:status" content="approved">
+<meta name="jacked:branch" content="feat/ux-overlays-and-polish">
+<meta name="jacked:date" content="2026-12-14">
+<meta name="jacked:project" content="claude-jacked">
+
+<style>
+  :root {
+    --fg: #1a1a1a;
+    --fg-muted: #555;
+    --bg: #fafaf7;
+    --bg-card: #fff;
+    --accent: #2266aa;
+    --accent-bg: #e7f0fa;
+    --warn: #b3681c;
+    --warn-bg: #fcf3e7;
+    --danger: #b32424;
+    --danger-bg: #fbe9e7;
+    --ok: #1f7a3f;
+    --ok-bg: #e8f4ec;
+    --border: #d8d4cc;
+    --code-bg: #f3efe8;
+    --shadow: 0 1px 3px rgba(0,0,0,.06);
+    --radius: 6px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8e6e1;
+      --fg-muted: #a8a5a0;
+      --bg: #161616;
+      --bg-card: #1f1f1f;
+      --accent: #6aa8e8;
+      --accent-bg: #1a2935;
+      --warn: #e0a85b;
+      --warn-bg: #3a2d18;
+      --danger: #ea7670;
+      --danger-bg: #3a1f1c;
+      --ok: #6acd8e;
+      --ok-bg: #1c3327;
+      --border: #2e2e2e;
+      --code-bg: #232323;
+      --shadow: 0 1px 3px rgba(0,0,0,.3);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--fg);
+    background: var(--bg);
+    margin: 0;
+    padding: 2rem 1rem;
+  }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 2rem; margin: 0 0 .25rem; line-height: 1.2; }
+  h2 { font-size: 1.4rem; margin: 2.5rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; color: var(--fg-muted); }
+  p { margin: .5rem 0 1rem; }
+  .meta {
+    display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 2rem;
+    padding: .75rem 1rem; background: var(--bg-card); border: 1px solid var(--border);
+    border-radius: var(--radius); box-shadow: var(--shadow); font-size: .9rem;
+  }
+  .meta .kv { display: flex; gap: .35rem; }
+  .meta .k { color: var(--fg-muted); }
+  .meta .v { font-family: var(--mono); }
+  .badge {
+    display: inline-block; padding: .15rem .6rem; border-radius: 99px;
+    font-size: .8rem; font-weight: 500; line-height: 1.4;
+  }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.info { background: var(--accent-bg); color: var(--accent); }
+  nav.toc {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 1rem 1.25rem; margin-bottom: 2rem; box-shadow: var(--shadow);
+  }
+  nav.toc h2 {
+    margin: 0 0 .5rem; font-size: .9rem; text-transform: uppercase;
+    letter-spacing: .05em; color: var(--fg-muted); border: none; padding: 0;
+  }
+  nav.toc ol { margin: 0; padding-left: 1.5rem; }
+  nav.toc li { margin: .15rem 0; }
+  aside.callout {
+    margin: 1rem 0; padding: .9rem 1.1rem; border-left: 4px solid var(--accent);
+    background: var(--accent-bg); border-radius: 0 var(--radius) var(--radius) 0;
+  }
+  aside.callout.ok { border-color: var(--ok); background: var(--ok-bg); }
+  code {
+    font-family: var(--mono); font-size: .92em; background: var(--code-bg);
+    padding: .12em .35em; border-radius: 3px;
+  }
+  table {
+    width: 100%; border-collapse: collapse; margin: 1rem 0;
+    background: var(--bg-card); border-radius: var(--radius); overflow: hidden; box-shadow: var(--shadow);
+  }
+  th, td {
+    text-align: left; padding: .55rem .8rem; border-bottom: 1px solid var(--border); vertical-align: top;
+  }
+  th { background: var(--code-bg); font-weight: 600; font-size: .9rem; }
+  tr:last-child td { border-bottom: none; }
+  .diagram {
+    background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 1rem; margin: 1rem 0; text-align: center; overflow-x: auto;
+  }
+  .diagram pre.mermaid-source { text-align: left; display: none; }
+  .diagram.failed pre.mermaid-source { display: block; }
+  .diagram.failed svg { display: none; }
+  hr { border: none; border-top: 1px solid var(--border); margin: 2.5rem 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>UX, Native Screen Overlays, and Codex Multi-Account Login Spec</h1>
+
+<div class="meta">
+  <div class="kv"><span class="k">Status:</span><span class="v"><span class="badge ok">approved</span></span></div>
+  <div class="kv"><span class="k">Date:</span><span class="v">2026-12-14</span></div>
+  <div class="kv"><span class="k">Branch:</span><span class="v">feat/ux-overlays-and-polish</span></div>
+  <div class="kv"><span class="k">Type:</span><span class="v">spec</span></div>
+</div>
+
+<nav class="toc">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#goal">Goal</a></li>
+    <li><a href="#approved-decisions">Approved UX Decisions &amp; Codex Fix</a></li>
+    <li><a href="#architecture">Architecture</a></li>
+    <li><a href="#codex-login">Codex Isolated Multi-Account Login &amp; Re-Auth</a></li>
+    <li><a href="#constraints">Non-Functional &amp; Guardrail Constraints</a></li>
+  </ol>
+</nav>
+
+<h2 id="goal">Goal</h2>
+<p>Make claude-jacked visually crisp, instant to operate, resource-cheap (~3 MB overlay RAM, zero embedded browser runtimes, 0% idle CPU), and bug-free across Windows/macOS overlays, the <code>/panel</code> HUD, the main dashboard, the terminal statusline, and multi-account provider onboarding (specifically fixing Codex so multiple Codex accounts can be added and re-authenticated without logging out of the active CLI session).</p>
+
+<aside class="callout ok">
+  <strong>Approved via /show-me Round 1 (2026-12-15):</strong> All 5 UX picks were accepted: <code>pill-and-flyout</code>, <code>full-controls</code>, <code>hud-toast</code>, <code>full-pass</code>, and <code>both</code>. Bundled with the Codex isolated multi-account login &amp; re-auth upgrade as requested.
+</aside>
+
+<h2 id="approved-decisions">Approved UX Decisions &amp; Codex Fix</h2>
+<table>
+  <thead>
+    <tr><th>Area</th><th>Selection</th><th>Specified Behavior</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>desktop-overlay</code></td>
+      <td><code>pill-and-flyout</code></td>
+      <td>Floating dark-glass Mini-HUD pill (draggable, edge-snapping, idle auto-dim) + instant click flyout + global toggle hotkey (<code>Ctrl+Alt+Shift+J</code> on Windows, <code>Ctrl+Option+Cmd+J</code> on macOS) + usage-tinted Windows tray icon.</td>
+    </tr>
+    <tr>
+      <td><code>panel-controls</code></td>
+      <td><code>full-controls</code></td>
+      <td>Interactive <code>/panel</code> HUD: 1-click <code>Use</code> switch (disabled with lock hint when remote-locked), sticky Auto-swap status footer with next target and <code>Pause 30m</code>/<code>Resume</code>, inline <code>re-auth</code> and <code>N live</code> session chips, and live <code>/api/ws</code> push replacing 15s polling.</td>
+    </tr>
+    <tr>
+      <td><code>desktop-alerts</code></td>
+      <td><code>hud-toast</code></td>
+      <td>4-second non-focus-stealing corner HUD toasts for high-signal events (<code>auto_swap_triggered</code>, <code>all_accounts_exhausted</code>, <code>auto_swap_stall</code>, <code>expiring_with_stranded_capacity</code>, <code>auto_swap_failed</code>) with 1-click action buttons.</td>
+    </tr>
+    <tr>
+      <td><code>dashboard-polish</code></td>
+      <td><code>full-pass</code></td>
+      <td>Unified top alert banner stack and bottom toast stack, compact scannable session pills (preserving full 6-axis evidence details), provider filter chips, collapsible Swap History &amp; Decision Log accordions, and instant <code>Ctrl+K</code>/<code>Cmd+K</code> command palette.</td>
+    </tr>
+    <tr>
+      <td><code>pill-and-statusline</code></td>
+      <td><code>both</code></td>
+      <td>Selectable <code>menubar_pill_mode</code> (<code>active</code>, <code>worst</code>, <code>icon</code>) plus overlay/alert toggles in Settings &gt; Appearance, and terminal statusline pace arrow + <code>[swap paused]</code> hint.</td>
+    </tr>
+    <tr>
+      <td><code>codex-multi-account</code></td>
+      <td>Isolated login + re-auth</td>
+      <td>Check live login ownership first; automatically launch isolated <code>CODEX_HOME</code> device-auth sign-in with dashboard code banner + copy button when live account is already tracked or user chooses "Sign in to a new account", plus per-account Codex re-auth.</td>
+    </tr>
+  </tbody>
+</table>
+
+<h2 id="architecture">Architecture</h2>
+<p>Real-time events already flow through <code>WebSocketRegistry.broadcast()</code> in <code>jacked/api/websocket.py</code>. Publishing valid frames into a lightweight thread-safe in-process pub/sub module (<code>jacked/desktop_events.py</code>) gives desktop overlays instant updates even with zero open browser tabs, zero extra sockets, and zero polling overhead. Windows uses pure Python <code>ctypes</code> (<code>UpdateLayeredWindow</code> with premultiplied BGRA from Pillow) in a dedicated <code>GetMessageW</code> thread; macOS uses AppKit <code>NSPanel</code> + global <code>Ctrl+Option+Cmd+J</code> monitor; both share the enriched <code>/api/menubar-summary</code> contract.</p>
+
+<div class="diagram">
+  <pre class="mermaid">
+flowchart LR
+    WS["WebSocketRegistry.broadcast()"] --> DE["desktop_events.publish()"]
+    WS --> Browser["Dashboard &amp; /panel (ws /api/ws)"]
+    DE --> Win["WinOverlayController (UpdateLayeredWindow)"]
+    DE --> Tray["Tray Icon Tint (cached PIL arm)"]
+    DE --> Toast["4s High-Signal HUD Toasts"]
+    DB["SQLite Settings &amp; Accounts"] --> MC["menubar_context.build_menubar_context()"]
+    MC --> Route["GET /api/menubar-summary"]
+    Route --> Win
+    Route --> Mac["macOS NSPanel HUD"]
+    Route --> Panel["/panel Quick-Control HUD"]
+  </pre>
+  <pre class="mermaid-source">
+flowchart LR
+    WS["WebSocketRegistry.broadcast()"] --> DE["desktop_events.publish()"]
+    WS --> Browser["Dashboard &amp; /panel (ws /api/ws)"]
+    DE --> Win["WinOverlayController (UpdateLayeredWindow)"]
+    DE --> Tray["Tray Icon Tint (cached PIL arm)"]
+    DE --> Toast["4s High-Signal HUD Toasts"]
+    DB["SQLite Settings &amp; Accounts"] --> MC["menubar_context.build_menubar_context()"]
+    MC --> Route["GET /api/menubar-summary"]
+    Route --> Win
+    Route --> Mac["macOS NSPanel HUD"]
+    Route --> Panel["/panel Quick-Control HUD"]
+  </pre>
+</div>
+
+<h2 id="codex-login">Codex Isolated Multi-Account Login &amp; Re-Auth</h2>
+<p>Live verification with <code>codex login --help</code> and <code>codex login --device-auth</code> confirmed that Codex CLI prints an ANSI-colored device URL (<code>https://auth.openai.com/codex/device</code>) and standalone user code line (e.g. <code>2A1D-EFVFL</code>), and requires <code>CODEX_HOME</code> outside the system temp directory. Placing temporary isolated homes under <code>$CODEX_HOME/accounts/.sign-in-&lt;token&gt;</code> with <code>cli_auth_credentials_store = "file"</code> pre-written allows unlimited parallel account sign-ins and targeted re-auths without logging out or touching the active <code>~/.codex/auth.json</code>.</p>
+
+<h2 id="constraints">Non-Functional &amp; Guardrail Constraints</h2>
+<ul>
+  <li><strong>Module size ratchet:</strong> Every new Python/JS module &lt;= 500 lines; listed baseline modules never exceed their ratchet limits, and shrunken baselines are lowered in <code>tests/unit/test_module_size_ratchet.py</code>.</li>
+  <li><strong>Zero new runtime dependencies:</strong> Uses existing Pillow, ctypes, AppKit/PyObjC (macOS), FastAPI, and Tailwind CLI build pipeline.</li>
+  <li><strong>Security &amp; privacy:</strong> No raw exception text, emails, or device codes logged; all server messages rendered via <code>textContent</code> in DOM; remote-locked dashboards keep mutation actions disabled.</li>
+  <li><strong>Typography &amp; copy:</strong> Zero em-dashes in user-facing copy; tabular numbers on percentages and countdowns.</li>
+</ul>
+
+<hr>
+<p style="color: var(--fg-muted); font-size: .85rem; text-align: center;">
+  claude-jacked design specification.
+</p>
+</div>
+
+<script type="module">
+  try {
+    const mermaid = (await import("https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs")).default;
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "default",
+      flowchart: { curve: "basis" },
+      securityLevel: "loose"
+    });
+    await mermaid.run({ querySelector: ".diagram pre.mermaid" });
+  } catch (err) {
+    document.querySelectorAll(".diagram").forEach(d => d.classList.add("failed"));
+  }
+</script>
+</body>
+</html>

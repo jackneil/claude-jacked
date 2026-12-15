@@ -1,7 +1,8 @@
 """Usage of the active account on the Windows and Linux tray icon.
 
-The pystray tray icon color shows the state of the service, so the usage goes
-in two other places: the icon tooltip (Windows shows it on hover) and a line
+The pystray tray icon shows the state of the service, tinted by the usage
+color while it runs (``jacked.service.overlay_runtime``), so the numbers go in
+two other places: the icon tooltip (Windows shows it on hover) and a line
 at the top of the tray menu (every backend with a menu shows it; the pystray
 Xorg backend has no menu, and the Linux backends have no hover tooltip).
 :class:`UsageTooltip` reads ``/api/menubar-summary`` from its own service and
@@ -72,6 +73,22 @@ def tray_backend_can_notify(icon: object) -> bool:
     return bool(getattr(icon, "HAS_NOTIFICATION", True))
 
 
+def select_display_summary(data: Optional[dict]) -> Optional[dict]:
+    """Select the summary object that drives the tray tooltip and tint.
+
+    Respects ``data["pill_mode"]``: ``"worst"`` selects the highest-usage
+    account summary (falling back to ``active``), while ``"active"`` and
+    ``"icon"`` select ``active``.
+    """
+    if not isinstance(data, dict):
+        return None
+    mode = data.get("pill_mode") or "active"
+    if mode == "worst":
+        worst = data.get("worst")
+        return worst if isinstance(worst, dict) else data.get("active")
+    return data.get("active")
+
+
 class UsageTooltip:
     """Keep the tray tooltip and the menu usage line current.
 
@@ -87,10 +104,15 @@ class UsageTooltip:
         get_base_url: Callable[[], Optional[str]],
         stop_event: threading.Event,
         get_icon: Callable[[], object],
+        listener: Optional[object] = None,
     ) -> None:
         self._get_base_url = get_base_url
         self._stop_event = stop_event
         self._get_icon = get_icon
+        # Gets on_summary(data) after each read and on_unavailable() after a
+        # failed one (the desktop overlay runtime).
+        self._listener = listener
+        self._listener_failed = False
         self._menu_text = USAGE_LINE_EMPTY
         self._failing: Optional[str] = None  # the failure being reported
         self._no_menu_noted = False
@@ -115,18 +137,37 @@ class UsageTooltip:
             logger.info("Tray usage: the usage summary reads again")
             self._failing = None
 
+    def _tell_listener(self, method: str, *args) -> None:
+        if self._listener is None:
+            return
+        try:
+            getattr(self._listener, method)(*args)
+        except Exception as exc:  # noqa: BLE001 - the overlay must never break the tooltip
+            level = logging.DEBUG if self._listener_failed else logging.WARNING
+            self._listener_failed = True
+            logger.log(level, "Tray usage: the desktop overlay refused %s (%s)", method, type(exc).__name__)
+
     def read(self) -> tuple[str, str]:
-        """(tooltip, menu line) for the usage of the active account now."""
+        """(tooltip, menu line) for the usage of the active account now.
+
+        After a failed read the listener hears ``on_unavailable``, so the
+        desktop overlay stops showing its last numbers as current.
+        """
         base = self._get_base_url()
         if base is None:
+            self._tell_listener("on_unavailable")
             return TRAY_TOOLTIP_UNAVAILABLE, USAGE_LINE_UNAVAILABLE
         try:
-            active = loopback.get_json(base + "/api/menubar-summary").get("active")
-            tooltip, line = tray_tooltip(active), usage_line(active)
+            data = loopback.get_json(base + "/api/menubar-summary")
+            summary = select_display_summary(data) if isinstance(data, dict) else None
+            tooltip, line = tray_tooltip(summary), usage_line(summary)
         except Exception as exc:  # noqa: BLE001 - a bad read must never stop the loop
             self._note_failure(f"could not read the usage summary ({type(exc).__name__})")
+            self._tell_listener("on_unavailable")
             return TRAY_TOOLTIP_UNAVAILABLE, USAGE_LINE_UNAVAILABLE
         self._note_recovery()
+        if isinstance(data, dict):
+            self._tell_listener("on_summary", data)
         return tooltip, line or USAGE_LINE_EMPTY
 
     def refresh(self) -> None:

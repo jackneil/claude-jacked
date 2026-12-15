@@ -158,32 +158,63 @@ function _sessionTruth(s) {
     return { started, observed, runtime, scope, evidence, state, pending };
 }
 
-function _renderSessionTruth(s) {
+// Whole class names, so the CSS build sees each one (style.css has the rules).
+const _SESSION_STATUS_CLASSES = {
+    conflict: 'session-status-conflict',
+    pending: 'session-status-pending',
+    pinned: 'session-status-pinned',
+    verified: 'session-status-verified',
+    unverified: 'session-status-unverified',
+};
+
+// The evidence axes of a session, as [color class, text] pairs in reading
+// order, and the one status word of its chip. The full axes stay one click
+// away (details) and in the hover title, so no evidence is hidden.
+function _sessionTruthItems(s) {
     const truth = _sessionTruth(s);
-    const items = [
-        `<span class="text-slate-500">Started as ${escapeHtml(truth.started)}</span>`,
-    ];
+    const items = [['text-slate-500', `Started as ${truth.started}`]];
+    let status = '';
 
     if (truth.state === 'conflict') {
-        items.push('<span class="text-red-300">Credential conflict</span>');
+        items.push(['text-red-300', 'Credential conflict']);
+        status = 'conflict';
     } else if (truth.pending) {
-        items.push('<span class="text-amber-300">Pending next activity</span>');
+        items.push(['text-amber-300', 'Pending next activity']);
+        status = 'pending';
     } else if (
         truth.scope === 'scoped' &&
         truth.evidence === 'launch_binding' &&
         truth.observed
     ) {
-        items.push(`<span class="text-cyan-300">Pinned target ${escapeHtml(truth.observed)}</span>`);
+        items.push(['text-cyan-300', `Pinned target ${truth.observed}`]);
+        status = 'pinned';
     } else {
-        items.push(`<span class="text-slate-400">Observed configuration ${escapeHtml(truth.observed || 'unknown')}</span>`);
+        items.push(['text-slate-400', `Observed configuration ${truth.observed || 'unknown'}`]);
     }
 
     if (truth.runtime) {
-        items.push(`<span class="text-green-300">Runtime verified ${escapeHtml(truth.runtime)}</span>`);
+        items.push(['text-green-300', `Runtime verified ${truth.runtime}`]);
     } else {
-        items.push('<span class="text-violet-300">Runtime unverified</span>');
+        items.push(['text-violet-300', 'Runtime unverified']);
     }
-    return `<span class="session-truth ml-1 inline-flex flex-wrap gap-x-1">${items.join('<span class="text-slate-700">\u00b7</span>')}</span>`;
+    return { items, status: status || (truth.runtime ? 'verified' : 'unverified') };
+}
+
+/** The evidence axes as plain text, for the chip's hover title. */
+function _sessionTruthText(s) {
+    return _sessionTruthItems(s).items.map((item) => item[1]).join(' \u00b7 ');
+}
+
+function _renderSessionTruth(s) {
+    const { items, status } = _sessionTruthItems(s);
+    const axes = items
+        .map(([cls, text]) => `<span class="${cls}">${escapeHtml(text)}</span>`)
+        .join('<span class="text-slate-700">\u00b7</span>');
+    const sid = String(s.session_id || '');
+    const open = typeof sessionEvidenceOpenAttr === 'function' ? sessionEvidenceOpenAttr(sid) : '';
+    return `<span class="session-status-badge ${_SESSION_STATUS_CLASSES[status]}">${status}</span>` +
+        `<details class="session-evidence-details" data-session-id="${escapeHtml(sid)}"${open}><summary title="Show the session evidence">details</summary>` +
+        `<span class="session-truth ml-1 inline-flex flex-wrap gap-x-1">${axes}</span></details>`;
 }
 
 function renderActiveSessions(acct) {
@@ -238,7 +269,7 @@ function renderFlatSessions(sessions) {
         const ago = _sessionAgoHtml(_sessionActivityMs(s), { prefix: ' \u00b7 ' });
         const sid = s.session_id || '';
         const sidTag = sid ? ` (${sid})` : '';
-        const tooltip = sid ? `${fullPath}\nSession: ...${sid}` : fullPath;
+        const tooltip = (sid ? `${fullPath}\nSession: ...${sid}` : fullPath) + '\n' + _sessionTruthText(s);
         return `<span class="active-repo-tag session-evidence-pill" title="${escapeHtml(tooltip)}">${escapeHtml(`${name}${sidTag}`)}${ago}${_renderSessionTruth(s)}</span>`;
     }).join('');
 
@@ -252,7 +283,7 @@ function renderFlatSessions(sessions) {
             const name = fullPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || fullPath;
             const agentLabel = s.agent_type || 'agent';
             const sid = s.session_id || '';
-            const tooltip = `Subagent: ${agentLabel}\n${fullPath}${sid ? '\nSession: ...' + sid : ''}`;
+            const tooltip = `Subagent: ${agentLabel}\n${fullPath}${sid ? '\nSession: ...' + sid : ''}\n${_sessionTruthText(s)}`;
             return `<span class="active-repo-tag session-evidence-pill subagent-tag" title="${escapeHtml(tooltip)}">${escapeHtml(agentLabel)} \u00b7 ${escapeHtml(name)}${_renderSessionTruth(s)}</span>`;
         }).join('');
 
@@ -317,11 +348,11 @@ function _renderSessionPill(s) {
     if (s.is_subagent) {
         const name = fullPath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || fullPath;
         const agentLabel = s.agent_type || 'agent';
-        const tooltip = `Subagent: ${agentLabel}\n${fullPath}${sid ? '\nSession: ...' + sid : ''}`;
+        const tooltip = `Subagent: ${agentLabel}\n${fullPath}${sid ? '\nSession: ...' + sid : ''}\n${_sessionTruthText(s)}`;
         return `<span class="active-repo-tag session-evidence-pill subagent-tag" title="${escapeHtml(tooltip)}">${escapeHtml(agentLabel)} \u00b7 ${escapeHtml(name)}${_renderSessionTruth(s)}</span>`;
     }
 
-    const tooltip = sid ? `${fullPath}\nSession: ...${sid}` : fullPath;
+    const tooltip = (sid ? `${fullPath}\nSession: ...${sid}` : fullPath) + '\n' + _sessionTruthText(s);
     let pill;
     if (sid) {
         pill = escapeHtml(`(${sid})`) + _sessionAgoHtml(activityMs, { prefix: ' \u00b7 ' });

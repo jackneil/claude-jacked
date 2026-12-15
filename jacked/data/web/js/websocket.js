@@ -517,7 +517,7 @@ jackedWS.on('auto_swap_triggered', (msg) => {
     close.onclick = function() { banner.remove(); };
     banner.appendChild(text);
     banner.appendChild(close);
-    document.body.appendChild(banner);
+    (typeof mountTopAlertBanner === 'function' ? mountTopAlertBanner : (b) => document.body.appendChild(b))(banner);
     setTimeout(function() { if (banner.parentNode) banner.remove(); }, 300000);
     // The session observer sends credentials_changed for this switch too.
     noteExpectedCredential(d.to_account_id);

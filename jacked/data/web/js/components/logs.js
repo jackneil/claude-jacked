@@ -77,6 +77,8 @@ function formatLogTimestamp(isoStr) {
 }
 
 function showLogsToast(msg, isError) {
+    // One bottom toast stack: use the shared #toast-container when app.js is loaded.
+    if (typeof showToast === 'function') { showToast(msg, isError ? 'error' : 'success', 3000); return; }
     const existing = document.getElementById('logs-toast');
     if (existing) existing.remove();
     const toast = document.createElement('div');

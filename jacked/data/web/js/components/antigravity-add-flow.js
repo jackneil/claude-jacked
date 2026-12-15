@@ -46,9 +46,11 @@ async function _runAntigravityRequest(path, busyText, onImported) {
 }
 
 async function startAddAntigravityFlow() {
+    const opts = arguments[0] || {};
+    const qs = opts.newLogin ? '&new_login=true' : '';
     return _runAntigravityRequest(
-        '/api/auth/accounts/add?provider=antigravity',
-        'Checking your signed-in Antigravity account...',
+        '/api/auth/accounts/add?provider=antigravity' + qs,
+        opts.newLogin ? 'Opening Google sign-in in a new browser profile...' : 'Checking your signed-in Antigravity account...',
         async (result) => {
             showToast(`Added Antigravity account ${result.email || ''}`.trim(), 'success');
             await refreshAndRender();

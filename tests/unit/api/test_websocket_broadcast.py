@@ -71,6 +71,60 @@ def test_a_finite_payload_still_sends():
     assert (frame["type"], frame["payload"]) == ("x", {"v": 1.5})
 
 
+def test_a_device_sign_in_code_reaches_only_a_dashboard_on_this_machine():
+    """The Codex device code is a one-time grant to sign an account in on the
+    host. A remote dashboard the mutation gate refuses (remote access off)
+    still holds a WebSocket, and seeing the code let it approve the sign-in
+    with its own OpenAI account."""
+    registry = WebSocketRegistry()
+    local, remote = _socket(), _socket()
+
+    async def _go():
+        await registry.connect(local, local=True)
+        await registry.connect(remote)
+        # The caller does not ask for it: the registry keeps the code home.
+        await registry.broadcast("provider_login_code", {"user_code": "ZX9K-7QWER"})
+        await registry.broadcast("accounts_changed", {})
+
+    asyncio.run(_go())
+    got = {
+        name: [_strict_loads(c.args[0])["type"] for c in ws.send_text.call_args_list]
+        for name, ws in (("local", local), ("remote", remote))
+    }
+    assert got == {
+        "local": ["provider_login_code", "accounts_changed"],
+        "remote": ["accounts_changed"],
+    }
+
+
+def test_the_ws_endpoint_marks_a_socket_local_by_the_write_gate_rule(monkeypatch):
+    """/api/ws decides locality at connect with request_is_local, the rule of
+    every write gate: a socket that came through a proxy (tailscale serve sets
+    X-Forwarded-Host) is not local, so it never gets a device code."""
+    from fastapi.testclient import TestClient
+
+    from jacked.api.main import app
+
+    registry = WebSocketRegistry()
+    seen = []
+    real_connect = registry.connect
+
+    async def _record(ws, topics=None, *, local=False):
+        seen.append((ws.headers.get("x-forwarded-host"), local))
+        await real_connect(ws, topics, local=local)
+
+    registry.connect = _record
+    monkeypatch.setattr(app.state, "ws_registry", registry, raising=False)
+    client = TestClient(app)
+    origin = {"origin": "http://127.0.0.1:8321"}
+    with client.websocket_connect("/api/ws", headers=origin):
+        pass
+    with client.websocket_connect("/api/ws", headers={**origin, "X-Forwarded-Host": "studio.example.ts.net"}):
+        pass
+
+    assert seen == [(None, True), ("studio.example.ts.net", False)]
+
+
 def _usage_row():
     """An account whose payload holds a model percent of 1e999, a severity
     of 1e999 and a model reset of 1e999, beside finite 5h and 7d windows."""

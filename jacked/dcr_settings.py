@@ -574,13 +574,12 @@ def codex_usage_block(home: Path | str, env=None) -> "dict | None":
             conn.close()
     except Exception:  # noqa: BLE001 -- never raise on the /dcr hot path
         return None
-    # The same match find_codex_account_id uses: the first org match, else
-    # the LAST email match.
-    org = identity.account_id
-    email = (identity.email or "").lower()
-    match = next((r for r in rows if org and (r[0] or "") == org), None)
-    if match is None and email:
-        match = next((r for r in reversed(rows) if (r[1] or "").lower() == email), None)
+    # The match find_codex_account_id uses, from the one shared rule.
+    from jacked.codex.row_match import pick_codex_row
+
+    match = pick_codex_row(
+        rows, identity.email, identity.account_id, key=lambda r: (r[1], r[0])
+    )
     if match is None:
         return None
     return usage_block_of_row({"cached_usage_raw": match[2], "usage_cached_at": match[3]})

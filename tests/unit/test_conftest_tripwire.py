@@ -68,6 +68,30 @@ def test_run_refuses_a_real_jacked_install():
         subprocess.Popen([r"C:\\x\\jacked.exe", "install"])
 
 
+def _provider_sign_in_argvs():
+    """Every argv jacked.web.external_login can launch for a sign-in: each
+    provider's binary and login args, through cli_exec_argv, as find_bin can
+    name the binary (shutil.which returns PATHEXT case on Windows: codex.EXE)."""
+    from jacked.findbin import cli_exec_argv
+    from jacked.web.external_login import _LOGIN_ARGS, _LOGIN_BINS
+
+    for provider, args in _LOGIN_ARGS.items():
+        binary = _LOGIN_BINS.get(provider, provider)
+        yield cli_exec_argv(f"/usr/local/bin/{binary}", *args, is_win=False)
+        for ext in (".exe", ".EXE", ".cmd", ".CMD", ".bat", ".BAT"):
+            yield cli_exec_argv(rf"C:\Users\u\AppData\Roaming\npm\{binary}{ext}", *args, is_win=True)
+    yield ["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js", "login"]
+
+
+@pytest.mark.parametrize("argv", list(_provider_sign_in_argvs()), ids=lambda a: " ".join(a)[-40:])
+def test_run_refuses_a_real_provider_sign_in(argv):
+    """The Codex Add and re-auth routes start `codex login --device-auth`,
+    which talks to OpenAI and writes a real login; route tests fake
+    start_provider_login, and this catches one that forgets to."""
+    with pytest.raises(RuntimeError, match="real provider sign-in"):
+        subprocess.Popen(argv)
+
+
 def test_run_refuses_windows_style_supervisor_paths():
     with pytest.raises(RuntimeError, match="real supervisor"):
         subprocess.run([r"C:\\Windows\\System32\\schtasks.exe", "/Query"])

@@ -307,6 +307,67 @@
         animation: panel-spin 0.7s linear infinite;
     }
     @keyframes panel-spin { to { transform: rotate(360deg); } }
+
+    /* ---- Interactive quick-control HUD & sticky footer ---- */
+    body { padding-bottom: 54px; }
+    .panel-chip-warn {
+        font-size: 9px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+        color: #fbbf24; background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.35);
+        border-radius: 5px; padding: 1px 5px; cursor: pointer; flex: none;
+        transition: background 0.12s ease, transform 0.08s ease;
+    }
+    .panel-chip-warn:hover { background: rgba(251, 191, 36, 0.24); }
+    .panel-chip-warn:active { transform: scale(0.96); }
+    .panel-chip-live {
+        font-size: 9px; font-weight: 600; color: #34d399;
+        background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.30);
+        border-radius: 5px; padding: 1px 5px; font-variant-numeric: tabular-nums; flex: none;
+    }
+    .panel-use-btn {
+        font-size: 10px; font-weight: 600; color: #e2e8f0;
+        background: rgba(139, 92, 246, 0.22); border: 1px solid rgba(139, 92, 246, 0.45);
+        border-radius: 6px; padding: 1px 8px; cursor: pointer; flex: none;
+        transition: background 0.12s ease, transform 0.08s ease;
+    }
+    .panel-use-btn:hover:not(:disabled) { background: rgba(139, 92, 246, 0.36); color: #ffffff; }
+    .panel-use-btn:active:not(:disabled) { transform: scale(0.96); }
+    .panel-use-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .panel-status-msg {
+        position: fixed; left: 10px; right: 10px; bottom: 44px; z-index: 25;
+        font-size: 11px; color: #a7f3d0; background: rgba(14, 17, 23, 0.94);
+        border: 1px solid rgba(52, 211, 153, 0.35); border-radius: 7px; padding: 4px 9px;
+    }
+    .panel-status-msg.is-error { color: #fecaca; border-color: rgba(248, 113, 113, 0.45); }
+    .panel-footer {
+        position: fixed; left: 0; right: 0; bottom: 0; z-index: 20;
+        background: rgba(14, 17, 23, 0.95); border-top: 1px solid rgba(255, 255, 255, 0.09);
+        padding: 7px 12px; font-variant-numeric: tabular-nums;
+    }
+    .panel-footer-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .panel-footer-left, .panel-footer-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .panel-swap-pill {
+        font-size: 10px; font-weight: 600; border-radius: 999px; padding: 1px 7px; flex: none;
+    }
+    .panel-swap-pill.is-on { color: #34d399; background: rgba(52, 211, 153, 0.14); border: 1px solid rgba(52, 211, 153, 0.32); }
+    .panel-swap-pill.is-paused { color: #fbbf24; background: rgba(251, 191, 36, 0.14); border: 1px solid rgba(251, 191, 36, 0.35); }
+    .panel-swap-pill.is-off { color: var(--txt-muted); background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12); }
+    .panel-footer-next {
+        font-size: 10px; color: var(--txt-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .panel-footer-btn, .panel-footer-link {
+        font-size: 10px; font-weight: 600; border-radius: 6px; padding: 2px 8px; cursor: pointer; flex: none;
+        transition: background 0.12s ease, transform 0.08s ease;
+    }
+    .panel-footer-btn { color: var(--txt); background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); }
+    .panel-footer-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+    .panel-footer-btn:active:not(:disabled), .panel-footer-link:active { transform: scale(0.96); }
+    .panel-footer-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .panel-footer-link { color: var(--accent); background: rgba(45, 212, 191, 0.10); border: 1px solid rgba(45, 212, 191, 0.28); }
+    .panel-footer-link:hover { background: rgba(45, 212, 191, 0.20); }
+    @media (prefers-reduced-motion: reduce) {
+        .usage-bar .fill, .panel-icon-btn, .panel-use-btn, .panel-chip-warn, .panel-footer-btn, .panel-footer-link { transition: none !important; }
+        .spinner, .panel-icon-btn.spinning { animation: none !important; }
+    }
 </style>
 </head>
 <body>
@@ -324,12 +385,16 @@
         </div>
     </div>
 
-    <!-- Order matters: helpers → bar component → grouping util → panel renderer -->
+    <div id="panel-status-msg" class="panel-status-msg" role="status" aria-live="polite" hidden></div>
+    <div id="panel-footer" class="panel-footer" hidden></div>
+
+    <!-- Order matters: helpers -> bar component -> grouping util -> panel renderer -> controls -->
     <script src="/js/utils.js"></script>
     <script src="/js/util/provider.js"></script>
     <script src="/js/components/usage.js"></script>
     <script src="/js/components/usage-windows.js"></script>
     <script src="/js/util/account-grouping.js"></script>
     <script src="/js/components/panel.js"></script>
+    <script src="/js/components/panel-controls.js"></script>
 </body>
 </html>

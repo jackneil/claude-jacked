@@ -28,6 +28,10 @@ _GROK_LOGIN_ON_HOST = (
     "Run `grok login` on the computer that runs jacked. Then add the Grok "
     "account again."
 )
+_CODEX_LOGIN_ON_HOST = (
+    "Run `codex login` on the computer that runs jacked. Then add the Codex "
+    "account again."
+)
 
 
 def _error(code: str, message: str, http_status: int = status.HTTP_400_BAD_REQUEST,
@@ -43,30 +47,115 @@ def grok_login_required(message: str) -> JSONResponse:
     return _error("GROK_LOGIN_REQUIRED", message, needs_login=True, command="grok login")
 
 
-async def add_codex(db, app=None):
-    """Import the signed-in Codex login (``~/.codex/auth.json``).
+def codex_login_required(message: str, code: str = "CODEX_LOGIN_REQUIRED") -> JSONResponse:
+    """The 400 that tells the user to run ``codex login`` on the jacked computer."""
+    return _error(code, message, needs_login=True, command="codex login")
 
-    A refusal is a 400 ``needs_login`` with the error's own code:
-    ``CODEX_LOGIN_REQUIRED`` when a ``codex login`` fixes it,
-    ``CODEX_STORE_UNSWITCHABLE`` when the store must first be set to
-    ``"file"``. The message is the backend reason.
-    """
-    from jacked.api.antigravity_accounts import schedule_initial_usage_fetch
-    from jacked.codex.accounts import CodexImportError, add_codex_account
+
+async def _start_codex_login(db, account: dict, target_id: Optional[int], notify, *, app=None):
+    """Start isolated ``codex login --device-auth`` for ``account``."""
+    from jacked.api.antigravity_accounts import schedule_initial_usage_fetch_threadsafe
+    from jacked.codex.login_import import finish_login, new_login_name, prepare_login_env
+    from jacked.web.external_login import (
+        LoginInProgressError,
+        LoginStartError,
+        start_provider_login,
+    )
+
+    name = new_login_name()
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+
+    def _on_code(url: str, code: str) -> None:
+        if notify is not None:
+            notify(
+                "provider_login_code",
+                {"provider": CODEX, "verification_url": url, "user_code": code},
+            )
+
+    def _on_exit(outcome: str) -> None:
+        payload = finish_login(db, outcome, target_id=target_id, name=name)
+        if payload.get("ok") and payload.get("account_id"):
+            schedule_initial_usage_fetch_threadsafe(app, db, payload["account_id"], loop)
+        if notify is not None:
+            notify("provider_login_finished", payload)
 
     try:
-        acct = await asyncio.to_thread(add_codex_account, db, run_login=False)
-    except CodexImportError as exc:
-        logger.info("Codex add refused: code=%s", exc.code)
-        return _error(exc.code, exc.public_message, needs_login=True, command="codex login")
-    schedule_initial_usage_fetch(app, db, acct.get("id"))
-    return {
-        "provider": CODEX,
-        "imported": True,
-        "account_id": acct["id"],
-        "email": acct["email"],
-        "plan": acct.get("subscription_type"),
-    }
+        return await asyncio.to_thread(
+            start_provider_login,
+            CODEX,
+            account,
+            db,
+            prepare=lambda: prepare_login_env(name=name),
+            on_exit=_on_exit,
+            on_code=_on_code,
+            wait_for_code_seconds=5.0,
+        )
+    except LoginInProgressError as exc:
+        return _error("CODEX_LOGIN_IN_PROGRESS", exc.public_message, status.HTTP_409_CONFLICT)
+    except LoginStartError as exc:
+        return codex_login_required(f"{exc.public_message} {_CODEX_LOGIN_ON_HOST}")
+
+
+async def add_codex(
+    db,
+    remote: bool = False,
+    notify=None,
+    app=None,
+    new_login: bool = False,
+):
+    """Import an untracked live Codex login or start an isolated Codex sign-in."""
+    from jacked.api.antigravity_accounts import schedule_initial_usage_fetch
+    from jacked.codex.accounts import CodexImportError, add_codex_account
+    from jacked.codex.login_import import live_codex_login_owner
+    from jacked.web.pending_profile import adopt_pending_profile, pending_login_account
+
+    if not new_login:
+        signed_in, owner, st = await asyncio.to_thread(live_codex_login_owner, db)
+        if signed_in and owner is None:
+            try:
+                acct = await asyncio.to_thread(
+                    add_codex_account, db, run_login=False, make_active=True
+                )
+            except CodexImportError as exc:
+                logger.info("Codex add refused: code=%s", exc.code)
+                return codex_login_required(exc.public_message, code=exc.code)
+            await asyncio.to_thread(adopt_pending_profile, CODEX, acct.get("email") or "")
+            schedule_initial_usage_fetch(app, db, acct.get("id"))
+            return {
+                "provider": CODEX,
+                "imported": True,
+                "account_id": acct["id"],
+                "email": acct["email"],
+                "plan": acct.get("subscription_type"),
+            }
+        if not signed_in and st.store_mode != "file":
+            logger.info("Codex add refused: code=%s", "CODEX_STORE_UNSWITCHABLE")
+            return codex_login_required(
+                st.reason or _CODEX_LOGIN_ON_HOST, code="CODEX_STORE_UNSWITCHABLE"
+            )
+
+    if remote:
+        logger.info("Codex add from a remote dashboard: no new login to import")
+        return codex_login_required(
+            f"jacked found no new Codex login to import. {_CODEX_LOGIN_ON_HOST}"
+        )
+    started = await _start_codex_login(
+        db, pending_login_account(CODEX), None, notify, app=app
+    )
+    if isinstance(started, JSONResponse):
+        return started
+    started["needs_login"] = True
+    return started
+
+
+async def reauth_codex(db, account: dict, remote: bool, notify=None, app=None):
+    """Open an isolated Codex device-auth sign-in for ``account``."""
+    if remote:
+        return codex_login_required(_CODEX_LOGIN_ON_HOST)
+    return await _start_codex_login(db, account, account["id"], notify, app=app)
 
 
 def ws_notifier(app) -> Optional[Callable[[str, dict], None]]:
@@ -83,6 +172,8 @@ def ws_notifier(app) -> Optional[Callable[[str, dict], None]]:
     loop = asyncio.get_running_loop()
 
     def _notify(topic: str, payload: dict) -> None:
+        # The registry keeps the device code to dashboards on this machine
+        # (websocket.LOCAL_ONLY_TOPICS).
         try:
             asyncio.run_coroutine_threadsafe(registry.broadcast(topic, payload), loop)
         except RuntimeError:
@@ -91,31 +182,33 @@ def ws_notifier(app) -> Optional[Callable[[str, dict], None]]:
     return _notify
 
 
-async def add_grok(db, remote: bool, notify=None):
+async def add_grok(db, remote: bool, notify=None, new_login: bool = False):
     """Import a terminal Grok login, or open a sign-in for a new Grok account.
 
     A usable live login that matches no stored account came from a terminal
     ``grok login``. It is imported and is the active Grok account. Else the
     sign-in runs in an isolated home, so the live login stays. The sign-in
     runs the Grok CLI and a browser on the computer that runs jacked, so a
-    remote dashboard (``remote``) gets the terminal step.
+    remote dashboard (``remote``) gets the terminal step. When ``new_login``
+    is True, live import is skipped so the user can add another account.
     """
     from jacked.grok.accounts import GrokAccountError, import_grok_account, live_login_owner
     from jacked.web.pending_profile import adopt_pending_profile, pending_login_account
 
-    signed_in, owner = await asyncio.to_thread(live_login_owner, db)
-    if signed_in and owner is None:
-        try:
-            acct = await asyncio.to_thread(import_grok_account, db, make_active=True)
-        except GrokAccountError as exc:
-            return grok_login_required(f"{exc.public_message} {_GROK_LOGIN_ON_HOST}")
-        await asyncio.to_thread(adopt_pending_profile, GROK, acct.get("email") or "")
-        return {
-            "provider": GROK,
-            "imported": True,
-            "account_id": acct["id"],
-            "email": acct["email"],
-        }
+    if not new_login:
+        signed_in, owner = await asyncio.to_thread(live_login_owner, db)
+        if signed_in and owner is None:
+            try:
+                acct = await asyncio.to_thread(import_grok_account, db, make_active=True)
+            except GrokAccountError as exc:
+                return grok_login_required(f"{exc.public_message} {_GROK_LOGIN_ON_HOST}")
+            await asyncio.to_thread(adopt_pending_profile, GROK, acct.get("email") or "")
+            return {
+                "provider": GROK,
+                "imported": True,
+                "account_id": acct["id"],
+                "email": acct["email"],
+            }
     if remote:
         logger.info("Grok add from a remote dashboard: no new login to import")
         return grok_login_required(

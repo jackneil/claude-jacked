@@ -215,3 +215,52 @@ def test_the_module_reads_no_other_script_at_load_time(tmp_path):
     proc = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout == "function"
+
+
+@needs_node
+def test_profile_login_renders_device_code_copy_button_and_safe_text(tmp_path):
+    result = _run_codex(tmp_path, r"""
+(async () => {
+    const toasts = [];
+    global.showToast = (msg, type) => toasts.push({ msg, type });
+    global.api.post = async (path) => {
+        calls.post.push(path);
+        return {
+            profile_login: true,
+            needs_login: true,
+            provider: 'codex',
+            verification_url: 'https://auth.openai.com/codex/device',
+            user_code: '<XSS>-9999',
+            message: 'Sign in with <b>Codex</b>.',
+        };
+    };
+    await startAddCodexFlow({ newLogin: true });
+    out({ banner: textAll(statusEl), html: statusEl.innerHTML || '',
+          posts: calls.post, guard: window.jackedState._accountActionInFlight });
+    process.exit(0);
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+    assert result["posts"] == ["/api/auth/accounts/add?provider=codex&new_login=true"]
+    assert "<XSS>-9999" in result["banner"]
+    assert "Copy code" in result["banner"]
+    assert "<b>" not in result["html"]
+    assert result["guard"] is False
+
+
+@needs_node
+def test_codex_login_finished_clears_banner_and_refreshes(tmp_path):
+    result = _run_codex(tmp_path, r"""
+(async () => {
+    const toasts = [];
+    global.showToast = (msg, type) => toasts.push({ msg, type });
+    releaseRefresh();
+    await handleCodexLoginFinished({
+        payload: { provider: 'codex', ok: true, message: 'Saved Codex account two@x.com.' }
+    });
+    out({ toasts, text: statusEl.textContent, refreshCalls });
+    process.exit(0);
+})().catch(e => { console.error(e); process.exit(1); });
+""")
+    assert result["toasts"] == [{"msg": "Saved Codex account two@x.com.", "type": "success"}]
+    assert result["text"] == ""
+    assert result["refreshCalls"] == 1

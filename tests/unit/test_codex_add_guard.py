@@ -249,19 +249,45 @@ def test_route_names_auto_with_no_file_a_store_refusal(client, tmp_path, monkeyp
     assert resp.json()["error"]["code"] == "CODEX_STORE_UNSWITCHABLE"
 
 
-def test_route_keeps_login_required_for_a_file_store_with_no_credential(
+def test_route_keeps_login_required_for_remote_file_store_with_no_credential(
     client, tmp_path, monkeypatch
 ):
     home = _home(tmp_path, auth=None, config=FILE_STORE)
     monkeypatch.setenv("CODEX_HOME", str(home))
 
-    resp = client.post("/api/auth/accounts/add?provider=codex")
+    resp = client.post("/api/auth/accounts/add?provider=codex&remote=true")
 
     assert resp.status_code == 400
     body = resp.json()
     assert body["error"]["code"] == "CODEX_LOGIN_REQUIRED"
     assert body["needs_login"] is True
     assert body["command"] == "codex login"
+
+
+def test_route_starts_isolated_login_for_local_file_store_with_no_credential(
+    client, tmp_path, monkeypatch
+):
+    home = _home(tmp_path, auth=None, config=FILE_STORE)
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setattr("jacked.web.browser_launch.PROFILE_ROOT", tmp_path / "profiles")
+    monkeypatch.setattr(
+        "jacked.web.external_login.start_provider_login",
+        lambda *_a, **_k: {
+            "profile_login": True,
+            "provider": "codex",
+            "verification_url": "https://auth.openai.com/codex/device",
+            "user_code": "ABCD-1234",
+            "message": "opened",
+        },
+    )
+
+    resp = client.post("/api/auth/accounts/add?provider=codex")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["profile_login"] is True
+    assert body["needs_login"] is True
+    assert body["user_code"] == "ABCD-1234"
 
 
 def test_route_logs_the_refusal_code_without_values(client, tmp_path, monkeypatch, caplog):

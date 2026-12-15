@@ -927,6 +927,35 @@ thead, tfoot {
     min-width: 0;
 }
 
+/* Compact session chip: one status word; the evidence axes open on click. */
+.session-status-badge {
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    padding: 0 5px;
+    border-radius: 4px;
+    margin-left: 4px;
+    flex: none;
+}
+.session-status-pinned { color: #67e8f9; background: rgba(34, 211, 238, 0.12); }
+.session-status-pending { color: #fcd34d; background: rgba(251, 191, 36, 0.12); }
+.session-status-conflict { color: #fca5a5; background: rgba(248, 113, 113, 0.14); }
+.session-status-verified { color: #86efac; background: rgba(74, 222, 128, 0.12); }
+.session-status-unverified { color: #c4b5fd; background: rgba(139, 92, 246, 0.12); }
+.session-evidence-details { display: inline; }
+.session-evidence-details > summary {
+    display: inline;
+    list-style: none;
+    cursor: pointer;
+    font-size: 10px;
+    color: #94a3b8;
+    margin-left: 4px;
+}
+.session-evidence-details > summary::-webkit-details-marker { display: none; }
+.session-evidence-details > summary:hover { color: #cbd5e1; }
+.session-evidence-details[open] > .session-truth { display: flex; width: 100%; margin-top: 2px; }
+
 /* Repo group chevron + sessions animation + lookup highlight */
 .repo-group-chevron { transition: transform 200ms ease; display: inline-block; }
 .repo-group-chevron.expanded { transform: rotate(90deg); }

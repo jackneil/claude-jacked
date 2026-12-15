@@ -19,6 +19,7 @@ USAGE_JS = WEB_JS / "components" / "usage.js"
 USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 GROUPING_JS = WEB_JS / "util" / "account-grouping.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
+PANEL_CONTROLS_JS = WEB_JS / "components" / "panel-controls.js"
 PROVIDER_JS = WEB_JS / "util" / "provider.js"
 
 pytestmark = pytest.mark.skipif(
@@ -60,7 +61,7 @@ def _run(tmp_path, snippet):
 
 
 @pytest.mark.parametrize(
-    "js_file", [PROVIDER_JS, USAGE_JS, GROUPING_JS, PANEL_JS], ids=lambda p: p.name
+    "js_file", [PROVIDER_JS, USAGE_JS, GROUPING_JS, PANEL_JS, PANEL_CONTROLS_JS], ids=lambda p: p.name
 )
 def test_node_syntax_check(js_file):
     proc = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
@@ -404,3 +405,201 @@ out({meta: orgMetaHtml(org, null), bars: orgBarsHtml(org), open: orgMetaHtml({id
     five = result["bars"].split("reset-caption")[0]
     assert ">n/a</span>" in result["bars"]
     assert 'class="fill' not in five
+
+
+def _utils_function(name):
+    """The source of one function declaration of utils.js (brace counting).
+
+    Only these, not the whole file: utils.js's formatResetTime would shadow
+    the harness stub the panel renderer tests rely on.
+    """
+    source = (WEB_JS / "utils.js").read_text(encoding="utf-8")
+    start = source.index(f"function {name}(")
+    depth = 0
+    for i in range(source.index("{", start), len(source)):
+        depth += {"{": 1, "}": -1}.get(source[i], 0)
+        if depth == 0:
+            return source[start : i + 1]
+    raise AssertionError(f"{name} is not brace-balanced")
+
+
+def _utils_const(name):
+    """The one-line ``const`` declaration *name* of utils.js."""
+    source = (WEB_JS / "utils.js").read_text(encoding="utf-8")
+    line = next(ln for ln in source.splitlines() if ln.startswith(f"const {name} = "))
+    return line
+
+
+def _run_controls(tmp_path, snippet):
+    program = (
+        _HARNESS
+        .replace("__PROVIDER__", json.dumps(str(PROVIDER_JS)))
+        .replace("__USAGE__", json.dumps([str(USAGE_JS), str(USAGE_WINDOWS_JS)]))
+        .replace("__GROUPING__", json.dumps(str(GROUPING_JS)))
+        .replace("__PANEL__", json.dumps(str(PANEL_JS)))
+        # utils.js (loaded first by panel.html) provides the switch ids
+        + "\n" + _utils_function("generateUuid") + "\n" + _utils_function("mintSwitchIds") + "\n"
+        + _utils_const("CC_REAUTH_REQUIRED_NOTICE") + "\n"
+        + f"\neval(fs.readFileSync({json.dumps(str(PANEL_CONTROLS_JS))}, 'utf8'));\n"
+        + snippet
+    )
+    script = tmp_path / "harness_controls.js"
+    script.write_text(program, encoding="utf-8")
+    proc = subprocess.run(
+        ["node", str(script)], capture_output=True, text=True,
+        encoding="utf-8", timeout=30,
+    )
+    assert proc.returncode == 0, f"node failed:\nstderr={proc.stderr}\nstdout={proc.stdout}"
+    lines = [ln for ln in proc.stdout.strip().splitlines() if ln.strip()]
+    return json.loads(lines[-1])
+
+
+def test_panel_controls_render_actions_badges_and_remote_lock(tmp_path):
+    result = _run_controls(tmp_path, """
+const accts = [
+    { id: 1, email: 'active@x.com', organization_uuid: '', priority: 0,
+      cached_usage_5h: 30, cached_usage_7d: 20 },
+    { id: 2, email: 'idle@x.com', organization_uuid: '', priority: 1,
+      cached_usage_5h: 5, cached_usage_7d: 10 },
+];
+const metaById = new Map([
+    [1, { id: 1, is_active_account: true, live_session_count: 2, needs_reauth: false }],
+    [2, { id: 2, is_active_account: false, live_session_count: 0, needs_reauth: true }],
+]);
+const unlocked = buildPanelHtml(groupAccountsByLogin(accts, 1), null, { metaById, remoteLocked: false });
+const locked = buildPanelHtml(groupAccountsByLogin(accts, 1), null, { metaById, remoteLocked: true });
+out({ unlocked, locked });
+""")
+    assert 'data-panel-use-id="2"' in result["unlocked"]
+    assert "2 live" in result["unlocked"]
+    assert "re-auth" in result["unlocked"]
+    assert "panel-chip-warn" in result["unlocked"]
+    assert "panel-use-btn" in result["locked"] and "disabled" in result["locked"]
+    assert "data-panel-use-id=" not in result["locked"]
+
+
+def test_panel_footer_states_and_xss_escaping(tmp_path):
+    result = _run_controls(tmp_path, """
+out({
+    on: renderPanelAutoSwapFooter({
+        enabled: true, paused: false,
+        next_target: { id: 2, label: '<img src=x>', five_hour: 12.4 }
+    }, false),
+    paused: renderPanelAutoSwapFooter({
+        enabled: true, paused: true, pause_remaining_seconds: 1500
+    }, false),
+    offLocked: renderPanelAutoSwapFooter({ enabled: true, paused: false }, true),
+});
+""")
+    assert "Auto-swap ON" in result["on"]
+    assert "&lt;img src=x&gt; 12%" in result["on"] and "<img" not in result["on"]
+    assert 'data-panel-swap-action="pause"' in result["on"]
+    assert "Paused 25m" in result["paused"]
+    assert 'data-panel-swap-action="resume"' in result["paused"]
+    assert "disabled" in result["offLocked"]
+    assert "Dashboard" in result["on"]
+
+
+def test_panel_controls_click_posts_exact_endpoints_and_ws_refreshes(tmp_path):
+    result = _run_controls(tmp_path, """
+(async () => {
+const fetches = [];
+const sent = [];
+const statusEl = { hidden: true, className: '', textContent: '' };
+global.document = { getElementById: (id) => (id === 'panel-status-msg' ? statusEl : null) };
+global.setTimeout = () => 1;
+global.clearTimeout = () => {};
+const store = {};
+global.sessionStorage = { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; } };
+global.fetch = async (url, opts) => {
+    fetches.push({ url, method: opts && opts.method });
+    sent.push((opts && opts.headers) || {});
+    return { ok: true, json: async () => ({ message: 'Switched!' }) };
+};
+const listeners = {};
+const fakeRoot = { addEventListener: (e, fn) => { listeners.root = fn; } };
+const fakeFooter = { addEventListener: (e, fn) => { listeners.footer = fn; } };
+let refreshed = 0;
+bindPanelControlHandlers(fakeRoot, fakeFooter, async () => { refreshed++; });
+
+function makeBtn(attrs) {
+    return {
+        disabled: false,
+        _attrs: attrs,
+        closest: () => makeBtn(attrs),
+        hasAttribute: (k) => k in attrs,
+        getAttribute: (k) => (k in attrs ? attrs[k] : null),
+        classList: { contains: () => false },
+    };
+}
+await listeners.root({ target: makeBtn({ 'data-panel-use-id': '7' }) });
+await listeners.footer({ target: makeBtn({ 'data-panel-swap-action': 'pause' }) });
+await listeners.footer({ target: makeBtn({ 'data-panel-swap-action': 'resume' }) });
+await listeners.root({ target: makeBtn({ 'data-panel-use-id': '8' }) });
+
+let wsRefreshed = 0;
+global.setTimeout = (fn) => { fn(); return 1; };
+const matched = handlePanelSocketMessage(JSON.stringify({ type: 'auto_swap_paused', payload: {} }), () => { wsRefreshed++; });
+const ignored = handlePanelSocketMessage(JSON.stringify({ type: 'unrelated_topic', payload: {} }), () => { wsRefreshed++; });
+
+out({ fetches, sent, refreshed, statusText: statusEl.textContent, matched, ignored, wsRefreshed });
+})();
+""")
+    assert result["fetches"] == [
+        {"url": "/api/auth/accounts/7/use", "method": "POST"},
+        {"url": "/api/settings/swap-pause?minutes=30", "method": "POST"},
+        {"url": "/api/settings/swap-resume", "method": "POST"},
+        {"url": "/api/auth/accounts/8/use", "method": "POST"},
+    ]
+    assert result["refreshed"] == 4
+    assert result["matched"] is True and result["ignored"] is False and result["wsRefreshed"] == 1
+    use_7, pause, _resume, use_8 = result["sent"]
+    assert {"X-Jacked-Action-Id", "X-Jacked-Operation-Id", "X-Jacked-Page-Session"} <= set(use_7)
+    assert use_7["X-Jacked-Page-Session"] == use_8["X-Jacked-Page-Session"]
+    assert "X-Jacked-Page-Session" not in pause
+
+
+def test_a_refused_panel_switch_names_the_fix_not_the_engine_detail(tmp_path):
+    """A CC_REAUTH_REQUIRED refusal's message is engine detail ("not publishing
+    a null refresh token..."). The dashboard shows its own notice for the code;
+    /panel showed the raw sentence in red."""
+    result = _run_controls(tmp_path, """
+(async () => {
+const statusEl = { hidden: true, className: '', textContent: '' };
+global.document = { getElementById: (id) => (id === 'panel-status-msg' ? statusEl : null) };
+global.setTimeout = () => 1;
+global.clearTimeout = () => {};
+global.sessionStorage = { getItem: () => null, setItem: () => {} };
+global.fetch = async () => ({ ok: false, status: 422, json: async () => (
+    { status: 'unusable', code: 'CC_REAUTH_REQUIRED', message: 'not publishing a null refresh token over a live one' }) });
+const listeners = {};
+bindPanelControlHandlers({ addEventListener: (e, fn) => { listeners.root = fn; } },
+    { addEventListener: () => {} }, async () => {});
+const btn = { disabled: false, closest: () => btn, hasAttribute: (k) => k === 'data-panel-use-id',
+    getAttribute: () => '7', classList: { contains: () => false } };
+await listeners.root({ target: btn });
+out({ text: statusEl.textContent, notice: CC_REAUTH_REQUIRED_NOTICE });
+})();
+""")
+    assert result["text"] == result["notice"]
+
+
+def test_panel_use_sends_the_ids_the_server_requires_for_a_claude_switch(tmp_path):
+    """Without X-Jacked-Page-Session the server answers every Claude switch
+    with 400 CREDENTIAL_PAGE_SESSION_INVALID (auth._claim_switch_action), so
+    the panel's Use button never switched a Claude account. The ids follow the
+    dashboard's: one page session kept across clicks, fresh action ids per click."""
+    import re
+
+    result = _run_controls(tmp_path, """
+const store = {};
+global.sessionStorage = { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; } };
+out({ first: panelSwitchHeaders(), second: panelSwitchHeaders() });
+""")
+    pattern = re.compile(r"^[A-Za-z0-9_-]{16,128}$")  # auth._ACTION_ID_PATTERN
+    first, second = result["first"], result["second"]
+    for headers in (first, second):
+        for name in ("X-Jacked-Action-Id", "X-Jacked-Operation-Id", "X-Jacked-Page-Session"):
+            assert pattern.fullmatch(headers[name]), (name, headers[name])
+    assert first["X-Jacked-Page-Session"] == second["X-Jacked-Page-Session"]
+    assert first["X-Jacked-Action-Id"] != second["X-Jacked-Action-Id"]

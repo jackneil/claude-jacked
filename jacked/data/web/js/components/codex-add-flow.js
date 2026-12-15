@@ -1,29 +1,22 @@
 /**
- * jacked web dashboard: the Add Account > Codex flow.
+ * jacked web dashboard: the Add Account > Codex and Codex Re-auth flows.
  *
- * Moved out of oauth-flows.js, which is over the file-size limit. Loaded by
- * index.html right after oauth-flows.js. It reads names from other scripts
- * only at call time, never at load time: buildOAuthBanner, OAUTH_ACCENT_BLUE
- * and isRemoteDashboard (oauth-flows.js), and api, showToast and
- * refreshAndRender (app.js). account-actions.js calls startAddCodexFlow.
+ * Loaded by index.html right after oauth-flows.js. Reads names from other
+ * scripts only at call time: buildOAuthBanner, OAUTH_ACCENT_BLUE and
+ * isRemoteDashboard (oauth-flows.js), and api, showToast and
+ * refreshAndRender (app.js). account-actions.js calls startAddCodexFlow and
+ * startCodexReauthFlow.
  *
- * Codex has no browser OAuth that jacked drives: the add imports the account
- * that `codex login` signed in on the computer that runs jacked. A refusal
- * names its own fix, by the route's error code:
- * - CODEX_LOGIN_REQUIRED: no usable sign-in. Run `codex login`.
- * - CODEX_STORE_UNSWITCHABLE: Codex keeps the credential in the OS keyring
- *   ("keyring", or "auto" with no usable auth.json). A login alone writes the
- *   keyring again and the next add is refused again, so the store must be
- *   set to "file" first.
- * Both fixes happen on the computer that runs jacked, which is not this
- * computer when the dashboard is remote. The reason comes from the server,
- * so the banner is built node by node and never reaches innerHTML.
+ * All server strings (error messages, device verification URLs, and user
+ * codes) are rendered node by node via createElement + textContent and never
+ * reach innerHTML.
  */
 
 const CODEX_ADD_REFUSED_CLASS = 'bg-amber-900/30 border border-amber-700 rounded-lg px-4 py-3 text-sm text-amber-200 space-y-1';
 const CODEX_ADD_CODE_CLASS = 'font-mono text-amber-100';
-// The last sentences of both fixes: open the add dialog again.
 const CODEX_ADD_RETRY = [' Click Add Account. In the dialog, click Codex.'];
+const CODEX_DEVICE_CODE_PILL_CLASS = 'inline-flex items-center px-2.5 py-1 rounded bg-slate-900 border border-blue-600/60 font-mono text-sm font-semibold text-white tracking-wider tabular-nums select-all';
+const CODEX_COPY_BTN_CLASS = 'px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition active:scale-[0.96]';
 
 function codexFixLocation(remote) {
     return remote
@@ -31,8 +24,6 @@ function codexFixLocation(remote) {
         : 'Do these steps on this computer.';
 }
 
-// The banner lines, in reading order. A line is a list of parts: a string is
-// text, { code } is a command or a setting.
 function codexAddRefusalLines(error, remote) {
     const code = error && error.code;
     const where = codexFixLocation(remote);
@@ -54,12 +45,12 @@ function codexAddRefusalLines(error, remote) {
 }
 
 function codexCopyText(parts) {
-    return parts.map(part => (typeof part === 'string' ? part : part.code)).join('');
+    return parts.map((part) => (typeof part === 'string' ? part : part.code)).join('');
 }
 
 function codexCopyLine(parts) {
     const line = document.createElement('div');
-    parts.forEach(part => {
+    parts.forEach((part) => {
         if (typeof part === 'string') {
             line.appendChild(document.createTextNode(part));
             return;
@@ -75,7 +66,6 @@ function codexCopyLine(parts) {
 function showCodexAddRefusal(error) {
     const lines = codexAddRefusalLines(error, isRemoteDashboard());
     const known = error && (error.code === 'CODEX_STORE_UNSWITCHABLE' || error.code === 'CODEX_LOGIN_REQUIRED');
-    // Re-look-up the slot: the accounts view can re-render while the request runs.
     const slot = document.getElementById('oauth-flow-status');
     if (!slot) {
         showToast(lines.map(codexCopyText).join(' '), known ? 'warning' : 'error', 10000);
@@ -84,23 +74,148 @@ function showCodexAddRefusal(error) {
     slot.textContent = '';
     const banner = document.createElement('div');
     banner.className = CODEX_ADD_REFUSED_CLASS;
-    lines.forEach(parts => banner.appendChild(codexCopyLine(parts)));
+    lines.forEach((parts) => banner.appendChild(codexCopyLine(parts)));
     slot.appendChild(banner);
 }
 
-async function startAddCodexFlow() {
+function _isSafeHttpsUrl(url) {
+    return typeof url === 'string' && /^https:\/\/[^\s<>]+$/i.test(url);
+}
+
+function _renderCodexDeviceCodeRow(parent, url, userCode) {
+    if (!parent || !userCode) return;
+    let existing = parent.querySelector ? parent.querySelector('[data-codex-device-box]') : null;
+    if (!existing && Array.isArray(parent.children)) {
+        existing = parent.children.find((c) => c._attrs && c._attrs['data-codex-device-box']);
+    }
+    if (existing && typeof existing.remove === 'function') existing.remove();
+
+    const row = document.createElement('div');
+    row.className = 'mt-2 flex flex-wrap items-center gap-2';
+    row.setAttribute('data-codex-device-box', 'true');
+
+    const label = document.createElement('span');
+    label.className = 'text-xs text-blue-200';
+    label.textContent = 'One-time code:';
+    row.appendChild(label);
+
+    const pill = document.createElement('code');
+    pill.className = CODEX_DEVICE_CODE_PILL_CLASS;
+    pill.textContent = userCode;
+    row.appendChild(pill);
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = CODEX_COPY_BTN_CLASS;
+    copyBtn.textContent = 'Copy code';
+    copyBtn.addEventListener('click', async () => {
+        try {
+            if (navigator && navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(userCode);
+            }
+            copyBtn.textContent = 'Copied';
+            setTimeout(() => { copyBtn.textContent = 'Copy code'; }, 2000);
+        } catch (err) {
+            copyBtn.textContent = 'Select code';
+        }
+    });
+    row.appendChild(copyBtn);
+
+    if (_isSafeHttpsUrl(url)) {
+        const link = document.createElement('a');
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.className = OAUTH_ACCENT_BLUE.link;
+        link.textContent = 'Open Codex sign-in';
+        row.appendChild(link);
+    }
+    parent.appendChild(row);
+}
+
+function showCodexDeviceBanner(result) {
+    const slot = document.getElementById('oauth-flow-status');
+    const msg = (result && result.message) || 'Finish signing in to Codex in the opened browser profile.';
+    if (!slot) {
+        showToast(msg, 'info', 10000);
+        return;
+    }
+    const textCol = buildOAuthBanner(slot, OAUTH_ACCENT_BLUE, msg);
+    if (result && result.user_code) {
+        _renderCodexDeviceCodeRow(textCol, result.verification_url || '', result.user_code);
+    } else if (_isSafeHttpsUrl(result && result.verification_url)) {
+        const link = document.createElement('a');
+        link.href = result.verification_url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.className = OAUTH_ACCENT_BLUE.link;
+        link.textContent = 'Open Codex sign-in';
+        textCol.appendChild(link);
+    }
+}
+
+async function _runCodexRequest(path, busyText, onImported) {
     window.jackedState._accountActionInFlight = true;
     const statusEl = document.getElementById('oauth-flow-status');
-    if (statusEl) buildOAuthBanner(statusEl, OAUTH_ACCENT_BLUE, 'Importing your signed-in Codex account…');
+    if (statusEl) buildOAuthBanner(statusEl, OAUTH_ACCENT_BLUE, busyText);
     try {
-        const result = await api.post('/api/auth/accounts/add?provider=codex');
+        const result = await api.post(path);
+        if (result && result.profile_login) {
+            showCodexDeviceBanner(result);
+            return;
+        }
         const slot = document.getElementById('oauth-flow-status');
         if (slot) slot.textContent = '';
-        showToast(`Added Codex account ${result.email || ''}`.trim(), 'success');
-        await refreshAndRender();
+        await onImported(result || {});
     } catch (e) {
         showCodexAddRefusal(e);
     } finally {
         window.jackedState._accountActionInFlight = false;
     }
+}
+
+async function startAddCodexFlow() {
+    const opts = arguments[0] || {};
+    const qs = opts.newLogin ? '&new_login=true' : '';
+    return _runCodexRequest(
+        '/api/auth/accounts/add?provider=codex' + qs,
+        opts.newLogin ? 'Opening Codex sign-in in a new browser profile…' : 'Checking your signed-in Codex account…',
+        async (result) => {
+            showToast(`Added Codex account ${result.email || ''}`.trim(), 'success');
+            await refreshAndRender();
+        },
+    );
+}
+
+async function startCodexReauthFlow(id, email) {
+    return _runCodexRequest(
+        `/api/auth/accounts/${encodeURIComponent(id)}/reauth`,
+        `Opening Codex sign-in for ${email || 'this account'}…`,
+        async () => { await refreshAndRender(); },
+    );
+}
+
+function handleCodexLoginCode(msg) {
+    const payload = (msg && msg.payload) || {};
+    if (payload.provider !== 'codex' || !payload.user_code) return;
+    showCodexDeviceBanner({
+        profile_login: true,
+        provider: 'codex',
+        message: 'Enter this one-time code in the opened Codex browser profile:',
+        verification_url: payload.verification_url || '',
+        user_code: payload.user_code,
+    });
+}
+
+async function handleCodexLoginFinished(msg) {
+    const result = (msg && msg.payload) || {};
+    if (result.provider !== 'codex') return;
+    const slot = document.getElementById('oauth-flow-status');
+    if (slot) slot.textContent = '';
+    if (result.ok) {
+        showToast(result.message || 'The Codex sign-in is done.', 'success');
+    } else {
+        showCodexAddRefusal({ message: result.message || 'The Codex sign-in did not finish.' });
+    }
+    await refreshAndRender();
 }

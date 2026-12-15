@@ -669,6 +669,15 @@ def _no_real_service_processes(request, monkeypatch):
         # `jacked install` rewrites the real ~/.claude/settings.json.
         if "jacked" in text and re.search(r"jacked(?:\.exe)?\"? install(?: |$)", padded):
             raise RuntimeError("test tried to run a real jacked install: " + text)
+        # A provider CLI's own sign-in (`codex login --device-auth`, `grok
+        # login`, `agy login`), however it is launched (a .cmd or .bat shim
+        # under cmd.exe, node and a .js entry, and shutil.which's PATHEXT case:
+        # codex.EXE): it talks to the vendor and writes a real login. Route
+        # tests fake jacked.web.external_login.start_provider_login instead.
+        if re.search(
+            r"(?:^|[\\/\s\"])(?:codex|grok|agy)(?:\.\w{1,4})?\"?\s+login(?:\s|$)", text, re.IGNORECASE
+        ):
+            raise RuntimeError("test tried to start a real provider sign-in: " + head)
 
     class _GuardedPopen(real_popen):
         def __init__(self, args, *popen_args, **popen_kwargs):
@@ -984,6 +993,31 @@ def _block_profile_browser_launch():
     """
     with patch("jacked.web.browser_launch.find_browser", return_value=None):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _no_native_hud(monkeypatch):
+    """No test opens the real Win32 Mini-HUD, and none leaves a subscriber
+    behind on the process-wide desktop event bus.
+
+    ``ServiceRunner._setup`` starts the overlay runtime. With threading.Thread
+    faked, the controller's message loop never ran and each setup test sat in
+    the controller's 3-second ready wait; without the fake it would put real
+    windows and a global hotkey on the developer's desktop. Every runner also
+    subscribed to ``jacked.desktop_events`` and never unsubscribed, so later
+    broadcasts reached dead runners.
+    """
+    from jacked import desktop_events
+
+    monkeypatch.setattr(
+        "jacked.service.overlay_runtime.OverlayRuntime._start_platform_controller",
+        lambda self: None,
+    )
+    with desktop_events._lock:
+        saved = list(desktop_events._subscribers)
+    yield
+    with desktop_events._lock:
+        desktop_events._subscribers[:] = saved
 
 
 @pytest.fixture(autouse=True)

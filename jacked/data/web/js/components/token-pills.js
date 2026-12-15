@@ -84,7 +84,7 @@ function _renderSinglePill(cfg) {
 
 // The signed-out hint for each provider whose CLI owns the login.
 const MANAGED_CLI_SIGNED_OUT = {
-    codex: 'Signed out of Codex. Run `codex login`, then select Add Account > Codex.',
+    codex: 'Signed out of Codex. Open the account menu and select Re-auth.',
     grok: 'Signed out of Grok. Open the account menu and select Re-auth.',
     antigravity: 'Signed out of Antigravity. Open the account menu and select Re-auth.',
 };

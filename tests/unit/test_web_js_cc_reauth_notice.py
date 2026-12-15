@@ -35,17 +35,26 @@ REFUSAL = {"status": "unusable", "code": "CC_REAUTH_REQUIRED", "message": ENGINE
 
 
 def _notice() -> str:
-    src = ACTIONS_JS.read_text(encoding="utf-8")
+    src = UTILS_JS.read_text(encoding="utf-8")  # shared with /panel
     notice = re.search(r"const CC_REAUTH_REQUIRED_NOTICE = '([^']+)';", src)
     assert notice, "the notice constant is missing"
     return notice.group(1)
 
 
 def _run(tmp_path, snippet):
-    """Eval account-actions.js and utils.js in the swap-ui DOM harness."""
+    """Eval utils.js and account-actions.js in the swap-ui DOM harness.
+
+    One script, as the page shares one global scope between them: a separate
+    eval would keep utils.js's top-level consts (CC_REAUTH_REQUIRED_NOTICE)
+    to itself.
+    """
+    combined = tmp_path / "utils-and-account-actions.js"
+    combined.write_text(
+        UTILS_JS.read_text(encoding="utf-8") + "\n;\n" + ACTIONS_JS.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
     program = (
-        _HARNESS.replace("__TARGET__", json.dumps(str(ACTIONS_JS)))
-        + "\neval(fs.readFileSync(%s, 'utf8'));\n" % json.dumps(str(UTILS_JS))
+        _HARNESS.replace("__TARGET__", json.dumps(str(combined)))
         + "global.sessionStorage = { getItem: () => null, setItem: () => {} };\n"
         + "loadActiveCredential = async () => {};\n"
         + snippet

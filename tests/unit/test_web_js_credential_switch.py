@@ -27,9 +27,8 @@ def test_use_account_sends_distinct_idempotency_headers() -> None:
     """
     source = (WEB_JS / "components" / "account-actions.js").read_text()
 
-    minter = source.split("function mintSwitchIds()", 1)[1].split(
-        "async function requestSwitch", 1
-    )[0]
+    # utils.js: the dashboard's Use and /panel's mint the same ids.
+    minter = UTILS_JS.read_text().split("function mintSwitchIds()", 1)[1]
     assert "const actionId = generateUuid()" in minter
     assert "const operationId = generateUuid()" in minter
     assert "pageSessionId = generateUuid()" in minter

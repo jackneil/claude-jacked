@@ -207,8 +207,10 @@ def test_mac_shutdown_releases_ownership_before_quit():
     from jacked.service import menubar_mac
 
     runner = MagicMock()
-    app = SimpleNamespace(_runner=runner, _screen_observer=None)
+    hud = MagicMock()
+    app = SimpleNamespace(_runner=runner, _screen_observer=None, _hud=hud)
 
     menubar_mac.MacMenuBarApp._shutdown(app)
 
+    hud.stop.assert_called_once_with()
     assert runner.mock_calls == [call._shutdown_uvicorn(), call.release_ownership()]

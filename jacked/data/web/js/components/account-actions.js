@@ -61,26 +61,8 @@ function _formatCountdown(seconds) {
 
 // ---------------------------------------------------------------------------
 // SweetAlert confirmation helpers for auth flows
+// _confirmAddAccount() lives in add-account-modal.js.
 // ---------------------------------------------------------------------------
-// Resolves to 'claude', 'codex', 'grok', or null when the user cancels.
-async function _confirmAddAccount() {
-    const result = await Swal.fire({
-        title: 'Add account',
-        html: `Which provider?<br><br>
-               <b>Claude</b>: opens browser tabs to authorize (usage + Claude Code tokens).<br><br>
-               <b>Codex</b>: imports your signed-in OpenAI Codex account (run <code>codex login</code> first).<br><br>
-               <b>Grok</b>: imports or opens Grok sign-in in a browser profile.<br><br>
-               <b>Antigravity</b>: imports or opens Google sign-in for Gemini Antigravity (<code>agy</code>).`,
-        input: 'radio',
-        inputOptions: { claude: 'Claude', codex: 'Codex', grok: 'Grok', antigravity: 'Antigravity' },
-        inputValue: 'claude',
-        inputValidator: (value) => (value ? undefined : 'Select a provider.'),
-        showCancelButton: true,
-        confirmButtonText: 'Continue',
-        cancelButtonText: 'Cancel',
-    });
-    return result.isConfirmed ? (result.value || null) : null;
-}
 
 async function _confirmReauth(email) {
     return Swal.fire({
@@ -357,15 +339,6 @@ function sessionsFollowCopy(result, email, lead) {
     return `${lead} ${tail}`;
 }
 
-// Shown when the engine refuses a switch with code CC_REAUTH_REQUIRED: jacked's
-// row holds no working Claude Code refresh token for the account while a live
-// session still does, and the engine does not publish a null token over it.
-// One retry can help: the authority can carry the account's rotation under
-// another stamp until the guard pass adopts it (about 10 s). A second refusal
-// needs a new Claude Code authorization, from the account menu row that
-// accounts.js renders for every Claude account.
-const CC_REAUTH_REQUIRED_NOTICE = 'Try the switch again in a moment. If jacked refuses it again, authorize the Claude Code token for this account again from the account menu (Authorize Claude Code Token). A running session holds a working token, and jacked does not replace it.';
-
 // The one renderer for a switch result. The direct answer and the result the
 // poll reads back after a timed-out POST both come here, so a refusal code
 // reads the same on both paths.
@@ -435,19 +408,6 @@ async function pollCredentialOperation(actionId, operationId, pageSessionId, ema
         await new Promise(resolve => setTimeout(resolve, 1500));
     }
     showToast(`Credential operation ${operationId} is still running. Check again before starting another switch.`, 'warning', 10000);
-}
-
-// Mint the three idempotency ids for one credential switch. The page-session
-// id outlives the switch, so it is persisted; the other two are per-attempt.
-function mintSwitchIds() {
-    const actionId = generateUuid();
-    const operationId = generateUuid();
-    let pageSessionId = sessionStorage.getItem('jacked-page-session-id');
-    if (!pageSessionId) {
-        pageSessionId = generateUuid();
-        sessionStorage.setItem('jacked-page-session-id', pageSessionId);
-    }
-    return { actionId, operationId, pageSessionId };
 }
 
 // Send the switch and turn whatever comes back into one truthful message.
@@ -569,7 +529,7 @@ function showAutoSwapRecommendation(data) {
     banner.appendChild(text);
     banner.appendChild(useButton);
     banner.appendChild(close);
-    document.body.appendChild(banner);
+    (typeof mountTopAlertBanner === 'function' ? mountTopAlertBanner : (b) => document.body.appendChild(b))(banner);
 }
 
 function bindAccountEvents() {
@@ -585,18 +545,21 @@ function bindAccountEvents() {
                 return;
             }
             try {
-                const provider = await _confirmAddAccount();
-                if (!provider) return;  // cancelled
+                const choice = await _confirmAddAccount();
+                if (!choice) return;  // cancelled
+                const provider = typeof choice === 'string' ? choice : choice.provider;
+                const newLogin = !!(choice && choice.newLogin);
+                if (!provider) return;
                 if (window.jackedState._accountActionInFlight) {
                     showToast('Another action started. Try again.', 'warning', 2000);
                     return;
                 }
                 if (provider === 'codex') {
-                    startAddCodexFlow();
+                    startAddCodexFlow({ newLogin });
                 } else if (provider === 'grok') {
-                    startAddGrokFlow();
+                    startAddGrokFlow({ newLogin });
                 } else if (provider === 'antigravity') {
-                    startAddAntigravityFlow();
+                    startAddAntigravityFlow({ newLogin });
                 } else {
                     startAddAccountFlow();
                 }
@@ -618,7 +581,11 @@ function bindAccountEvents() {
     });
 
     // CLI Re-auth rows open isolated browser sign-in instead of Claude OAuth.
-    [['.btn-reauth-grok', (id, email) => startGrokReauthFlow(id, email)], ['.btn-reauth-antigravity', (id, email) => startReauthAntigravityFlow(id, email)]].forEach(([sel, fn]) => {
+    [
+        ['.btn-reauth-codex', (id, email) => startCodexReauthFlow(id, email)],
+        ['.btn-reauth-grok', (id, email) => startGrokReauthFlow(id, email)],
+        ['.btn-reauth-antigravity', (id, email) => startReauthAntigravityFlow(id, email)],
+    ].forEach(([sel, fn]) => {
         document.querySelectorAll(sel).forEach(btn => btn.addEventListener('click', () => {
             if (window.jackedState._accountActionInFlight) { showToast('Another action is in progress', 'warning', 2000); return; }
             fn(btn.dataset.id, btn.dataset.email || '');
@@ -789,19 +756,9 @@ function bindAccountEvents() {
 // Priority reorder
 // ---------------------------------------------------------------------------
 async function handlePriorityMove(accountId, direction) {
-    const sorted = [...window.jackedState.accounts]
-        .filter(a => !a.is_deleted)
-        .sort((a, b) => (a.priority || 0) - (b.priority || 0));
-
-    const idx = sorted.findIndex(a => String(a.id) === String(accountId));
-    if (idx < 0) return;
-
-    const newIdx = idx + direction;
-    if (newIdx < 0 || newIdx >= sorted.length) return;
-
-    // Swap
-    [sorted[idx], sorted[newIdx]] = [sorted[newIdx], sorted[idx]];
-    const order = sorted.map(a => a.id);
+    // accounts-polish.js: under a provider filter, the move skips hidden accounts.
+    const order = priorityOrderAfterMove(window.jackedState.accounts, accountId, direction);
+    if (!order) return;
 
     try {
         await api.post('/api/auth/accounts/reorder', { order });

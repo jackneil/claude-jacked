@@ -242,9 +242,11 @@ class TestMenuItems:
         toggle = _item(panel, "btn-toggle")
         assert 'data-active="false"' in toggle
 
-    def test_codex_account_has_no_reauth_row(self, tmp_path):
+    def test_codex_account_has_no_claude_reauth_row(self, tmp_path):
+        """Codex re-auth is its own row (test_web_js_accounts_reauth.py); the
+        Claude row, which runs Claude OAuth, never lands on a Codex card."""
         panel = _menu_panel(_actions(tmp_path, provider="codex"))
-        assert "btn-reauth" not in panel
+        assert 'class="btn-reauth ' not in panel
         # everything else is still there
         for cls in ("btn-copy-cmd", "btn-edit-label", "btn-toggle", "btn-delete"):
             assert cls in panel

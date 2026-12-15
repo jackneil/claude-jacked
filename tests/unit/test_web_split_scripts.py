@@ -24,12 +24,18 @@ SPLITS = {
     "/js/account-push.js": ("/js/websocket.js", ()),
     "/js/usage-card-patch.js": ("/js/websocket.js", ()),
     "/js/components/usage-windows.js": ("/js/components/usage.js", ("/js/components/panel.js",)),
+    "/js/components/panel-controls.js": ("/js/components/panel.js", ()),
     "/js/components/account-status.js": ("/js/components/accounts.js", ()),
     "/js/components/account-switch-hint.js": ("/js/components/accounts.js", ()),
     "/js/components/auto-swap-pause.js": ("/js/components/auto-swap.js", ()),
     "/js/components/decision-detail.js": ("/js/components/auto-swap.js", ()),
     "/js/components/swap-log.js": ("/js/components/auto-swap.js", ()),
     "/js/components/installations-lessons.js": ("/js/components/installations.js", ()),
+    "/js/components/add-account-modal.js": ("/js/components/account-actions.js", ()),
+    "/js/components/alert-stack.js": ("/js/app.js", ()),
+    "/js/components/command-palette.js": ("/js/app.js", ()),
+    "/js/components/accounts-polish.js": ("/js/components/accounts.js", ()),
+    "/js/components/appearance-controls.js": ("/js/components/settings.js", ()),
 }
 
 

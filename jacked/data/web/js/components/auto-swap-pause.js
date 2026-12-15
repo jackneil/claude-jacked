@@ -5,6 +5,29 @@
  * place after a pause change. Load it right after auto-swap.js.
  */
 
+// True while the stored pause in swap settings *s* has time left. The panel
+// and the Ctrl+K palette both read the pause through this, so they never
+// disagree. The panel shows the stored pause even with auto-swap off (it is
+// where the pause is set); whether the pause holds anything back also needs
+// auto-swap on (statusline_hints.swap_pause_until).
+function isSwapPaused(s) {
+    const until = s && s.auto_swap_paused_until;
+    return !!until && new Date(until).getTime() > Date.now();
+}
+
+// Record a pause change made from this page (*until*: the pause end the
+// server returned, or null on resume). Every pause control goes through here:
+// _uiPauseUntil tells a pause the user chose from the post-switch hold, and
+// the epoch (auto-swap.js) keeps an older settings save from bringing the
+// old pause back.
+function recordSwapPause(until) {
+    const ss = window.jackedState.swapSettings;
+    if (ss) ss.auto_swap_paused_until = until;
+    window.jackedState._uiPauseUntil = until;
+    _swapPauseEpoch++;
+    _refreshSwapPauseState();
+}
+
 // The pause block of the panel: the notice, the badge, and the pause menu or
 // the Resume button. It renders inside #swap-pause-state, so a pause change
 // renders this block again in place (_refreshSwapPauseState) and an open
@@ -15,20 +38,15 @@ function renderSwapPauseState(s) {
     // Compute pause status
     let pauseLabel = '';
     let pausedUntilTime = '';
-    let isPaused = false;
-    if (pausedUntil) {
+    const isPaused = isSwapPaused(s);
+    if (isPaused) {
         const pauseEnd = new Date(pausedUntil);
-        const nowMs = Date.now();
-        const remainMs = pauseEnd.getTime() - nowMs;
-        if (remainMs > 0) {
-            isPaused = true;
-            pausedUntilTime = pauseEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-            // The notice and the badge go away at the pause end.
-            if (typeof noteTimeBoundary === 'function') noteTimeBoundary(pauseEnd.getTime());
-            // The time left is a time value (utils.js): formatTimeElements()
-            // fills it, so the markup does not change each minute.
-            pauseLabel = timeValueSpan(pauseEnd.getTime(), 'pause-left');
-        }
+        pausedUntilTime = pauseEnd.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        // The notice and the badge go away at the pause end.
+        if (typeof noteTimeBoundary === 'function') noteTimeBoundary(pauseEnd.getTime());
+        // The time left is a time value (utils.js): formatTimeElements()
+        // fills it, so the markup does not change each minute.
+        pauseLabel = timeValueSpan(pauseEnd.getTime(), 'pause-left');
     }
 
     // UI-initiated pauses are tracked in _uiPauseUntil this session; any

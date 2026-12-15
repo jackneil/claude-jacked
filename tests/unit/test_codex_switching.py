@@ -190,9 +190,9 @@ def test_swap_different_account_not_treated_as_stale(tmp_path, db):
     # Live A @ T2; target B @ T1 — older, but DIFFERENT account → allowed.
     db.create_account("b@x.com", "t", 9999999999, provider="codex", organization_uuid="acct-B")
     db.create_account("a@x.com", "t", 9999999999, provider="codex", organization_uuid="acct-A")
-    _write(base / "auth.json", _auth("acct-A", last_refresh="2026-06-28T12:00:00Z"))
+    _write(base / "auth.json", _auth("acct-A", email="a@x.com", last_refresh="2026-06-28T12:00:00Z"))
     _write(sw.codex_slot_auth_path(1, base),
-           _auth("acct-B", last_refresh="2026-06-28T08:00:00Z"))
+           _auth("acct-B", email="b@x.com", last_refresh="2026-06-28T08:00:00Z"))
     db.set_active_account_id(2, provider="codex")
     result = sw.swap_codex_account(db, 1, base=base)
     assert result.ok
@@ -290,8 +290,8 @@ def test_swap_forces_file_storage(tmp_path, db):
     (base / "config.toml").write_text('cli_auth_credentials_store = "auto"\n')
     db.create_account("a@x.com", "t", 9999999999, provider="codex", organization_uuid="acct-A")
     db.create_account("b@x.com", "t", 9999999999, provider="codex", organization_uuid="acct-B")
-    _write(base / "auth.json", _auth("acct-B"))
-    _write(sw.codex_slot_auth_path(1, base), _auth("acct-A"))
+    _write(base / "auth.json", _auth("acct-B", email="b@x.com"))
+    _write(sw.codex_slot_auth_path(1, base), _auth("acct-A", email="a@x.com"))
     db.set_active_account_id(2, provider="codex")
     sw.swap_codex_account(db, 1, base=base)
     from jacked.codex.credentials import credential_store_mode

@@ -906,7 +906,7 @@ def _build_usage_block(row: dict) -> Optional[UsageBlock]:
 
 @router.post("/accounts/add")
 async def start_add_account(
-    request: Request, provider: str = "claude", remote: bool = False
+    request: Request, provider: str = "claude", remote: bool = False, new_login: bool = False
 ):
     """Add an account.
 
@@ -926,7 +926,7 @@ async def start_add_account(
         from jacked.api import antigravity_accounts
 
         return await antigravity_accounts.add_provider_account(
-            provider, db, request, _manual_oauth(request, remote)
+            provider, db, request, _manual_oauth(request, remote), new_login=new_login
         )
 
     allow_activation = await asyncio.to_thread(_credential_mutation_allowed, request)
@@ -976,7 +976,7 @@ async def start_reauth(account_id: int, request: Request, remote: bool = False):
         )
 
     if not is_claude(account):
-        if provider_of(account) in ("grok", "antigravity"):
+        if provider_of(account) in ("codex", "grok", "antigravity"):
             refused = await asyncio.to_thread(mutation_refusal, request, f"reauth-{provider_of(account)}")
             if refused is not None:
                 return refused
