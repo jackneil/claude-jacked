@@ -14,12 +14,22 @@ import asyncio
 from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 
+from jacked.service.menubar_context import build_menubar_context
 from jacked.service.menubar_summary import (
     compute_active_account_summary,
     compute_worst_account_summary,
 )
 
 router = APIRouter()
+
+
+def _is_remote_locked(request: Request) -> bool:
+    try:
+        from jacked.api.mutation_gate import mutation_refusal
+
+        return mutation_refusal(request, "panel-probe") is not None
+    except Exception:
+        return False
 
 
 @router.get("/menubar-summary")
@@ -57,11 +67,16 @@ async def menubar_summary(request: Request):
     if active is not None:
         _attach_next_refresh(active, rows, request.app.state)
     worst = compute_worst_account_summary(rows)
+    remote_locked = await asyncio.to_thread(_is_remote_locked, request)
+    ctx = await asyncio.to_thread(
+        build_menubar_context, db, rows, active_id, remote_locked=remote_locked
+    )
     return {
         "active": active,
         "active_account_id": active_id,
         "worst": worst,
         "account_count": len(rows),
+        **ctx,
     }
 
 

@@ -72,6 +72,22 @@ def tray_backend_can_notify(icon: object) -> bool:
     return bool(getattr(icon, "HAS_NOTIFICATION", True))
 
 
+def select_display_summary(data: Optional[dict]) -> Optional[dict]:
+    """Select the summary object that drives the tray tooltip and tint.
+
+    Respects ``data["pill_mode"]``: ``"worst"`` selects the highest-usage
+    account summary (falling back to ``active``), while ``"active"`` and
+    ``"icon"`` select ``active``.
+    """
+    if not isinstance(data, dict):
+        return None
+    mode = data.get("pill_mode") or "active"
+    if mode == "worst":
+        worst = data.get("worst")
+        return worst if isinstance(worst, dict) else data.get("active")
+    return data.get("active")
+
+
 class UsageTooltip:
     """Keep the tray tooltip and the menu usage line current.
 
@@ -87,10 +103,12 @@ class UsageTooltip:
         get_base_url: Callable[[], Optional[str]],
         stop_event: threading.Event,
         get_icon: Callable[[], object],
+        on_summary: Optional[Callable[[dict], None]] = None,
     ) -> None:
         self._get_base_url = get_base_url
         self._stop_event = stop_event
         self._get_icon = get_icon
+        self._on_summary = on_summary
         self._menu_text = USAGE_LINE_EMPTY
         self._failing: Optional[str] = None  # the failure being reported
         self._no_menu_noted = False
@@ -121,12 +139,18 @@ class UsageTooltip:
         if base is None:
             return TRAY_TOOLTIP_UNAVAILABLE, USAGE_LINE_UNAVAILABLE
         try:
-            active = loopback.get_json(base + "/api/menubar-summary").get("active")
-            tooltip, line = tray_tooltip(active), usage_line(active)
+            data = loopback.get_json(base + "/api/menubar-summary")
+            summary = select_display_summary(data) if isinstance(data, dict) else None
+            tooltip, line = tray_tooltip(summary), usage_line(summary)
         except Exception as exc:  # noqa: BLE001 - a bad read must never stop the loop
             self._note_failure(f"could not read the usage summary ({type(exc).__name__})")
             return TRAY_TOOLTIP_UNAVAILABLE, USAGE_LINE_UNAVAILABLE
         self._note_recovery()
+        if isinstance(data, dict) and self._on_summary is not None:
+            try:
+                self._on_summary(data)
+            except Exception as exc:  # noqa: BLE001 - overlay callback must never break tooltip
+                logger.debug("Usage summary listener failed (%s)", type(exc).__name__)
         return tooltip, line or USAGE_LINE_EMPTY
 
     def refresh(self) -> None:

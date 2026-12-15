@@ -87,6 +87,10 @@ class WebSocketRegistry:
             )
             return
 
+        from jacked import desktop_events
+
+        desktop_events.publish(topic, payload or {})
+
         targets: list[WebSocket] = [
             ws for ws, subs in list(self._clients.items())
             if "*" in subs or topic in subs

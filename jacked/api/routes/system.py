@@ -1092,17 +1092,17 @@ def update_setting(key: str, body: SettingUpdateRequest, request: Request):
             },
         )
 
+    from jacked.service.menubar_context import on_setting_updated, validate_setting_response
+
+    if (invalid := validate_setting_response(key, body.value)) is not None:
+        return invalid
+
     db = getattr(request.app.state, "db", None)
     if db is None:
-        return JSONResponse(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={
-                "error": {"message": "Database unavailable", "code": "DB_UNAVAILABLE"}
-            },
-        )
+        return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content={"error": {"message": "Database unavailable", "code": "DB_UNAVAILABLE"}})
 
-    value_str = json.dumps(body.value)
-    db.set_setting(key, value_str)
+    db.set_setting(key, json.dumps(body.value))
+    on_setting_updated(request, key, body.value)
     return {"key": key, "value": body.value, "updated": True}
 
 

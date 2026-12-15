@@ -285,6 +285,8 @@ def build_menu(
     check_in_progress_fn=None,
     started_at_text_fn=None,
     usage_text_fn=None,
+    overlay_text_fn=None,
+    on_toggle_overlay=None,
 ) -> "pystray.Menu":
     """Build the tray right-click menu.
 
@@ -336,23 +338,18 @@ def build_menu(
                 enabled=False,
             )
         )
-    items.extend(
-        [
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Open Dashboard", on_open_dashboard, default=True),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Restart", on_restart),
-            pystray.MenuItem("Stop", on_stop),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "Start on Login",
-                on_toggle_autostart,
-                checked=lambda _: autostart_check(),
-            ),
-            pystray.Menu.SEPARATOR,
-            version_item,
-        ]
-    )
+    items.extend([
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Open Dashboard", on_open_dashboard, default=True),
+        *([pystray.MenuItem(lambda _: overlay_text_fn(), on_toggle_overlay)] if overlay_text_fn is not None and on_toggle_overlay is not None else []),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Restart", on_restart),
+        pystray.MenuItem("Stop", on_stop),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Start on Login", on_toggle_autostart, checked=lambda _: autostart_check()),
+        pystray.Menu.SEPARATOR,
+        version_item,
+    ])
     if last_check_text_fn is not None:
         items.append(
             pystray.MenuItem(lambda _: last_check_text_fn(), None, enabled=False)
@@ -477,11 +474,11 @@ class ServiceRunner:
         self._win_ctrl_handler = None
         # Usage of the active account in the pystray tooltip and menu
         # (jacked.service.usage_tooltip); its loop starts in _setup.
+        from jacked.service.overlay_runtime import OverlayRuntime
         from jacked.service.usage_tooltip import UsageTooltip
 
-        self._usage_tooltip = UsageTooltip(
-            self._usage_base_url, self._stop_event, lambda: self._icon
-        )
+        self._overlay_runtime = OverlayRuntime(self._usage_base_url, lambda: self._icon, self._on_open_dashboard)
+        self._usage_tooltip = UsageTooltip(self._usage_base_url, self._stop_event, lambda: self._icon, on_summary=self._overlay_runtime.on_summary)
 
     @staticmethod
     def _resolve_active_legacy_service_pid() -> int | None:
@@ -986,9 +983,8 @@ class ServiceRunner:
         can't drift across the several call sites that set the icon."""
         self._icon_state = state
         if self._icon is not None:
-            self._icon.icon = create_icon_image(
-                state, update_available=self._version_is_clickable()
-            )
+            self._icon.icon = create_icon_image(state, update_available=self._version_is_clickable())
+        self._overlay_runtime.set_service_state(state, update_available=self._version_is_clickable())
 
     def _notify(self, icon, title: str, message: str) -> None:
         """Show a tray notification, or log it when the backend cannot.
@@ -1199,6 +1195,7 @@ class ServiceRunner:
         if not self._lifecycle_lock.acquire(blocking=False):
             return  # Already stopping or restarting
         try:
+            self._overlay_runtime.stop()
             self._request_stop()
             if self._uvicorn_thread:
                 self._uvicorn_thread.join(timeout=5)
@@ -1610,6 +1607,7 @@ class ServiceRunner:
         threading.Thread(
             target=self._check_version, name="jacked-version-check", daemon=True
         ).start()
+        self._overlay_runtime.start()
         threading.Thread(
             target=self._usage_tooltip.run, name="jacked-usage-tooltip", daemon=True
         ).start()
@@ -2070,6 +2068,8 @@ class ServiceRunner:
             check_in_progress_fn=lambda: self._version_check_in_progress,
             started_at_text_fn=self._started_text,
             usage_text_fn=self._usage_tooltip.menu_text,
+            overlay_text_fn=self._overlay_runtime.menu_toggle_label,
+            on_toggle_overlay=self._overlay_runtime.toggle_overlay,
         )
 
         self._icon = pystray.Icon(
