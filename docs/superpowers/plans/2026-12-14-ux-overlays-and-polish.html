@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>UX, Overlays, and Codex Multi-Account Implementation Plan</title>
+
+<meta name="jacked:type" content="plan">
+<meta name="jacked:status" content="in-progress">
+<meta name="jacked:branch" content="feat/ux-overlays-and-polish">
+<meta name="jacked:date" content="2026-12-14">
+<meta name="jacked:project" content="claude-jacked">
+
+<style>
+  :root {
+    --fg: #1a1a1a; --fg-muted: #555; --bg: #fafaf7; --bg-card: #fff;
+    --accent: #2266aa; --accent-bg: #e7f0fa; --warn: #b3681c; --warn-bg: #fcf3e7;
+    --ok: #1f7a3f; --ok-bg: #e8f4ec; --border: #d8d4cc; --code-bg: #f3efe8;
+    --shadow: 0 1px 3px rgba(0,0,0,.06); --radius: 6px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #e8e6e1; --fg-muted: #a8a5a0; --bg: #161616; --bg-card: #1f1f1f;
+      --accent: #6aa8e8; --accent-bg: #1a2935; --warn: #e0a85b; --warn-bg: #3a2d18;
+      --ok: #6acd8e; --ok-bg: #1c3327; --border: #2e2e2e; --code-bg: #232323;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: var(--sans); font-size: 16px; line-height: 1.6; color: var(--fg); background: var(--bg); margin: 0; padding: 2rem 1rem; }
+  .wrap { max-width: 880px; margin: 0 auto; }
+  h1 { font-size: 2rem; margin: 0 0 .25rem; line-height: 1.2; }
+  h2 { font-size: 1.4rem; margin: 2.5rem 0 .75rem; padding-bottom: .35rem; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 1.1rem; margin: 1.5rem 0 .5rem; color: var(--fg-muted); }
+  .meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .5rem 0 2rem; padding: .75rem 1rem; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); font-size: .9rem; }
+  .meta .kv { display: flex; gap: .35rem; }
+  .meta .k { color: var(--fg-muted); }
+  .meta .v { font-family: var(--mono); }
+  .badge { display: inline-block; padding: .15rem .6rem; border-radius: 99px; font-size: .8rem; font-weight: 500; }
+  .badge.info { background: var(--accent-bg); color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; margin: 1rem 0; background: var(--bg-card); border-radius: var(--radius); overflow: hidden; }
+  th, td { text-align: left; padding: .55rem .8rem; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { background: var(--code-bg); font-weight: 600; font-size: .9rem; }
+  ul.tasks { list-style: none; padding-left: 0; }
+  ul.tasks li { padding: .25rem 0; display: flex; align-items: flex-start; gap: .6rem; }
+  ul.tasks input[type="checkbox"] { margin-top: .4rem; }
+  code { font-family: var(--mono); font-size: .92em; background: var(--code-bg); padding: .12em .35em; border-radius: 3px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>UX, Overlays, and Codex Multi-Account Implementation Plan</h1>
+
+<div class="meta">
+  <div class="kv"><span class="k">Status:</span><span class="v"><span class="badge info">in-progress</span></span></div>
+  <div class="kv"><span class="k">Date:</span><span class="v">2026-12-14</span></div>
+  <div class="kv"><span class="k">Branch:</span><span class="v">feat/ux-overlays-and-polish</span></div>
+  <div class="kv"><span class="k">Type:</span><span class="v">plan</span></div>
+</div>
+
+<h2>Milestones</h2>
+<table>
+  <thead>
+    <tr><th>Batch</th><th>Milestone</th><th>Scope</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Batch 1</td><td>M0: Branch &amp; Artifacts</td><td>Create <code>feat/ux-overlays-and-polish</code> off <code>origin/master</code> and write HTML spec + plan.</td></tr>
+    <tr><td>Batch 1</td><td>M1: Codex Multi-Account</td><td>Isolated <code>CODEX_HOME</code> device-auth sign-in, device code WS/banner + copy button, Codex re-auth, explicit "Sign in to a new account" choice for Codex/Grok/Antigravity.</td></tr>
+    <tr><td>Batch 1</td><td>M2: Event Bridge &amp; Tray</td><td>In-process <code>desktop_events</code> pub/sub, enriched <code>/api/menubar-summary</code>, overlay settings, cached usage-tinted tray icon.</td></tr>
+    <tr><td>Batch 1</td><td>M3: Interactive /panel</td><td>Quick-control <code>Use</code> button, sticky Auto-swap footer (<code>Pause 30m</code> / <code>Resume</code>, next target, Dashboard link), badges, live <code>/api/ws</code> updates.</td></tr>
+    <tr><td>Batch 1</td><td>M4: Windows HUD</td><td>Zero-bloat native Win32 <code>UpdateLayeredWindow</code> Mini-HUD Pill, Click Flyout, 4s Corner HUD Toasts, <code>Ctrl+Shift+J</code> hotkey, live rendered PNG proof.</td></tr>
+    <tr><td>Batch 2</td><td>M5: macOS HUD</td><td>Native AppKit <code>NSPanel</code> Mini-HUD Pill + 4s toast + <code>Cmd+\</code> hotkey in <code>menubar_mac_hud.py</code>.</td></tr>
+    <tr><td>Batch 2</td><td>M6: Dashboard Polish</td><td>Unified alert stack, compact session badges, provider filters, collapsible accordions, <code>Ctrl+K</code> palette, Appearance settings toggles.</td></tr>
+    <tr><td>Batch 2</td><td>M7: Statusline &amp; Gate</td><td>Statusline pace arrow + swap-paused hint, full test suite ONCE, <code>/dcr</code> + <code>/cso</code>, browser <code>/qa</code>, PR creation.</td></tr>
+  </tbody>
+</table>
+
+<h2>Batch 1 Checklist</h2>
+<h3>M0: Branch &amp; Artifacts</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Checkout <code>feat/ux-overlays-and-polish</code> from <code>origin/master</code> and verify 0/0 divergence.</li>
+  <li><input type="checkbox" disabled> Write HTML spec and plan docs and commit with trailers.</li>
+</ul>
+
+<h3>M1: Codex Multi-Account &amp; Re-Auth</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Extend <code>jacked/web/external_login.py</code> with <code>codex --device-auth</code> support and device code extraction.</li>
+  <li><input type="checkbox" disabled> Create <code>jacked/codex/login_import.py</code> for isolated <code>CODEX_HOME</code> login and safe slot storage.</li>
+  <li><input type="checkbox" disabled> Wire <code>provider_accounts.py</code>, <code>antigravity_accounts.py</code>, and <code>routes/auth.py</code> (with <code>new_login</code> flag and Codex re-auth).</li>
+  <li><input type="checkbox" disabled> Create <code>add-account-modal.js</code>, update <code>codex-add-flow.js</code>, <code>grok-add-flow.js</code>, <code>antigravity-add-flow.js</code>, <code>account-actions.js</code>, <code>accounts.js</code>, <code>account-push.js</code>, rebuild Tailwind CSS, run targeted tests.</li>
+</ul>
+
+<h3>M2: Event Bridge, Enriched Summary &amp; Tray Tint</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Create <code>jacked/desktop_events.py</code> and hook <code>WebSocketRegistry.broadcast()</code>.</li>
+  <li><input type="checkbox" disabled> Create <code>jacked/service/menubar_context.py</code>, wire <code>routes/menubar.py</code> and <code>routes/system.py</code>.</li>
+  <li><input type="checkbox" disabled> Update <code>usage_tooltip.py</code>, create <code>overlay_runtime.py</code>, wire usage-tinted tray icon into <code>tray.py</code>.</li>
+</ul>
+
+<h3>M3: Interactive /panel Quick-Control HUD</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Create <code>jacked/data/web/js/components/panel-controls.js</code> and register in <code>panel.html</code> + <code>test_web_split_scripts.py</code>.</li>
+  <li><input type="checkbox" disabled> Update <code>panel.js</code> + <code>panel.html</code>, rebuild Tailwind CSS, extend <code>test_web_js_panel.py</code>, verify tests pass.</li>
+</ul>
+
+<h3>M4: Windows Native Floating Pill, Flyout &amp; Corner Toast</h3>
+<ul class="tasks">
+  <li><input type="checkbox" disabled> Create <code>jacked/service/win_overlay/</code> package (<code>theme.py</code>, <code>pill_renderer.py</code>, <code>flyout_renderer.py</code>, <code>toast_renderer.py</code>, <code>win32_api.py</code>, <code>controller.py</code>).</li>
+  <li><input type="checkbox" disabled> Wire into <code>overlay_runtime.py</code> and <code>tray.py</code>, write unit tests, render and visually inspect <code>m4-pill.png</code>, <code>m4-flyout.png</code>, <code>m4-toast.png</code>, commit and hand back.</li>
+</ul>
+
+</div>
+</body>
+</html>
