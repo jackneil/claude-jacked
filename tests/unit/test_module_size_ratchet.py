@@ -72,7 +72,7 @@ BASELINE: dict[str, int] = {
     "jacked/memory/vault.py": 1238,
     "jacked/packs.py": 807,
     "jacked/recover.py": 554,
-    "jacked/service/menubar_mac.py": 839,
+    "jacked/service/menubar_mac.py": 833,
     "jacked/service/spec.py": 585,
     "jacked/service/tray.py": 2081,
     "jacked/service/update_status.py": 977,

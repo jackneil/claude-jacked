@@ -277,19 +277,13 @@ if RUMPS_AVAILABLE:
             self._click_wired = False
             self._bridge = None  # WKScriptMessageHandler for the in-panel ⋯ button
 
-            self._auto_swap_item = rumps.MenuItem(
-                "Auto-swap", callback=self._on_toggle_auto_swap
-            )
-            self._autostart_item = rumps.MenuItem(
-                "Start on Login", callback=self._on_toggle_autostart_item
-            )
+            self._auto_swap_item = rumps.MenuItem("Auto-swap", callback=self._on_toggle_auto_swap)
+            self._autostart_item = rumps.MenuItem("Start on Login", callback=self._on_toggle_autostart_item)
             # Version / update items — wired to the SAME ServiceRunner machinery
             # the pystray tray uses (version check, click-to-update, last-checked).
             self._version_item = rumps.MenuItem(f"v{__version__}", callback=None)
             self._last_check_item = rumps.MenuItem("Last checked: never", callback=None)
-            self._check_updates_item = rumps.MenuItem(
-                "Check for Updates…", callback=self._on_check_updates_item
-            )
+            self._check_updates_item = rumps.MenuItem("Check for Updates…", callback=self._on_check_updates_item)
             self.menu = [
                 rumps.MenuItem("Open Usage Dropdown", callback=self._on_dropdown),
                 rumps.MenuItem("Toggle Side Panel", callback=self._on_toggle_panel),
@@ -316,6 +310,9 @@ if RUMPS_AVAILABLE:
             )
 
             # Immediate pill, then refresh + stop-watch + click-wiring timers.
+            from jacked.service.menubar_mac_hud import MacHudCoordinator
+            self._hud = MacHudCoordinator(lambda: self._on_toggle_panel(None), lambda: self._on_open_dashboard(None))
+            self._hud.start()
             self._refresh_pill(None)
             self._pill_timer = rumps.Timer(self._refresh_pill, PILL_INTERVAL)
             self._pill_timer.start()
@@ -326,9 +323,7 @@ if RUMPS_AVAILABLE:
             from jacked import usage_events
 
             self._usage_version = usage_events.version()
-            self._usage_watch_timer = rumps.Timer(
-                self._watch_usage_version, USAGE_WATCH_INTERVAL
-            )
+            self._usage_watch_timer = rumps.Timer(self._watch_usage_version, USAGE_WATCH_INTERVAL)
             self._usage_watch_timer.start()
             self._stop_timer = rumps.Timer(self._check_stop, STOP_POLL_INTERVAL)
             self._stop_timer.start()
@@ -356,20 +351,16 @@ if RUMPS_AVAILABLE:
         # -- pill ------------------------------------------------------------
 
         def _refresh_pill(self, _timer):
-            """Poll the summary; set the active account's % as text and tint the
-            arm icon by its color. Degrade to a gray arm + hyphen if down."""
-            from jacked.service.pill_text import menubar_title
+            """Poll the summary; set the active/worst/icon pill and tint arm icon."""
+            from jacked.service.menubar_mac_hud import format_mac_pill_title
 
             upd = self._update_available()
             try:
                 data = _http_get_json(self._base_url + "/api/menubar-summary")
-                active = data.get("active")
-                self.title = " " + menubar_title(active)
-                self._set_icon(
-                    (active or {}).get("color") or "gray",
-                    upd,
-                    (active or {}).get("provider") or "claude",
-                )
+                title, color, provider = format_mac_pill_title(data)
+                self.title = title
+                self._set_icon(color, upd, provider)
+                self._hud.push_summary(data)
             except Exception:
                 self.title = " -"  # degraded — server unreachable
                 self._set_icon("gray", upd)
@@ -525,12 +516,14 @@ if RUMPS_AVAILABLE:
 
         def _on_panel_message(self, body):
             """Handle a postMessage from the /panel webview (main thread)."""
+            def _close_pop():
+                if self._popover is not None and self._popover.isShown():
+                    self._popover.performClose_(None)
+            if self._hud.handle_panel_message(body, _close_pop):
+                return
             if body == "show-menu":
-                # Close the transient popover first, then open the actions menu at
-                # the status icon — feels like the right-click menu.
                 try:
-                    if self._popover is not None and self._popover.isShown():
-                        self._popover.performClose_(None)
+                    _close_pop()
                 except Exception:
                     pass
                 self._show_actions_menu()
@@ -799,6 +792,7 @@ if RUMPS_AVAILABLE:
                 rumps.quit_application()
 
         def _shutdown(self):
+            self._hud.stop()
             try:
                 self._runner._shutdown_uvicorn()
             except Exception:
