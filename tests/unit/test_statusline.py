@@ -65,6 +65,8 @@ RED = "\033[31m"
 CAVE = "\033[38;5;172m"
 SEP = " \033[2m|\033[0m "
 ARROW = "→"
+PACE_UP = "↑"
+SWAP_PAUSED = "\033[2m[swap paused]\033[0m"
 MIDDOT = "·"
 EM_DASH = "—"
 
@@ -204,7 +206,8 @@ def test_full_payload_renders_every_segment_in_order(home):
             f"ctx {YELLOW}63%{RESET} (633k/1.0M)",
             f"5h {GREEN}7%{RESET}{ARROW}"
             + time.strftime("%H:%M", time.localtime(NOW + 3600)),
-            f"7d {RED}88%{RESET}{ARROW}"
+            # 88% used with 4/7 of the week gone: on pace to cap out.
+            f"7d {RED}88%{PACE_UP}{RESET}{ARROW}"
             + time.strftime("%a %H:%M", time.localtime(NOW + 3 * 86400)),
         ]
     )
@@ -2106,10 +2109,11 @@ def _raw(*entries):
     return json.dumps({"five_hour": {}, "seven_day": {}, "limits": list(entries)})
 
 
-def _write_db(home_dir, rows, path=None):
-    """Build a jacked.db-shaped accounts table holding `rows`.
+def _write_db(home_dir, rows, path=None, settings=None):
+    """Build jacked.db-shaped accounts and settings tables.
 
     rows: (email, organization_uuid, cached_usage_raw, usage_cached_at).
+    settings: {key: value} rows of the settings table.
     """
     db = Path(path) if path is not None else home_dir / ".claude" / "jacked.db"
     con = sqlite3.connect(str(db))
@@ -2120,19 +2124,21 @@ def _write_db(home_dir, rows, path=None):
             "organization_uuid TEXT DEFAULT '', cached_usage_raw TEXT, "
             "usage_cached_at INTEGER)"
         )
+        con.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         con.executemany(
             "INSERT INTO accounts "
             "(email, organization_uuid, cached_usage_raw, usage_cached_at) "
             "VALUES (?, ?, ?, ?)",
             list(rows),
         )
+        con.executemany("INSERT INTO settings (key, value) VALUES (?, ?)", list((settings or {}).items()))
         con.commit()
     finally:
         con.close()
     return db
 
 
-def _usage_home(home_dir, limits=None, cached_at=FRESH_AT, email=EMAIL, org=ORG):
+def _usage_home(home_dir, limits=None, cached_at=FRESH_AT, email=EMAIL, org=ORG, settings=None):
     """A tmp home wired up like a signed-in machine with jacked polling."""
     _write_account(
         home_dir,
@@ -2160,6 +2166,7 @@ def _usage_home(home_dir, limits=None, cached_at=FRESH_AT, email=EMAIL, org=ORG)
                 cached_at,
             )
         ],
+        settings=settings,
     )
     return home_dir
 
@@ -2184,7 +2191,7 @@ def test_scoped_usage_lands_between_the_seven_day_and_account_segments(home):
         f"ctx {YELLOW}63%{RESET} (633k/1.0M)",
         f"5h {GREEN}7%{RESET}{ARROW}"
         + time.strftime("%H:%M", time.localtime(NOW + 3600)),
-        f"7d {RED}88%{RESET}{ARROW}"
+        f"7d {RED}88%{PACE_UP}{RESET}{ARROW}"
         + time.strftime("%a %H:%M", time.localtime(NOW + 3 * 86400)),
         _scoped(),
         EMAIL,
@@ -2199,7 +2206,7 @@ def test_scoped_usage_reports_higher_than_the_aggregate_seven_day(home):
 
     line = _render(payload, home)
 
-    assert f"7d {YELLOW}76%{RESET}" in line
+    assert f"7d {YELLOW}76%{PACE_UP}{RESET}" in line
     assert f"Fable {RED}96%{RESET}" in line
 
 
@@ -2606,8 +2613,9 @@ def test_the_usage_segment_is_cached_in_its_own_file(home):
     assert _scoped() in _render({"model": {"display_name": "Fable 5"}}, home)
 
     cached = json.loads(_usage_cache_path(home).read_text(encoding="utf-8"))
-    assert cached["version"] == 1
+    assert cached["version"] == 2
     assert cached["segment"] == _scoped()
+    assert cached["paused_until"] is None
     # The resolver snapshot is a different file and the usage cache must never
     # clobber it.
     assert _cache_path(home).exists()
@@ -2821,6 +2829,50 @@ def test_the_query_runs_against_the_real_jacked_schema(home, tmp_path):
     _write_account(home, emailAddress=EMAIL, organizationUuid=ORG)
 
     assert _scoped() in _render({"model": {"display_name": "Fable 5"}}, home)
+
+
+def _iso(epoch):
+    return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).isoformat()
+
+
+def test_the_pause_the_service_writes_is_the_pause_the_statusline_shows(home):
+    """POST /api/settings/swap-pause stores an aware isoformat through
+    Database.set_setting. That exact value, on the real schema, must surface
+    as the tag just before the account (the query joins the settings table)."""
+    from jacked.web.database import Database
+
+    db = Database(str(home / ".claude" / "jacked.db"))
+    try:
+        db.set_setting("auto_swap_enabled", "true")
+        db.set_setting("auto_swap_paused_until", _iso(NOW + 1800))
+    finally:
+        db.close()
+    con = sqlite3.connect(str(home / ".claude" / "jacked.db"))
+    try:
+        con.execute(
+            "INSERT INTO accounts (email, organization_uuid, access_token, expires_at, "
+            "cached_usage_raw, usage_cached_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (EMAIL, ORG, "not-a-real-token", 0, _raw(_weekly_scoped("Fable", 96)), FRESH_AT),
+        )
+        con.commit()
+    finally:
+        con.close()
+    _write_account(home, emailAddress=EMAIL, organizationUuid=ORG)
+
+    line = _render({"model": {"display_name": "Fable 5"}}, home)
+    assert line.endswith(SEP.join([SWAP_PAUSED, EMAIL]))
+
+
+def test_a_cached_pause_drops_the_tag_the_moment_it_ends(home, monkeypatch):
+    """The cache keeps the pause instant, never the tag: inside one cache
+    bucket, with no database write, the tag goes when the clock passes the end."""
+    end = NOW + 120  # NOW + 121 is still inside NOW's 600-second bucket
+    _usage_home(home, settings={"auto_swap_enabled": "true", "auto_swap_paused_until": _iso(end)})
+    payload = {"model": {"display_name": "Fable 5"}}
+
+    assert SWAP_PAUSED in _render(payload, home, now=NOW)
+    monkeypatch.setattr(statusline, "_build_usage_segment", lambda *a: pytest.fail("cache miss"))
+    assert SWAP_PAUSED not in _render(payload, home, now=end + 1)
 
 
 # --- safety and security contracts ----------------------------------------- #

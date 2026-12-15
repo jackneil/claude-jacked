@@ -13,12 +13,12 @@ from fastapi.testclient import TestClient
 
 from jacked.api.routes.auth import router
 from jacked.codex import login_import as cli_login
-from jacked.codex.accounts import CodexImportError, import_codex_account
+from jacked.codex.accounts import import_codex_account
 from jacked.codex.credentials import credential_store_mode
 from jacked.codex.switching import codex_slot_auth_path
 from jacked.web import external_login as el
 from jacked.web.database import Database
-from tests.unit.test_codex_add import _auth_json, _home
+from tests.unit.test_codex_add import _auth_json
 
 
 @pytest.fixture

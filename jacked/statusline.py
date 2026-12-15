@@ -4,7 +4,13 @@ Claude Code runs the registered statusline command on every refresh and
 shows the first line of stdout. This module reads the session JSON on
 stdin and prints one ANSI-colored line:
 
-  Fable 5 [xhigh] | ctx 63% (633k/1.0M) | 5h 7%->14:00 | 7d 88%->Sat 02:37 | Fable 96%->Sat 10:59 | me@co.com
+  Fable 5 [xhigh] | ctx 63% (633k/1.0M) | 5h 7%->14:00 | 7d 88%↑->Sat 02:37 | Fable 96%->Sat 10:59 | [swap paused] | me@co.com
+
+The "↑" after a window's percent is the pace arrow: that window burns faster
+than its clock runs and will reach 100% before it resets
+(jacked.statusline_hints.pace_arrow). The muted "[swap paused]" tag shows
+while a jacked auto-swap pause is in force; it rides on the one read-only
+query below, so it appears only when that lookup runs.
 
 A "<served> (FALLBACK, not <configured>)" segment appears between the limits
 and the account when the model actually ANSWERING is not the model the
@@ -77,9 +83,11 @@ from jacked.statusline_common import (
     _round_pct,
     _sum_usage,
 )
+from jacked.statusline_hints import SWAP_PAUSED, pace_arrow, swap_pause_until
 from jacked.statusline_transcript import _cost_segment, _served_segment
 
-_USAGE_CACHE_VERSION = 1
+_USAGE_CACHE_VERSION = 2
+_WINDOW_SECONDS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
 _USAGE_FRESH_SECONDS = 2 * 3600
 _USAGE_MAX_AGE_SECONDS = 24 * 3600
 _USAGE_CACHE_BUCKET_SECONDS = 600
@@ -218,22 +226,27 @@ def _usage_source_signature(
     }
 
 
-def _read_usage_cache(cache_path: str, source: dict) -> "str | None":
-    """Cached usage segment for this revision, or None on any miss."""
+def _read_usage_cache(cache_path: str, source: dict) -> "tuple | None":
+    """(segment, pause end) cached for this revision, or None on any miss."""
     cached = _read_cache(cache_path, _USAGE_CACHE_VERSION, source)
     if cached is None:
         return None
-    segment = cached.get("segment")
-    return segment if isinstance(segment, str) else None
+    segment, pause = cached.get("segment"), cached.get("paused_until")
+    if not isinstance(segment, str):
+        return None
+    return segment, pause if isinstance(pause, (int, float)) and not isinstance(pause, bool) else None
 
 
-def _write_usage_cache(cache_path: str, segment: str, source: dict) -> None:
-    """Persist the usage segment against its revision (empty ones too)."""
-    _write_cache(cache_path, _USAGE_CACHE_VERSION, source, {"segment": segment})
+def _write_usage_cache(cache_path: str, segment: str, pause, source: dict) -> None:
+    """Persist the segment and the pause end (the instant, never the tag)."""
+    _write_cache(cache_path, _USAGE_CACHE_VERSION, source, {"segment": segment, "paused_until": pause})
 
 
 def _read_cached_usage(db_path: str, email: str, org_uuid: str):
-    """One account's cached usage limits from jacked.db, or (None, None).
+    """(limits, cached_at, pause end) for one account, from jacked.db.
+
+    Any part that cannot be read is None. The pause end comes from the same
+    statement (two LEFT JOINs on settings), so it costs no second query.
 
     Opens the database READ-ONLY with a short timeout and never writes,
     creates or migrates it -- the jacked service owns that file and writes
@@ -255,33 +268,33 @@ def _read_cached_usage(db_path: str, email: str, org_uuid: str):
     try:
         con = sqlite3.connect(uri, uri=True, timeout=0.25)
     except (sqlite3.Error, OSError, ValueError):
-        return None, None
+        return None, None, None
     try:
         row = con.execute(
-            "SELECT cached_usage_raw, usage_cached_at FROM accounts "
-            "WHERE email = ? AND organization_uuid = ? "
-            "ORDER BY usage_cached_at DESC LIMIT 1",
+            "SELECT a.cached_usage_raw, a.usage_cached_at, p.value, e.value FROM accounts a "
+            "LEFT JOIN settings p ON p.key = 'auto_swap_paused_until' "
+            "LEFT JOIN settings e ON e.key = 'auto_swap_enabled' "
+            "WHERE a.email = ? AND a.organization_uuid = ? "
+            "ORDER BY a.usage_cached_at DESC LIMIT 1",
             (email, org_uuid),
         ).fetchone()
     except (sqlite3.Error, OSError, ValueError):
-        return None, None
+        return None, None, None
     finally:
         try:
             con.close()
         except sqlite3.Error:
             pass
     if not row:
-        return None, None
-    raw, cached_at = row[0], row[1]
-    if not isinstance(raw, str) or not raw:
-        return None, None
+        return None, None, None
+    raw, cached_at, pause = row[0], row[1], swap_pause_until(row[2], row[3])
     try:
-        blob = json.loads(raw)
+        blob = json.loads(raw) if isinstance(raw, str) and raw else None
     except (RecursionError, ValueError):
-        return None, None
+        blob = None
     if not isinstance(blob, dict):
-        return None, None
-    return blob.get("limits"), cached_at
+        return None, None, pause
+    return blob.get("limits"), cached_at, pause
 
 
 def _build_usage_segment(
@@ -290,9 +303,14 @@ def _build_usage_segment(
     org_uuid: str,
     model_name: str,
     now: float,
-) -> str:
-    """Render "Fable 96%->Sat 10:59" from jacked's cached usage, or ""."""
-    limits, cached_at = _read_cached_usage(db_path, email, org_uuid)
+) -> "tuple[str, float | None]":
+    """(segment, pause end): "Fable 96%->Sat 10:59" or "", from one read."""
+    limits, cached_at, pause = _read_cached_usage(db_path, email, org_uuid)
+    return _usage_text(limits, cached_at, model_name, now), pause
+
+
+def _usage_text(limits, cached_at, model_name: str, now: float) -> str:
+    """Render the model-scoped weekly segment from cached limits, or ""."""
     if limits is None:
         return ""
     if isinstance(cached_at, bool) or not isinstance(cached_at, (int, float)):
@@ -322,8 +340,8 @@ def _build_usage_segment(
     return seg
 
 
-def _model_usage_segment(home: str, facts: dict, model_name: str, now: float) -> str:
-    """Model-scoped weekly usage for this session's model, revision-cached.
+def _model_usage_segment(home: str, facts: dict, model_name: str, now: float) -> tuple:
+    """(segment, pause end) for this session's model, revision-cached.
 
     Claude Code's payload carries no model-scoped rate limit at all, and
     its aggregate seven_day number under-reports the binding constraint --
@@ -334,7 +352,7 @@ def _model_usage_segment(home: str, facts: dict, model_name: str, now: float) ->
     email = facts.get("email") or ""
     org_uuid = facts.get("org_uuid") or ""
     if not email or not org_uuid:
-        return ""
+        return "", None
     db_path = os.path.join(home, ".claude", "jacked.db")
     cache_path = os.path.join(home, ".claude", "statusline-usage.cache")
     try:
@@ -342,16 +360,16 @@ def _model_usage_segment(home: str, facts: dict, model_name: str, now: float) ->
             os.stat(db_path), email, org_uuid, model_name, now
         )
     except (OSError, ValueError):
-        return ""
+        return "", None
     cached = _read_usage_cache(cache_path, source)
     if cached is not None:
         return cached
     try:
-        segment = _build_usage_segment(db_path, email, org_uuid, model_name, now)
+        segment, pause = _build_usage_segment(db_path, email, org_uuid, model_name, now)
     except (OSError, ValueError):
-        return ""
-    _write_usage_cache(cache_path, segment, source)
-    return segment
+        return "", None
+    _write_usage_cache(cache_path, segment, pause, source)
+    return segment, pause
 
 
 def _caveman_segment(home: str) -> str:
@@ -414,7 +432,8 @@ def render(payload, home: "str | None" = None, now: "float | None" = None) -> st
             pct = _round_pct(window.get("used_percentage"))
             if pct is None:
                 continue
-            seg = f"{label} {_pct_color(pct)}{pct}%{RESET}"
+            pace = pace_arrow(window.get("used_percentage"), window.get("resets_at"), _WINDOW_SECONDS[key], now)
+            seg = f"{label} {_pct_color(pct)}{pct}%{pace}{RESET}"
             reset = _fmt_reset(window.get("resets_at"), now)
             if reset:
                 seg += f"{ARROW}{reset}"
@@ -424,7 +443,7 @@ def render(payload, home: "str | None" = None, now: "float | None" = None) -> st
     # share one read of the resolver's atomic, secret-free snapshot.
     facts = _account_facts(home, now)
 
-    scoped = _model_usage_segment(home, facts, model_name, now)
+    scoped, pause_until = _model_usage_segment(home, facts, model_name, now)
     if scoped:
         segments.append(scoped)
 
@@ -435,6 +454,9 @@ def render(payload, home: "str | None" = None, now: "float | None" = None) -> st
     cost = _cost_segment(payload)
     if cost:
         segments.append(cost)
+
+    if pause_until is not None and pause_until > now:
+        segments.append(SWAP_PAUSED)
 
     account = facts["segment"]
     if account:
