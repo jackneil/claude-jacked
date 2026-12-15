@@ -50,13 +50,23 @@ def get_json(url: str, timeout: float = 2.0) -> dict:
     return _read_json(urllib.request.Request(url, headers={"Accept": "application/json"}), timeout)
 
 
-def send_json(url: str, method: str, payload: dict | None, timeout: float = 3.0) -> dict:
-    """Send *payload* as JSON with *method* and return the JSON object answer."""
+def send_json(
+    url: str,
+    method: str,
+    payload: dict | None,
+    timeout: float = 3.0,
+    headers: dict | None = None,
+) -> dict:
+    """Send *payload* as JSON with *method* and return the JSON object answer.
+
+    *headers* adds request headers, such as the idempotency ids of an account
+    switch.
+    """
     data = json.dumps(payload).encode("utf-8") if payload is not None else b""
     req = urllib.request.Request(
         url,
         data=data,
         method=method,
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={"Content-Type": "application/json", "Accept": "application/json", **(headers or {})},
     )
     return _read_json(req, timeout)

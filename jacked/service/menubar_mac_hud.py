@@ -43,6 +43,40 @@ def build_mac_toast_payload(topic: str, payload: Optional[dict] = None) -> Optio
     }
 
 
+def _toast_panel(spec: dict[str, str]):
+    """A borderless, non-activating top-right NSPanel showing *spec*, or None
+    when there is no screen."""
+    import AppKit  # type: ignore
+
+    screen = AppKit.NSScreen.mainScreen()
+    if screen is None:
+        return None
+    vf = screen.visibleFrame()
+    w, h = 320, 68
+    x = vf.origin.x + vf.size.width - w - 16
+    y = vf.origin.y + vf.size.height - h - 14
+    style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
+    panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+        AppKit.NSMakeRect(x, y, w, h), style, AppKit.NSBackingStoreBuffered, False
+    )
+    panel.setLevel_(AppKit.NSStatusWindowLevel)
+    panel.setOpaque_(False)
+    panel.setBackgroundColor_(AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(0.055, 0.067, 0.09, 0.94))
+    panel.setHidesOnDeactivate_(False)
+    box = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, h))
+    for text, frame, color, font in (
+        (spec["title"], (14, 34, w - 28, 22), AppKit.NSColor.whiteColor(), AppKit.NSFont.boldSystemFontOfSize_(12.5)),
+        (spec["subtitle"], (14, 12, w - 28, 18), AppKit.NSColor.lightGrayColor(), AppKit.NSFont.systemFontOfSize_(11.0)),
+    ):
+        label = AppKit.NSTextField.labelWithString_(text)
+        label.setFrame_(AppKit.NSMakeRect(*frame))
+        label.setTextColor_(color)
+        label.setFont_(font)
+        box.addSubview_(label)
+    panel.setContentView_(box)
+    return panel
+
+
 def is_cmd_backslash_event(modifier_flags: int, keycode: int) -> bool:
     """Return True when key event represents ``Cmd+\\`` without Ctrl/Option."""
     if int(keycode) != _KVK_ANSI_BACKSLASH:
@@ -81,8 +115,8 @@ class MacHudCoordinator:
         if close_popover_fn is not None:
             try:
                 close_popover_fn()
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - the dashboard still opens
+                logger.debug("Closing the panel popover failed (%s)", type(exc).__name__)
         if self._on_open_dashboard is not None:
             self._on_open_dashboard()
         return True
@@ -100,54 +134,28 @@ class MacHudCoordinator:
     def _show_native_toast(self, spec: dict[str, str]) -> None:
         """Render a brief borderless top-right NSPanel HUD toast on macOS."""
         try:
-            import AppKit  # type: ignore
             from PyObjCTools import AppHelper  # type: ignore
 
-            def _present():
-                try:
-                    self._close_toast_panel()
-                    screen = AppKit.NSScreen.mainScreen()
-                    if screen is None:
-                        return
-                    vf = screen.visibleFrame()
-                    w, h = 320, 68
-                    x = vf.origin.x + vf.size.width - w - 16
-                    y = vf.origin.y + vf.size.height - h - 14
-                    style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
-                    panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-                        AppKit.NSMakeRect(x, y, w, h), style, AppKit.NSBackingStoreBuffered, False
-                    )
-                    panel.setLevel_(AppKit.NSStatusWindowLevel)
-                    panel.setOpaque_(False)
-                    panel.setBackgroundColor_(AppKit.NSColor.colorWithCalibratedRed_green_blue_alpha_(0.055, 0.067, 0.09, 0.94))
-                    panel.setHidesOnDeactivate_(False)
-                    box = AppKit.NSView.alloc().initWithFrame_(AppKit.NSMakeRect(0, 0, w, h))
-                    t_lbl = AppKit.NSTextField.labelWithString_(spec["title"])
-                    t_lbl.setFrame_(AppKit.NSMakeRect(14, 34, w - 28, 22))
-                    t_lbl.setTextColor_(AppKit.NSColor.whiteColor())
-                    t_lbl.setFont_(AppKit.NSFont.boldSystemFontOfSize_(12.5))
-                    s_lbl = AppKit.NSTextField.labelWithString_(spec["subtitle"])
-                    s_lbl.setFrame_(AppKit.NSMakeRect(14, 12, w - 28, 18))
-                    s_lbl.setTextColor_(AppKit.NSColor.lightGrayColor())
-                    s_lbl.setFont_(AppKit.NSFont.systemFontOfSize_(11.0))
-                    box.addSubview_(t_lbl)
-                    box.addSubview_(s_lbl)
-                    panel.setContentView_(box)
-                    panel.orderFrontRegardless()
-                    self._toast_panel = panel
-                    if self._toast_timer is not None:
-                        self._toast_timer.cancel()
-                    self._toast_timer = threading.Timer(
-                        4.0, lambda: AppHelper.callAfter(self._close_toast_panel)
-                    )
-                    self._toast_timer.daemon = True
-                    self._toast_timer.start()
-                except Exception as exc:
-                    logger.debug("macOS toast present failed (%s)", type(exc).__name__)
+            AppHelper.callAfter(self._present_toast, spec)
+        except Exception as exc:  # noqa: BLE001 - no AppKit, no toast
+            logger.warning("macOS toast unavailable (%s)", type(exc).__name__)
 
-            AppHelper.callAfter(_present)
-        except Exception as exc:
-            logger.debug("macOS toast unavailable (%s)", type(exc).__name__)
+    def _present_toast(self, spec: dict[str, str]) -> None:
+        """Show *spec* now, for 4 s (main thread)."""
+        try:
+            from PyObjCTools import AppHelper  # type: ignore
+
+            self._close_toast_panel()
+            panel = _toast_panel(spec)
+            if panel is None:
+                return
+            panel.orderFrontRegardless()
+            self._toast_panel = panel
+            self._toast_timer = threading.Timer(4.0, lambda: AppHelper.callAfter(self._close_toast_panel))
+            self._toast_timer.daemon = True
+            self._toast_timer.start()
+        except Exception as exc:  # noqa: BLE001 - a toast must never break the menu bar
+            logger.warning("macOS toast present failed (%s)", type(exc).__name__)
 
     def _close_toast_panel(self) -> None:
         if self._toast_timer is not None:
@@ -156,17 +164,16 @@ class MacHudCoordinator:
         if self._toast_panel is not None:
             try:
                 self._toast_panel.orderOut_(None)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - the panel is dropped either way
+                logger.debug("Closing the toast panel failed (%s)", type(exc).__name__)
             self._toast_panel = None
 
-    def start(self) -> None:
-        if self._unsubscribe is None:
-            from jacked import desktop_events
+    def _install_key_monitor(self):
+        """The global Cmd+\\ monitor, or None.
 
-            self._unsubscribe = desktop_events.subscribe(self.on_desktop_event)
-        if sys.platform != "darwin" or self._monitor is not None:
-            return
+        A global monitor sees no key at all until the user grants jacked
+        Accessibility access, and fails silently then: say so once.
+        """
         try:
             import AppKit  # type: ignore
 
@@ -175,25 +182,50 @@ class MacHudCoordinator:
                     if is_cmd_backslash_event(event.modifierFlags(), event.keyCode()):
                         if self._on_toggle_panel is not None:
                             self._on_toggle_panel()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - the next key press tries again
+                    logger.warning("Cmd+\\ panel toggle failed (%s)", type(exc).__name__)
 
-            self._monitor = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
+            monitor = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
                 AppKit.NSEventMaskKeyDown, _on_key
             )
-        except Exception as exc:
-            logger.debug("macOS global Cmd+\\ monitor unavailable (%s)", type(exc).__name__)
+        except Exception as exc:  # noqa: BLE001 - no AppKit, no hotkey
+            logger.warning("macOS global Cmd+\\ monitor unavailable (%s)", type(exc).__name__)
+            return None
+        try:
+            from ApplicationServices import AXIsProcessTrusted  # type: ignore
+
+            if not AXIsProcessTrusted():
+                logger.warning(
+                    "Cmd+\\ needs Accessibility access: System Settings > Privacy & "
+                    "Security > Accessibility, then allow jacked"
+                )
+        except Exception as exc:  # noqa: BLE001 - the check is advice only
+            logger.debug("Accessibility check unavailable (%s)", type(exc).__name__)
+        return monitor
+
+    def start(self) -> None:
+        if self._unsubscribe is None:
+            from jacked import desktop_events
+
+            self._unsubscribe = desktop_events.subscribe(self.on_desktop_event)
+        if sys.platform == "darwin" and self._monitor is None:
+            self._monitor = self._install_key_monitor()
 
     def stop(self) -> None:
+        """Release the event feed, the toast and the hotkey; never raises,
+        because the menu bar's quit path releases the service ownership after it."""
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
-        self._close_toast_panel()
+        try:
+            self._close_toast_panel()
+        except Exception as exc:  # noqa: BLE001 - see the docstring
+            logger.warning("macOS toast close on quit failed (%s)", type(exc).__name__)
         if sys.platform == "darwin" and self._monitor is not None:
             try:
                 import AppKit  # type: ignore
 
                 AppKit.NSEvent.removeMonitor_(self._monitor)
-            except Exception:
-                pass
+            except Exception as exc:  # noqa: BLE001 - see the docstring
+                logger.warning("Removing the Cmd+\\ monitor failed (%s)", type(exc).__name__)
             self._monitor = None

@@ -68,6 +68,24 @@ def test_run_refuses_a_real_jacked_install():
         subprocess.Popen([r"C:\\x\\jacked.exe", "install"])
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["codex", "login", "--device-auth"],
+        [r"C:\\npm\\codex.cmd", "login", "--device-auth"],
+        ["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js", "login"],
+        ["/usr/local/bin/grok", "login"],
+        ["agy.exe", "login"],
+    ],
+)
+def test_run_refuses_a_real_provider_sign_in(argv):
+    """The Codex Add and re-auth routes start `codex login --device-auth`,
+    which talks to OpenAI and writes a real login; route tests fake
+    start_provider_login, and this catches one that forgets to."""
+    with pytest.raises(RuntimeError, match="real provider sign-in"):
+        subprocess.Popen(argv)
+
+
 def test_run_refuses_windows_style_supervisor_paths():
     with pytest.raises(RuntimeError, match="real supervisor"):
         subprocess.run([r"C:\\Windows\\System32\\schtasks.exe", "/Query"])

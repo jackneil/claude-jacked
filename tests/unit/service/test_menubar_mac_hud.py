@@ -53,7 +53,11 @@ def test_build_mac_toast_payload_covers_high_signal_topics_with_no_em_dash():
         assert "\u2014" not in spec["subtitle"]
 
 
-def test_mac_hud_coordinator_open_dashboard_and_events():
+def test_mac_hud_coordinator_open_dashboard_and_events(monkeypatch):
+    # On a darwin runner start() would install a real system-wide key monitor
+    # and the event below would queue a real NSPanel toast.
+    monkeypatch.setattr(MacHudCoordinator, "_install_key_monitor", lambda self: None)
+    monkeypatch.setattr(MacHudCoordinator, "_show_native_toast", lambda self, spec: None)
     opened = []
     closed = []
     hud = MacHudCoordinator(

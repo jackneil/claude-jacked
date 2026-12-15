@@ -1,7 +1,8 @@
 """Usage of the active account on the Windows and Linux tray icon.
 
-The pystray tray icon color shows the state of the service, so the usage goes
-in two other places: the icon tooltip (Windows shows it on hover) and a line
+The pystray tray icon shows the state of the service, tinted by the usage
+color while it runs (``jacked.service.overlay_runtime``), so the numbers go in
+two other places: the icon tooltip (Windows shows it on hover) and a line
 at the top of the tray menu (every backend with a menu shows it; the pystray
 Xorg backend has no menu, and the Linux backends have no hover tooltip).
 :class:`UsageTooltip` reads ``/api/menubar-summary`` from its own service and
@@ -103,12 +104,15 @@ class UsageTooltip:
         get_base_url: Callable[[], Optional[str]],
         stop_event: threading.Event,
         get_icon: Callable[[], object],
-        on_summary: Optional[Callable[[dict], None]] = None,
+        listener: Optional[object] = None,
     ) -> None:
         self._get_base_url = get_base_url
         self._stop_event = stop_event
         self._get_icon = get_icon
-        self._on_summary = on_summary
+        # Gets on_summary(data) after each read and on_unavailable() after a
+        # failed one (the desktop overlay runtime).
+        self._listener = listener
+        self._listener_failed = False
         self._menu_text = USAGE_LINE_EMPTY
         self._failing: Optional[str] = None  # the failure being reported
         self._no_menu_noted = False
@@ -133,10 +137,25 @@ class UsageTooltip:
             logger.info("Tray usage: the usage summary reads again")
             self._failing = None
 
+    def _tell_listener(self, method: str, *args) -> None:
+        if self._listener is None:
+            return
+        try:
+            getattr(self._listener, method)(*args)
+        except Exception as exc:  # noqa: BLE001 - the overlay must never break the tooltip
+            level = logging.DEBUG if self._listener_failed else logging.WARNING
+            self._listener_failed = True
+            logger.log(level, "Tray usage: the desktop overlay refused %s (%s)", method, type(exc).__name__)
+
     def read(self) -> tuple[str, str]:
-        """(tooltip, menu line) for the usage of the active account now."""
+        """(tooltip, menu line) for the usage of the active account now.
+
+        After a failed read the listener hears ``on_unavailable``, so the
+        desktop overlay stops showing its last numbers as current.
+        """
         base = self._get_base_url()
         if base is None:
+            self._tell_listener("on_unavailable")
             return TRAY_TOOLTIP_UNAVAILABLE, USAGE_LINE_UNAVAILABLE
         try:
             data = loopback.get_json(base + "/api/menubar-summary")
@@ -144,13 +163,11 @@ class UsageTooltip:
             tooltip, line = tray_tooltip(summary), usage_line(summary)
         except Exception as exc:  # noqa: BLE001 - a bad read must never stop the loop
             self._note_failure(f"could not read the usage summary ({type(exc).__name__})")
+            self._tell_listener("on_unavailable")
             return TRAY_TOOLTIP_UNAVAILABLE, USAGE_LINE_UNAVAILABLE
         self._note_recovery()
-        if isinstance(data, dict) and self._on_summary is not None:
-            try:
-                self._on_summary(data)
-            except Exception as exc:  # noqa: BLE001 - overlay callback must never break tooltip
-                logger.debug("Usage summary listener failed (%s)", type(exc).__name__)
+        if isinstance(data, dict):
+            self._tell_listener("on_summary", data)
         return tooltip, line or USAGE_LINE_EMPTY
 
     def refresh(self) -> None:

@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _subscribers: list[Callable[[str, dict], None]] = []
+_failures_logged: set[tuple[str, str]] = set()  # (subscriber, exception type)
 
 
 def subscribe(callback: Callable[[str, dict], None]) -> Callable[[], None]:
@@ -44,7 +45,9 @@ def publish(topic: str, payload: dict | None = None) -> None:
     """Invoke every subscriber synchronously with a shallow copy of *payload*.
 
     Exceptions in one subscriber never propagate or block other subscribers.
-    Only ``type(exc).__name__`` is logged (never payloads or exception text).
+    Only ``type(exc).__name__`` is logged (never payloads or exception text):
+    at WARNING the first time a subscriber fails that way, so a dead overlay
+    shows in the service log, and at DEBUG after that, so it cannot flood it.
     """
     with _lock:
         targets = list(_subscribers)
@@ -55,8 +58,13 @@ def publish(topic: str, payload: dict | None = None) -> None:
         try:
             cb(topic, data)
         except Exception as exc:  # noqa: BLE001 - overlay glitches must never break WS broadcasts
-            logger.debug(
-                "Desktop event subscriber failed on topic=%s (%s)",
+            key = (getattr(cb, "__qualname__", repr(cb)), type(exc).__name__)
+            first = key not in _failures_logged
+            _failures_logged.add(key)
+            logger.log(
+                logging.WARNING if first else logging.DEBUG,
+                "Desktop event subscriber %s failed on topic=%s (%s)",
+                key[0],
                 topic,
-                type(exc).__name__,
+                key[1],
             )

@@ -43,8 +43,28 @@ def test_save_and_load_position_roundtrip(tmp_path):
     assert load_saved_position(pos_file) == (1234, 567)
 
 
+def test_a_refused_click_gets_a_notice_even_with_alerts_off():
+    """The notice answers the user's own click: alerts off silences event
+    toasts, not the one saying the switch did not go through."""
+    ctrl = WinOverlayController(lambda *_: None, alerts_enabled=False)
+    ctrl.show_notice("Switch failed", "Locked for remote access.")
+    assert ctrl._pending_toast["notice"] is True
+    assert ctrl._pending_toast["subtitle"] == "Locked for remote access."
+
+
+def test_a_failed_read_marks_the_last_numbers_stale_once():
+    ctrl = WinOverlayController(lambda *_: None)
+    ctrl.mark_stale()
+    assert ctrl._current_summary() == {}  # nothing shown yet, nothing to mark
+    ctrl.push_summary({"active": {"five_hour": 40.0}, "overlay_enabled": True})
+    ctrl.mark_stale()
+    assert ctrl._current_summary()["stale"] is True
+    ctrl.push_summary({"active": {"five_hour": 41.0}})
+    assert "stale" not in ctrl._current_summary()
+
+
 def test_controller_suppresses_toasts_when_alerts_disabled():
-    ctrl = WinOverlayController(lambda: "http://127.0.0.1:8321", lambda *_: None, alerts_enabled=False)
+    ctrl = WinOverlayController(lambda *_: None, alerts_enabled=False)
     ctrl.on_desktop_event("auto_swap_triggered", {"to_email": "b@x.com"})
     assert ctrl._pending_toast is None
 

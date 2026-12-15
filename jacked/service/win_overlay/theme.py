@@ -20,7 +20,9 @@ BORDER_LIGHT = (56, 66, 84, 255)
 BORDER_ACTIVE = (45, 212, 191, 140)
 TEXT_PRIMARY = (241, 245, 249, 255)
 TEXT_MUTED = (148, 163, 184, 255)
-TEXT_DIM = (100, 116, 139, 255)
+# 4.7:1 or more on every surface above (WCAG AA for the 10 px labels)
+TEXT_DIM = (132, 146, 166, 255)
+TEXT_UNKNOWN = (100, 116, 139, 255)  # the gray of a dot or bar with no reading
 
 GREEN = (52, 211, 153, 255)
 YELLOW = (251, 191, 36, 255)
@@ -177,21 +179,43 @@ def dim_image(img: Image.Image, factor: float) -> Image.Image:
     return out
 
 
-_PREMUL_LUT = bytes((c * a + 127) // 255 for c in range(256) for a in range(256))
-
-
 def rgba_to_premultiplied_bgra(img: Image.Image) -> bytes:
-    """Convert RGBA Pillow image to Win32 ``UpdateLayeredWindow`` premultiplied BGRA."""
-    raw = img.convert("RGBA").tobytes()
-    lut = _PREMUL_LUT
-    out = bytearray(len(raw))
-    for i in range(0, len(raw), 4):
-        r = raw[i]
-        g = raw[i + 1]
-        b = raw[i + 2]
-        a = raw[i + 3]
-        out[i] = lut[(b << 8) + a]
-        out[i + 1] = lut[(g << 8) + a]
-        out[i + 2] = lut[(r << 8) + a]
-        out[i + 3] = a
-    return bytes(out)
+    """Convert RGBA Pillow image to Win32 ``UpdateLayeredWindow`` premultiplied BGRA.
+
+    Pillow premultiplies in C ("RGBa"), byte for byte what a per-pixel Python
+    loop gives at ~1/150 of the cost: a toast redraws every 80 ms on the
+    tray's thread, beside the server's.
+    """
+    return img.convert("RGBA").convert("RGBa").tobytes("raw", "BGRa")
+
+
+@lru_cache(maxsize=4096)
+def _glyph_mask(font, ch: str) -> bytes:
+    side = int(getattr(font, "size", 16)) * 2 + 8
+    img = Image.new("L", (side, side), 0)
+    ImageDraw.Draw(img).text((4, 4), ch, font=font, fill=255)
+    return img.tobytes()
+
+
+def can_draw(text: str, font) -> bool:
+    """True when *font* has a glyph for every character of *text*.
+
+    A face draws its .notdef box for a character it lacks, and Pillow has no
+    fallback font: a CJK, Hangul or emoji account name would show as boxes.
+    """
+    notdef = _glyph_mask(font, "\U000f0000")  # private use: no face has it
+    return all(ch.isspace() or _glyph_mask(font, ch) != notdef for ch in set(text))
+
+
+def drawable_label(text: str, fallback: Optional[str], font) -> str:
+    """*text* when *font* can draw it, else *fallback* (the email), else *text*.
+
+    >>> font = load_font(24)
+    >>> drawable_label("Work", "a@x.com", font)
+    'Work'
+    >>> drawable_label("\U000f0001\U000f0002", "a@x.com", font)
+    'a@x.com'
+    """
+    if not text or can_draw(text, font) or not fallback:
+        return text
+    return fallback

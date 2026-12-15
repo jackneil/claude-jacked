@@ -478,7 +478,7 @@ class ServiceRunner:
         from jacked.service.usage_tooltip import UsageTooltip
 
         self._overlay_runtime = OverlayRuntime(self._usage_base_url, lambda: self._icon, self._on_open_dashboard)
-        self._usage_tooltip = UsageTooltip(self._usage_base_url, self._stop_event, lambda: self._icon, on_summary=self._overlay_runtime.on_summary)
+        self._usage_tooltip = UsageTooltip(self._usage_base_url, self._stop_event, lambda: self._icon, listener=self._overlay_runtime)
 
     @staticmethod
     def _resolve_active_legacy_service_pid() -> int | None:
@@ -2068,7 +2068,7 @@ class ServiceRunner:
             check_in_progress_fn=lambda: self._version_check_in_progress,
             started_at_text_fn=self._started_text,
             usage_text_fn=self._usage_tooltip.menu_text,
-            overlay_text_fn=self._overlay_runtime.menu_toggle_label,
+            overlay_text_fn=self._overlay_runtime.menu_toggle_label if self._overlay_runtime.has_hud() else None,
             on_toggle_overlay=self._overlay_runtime.toggle_overlay,
         )
 
