@@ -32,10 +32,8 @@ from jacked.api.loop_switches import next_tick
 from jacked.api.error_handlers import not_found_handler, value_error_handler
 from jacked.api.provider_slot_sync import sync_provider_slots
 from jacked.api import middleware_stack
-from jacked.api.security import (
-    build_allowed_origins,
-    origin_allowed,
-)
+from jacked.api.remote_access import request_is_local
+from jacked.api.security import build_allowed_origins, origin_allowed
 from jacked.api.websocket import WebSocketRegistry
 from jacked.api.write_gate import MutationRefused, mutation_refused_handler, require_mutation_access
 from jacked.credentials.startup_recovery import recover_pending_switches
@@ -586,7 +584,7 @@ async def websocket_endpoint(ws: WebSocket):
         topics = ["*"]
 
     registry: WebSocketRegistry = app.state.ws_registry
-    await registry.connect(ws, topics)
+    await registry.connect(ws, topics, local=await asyncio.to_thread(request_is_local, ws))
     logger.debug(
         "WebSocket client connected (topics=%s, total=%d)",
         topics,

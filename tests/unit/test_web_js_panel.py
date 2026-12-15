@@ -478,10 +478,16 @@ def test_panel_controls_click_posts_exact_endpoints_and_ws_refreshes(tmp_path):
     result = _run_controls(tmp_path, """
 (async () => {
 const fetches = [];
+const sent = [];
 const statusEl = { hidden: true, className: '', textContent: '' };
 global.document = { getElementById: (id) => (id === 'panel-status-msg' ? statusEl : null) };
+global.setTimeout = () => 1;
+global.clearTimeout = () => {};
+const store = {};
+global.sessionStorage = { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; } };
 global.fetch = async (url, opts) => {
     fetches.push({ url, method: opts && opts.method });
+    sent.push((opts && opts.headers) || {});
     return { ok: true, json: async () => ({ message: 'Switched!' }) };
 };
 const listeners = {};
@@ -503,20 +509,46 @@ function makeBtn(attrs) {
 await listeners.root({ target: makeBtn({ 'data-panel-use-id': '7' }) });
 await listeners.footer({ target: makeBtn({ 'data-panel-swap-action': 'pause' }) });
 await listeners.footer({ target: makeBtn({ 'data-panel-swap-action': 'resume' }) });
+await listeners.root({ target: makeBtn({ 'data-panel-use-id': '8' }) });
 
 let wsRefreshed = 0;
 global.setTimeout = (fn) => { fn(); return 1; };
-global.clearTimeout = () => {};
 const matched = handlePanelSocketMessage(JSON.stringify({ type: 'auto_swap_paused', payload: {} }), () => { wsRefreshed++; });
 const ignored = handlePanelSocketMessage(JSON.stringify({ type: 'unrelated_topic', payload: {} }), () => { wsRefreshed++; });
 
-out({ fetches, refreshed, statusText: statusEl.textContent, matched, ignored, wsRefreshed });
+out({ fetches, sent, refreshed, statusText: statusEl.textContent, matched, ignored, wsRefreshed });
 })();
 """)
     assert result["fetches"] == [
         {"url": "/api/auth/accounts/7/use", "method": "POST"},
         {"url": "/api/settings/swap-pause?minutes=30", "method": "POST"},
         {"url": "/api/settings/swap-resume", "method": "POST"},
+        {"url": "/api/auth/accounts/8/use", "method": "POST"},
     ]
-    assert result["refreshed"] == 3
+    assert result["refreshed"] == 4
     assert result["matched"] is True and result["ignored"] is False and result["wsRefreshed"] == 1
+    use_7, pause, _resume, use_8 = result["sent"]
+    assert {"X-Jacked-Action-Id", "X-Jacked-Operation-Id", "X-Jacked-Page-Session"} <= set(use_7)
+    assert use_7["X-Jacked-Page-Session"] == use_8["X-Jacked-Page-Session"]
+    assert "X-Jacked-Page-Session" not in pause
+
+
+def test_panel_use_sends_the_ids_the_server_requires_for_a_claude_switch(tmp_path):
+    """Without X-Jacked-Page-Session the server answers every Claude switch
+    with 400 CREDENTIAL_PAGE_SESSION_INVALID (auth._claim_switch_action), so
+    the panel's Use button never switched a Claude account. The ids follow the
+    dashboard's: one page session kept across clicks, fresh action ids per click."""
+    import re
+
+    result = _run_controls(tmp_path, """
+const store = {};
+global.sessionStorage = { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; } };
+out({ first: panelSwitchHeaders(), second: panelSwitchHeaders() });
+""")
+    pattern = re.compile(r"^[A-Za-z0-9_-]{16,128}$")  # auth._ACTION_ID_PATTERN
+    first, second = result["first"], result["second"]
+    for headers in (first, second):
+        for name in ("X-Jacked-Action-Id", "X-Jacked-Operation-Id", "X-Jacked-Page-Session"):
+            assert pattern.fullmatch(headers[name]), (name, headers[name])
+    assert first["X-Jacked-Page-Session"] == second["X-Jacked-Page-Session"]
+    assert first["X-Jacked-Action-Id"] != second["X-Jacked-Action-Id"]

@@ -37,16 +37,25 @@ class WebSocketRegistry:
 
     def __init__(self):
         self._clients: dict[WebSocket, set[str]] = {}
+        self._local: set[WebSocket] = set()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
-    async def connect(self, ws: WebSocket, topics: Optional[list[str]] = None):
+    async def connect(
+        self, ws: WebSocket, topics: Optional[list[str]] = None, *, local: bool = False
+    ):
         """Register a WebSocket client with optional topic subscriptions.
+
+        *local* is whether the client connected direct from this machine
+        (``remote_access.request_is_local``); a ``local_only`` broadcast
+        reaches only those clients.
 
         >>> import asyncio
         >>> r = WebSocketRegistry()
         >>> # connect() is async, tested via unit tests
         """
         self._clients[ws] = set(topics or ["*"])
+        if local:
+            self._local.add(ws)
         try:
             self._loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -79,11 +88,23 @@ class WebSocketRegistry:
         >>> r.disconnect(object())  # no-op for unknown client
         """
         self._clients.pop(ws, None)
+        self._local.discard(ws)
 
     async def broadcast(
-        self, topic: str, payload: Optional[dict] = None, source: Optional[str] = None
+        self,
+        topic: str,
+        payload: Optional[dict] = None,
+        source: Optional[str] = None,
+        *,
+        local_only: bool = False,
     ):
         """Send an event to all clients subscribed to *topic* or ``*``.
+
+        Every broadcast is also published to ``jacked.desktop_events``, the
+        in-process feed of the native overlays. A ``local_only`` event (one
+        that carries a credential grant, such as a device sign-in code) goes
+        only to clients that connected direct from this machine: a remote
+        dashboard the mutation gate refuses must not see it.
 
         Sends happen in parallel with a per-client timeout so one stuck
         socket (e.g. backgrounded Chrome tab with full send buffer) cannot
@@ -118,7 +139,7 @@ class WebSocketRegistry:
 
         targets: list[WebSocket] = [
             ws for ws, subs in list(self._clients.items())
-            if "*" in subs or topic in subs
+            if ("*" in subs or topic in subs) and (not local_only or ws in self._local)
         ]
         if not targets:
             return
@@ -134,7 +155,7 @@ class WebSocketRegistry:
             *(_send(ws) for ws in targets), return_exceptions=False
         )
         for dead_ws in (r for r in results if r is not None):
-            self._clients.pop(dead_ws, None)
+            self.disconnect(dead_ws)
             logger.debug("Pruned dead / slow WebSocket client")
 
     @property

@@ -10,14 +10,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+import time
 from typing import Any, Optional
 
 from fastapi import status
 from fastapi.responses import JSONResponse
 
 from jacked.service.menubar_summary import safe_account_view, summarize_account
-from jacked.service.pill_text import finite_number
 
 logger = logging.getLogger(__name__)
 
@@ -147,23 +146,17 @@ def on_swap_pause_changed(
 
 
 def _auto_swap_context(db, rows: list[dict], active_id: Optional[int]) -> dict[str, Any]:
-    enabled = _coerce_bool(db.get_setting("auto_swap_enabled"), False)
-    paused_until = db.get_setting("auto_swap_paused_until") or None
-    if isinstance(paused_until, str):
-        paused_until = paused_until.strip('"') or None
+    from jacked.statusline_hints import swap_pause_until
 
-    paused = False
-    remaining_s = 0
-    if paused_until:
-        try:
-            ends = datetime.fromisoformat(str(paused_until).replace("Z", "+00:00"))
-            if ends.tzinfo is not None:
-                delta = (ends - datetime.now(timezone.utc)).total_seconds()
-                if delta > 0:
-                    paused = True
-                    remaining_s = int(delta)
-        except (ValueError, TypeError):
-            paused = False
+    raw_enabled = db.get_setting("auto_swap_enabled")
+    paused_until = db.get_setting("auto_swap_paused_until") or None
+    enabled = _coerce_bool(raw_enabled, False)
+    # The tick's own rule (shared with the statusline): a pause counts only
+    # while auto-swap is on. A manual switch arms a hold even with auto-swap
+    # off, and that hold is not a pause anyone can resume.
+    ends = swap_pause_until(paused_until, raw_enabled)
+    remaining_s = int(ends - time.time()) if ends is not None else 0
+    paused = remaining_s > 0
 
     next_target = None
     if active_id is not None and rows:
@@ -191,12 +184,15 @@ def _compact_target(row: dict) -> dict[str, Any]:
     from jacked.usage_plans import clean_label
 
     label = clean_label(row.get("display_name")) or row.get("email") or ""
+    # The summarized readings, not the raw cache: a plan with no 5-hour
+    # window keeps an old 5-hour number that is not a reading.
+    summary = summarize_account(row) or {}
     return {
         "id": row.get("id"),
         "email": row.get("email"),
         "label": label,
-        "five_hour": finite_number(row.get("cached_usage_5h")),
-        "seven_day": finite_number(row.get("cached_usage_7d")),
+        "five_hour": summary.get("five_hour"),
+        "seven_day": summary.get("seven_day"),
     }
 
 
@@ -204,7 +200,8 @@ def _session_counts_by_account(db) -> dict[int, int]:
     counts: dict[int, set[str]] = {}
     try:
         sessions = db.get_active_sessions() or []
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - live chips are a hint; the summary still answers
+        logger.debug("Live session counts unavailable (%s)", type(exc).__name__)
         return {}
     for row in sessions:
         acct_id = row.get("account_id")
@@ -227,8 +224,49 @@ def _needs_reauth(row: dict) -> bool:
 
         parsed = Database.parse_keeper_state(raw_keeper) or {}
         return parsed.get("last_status") == "needs_reauth"
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 - one bad keeper row must not stop the summary
+        logger.debug("Keeper state of account %s unreadable (%s)", row.get("id"), type(exc).__name__)
         return False
+
+
+def _active_ids_by_provider(db, claude_active_id: Optional[int]) -> dict[str, Optional[int]]:
+    ids: dict[str, Optional[int]] = {"claude": claude_active_id}
+    for prov in ("codex", "grok", "antigravity"):
+        try:
+            ids[prov] = db.get_active_account_id(provider=prov)
+        except Exception as exc:  # noqa: BLE001 - that provider just shows no active card
+            logger.debug("Active %s account unreadable (%s)", prov, type(exc).__name__)
+            ids[prov] = None
+    return ids
+
+
+def _compact_account(row: dict, active_ids: dict, session_counts: dict) -> dict[str, Any]:
+    """One account as the quick controls show it."""
+    from jacked.usage_plans import clean_label
+
+    acct_id = row.get("id")
+    provider = (row.get("provider") or "claude").lower()
+    summary = summarize_account(row)
+    view = safe_account_view(row)
+    return {
+        "id": acct_id,
+        "provider": provider,
+        "email": row.get("email"),
+        "display_name": clean_label(row.get("display_name")),
+        "label": clean_label(row.get("display_name")) or row.get("email") or "",
+        "plan": (view.plan.label if view is not None else None) or row.get("subscription_type"),
+        "five_hour": summary["five_hour"] if summary else None,
+        "seven_day": summary["seven_day"] if summary else None,
+        "model_cap": summary["model_cap"] if summary else None,
+        "blocked": bool(summary and summary["blocked"]),
+        "resets_at_5h": row.get("cached_5h_resets_at"),
+        "resets_at_7d": row.get("cached_7d_resets_at"),
+        "color": summary["color"] if summary else None,  # no reading: unknown, not healthy
+        "validation_status": row.get("validation_status") or "unknown",
+        "is_active_account": acct_id is not None and acct_id == active_ids.get(provider),
+        "needs_reauth": _needs_reauth(row),
+        "live_session_count": session_counts.get(int(acct_id), 0) if acct_id is not None else 0,
+    }
 
 
 def build_menubar_context(
@@ -239,45 +277,14 @@ def build_menubar_context(
     remote_locked: bool = False,
 ) -> dict[str, Any]:
     """Build extended quick-control & overlay context from *db* and *rows*."""
-    from jacked.usage_plans import clean_label
-
     settings = read_overlay_settings(db)
     session_counts = _session_counts_by_account(db)
-    active_ids_by_provider: dict[str, Optional[int]] = {"claude": active_id}
-    for prov in ("codex", "grok", "antigravity"):
-        try:
-            active_ids_by_provider[prov] = db.get_active_account_id(provider=prov)
-        except Exception:
-            active_ids_by_provider[prov] = None
-
-    compact_accounts: list[dict[str, Any]] = []
-    for row in rows:
-        if not row or row.get("is_deleted") or row.get("is_active") is False:
-            continue
-        acct_id = row.get("id")
-        provider = (row.get("provider") or "claude").lower()
-        summary = summarize_account(row)
-        view = safe_account_view(row)
-        plan_label = view.plan.label if view is not None else None
-        is_act = acct_id is not None and acct_id == active_ids_by_provider.get(provider)
-        compact_accounts.append({
-            "id": acct_id,
-            "provider": provider,
-            "email": row.get("email"),
-            "display_name": clean_label(row.get("display_name")),
-            "label": clean_label(row.get("display_name")) or row.get("email") or "",
-            "plan": plan_label or row.get("subscription_type"),
-            "five_hour": summary["five_hour"] if summary else None,
-            "seven_day": summary["seven_day"] if summary else None,
-            "resets_at_5h": row.get("cached_5h_resets_at"),
-            "resets_at_7d": row.get("cached_7d_resets_at"),
-            "color": summary["color"] if summary else "green",
-            "validation_status": row.get("validation_status") or "unknown",
-            "is_active_account": is_act,
-            "needs_reauth": _needs_reauth(row),
-            "live_session_count": session_counts.get(int(acct_id), 0) if acct_id is not None else 0,
-        })
-
+    active_ids = _active_ids_by_provider(db, active_id)
+    compact_accounts = [
+        _compact_account(row, active_ids, session_counts)
+        for row in rows
+        if row and not row.get("is_deleted") and row.get("is_active") is not False
+    ]
     return {
         "auto_swap": _auto_swap_context(db, rows, active_id),
         "accounts": compact_accounts,

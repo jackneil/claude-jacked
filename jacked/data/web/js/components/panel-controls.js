@@ -136,9 +136,15 @@ function renderPanelAutoSwapFooter(autoSwap, remoteLocked) {
     );
 }
 
+let _panelStatusTimer = null;
+
 function _setPanelStatusMsg(text, isError) {
     const el = typeof document !== 'undefined' ? document.getElementById('panel-status-msg') : null;
     if (!el) return;
+    if (_panelStatusTimer) {
+        clearTimeout(_panelStatusTimer);
+        _panelStatusTimer = null;
+    }
     if (!text) {
         el.hidden = true;
         el.textContent = '';
@@ -147,12 +153,41 @@ function _setPanelStatusMsg(text, isError) {
     el.hidden = false;
     el.className = isError ? 'panel-status-msg is-error' : 'panel-status-msg';
     el.textContent = text;
+    // A confirmation goes once it is read; an error stays until the next click.
+    if (!isError) _panelStatusTimer = setTimeout(() => _setPanelStatusMsg('', false), 5000);
 }
 
-async function _panelPostJson(url) {
+function _panelId() {
+    if (typeof generateUuid === 'function') return generateUuid();
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return Date.now().toString(16) + '-' + Math.random().toString(16).slice(2, 12);
+}
+
+// The ids the dashboard's own switch sends (account-actions.js mintSwitchIds).
+// The server refuses a Claude switch without a page-session id, and the
+// action and operation ids make a retried click safe.
+function panelSwitchHeaders() {
+    let session = null;
+    try {
+        session = sessionStorage.getItem('jacked-page-session-id');
+        if (!session) {
+            session = _panelId();
+            sessionStorage.setItem('jacked-page-session-id', session);
+        }
+    } catch (e) {
+        session = session || _panelId();
+    }
+    return {
+        'X-Jacked-Action-Id': _panelId(),
+        'X-Jacked-Operation-Id': _panelId(),
+        'X-Jacked-Page-Session': session,
+    };
+}
+
+async function _panelPostJson(url, extraHeaders) {
     const resp = await fetch(url, {
         method: 'POST',
-        headers: { Accept: 'application/json' },
+        headers: Object.assign({ Accept: 'application/json' }, extraHeaders || {}),
     });
     let body = {};
     try {
@@ -161,7 +196,11 @@ async function _panelPostJson(url) {
         body = {};
     }
     if (!resp.ok) {
-        const msg = (body && body.error && body.error.message) || ('Request failed (HTTP ' + resp.status + ')');
+        // A refused switch carries its notice at the top level (the switch
+        // result), every other refusal under error.message.
+        const msg = (body && body.error && body.error.message)
+            || (body && body.message)
+            || ('Request failed (HTTP ' + resp.status + ')');
         throw new Error(msg);
     }
     return body;
@@ -183,7 +222,9 @@ async function _handlePanelClick(ev, onRefresh) {
         target.disabled = true;
         _setPanelStatusMsg('', false);
         try {
-            const res = await _panelPostJson(`/api/auth/accounts/${encodeURIComponent(useId)}/use`);
+            const res = await _panelPostJson(
+                `/api/auth/accounts/${encodeURIComponent(useId)}/use`, panelSwitchHeaders()
+            );
             _setPanelStatusMsg((res && res.message) || 'Switched active account.', false);
             if (typeof onRefresh === 'function') await onRefresh();
         } catch (err) {
@@ -246,7 +287,11 @@ function connectPanelLiveSocket(onRefresh) {
         _panelWsTimer = null;
     }
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${location.host}/api/ws`;
+    // Only the topics the panel reacts to: a "*" subscriber counts as a live
+    // viewer for every server feed (log streaming, the 1 s analytics monitor),
+    // and the macOS menu bar keeps this page loaded all the time.
+    const topics = encodeURIComponent(Array.from(_PANEL_WS_TOPICS).join(','));
+    const url = `${protocol}//${location.host}/api/ws?topics=${topics}`;
     let ws;
     try {
         ws = new WebSocket(url);
@@ -271,7 +316,11 @@ function connectPanelLiveSocket(onRefresh) {
         _panelWsTimer = setTimeout(() => connectPanelLiveSocket(onRefresh), delay);
     };
     ws.onclose = scheduleReconnect;
-    ws.onerror = scheduleReconnect;
+    // An error is always followed by a close; scheduling on both doubled
+    // the backoff step.
+    ws.onerror = () => {
+        try { ws.close(); } catch (e) { /* already closing */ }
+    };
     return ws;
 }
 
@@ -284,5 +333,6 @@ if (typeof module !== 'undefined' && module.exports) {
         connectPanelLiveSocket,
         isPanelSocketOpen,
         openPanelDashboard,
+        panelSwitchHeaders,
     };
 }

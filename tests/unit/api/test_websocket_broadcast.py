@@ -71,6 +71,31 @@ def test_a_finite_payload_still_sends():
     assert (frame["type"], frame["payload"]) == ("x", {"v": 1.5})
 
 
+def test_a_device_sign_in_code_reaches_only_a_dashboard_on_this_machine():
+    """The Codex device code is a one-time grant to sign an account in on the
+    host. A remote dashboard the mutation gate refuses (remote access off)
+    still holds a WebSocket, and seeing the code let it approve the sign-in
+    with its own OpenAI account."""
+    registry = WebSocketRegistry()
+    local, remote = _socket(), _socket()
+
+    async def _go():
+        await registry.connect(local, local=True)
+        await registry.connect(remote)
+        await registry.broadcast("provider_login_code", {"user_code": "ZX9K-7QWER"}, local_only=True)
+        await registry.broadcast("accounts_changed", {})
+
+    asyncio.run(_go())
+    got = {
+        name: [_strict_loads(c.args[0])["type"] for c in ws.send_text.call_args_list]
+        for name, ws in (("local", local), ("remote", remote))
+    }
+    assert got == {
+        "local": ["provider_login_code", "accounts_changed"],
+        "remote": ["accounts_changed"],
+    }
+
+
 def _usage_row():
     """An account whose payload holds a model percent of 1e999, a severity
     of 1e999 and a model reset of 1e999, beside finite 5h and 7d windows."""

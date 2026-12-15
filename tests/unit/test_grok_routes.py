@@ -133,7 +133,7 @@ def _pushed_result(db, logins, data):
     arrived = threading.Event()
 
     class _Registry:
-        async def broadcast(self, topic, payload=None, source=None):
+        async def broadcast(self, topic, payload=None, source=None, *, local_only=False):
             sent.append((topic, payload))
             arrived.set()
 
