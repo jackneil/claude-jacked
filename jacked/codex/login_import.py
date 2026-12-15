@@ -341,21 +341,22 @@ def finish_login(
             created=stored["created"],
             live=stored["live"],
             error=None,
+            message=_stored_message(stored, email),
         )
-        if stored["live"]:
-            payload["message"] = (
-                f"Signed in to Codex as {email}. It is the active Codex account."
-            )
-        elif stored["store_unswitchable"]:
-            payload["message"] = (
-                f"Saved Codex account {email}. Set cli_auth_credentials_store = \"file\" "
-                "in ~/.codex/config.toml to switch the active Codex login from jacked."
-            )
-        else:
-            payload["message"] = (
-                f"Saved Codex account {email}. Your active Codex login stayed untouched; "
-                "select Use on this card to switch to it."
-            )
         return payload
     finally:
         discard_login_dir(home, name)
+
+
+def _stored_message(stored: dict, email: str) -> str:
+    if stored["live"]:
+        return f"Signed in to Codex as {email}. It is the active Codex account."
+    if stored["store_unswitchable"]:
+        return (
+            f"Saved Codex account {email}. Set cli_auth_credentials_store = \"file\" "
+            "in ~/.codex/config.toml to switch the active Codex login from jacked."
+        )
+    return (
+        f"Saved Codex account {email}. Your active Codex login stayed untouched; "
+        "select Use on this card to switch to it."
+    )

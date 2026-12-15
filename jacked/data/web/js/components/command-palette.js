@@ -15,7 +15,6 @@ const _PALETTE_ROUTES = [
     ['logs', 'Go to Logs'],
     ['settings', 'Go to Settings'],
 ];
-const _PROVIDER_NAMES = { claude: 'Claude', codex: 'Codex', grok: 'Grok', antigravity: 'Antigravity' };
 
 let _paletteEl = null;
 let _paletteItems = [];
@@ -70,9 +69,8 @@ function buildPaletteCommands() {
             if (!a || a.is_deleted || !a.is_active || a.id == null) return;
             if (st.activeCredentialAccountId === a.id) return;
             const name = a.display_name || a.email || `account ${a.id}`;
-            const provider = _PROVIDER_NAMES[String(a.provider || 'claude').toLowerCase()] || 'Claude';
             cmds.push({
-                label: `Use ${name}`, hint: provider,
+                label: `Use ${name}`, hint: providerMeta(a.provider).label,
                 run: () => activateAccountFromDashboard(String(a.id), a.email || name, null),
             });
         });

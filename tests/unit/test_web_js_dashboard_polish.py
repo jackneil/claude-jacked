@@ -16,6 +16,7 @@ ALERT_STACK_JS = COMPONENTS / "alert-stack.js"
 POLISH_JS = COMPONENTS / "accounts-polish.js"
 PALETTE_JS = COMPONENTS / "command-palette.js"
 PAUSE_JS = COMPONENTS / "auto-swap-pause.js"
+PROVIDER_JS = COMPONENTS.parent / "util" / "provider.js"
 APPEARANCE_JS = COMPONENTS / "appearance-controls.js"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
@@ -171,7 +172,7 @@ out({ unfiltered, filtered: priorityOrderAfterMove(accts, 4, -1),
 
 
 def test_command_palette_commands_filtering_and_safe_labels(tmp_path):
-    result = _run(tmp_path, [PALETTE_JS], r"""
+    result = _run(tmp_path, [PROVIDER_JS, PALETTE_JS], r"""
 (async () => {
 const switched = [];
 global.activateAccountFromDashboard = (id, email) => switched.push([id, email]);
@@ -197,7 +198,7 @@ window.jackedState.credentialActivationAllowed = false;
 const lockedLabels = buildPaletteCommands().map(c => c.label);
 const pause = filterPaletteCommands(buildPaletteCommands(), 'pause')[0];
 await pause.run();
-out({ labels, filtered, dialogRole: dialog.attributes.role, useIdx, closed, switched, lockedLabels, calls, toasts });
+out({ labels, filtered, dialogRole: dialog.attributes.role, useIdx, useRow: rowTexts[useIdx], closed, switched, lockedLabels, calls, toasts });
 })();
 """)
     assert "Go to Accounts" in result["labels"] and "Use <img src=x>" in result["labels"]
@@ -207,6 +208,7 @@ out({ labels, filtered, dialogRole: dialog.attributes.role, useIdx, closed, swit
     assert result["filtered"] == ["Pause auto-swap for 30 minutes"]
     assert result["dialogRole"] == "dialog"
     assert result["useIdx"] >= 0 and result["closed"] is True
+    assert result["useRow"] == "Use <img src=x>|Codex"  # the provider name from util/provider.js
     assert result["switched"] == [["4", "a@x.com"]]
     assert not any(label.startswith("Use ") for label in result["lockedLabels"])
     assert ["POST", "/api/settings/swap-pause?minutes=30"] in result["calls"]
@@ -217,7 +219,7 @@ def test_palette_offers_only_the_pause_command_that_does_something(tmp_path):
     """It offered Pause and Resume whatever the state, and its pause skipped the
     bookkeeping the Auto-swap panel does, so the dashboard then called the
     user's own pause "(manual switch)"."""
-    result = _run(tmp_path, [PAUSE_JS, PALETTE_JS], r"""
+    result = _run(tmp_path, [PROVIDER_JS, PAUSE_JS, PALETTE_JS], r"""
 (async () => {
 const recorded = [];
 recordSwapPause = (until) => recorded.push(until);  // the Auto-swap panel is not loaded here
@@ -245,7 +247,7 @@ def test_palette_keys_work_from_any_row_and_hover_needs_a_real_move(tmp_path):
     """Keys were bound to the input only, Tab walked out of an aria-modal
     dialog, and mouseenter (which fires when the list is drawn under a still
     pointer) moved the selection, so Enter ran the row under the mouse."""
-    result = _run(tmp_path, [PALETTE_JS], r"""
+    result = _run(tmp_path, [PROVIDER_JS, PALETTE_JS], r"""
 window.jackedState.swapSettings = {};
 openCommandPalette();
 const dialog = document.getElementById('command-palette').children[0];

@@ -58,7 +58,8 @@ def load_saved_position(path: Optional[Path] = None) -> Optional[tuple[int, int]
         data = json.loads(target.read_text(encoding="utf-8"))
         x, y = int(data["x"]), int(data["y"])
         return (x, y)
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("Mini-HUD: saved pill position unreadable, using the default (%s)", type(exc).__name__)
         return None
 
 
@@ -219,11 +220,9 @@ if IS_WINDOWS:
     def get_window_dpi_scale(hwnd: int) -> float:
         try:
             dpi = user32.GetDpiForWindow(hwnd)
-            if dpi > 0:
-                return max(1.0, float(dpi) / 96.0)
-        except Exception:
-            pass
-        return 1.0
+        except AttributeError:  # before Windows 10 1607 there is no per-window DPI
+            return 1.0
+        return max(1.0, float(dpi) / 96.0) if dpi > 0 else 1.0
 
     def signed_coords(lparam: int) -> tuple[int, int]:
         x = lparam & 0xFFFF

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -261,6 +262,38 @@ def test_a_sign_in_never_replaces_a_live_login_it_cannot_read(db, codex_env, con
         assert not (codex_env / "auth.json").exists()
     else:
         assert (codex_env / "auth.json").read_bytes() == live
+
+
+@pytest.mark.parametrize("failure", ["cancelled", "lock_busy", "slot_write_fails"])
+def test_a_failed_sign_in_leaves_no_card_and_no_copy_of_the_login(db, codex_env, monkeypatch, failure):
+    """A sign-in that does not finish must leave no card with no login behind
+    it, and no copy of the signed-in tokens in the throwaway sign-in home."""
+    (codex_env / "config.toml").write_text('cli_auth_credentials_store = "file"\n', encoding="utf-8")
+    name = cli_login.new_login_name()
+    env, _ = cli_login.prepare_login_env(codex_env, name=name)
+    sign_in_home = Path(env["CODEX_HOME"])
+    (sign_in_home / "auth.json").write_text(
+        json.dumps(_auth_json(email="new@example.com", account_id="acct-new")), encoding="utf-8"
+    )
+    if failure == "lock_busy":
+        @contextmanager
+        def _busy(_root):
+            yield False
+
+        monkeypatch.setattr(cli_login, "_codex_swap_lock", _busy)
+    elif failure == "slot_write_fails":
+        def _disk_full(_path, _data):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(cli_login, "_atomic_write_json", _disk_full)
+
+    outcome = "cancelled" if failure == "cancelled" else "signed_in"
+    payload = cli_login.finish_login(db, outcome, home=codex_env, name=name)
+
+    assert payload["ok"] is False and payload["message"]
+    assert db.list_accounts(include_inactive=True) == []
+    assert not sign_in_home.exists()
+    assert not (codex_env / "auth.json").exists()
 
 
 def test_keyring_root_store_is_never_overwritten_during_isolated_login(db, codex_env):

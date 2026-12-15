@@ -8,7 +8,7 @@ from typing import Any, Optional
 from PIL import Image, ImageDraw
 
 from jacked.service.menubar_summary import usage_color_class
-from jacked.service.pill_text import finite_number, model_cap_tag
+from jacked.service.pill_text import finite_number, model_cap_tag, percent_label
 from jacked.service.win_overlay import theme
 
 _SS = 2
@@ -16,10 +16,13 @@ _MAX_ACCOUNTS = 6
 
 
 def _pct_str(val: Any) -> str:
+    """The menu-bar percent label, or "--" with no reading.
+
+    >>> _pct_str(40.5), _pct_str(None)
+    ('41%', '--')
+    """
     num = finite_number(val)
-    if num is None:
-        return "--"
-    return f"{math.floor(num + 0.5)}%"
+    return "--" if num is None else percent_label(num)
 
 
 def _truncate(draw: ImageDraw.ImageDraw, text: str, font, max_w: int) -> str:
