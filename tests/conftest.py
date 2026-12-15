@@ -670,10 +670,13 @@ def _no_real_service_processes(request, monkeypatch):
         if "jacked" in text and re.search(r"jacked(?:\.exe)?\"? install(?: |$)", padded):
             raise RuntimeError("test tried to run a real jacked install: " + text)
         # A provider CLI's own sign-in (`codex login --device-auth`, `grok
-        # login`, `agy login`), however it is launched (a .cmd shim, node and
-        # a .js entry): it talks to the vendor and writes a real login. Route
+        # login`, `agy login`), however it is launched (a .cmd or .bat shim
+        # under cmd.exe, node and a .js entry, and shutil.which's PATHEXT case:
+        # codex.EXE): it talks to the vendor and writes a real login. Route
         # tests fake jacked.web.external_login.start_provider_login instead.
-        if re.search(r"(?:^|[\\/\s\"])(?:codex|grok|agy)(?:\.(?:exe|cmd|js|ps1))?\"?\s+login(?:\s|$)", text):
+        if re.search(
+            r"(?:^|[\\/\s\"])(?:codex|grok|agy)(?:\.\w{1,4})?\"?\s+login(?:\s|$)", text, re.IGNORECASE
+        ):
             raise RuntimeError("test tried to start a real provider sign-in: " + head)
 
     class _GuardedPopen(real_popen):

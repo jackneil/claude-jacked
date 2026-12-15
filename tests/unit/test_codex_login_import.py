@@ -264,7 +264,7 @@ def test_a_sign_in_never_replaces_a_live_login_it_cannot_read(db, codex_env, con
         assert (codex_env / "auth.json").read_bytes() == live
 
 
-@pytest.mark.parametrize("failure", ["cancelled", "lock_busy", "slot_write_fails"])
+@pytest.mark.parametrize("failure", ["cancelled", "lock_busy", "slot_write_fails", "slot_setup_fails"])
 def test_a_failed_sign_in_leaves_no_card_and_no_copy_of_the_login(db, codex_env, monkeypatch, failure):
     """A sign-in that does not finish must leave no card with no login behind
     it, and no copy of the signed-in tokens in the throwaway sign-in home."""
@@ -286,6 +286,11 @@ def test_a_failed_sign_in_leaves_no_card_and_no_copy_of_the_login(db, codex_env,
             raise OSError("disk full")
 
         monkeypatch.setattr(cli_login, "_atomic_write_json", _disk_full)
+    elif failure == "slot_setup_fails":  # the tokens are in the slot already
+        def _read_only(_home):
+            raise OSError("read-only config.toml")
+
+        monkeypatch.setattr(cli_login, "ensure_file_storage", _read_only)
 
     outcome = "cancelled" if failure == "cancelled" else "signed_in"
     payload = cli_login.finish_login(db, outcome, home=codex_env, name=name)
@@ -294,6 +299,7 @@ def test_a_failed_sign_in_leaves_no_card_and_no_copy_of_the_login(db, codex_env,
     assert db.list_accounts(include_inactive=True) == []
     assert not sign_in_home.exists()
     assert not (codex_env / "auth.json").exists()
+    assert not list((codex_env / "accounts").glob("[0-9]*/auth.json"))  # no slot outlives its card
 
 
 def test_keyring_root_store_is_never_overwritten_during_isolated_login(db, codex_env):

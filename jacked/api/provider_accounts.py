@@ -172,13 +172,10 @@ def ws_notifier(app) -> Optional[Callable[[str, dict], None]]:
     loop = asyncio.get_running_loop()
 
     def _notify(topic: str, payload: dict) -> None:
-        # The device code is a one-time grant to sign an account in on this
-        # host: only a dashboard on this machine may see it.
-        local_only = topic == "provider_login_code"
+        # The registry keeps the device code to dashboards on this machine
+        # (websocket.LOCAL_ONLY_TOPICS).
         try:
-            asyncio.run_coroutine_threadsafe(
-                registry.broadcast(topic, payload, local_only=local_only), loop
-            )
+            asyncio.run_coroutine_threadsafe(registry.broadcast(topic, payload), loop)
         except RuntimeError:
             logger.debug("Dropped the %s event: the server loop has stopped", topic)
 

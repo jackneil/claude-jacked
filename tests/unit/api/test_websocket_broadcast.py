@@ -82,7 +82,8 @@ def test_a_device_sign_in_code_reaches_only_a_dashboard_on_this_machine():
     async def _go():
         await registry.connect(local, local=True)
         await registry.connect(remote)
-        await registry.broadcast("provider_login_code", {"user_code": "ZX9K-7QWER"}, local_only=True)
+        # The caller does not ask for it: the registry keeps the code home.
+        await registry.broadcast("provider_login_code", {"user_code": "ZX9K-7QWER"})
         await registry.broadcast("accounts_changed", {})
 
     asyncio.run(_go())
@@ -94,6 +95,34 @@ def test_a_device_sign_in_code_reaches_only_a_dashboard_on_this_machine():
         "local": ["provider_login_code", "accounts_changed"],
         "remote": ["accounts_changed"],
     }
+
+
+def test_the_ws_endpoint_marks_a_socket_local_by_the_write_gate_rule(monkeypatch):
+    """/api/ws decides locality at connect with request_is_local, the rule of
+    every write gate: a socket that came through a proxy (tailscale serve sets
+    X-Forwarded-Host) is not local, so it never gets a device code."""
+    from fastapi.testclient import TestClient
+
+    from jacked.api.main import app
+
+    registry = WebSocketRegistry()
+    seen = []
+    real_connect = registry.connect
+
+    async def _record(ws, topics=None, *, local=False):
+        seen.append((ws.headers.get("x-forwarded-host"), local))
+        await real_connect(ws, topics, local=local)
+
+    registry.connect = _record
+    monkeypatch.setattr(app.state, "ws_registry", registry, raising=False)
+    client = TestClient(app)
+    origin = {"origin": "http://127.0.0.1:8321"}
+    with client.websocket_connect("/api/ws", headers=origin):
+        pass
+    with client.websocket_connect("/api/ws", headers={**origin, "X-Forwarded-Host": "studio.example.ts.net"}):
+        pass
+
+    assert seen == [(None, True), ("studio.example.ts.net", False)]
 
 
 def _usage_row():

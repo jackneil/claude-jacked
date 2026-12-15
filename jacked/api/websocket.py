@@ -20,11 +20,45 @@ from fastapi import WebSocket
 
 logger = logging.getLogger(__name__)
 
+# Topics that carry a credential grant: a device sign-in code is a one-time
+# grant to sign an account in on this machine. They go only to clients that
+# connected direct from this machine, whoever broadcasts them and however
+# (broadcast or broadcast_threadsafe), so no caller can forget the rule.
+LOCAL_ONLY_TOPICS = frozenset({"provider_login_code"})
+
 # Per-client send timeout. A zombie Chrome tab with a stuck WebSocket used to
 # block the broadcast loop indefinitely — and since bulk usage refresh broadcasts
 # progress events while holding _bulk_refresh_lock, one slow client could wedge
 # all future refreshes behind a 409 "already in progress" response.
 _SEND_TIMEOUT_SECONDS = 5.0
+
+
+def _frame(topic: str, payload: Optional[dict], source: Optional[str]) -> Optional[str]:
+    """The strict-JSON frame of one event, or None (with a WARNING) when the
+    payload holds a non-finite number.
+
+    >>> import json
+    >>> json.loads(_frame("x", {"v": 1}, None))["source"]
+    'server'
+    >>> _frame("x", {"v": float("nan")}, None) is None
+    True
+    """
+    try:
+        return json.dumps(
+            {
+                "type": topic,
+                "payload": payload or {},
+                "source": source or "server",
+                "timestamp": int(time.time()),
+            },
+            allow_nan=False,
+        )
+    except ValueError:
+        logger.warning(
+            "WebSocket broadcast dropped: topic=%s carries a non-finite number",
+            topic,
+        )
+        return None
 
 
 class WebSocketRegistry:
@@ -46,8 +80,8 @@ class WebSocketRegistry:
         """Register a WebSocket client with optional topic subscriptions.
 
         *local* is whether the client connected direct from this machine
-        (``remote_access.request_is_local``); a ``local_only`` broadcast
-        reaches only those clients.
+        (``remote_access.request_is_local``); a topic in
+        ``LOCAL_ONLY_TOPICS`` reaches only those clients.
 
         >>> import asyncio
         >>> r = WebSocketRegistry()
@@ -90,21 +124,25 @@ class WebSocketRegistry:
         self._clients.pop(ws, None)
         self._local.discard(ws)
 
+    def _targets(self, topic: str) -> list[WebSocket]:
+        """Clients subscribed to *topic* or ``*``; local ones only for a
+        topic in ``LOCAL_ONLY_TOPICS``."""
+        local_only = topic in LOCAL_ONLY_TOPICS
+        return [
+            ws for ws, subs in list(self._clients.items())
+            if ("*" in subs or topic in subs) and (not local_only or ws in self._local)
+        ]
+
     async def broadcast(
-        self,
-        topic: str,
-        payload: Optional[dict] = None,
-        source: Optional[str] = None,
-        *,
-        local_only: bool = False,
+        self, topic: str, payload: Optional[dict] = None, source: Optional[str] = None
     ):
         """Send an event to all clients subscribed to *topic* or ``*``.
 
         Every broadcast is also published to ``jacked.desktop_events``, the
-        in-process feed of the native overlays. A ``local_only`` event (one
-        that carries a credential grant, such as a device sign-in code) goes
-        only to clients that connected direct from this machine: a remote
-        dashboard the mutation gate refuses must not see it.
+        in-process feed of the native overlays. A topic in
+        ``LOCAL_ONLY_TOPICS`` (a credential grant, such as a device sign-in
+        code) goes only to clients that connected direct from this machine:
+        a remote dashboard the mutation gate refuses must not see it.
 
         Sends happen in parallel with a per-client timeout so one stuck
         socket (e.g. backgrounded Chrome tab with full send buffer) cannot
@@ -116,31 +154,15 @@ class WebSocketRegistry:
         whole message, so a payload that holds a non-finite number is not
         sent. A WARNING names the topic, never the payload.
         """
-        try:
-            message = json.dumps(
-                {
-                    "type": topic,
-                    "payload": payload or {},
-                    "source": source or "server",
-                    "timestamp": int(time.time()),
-                },
-                allow_nan=False,
-            )
-        except ValueError:
-            logger.warning(
-                "WebSocket broadcast dropped: topic=%s carries a non-finite number",
-                topic,
-            )
+        message = _frame(topic, payload, source)
+        if message is None:
             return
 
         from jacked import desktop_events
 
         desktop_events.publish(topic, payload or {})
 
-        targets: list[WebSocket] = [
-            ws for ws, subs in list(self._clients.items())
-            if ("*" in subs or topic in subs) and (not local_only or ws in self._local)
-        ]
+        targets = self._targets(topic)
         if not targets:
             return
 

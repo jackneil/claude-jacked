@@ -99,6 +99,33 @@ def test_menubar_summary_returns_enriched_context(client, db, monkeypatch):
     assert row2["needs_reauth"] is True
 
 
+@pytest.mark.parametrize(
+    "headers, locked",
+    [({}, False), ({"X-Forwarded-Host": "studio.example.ts.net"}, True)],
+    ids=["this-machine", "through-a-proxy"],
+)
+def test_the_quick_controls_lock_exactly_where_a_switch_is_refused(client, db, headers, locked):
+    """remote_locked comes from the switch gate's own answer
+    (allow_credential_activation). It imported a helper from the wrong
+    module, swallowed the error and said "unlocked" to every browser."""
+    from jacked.credentials.resolver import CredentialIdentity, ResolverObservation, ResolverState
+
+    client.app.state.credential_resolver = lambda: ResolverObservation(
+        ResolverState.MISSING, CredentialIdentity(), ()
+    )
+    body = client.get("/api/menubar-summary", headers=headers).json()
+    assert body["remote_locked"] is locked
+
+
+def test_the_quick_controls_lock_when_the_lock_cannot_be_read(client, monkeypatch):
+    async def _broken(_req):
+        raise RuntimeError("resolver down")
+
+    monkeypatch.setattr("jacked.api.routes.auth.get_active_credential", _broken)
+    body = client.get("/api/menubar-summary").json()
+    assert body["remote_locked"] is True and body["active"] is None
+
+
 def test_select_display_summary_respects_pill_mode():
     data = {
         "pill_mode": "worst",

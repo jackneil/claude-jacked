@@ -71,11 +71,14 @@ def pick_codex_row(
     org: Optional[str],
     key: Callable[[Row], tuple],
 ) -> Optional[Row]:
-    """The row a login belongs to: the first EXACT match, else the last LEGACY one.
+    """The row a login belongs to: the EXACT match, else the one LEGACY match.
 
-    *key* returns a row's ``(email, organization_uuid)``. The last legacy
-    match wins, as the email fallback always did, so a later row of the same
-    person shadows an older one.
+    *key* returns a row's ``(email, organization_uuid)``. Two legacy matches
+    are no match: a login with no email and two seats of its workspace stored,
+    or a login with no workspace and two workspaces of its email, could be
+    either account, and a token write to the wrong one is a credential leak.
+    Every caller refuses on None (the swap does not capture, the Add makes a
+    new card).
 
     >>> rows = [("a@x.com", "W"), ("b@x.com", "W"), ("a@x.com", "")]
     >>> pick_codex_row(rows, "b@x.com", "W", key=lambda r: r)
@@ -84,12 +87,16 @@ def pick_codex_row(
     ('a@x.com', '')
     >>> pick_codex_row(rows, "c@x.com", "W", key=lambda r: r) is None
     True
+    >>> pick_codex_row(rows, None, "W", key=lambda r: r) is None     # either seat
+    True
+    >>> pick_codex_row([("a@x.com", "W")], None, "W", key=lambda r: r)
+    ('a@x.com', 'W')
     """
-    legacy: Optional[Row] = None
+    legacy: list[Row] = []
     for row in rows:
         rank = codex_row_match(*key(row), email, org)
         if rank == EXACT:
             return row
         if rank == LEGACY:
-            legacy = row
-    return legacy
+            legacy.append(row)
+    return legacy[0] if len(legacy) == 1 else None

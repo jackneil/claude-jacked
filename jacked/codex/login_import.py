@@ -272,8 +272,9 @@ def store_signed_in_login(
             _atomic_write_json(codex_slot_auth_path(account_id, root), data)
             ensure_file_storage(codex_account_home(account_id, root))
         except OSError:
-            if created:  # no card that has no login behind it
+            if created:  # no card with no login behind it, no login with no card
                 db.delete_account(account_id)
+                shutil.rmtree(codex_account_home(account_id, root), ignore_errors=True)
             raise
         make_live = _may_write_live(root, root_status, live_owner, account_id)
         if make_live:
