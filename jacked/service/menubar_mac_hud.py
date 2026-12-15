@@ -1,4 +1,4 @@
-"""macOS AppKit HUD helpers: pill mode, Cmd+\\ hotkey, 4s toast, and panel bridge."""
+"""macOS AppKit HUD helpers: pill mode, panel hotkey, 4s toast, and panel bridge."""
 
 from __future__ import annotations
 
@@ -12,9 +12,13 @@ from jacked.service.usage_tooltip import select_display_summary
 
 logger = logging.getLogger(__name__)
 
-_KVK_ANSI_BACKSLASH = 42
-_CMD_FLAG_MASK = 1 << 20  # NSEventModifierFlagCommand
-_DISALLOWED_MOD_MASK = (1 << 18) | (1 << 19)  # Control | Option
+# A global monitor does not consume the key, so the chord also reaches the
+# app in front: it must be one no app uses. Cmd+\ was VS Code's split editor
+# and 1Password's autofill. The mirror of the Windows Ctrl+Alt+Shift+J.
+HOTKEY_LABEL = "Ctrl+Option+Cmd+J"
+_KVK_ANSI_J = 38
+_SHIFT, _CONTROL, _OPTION, _COMMAND = 1 << 17, 1 << 18, 1 << 19, 1 << 20  # NSEventModifierFlag*
+_HOTKEY_MODS = _CONTROL | _OPTION | _COMMAND
 
 
 def format_mac_pill_title(data: Optional[dict]) -> tuple[str, str, str]:
@@ -77,16 +81,21 @@ def _toast_panel(spec: dict[str, str]):
     return panel
 
 
-def is_cmd_backslash_event(modifier_flags: int, keycode: int) -> bool:
-    """Return True when key event represents ``Cmd+\\`` without Ctrl/Option."""
-    if int(keycode) != _KVK_ANSI_BACKSLASH:
+def is_hud_hotkey_event(modifier_flags: int, keycode: int) -> bool:
+    """True for exactly Ctrl+Option+Cmd+J (Caps Lock and the device bits aside).
+
+    >>> is_hud_hotkey_event(_HOTKEY_MODS, 38), is_hud_hotkey_event(_HOTKEY_MODS | _SHIFT, 38)
+    (True, False)
+    >>> is_hud_hotkey_event(_COMMAND, 42), is_hud_hotkey_event(_COMMAND | _OPTION, 38)
+    (False, False)
+    """
+    if int(keycode) != _KVK_ANSI_J:
         return False
-    flags = int(modifier_flags)
-    return bool(flags & _CMD_FLAG_MASK) and not bool(flags & _DISALLOWED_MOD_MASK)
+    return int(modifier_flags) & (_SHIFT | _CONTROL | _OPTION | _COMMAND) == _HOTKEY_MODS
 
 
 class MacHudCoordinator:
-    """Native macOS HUD helper for global Cmd+\\ hotkey, 4s toasts, and /panel actions."""
+    """Native macOS HUD helper for the global panel hotkey, 4s toasts, and /panel actions."""
 
     def __init__(
         self,
@@ -169,7 +178,7 @@ class MacHudCoordinator:
             self._toast_panel = None
 
     def _install_key_monitor(self):
-        """The global Cmd+\\ monitor, or None.
+        """The global panel hotkey monitor, or None.
 
         A global monitor sees no key at all until the user grants jacked
         Accessibility access, and fails silently then: say so once.
@@ -179,25 +188,25 @@ class MacHudCoordinator:
 
             def _on_key(event) -> None:
                 try:
-                    if is_cmd_backslash_event(event.modifierFlags(), event.keyCode()):
+                    if is_hud_hotkey_event(event.modifierFlags(), event.keyCode()):
                         if self._on_toggle_panel is not None:
                             self._on_toggle_panel()
                 except Exception as exc:  # noqa: BLE001 - the next key press tries again
-                    logger.warning("Cmd+\\ panel toggle failed (%s)", type(exc).__name__)
+                    logger.warning("%s panel toggle failed (%s)", HOTKEY_LABEL, type(exc).__name__)
 
             monitor = AppKit.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
                 AppKit.NSEventMaskKeyDown, _on_key
             )
         except Exception as exc:  # noqa: BLE001 - no AppKit, no hotkey
-            logger.warning("macOS global Cmd+\\ monitor unavailable (%s)", type(exc).__name__)
+            logger.warning("macOS global %s monitor unavailable (%s)", HOTKEY_LABEL, type(exc).__name__)
             return None
         try:
             from ApplicationServices import AXIsProcessTrusted  # type: ignore
 
             if not AXIsProcessTrusted():
                 logger.warning(
-                    "Cmd+\\ needs Accessibility access: System Settings > Privacy & "
-                    "Security > Accessibility, then allow jacked"
+                    "%s needs Accessibility access: System Settings > Privacy & "
+                    "Security > Accessibility, then allow jacked", HOTKEY_LABEL
                 )
         except Exception as exc:  # noqa: BLE001 - the check is advice only
             logger.debug("Accessibility check unavailable (%s)", type(exc).__name__)
@@ -227,5 +236,5 @@ class MacHudCoordinator:
 
                 AppKit.NSEvent.removeMonitor_(self._monitor)
             except Exception as exc:  # noqa: BLE001 - see the docstring
-                logger.warning("Removing the Cmd+\\ monitor failed (%s)", type(exc).__name__)
+                logger.warning("Removing the %s monitor failed (%s)", HOTKEY_LABEL, type(exc).__name__)
             self._monitor = None

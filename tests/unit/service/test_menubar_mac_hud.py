@@ -1,4 +1,5 @@
-"""Cross-platform tests for macOS HUD coordinator, pill modes, and Cmd+\\ hotkey."""
+"""Cross-platform tests for macOS HUD coordinator and pill modes (the hotkey
+rule is a doctest of is_hud_hotkey_event)."""
 
 from __future__ import annotations
 
@@ -7,7 +8,6 @@ from jacked.service.menubar_mac_hud import (
     MacHudCoordinator,
     build_mac_toast_payload,
     format_mac_pill_title,
-    is_cmd_backslash_event,
 )
 from jacked.service.win_overlay.toast_renderer import HIGH_SIGNAL_TOAST_TOPICS
 
@@ -31,17 +31,6 @@ def test_format_mac_pill_title_modes():
 
     title_empty, col_empty, _ = format_mac_pill_title({"pill_mode": "active", "active": None})
     assert title_empty == " -" and col_empty == "gray"
-
-
-def test_is_cmd_backslash_event():
-    cmd_mask = 1 << 20
-    ctrl_mask = 1 << 18
-    opt_mask = 1 << 19
-    assert is_cmd_backslash_event(cmd_mask, 42) is True
-    assert is_cmd_backslash_event(cmd_mask | ctrl_mask, 42) is False
-    assert is_cmd_backslash_event(cmd_mask | opt_mask, 42) is False
-    assert is_cmd_backslash_event(cmd_mask, 12) is False
-    assert is_cmd_backslash_event(0, 42) is False
 
 
 def test_build_mac_toast_payload_covers_high_signal_topics_with_no_em_dash():

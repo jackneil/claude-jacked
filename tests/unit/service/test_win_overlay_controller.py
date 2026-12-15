@@ -43,6 +43,28 @@ def test_save_and_load_position_roundtrip(tmp_path):
     assert load_saved_position(pos_file) == (1234, 567)
 
 
+def test_the_hud_hotkey_is_one_no_program_uses_and_settings_names_it(monkeypatch):
+    """A registered hotkey takes its chord from every program. Ctrl+Shift+J
+    took Chrome's DevTools console. The chord and the Settings copy live in
+    two languages, so only this test sees them drift apart."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from jacked.service.win_overlay import hud_messages
+    from jacked.service.win_overlay.win32_api import MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_J
+
+    calls = []
+    monkeypatch.setattr(hud_messages, "_user32", lambda: SimpleNamespace(
+        RegisterHotKey=lambda *a: calls.append(a) or 1))
+    ctrl = WinOverlayController(lambda *_: None)
+    ctrl._pill_win = SimpleNamespace(hwnd=5)
+    ctrl._sync_hotkey(True)
+
+    assert calls == [(5, hud_messages.HOTKEY_ID, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, VK_J)]
+    copy = Path(hud_messages.__file__).parents[2] / "data" / "web" / "js" / "components" / "appearance-controls.js"
+    assert hud_messages.HOTKEY_LABEL in copy.read_text(encoding="utf-8")
+
+
 def test_a_refused_click_gets_a_notice_even_with_alerts_off(monkeypatch):
     """The notice answers the user's own click: alerts off silences event
     toasts, not the one saying the switch did not go through."""

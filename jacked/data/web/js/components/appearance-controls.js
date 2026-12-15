@@ -15,7 +15,7 @@ const _PILL_MODE_OPTIONS = [
     ['icon', 'Icon only', 'Only the colored mark. Hover or click it for numbers.'],
 ];
 const _OVERLAY_TOGGLES = [
-    ['desktop_overlay_enabled', 'Floating Mini-HUD', 'A small always-on-top usage pill on Windows. Ctrl+Shift+J opens its quick controls.'],
+    ['desktop_overlay_enabled', 'Floating Mini-HUD', 'A small always-on-top usage pill on Windows. Ctrl+Alt+Shift+J opens its quick controls.'],
     ['desktop_alerts_enabled', 'Corner alerts', 'Short 4 second notices for auto-swaps, stalls and exhausted accounts. They never take focus.'],
 ];
 

@@ -157,7 +157,7 @@
     <tr>
       <td><code>desktop-overlay</code></td>
       <td><code>pill-and-flyout</code></td>
-      <td>Floating dark-glass Mini-HUD pill (draggable, edge-snapping, idle auto-dim) + instant click flyout + global toggle hotkey (<code>Ctrl+Shift+J</code> on Windows, <code>Cmd+\</code> on macOS) + usage-tinted Windows tray icon.</td>
+      <td>Floating dark-glass Mini-HUD pill (draggable, edge-snapping, idle auto-dim) + instant click flyout + global toggle hotkey (<code>Ctrl+Alt+Shift+J</code> on Windows, <code>Ctrl+Option+Cmd+J</code> on macOS) + usage-tinted Windows tray icon.</td>
     </tr>
     <tr>
       <td><code>panel-controls</code></td>
@@ -188,7 +188,7 @@
 </table>
 
 <h2 id="architecture">Architecture</h2>
-<p>Real-time events already flow through <code>WebSocketRegistry.broadcast()</code> in <code>jacked/api/websocket.py</code>. Publishing valid frames into a lightweight thread-safe in-process pub/sub module (<code>jacked/desktop_events.py</code>) gives desktop overlays instant updates even with zero open browser tabs, zero extra sockets, and zero polling overhead. Windows uses pure Python <code>ctypes</code> (<code>UpdateLayeredWindow</code> with premultiplied BGRA from Pillow) in a dedicated <code>GetMessageW</code> thread; macOS uses AppKit <code>NSPanel</code> + global <code>Cmd+\</code> monitor; both share the enriched <code>/api/menubar-summary</code> contract.</p>
+<p>Real-time events already flow through <code>WebSocketRegistry.broadcast()</code> in <code>jacked/api/websocket.py</code>. Publishing valid frames into a lightweight thread-safe in-process pub/sub module (<code>jacked/desktop_events.py</code>) gives desktop overlays instant updates even with zero open browser tabs, zero extra sockets, and zero polling overhead. Windows uses pure Python <code>ctypes</code> (<code>UpdateLayeredWindow</code> with premultiplied BGRA from Pillow) in a dedicated <code>GetMessageW</code> thread; macOS uses AppKit <code>NSPanel</code> + global <code>Ctrl+Option+Cmd+J</code> monitor; both share the enriched <code>/api/menubar-summary</code> contract.</p>
 
 <div class="diagram">
   <pre class="mermaid">

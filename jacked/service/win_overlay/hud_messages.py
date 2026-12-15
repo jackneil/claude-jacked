@@ -17,6 +17,7 @@ from jacked.service.win_overlay.pill_renderer import render_pill
 from jacked.service.win_overlay.theme import HitRect, hit_test
 from jacked.service.win_overlay.toast_renderer import render_toast
 from jacked.service.win_overlay.win32_api import (
+    MOD_ALT,
     MOD_CONTROL,
     MOD_NOREPEAT,
     MOD_SHIFT,
@@ -44,6 +45,11 @@ logger = logging.getLogger(__name__)
 WM_SYNC_SUMMARY = WM_APP + 1
 WM_SHOW_TOAST = WM_APP + 2
 HOTKEY_ID = 1
+# A registered hotkey takes the chord from every program, so it must be one
+# no program uses: Ctrl+Shift+J is Chrome's DevTools console, and Ctrl+Alt+J
+# is AltGr+J, which types a letter on some layouts (Hungarian: í).
+HOTKEY_MODS = MOD_CONTROL | MOD_ALT | MOD_SHIFT
+HOTKEY_LABEL = "Ctrl+Alt+Shift+J"  # Settings > Appearance names it too
 _TIMER_IDLE_DIM = 1
 _TIMER_TOAST = 2
 _TIMER_OUTSIDE = 3
@@ -166,20 +172,20 @@ class _HudWindows:
             self._render_flyout_panel()
 
     def _sync_hotkey(self, want: bool) -> None:
-        """Hold Ctrl+Shift+J only while the HUD is on: a registered hotkey
-        takes the chord from every program (Chrome's DevTools console too)."""
+        """Hold the hotkey only while the HUD is on: a registered hotkey
+        takes the chord from every program."""
         hwnd = self._pill_win.hwnd if self._pill_win else None
         if not hwnd or want == self._hotkey_registered:
             return
         if not want:
             _user32().UnregisterHotKey(hwnd, HOTKEY_ID)
             self._hotkey_registered = False
-        elif _user32().RegisterHotKey(hwnd, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_J):
+        elif _user32().RegisterHotKey(hwnd, HOTKEY_ID, HOTKEY_MODS | MOD_NOREPEAT, VK_J):
             self._hotkey_registered = True
         elif not self._hotkey_warned:
             self._hotkey_warned = True
             logger.warning(
-                "Mini-HUD: another program holds Ctrl+Shift+J; click the pill to open the quick controls"
+                "Mini-HUD: another program holds %s; click the pill to open the quick controls", HOTKEY_LABEL
             )
 
     # -- rendering -------------------------------------------------------
