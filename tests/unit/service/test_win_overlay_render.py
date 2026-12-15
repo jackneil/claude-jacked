@@ -22,7 +22,7 @@ def _sample_summary(*, pill_mode="active", remote_locked=False, paused=False):
         "remote_locked": remote_locked,
         "active": {
             "account_id": 1,
-            "email": "jack@jackmd.com",
+            "email": "me@example.com",
             "five_hour": 38.0,
             "seven_day": 19.0,
             "color": "green",
@@ -43,8 +43,8 @@ def _sample_summary(*, pill_mode="active", remote_locked=False, paused=False):
         },
         "accounts": [
             {
-                "id": 1, "provider": "claude", "email": "jack@jackmd.com",
-                "label": "jack@jackmd.com", "five_hour": 38.0, "seven_day": 19.0,
+                "id": 1, "provider": "claude", "email": "me@example.com",
+                "label": "me@example.com", "five_hour": 38.0, "seven_day": 19.0,
                 "is_active_account": True, "needs_reauth": False, "live_session_count": 2,
             },
             {
