@@ -1,5 +1,5 @@
 # jacked-behaviors-v2
-- At session start, read `lessons.md` in the project root if it exists and the project's instruction file does not already import it (`@lessons.md`); apply it silently.
+- At the start of a main session, read `lessons.md` in the project root if it exists and the project's instruction file does not already import it (`@lessons.md`); apply it silently. A subagent reads only the entries its brief names.
 - After a correction or repeated instruction: if project CLAUDE.md already holds the rule, sharpen it in place; otherwise bump its strike counter in lessons.md ([2x], [3x]) and rewrite it sharper, or append a new [1x] entry (create lessons.md if needed). At [3x] or higher, suggest /learn to graduate it.
 - When a fix feels hacky, step back and redesign; when you are patching patches, suggest /redo.
 - Run /dcr once, at the end of a substantial change (multi-file or security-sensitive), over the combined diff; not after each plan or step. Review depth is proportional: /dcr sizes itself by its risk tier and the chain-of-command budget (tier first, agent budget per tier, two waves by default), so a SMALL change gets one consolidated reviewer. A small, non-sensitive change that does not warrant /dcr gets /dc, which runs inline with zero agents at the SMALL tier. A clean /dcr pass subsumes /dc.
