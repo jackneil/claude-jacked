@@ -406,6 +406,60 @@ def test_the_route_hands_the_client_host_to_the_upgrade(app, db, upgrade):
     assert upgrade.hosts == [LOOPBACK]
 
 
+@pytest.fixture
+def mac_updater(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from jacked import install_method, upgrade_guard
+    from jacked.api import upgrade_steps
+    from jacked.service import restart, updater
+
+    monkeypatch.setattr(upgrade_steps, "sys", SimpleNamespace(platform="darwin", executable="/tool/python"))
+    monkeypatch.setattr(install_method, "detect_install_method", lambda: "uv")
+    monkeypatch.setattr(upgrade_guard, "current_refusal", lambda: None)
+    monkeypatch.setattr(restart, "get_restart_handler", lambda: object())
+    monkeypatch.setattr(updater, "UPDATE_LOG", tmp_path / "upgrade.log")
+    spawn = Mock()
+    monkeypatch.setattr(updater, "_spawn_detached", spawn)
+    monkeypatch.setattr(system, "_upgrade_run_cmd", lambda cmd: pytest.fail("install ran inside the tray"))
+    return spawn
+
+
+def test_mac_dashboard_handoff_survives_server_shutdown(mac_updater):
+    registry = _Registry()
+
+    async def handoff():
+        observing = asyncio.Event()
+        mac_updater.return_value.poll.side_effect = observing.set
+        task = asyncio.create_task(system._do_upgrade(registry, LOOPBACK))
+        system._upgrade_tasks.add(task)
+        await asyncio.wait_for(observing.wait(), timeout=5)
+        assert system._upgrade_lock.locked()
+        await system.cancel_running_upgrade()
+        assert task.cancelled()
+        assert not system._upgrade_lock.locked()
+
+    asyncio.run(handoff())
+    mac_updater.assert_called_once()
+    assert mac_updater.call_args.args[0] == ["/tool/python", "-I", "-m", "jacked", "upgrade"]
+    child = mac_updater.return_value
+    child.terminate.assert_not_called()
+    child.kill.assert_not_called()
+    child.wait.assert_not_called()
+    assert [event for event, _ in registry.events] == ["upgrade_started", "upgrade_progress"]
+
+
+@pytest.mark.parametrize("code,event", [(0, "upgrade_noop"), (1, "upgrade_failed")])
+def test_mac_updater_exiting_before_handoff_unblocks_dashboard(mac_updater, code, event):
+    registry = _Registry()
+    mac_updater.return_value.poll.return_value = code
+    asyncio.run(system._do_upgrade(registry, LOOPBACK))
+    assert [name for name, _ in registry.events] == ["upgrade_started", "upgrade_progress", event]
+    if code:
+        assert "jacked-update.log" in registry.events[-1][1]["error"]
+
+
 def test_do_upgrade_holds_the_switch_lease_for_its_whole_run(monkeypatch, caplog):
     """A switch cannot start between the first command and the exec.
 

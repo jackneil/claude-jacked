@@ -731,9 +731,9 @@ def reset_locks() -> None:
 async def cancel_running_upgrade() -> None:
     """Cancel and await any scheduled upgrade task (service shutdown).
 
-    Called first in the lifespan shutdown, while the log handlers are still
-    attached, so the installer child is terminated and its outcome logged
-    before the database closes and the loop is torn down.
+    Stop in-process installer steps before the database and logs close.
+    For a detached Mac upgrade only the observer is cancelled. The CLI must
+    survive the server it is replacing.
     """
     for task in list(_upgrade_tasks):
         if task.done():
@@ -827,13 +827,17 @@ async def _run_upgrade_steps(ws_registry, *, port: int = 8321) -> None:
     try:
         await _upgrade_broadcast(ws_registry, "upgrade_started", {})
         from jacked.install_method import detect_install_method
-        if await asyncio.to_thread(detect_install_method) == "native":
+        method = await asyncio.to_thread(detect_install_method)
+        if method == "native":
             from jacked.native_update.api_ops import run_dashboard_native_upgrade
             await run_dashboard_native_upgrade(ws_registry, port=port)
             return
         # #295i: never install an older version. A refusal is a no-op, not a failure.
         if refusal := await asyncio.to_thread(upgrade_guard.current_refusal):
             await _upgrade_broadcast(ws_registry, "upgrade_noop", {"message": refusal})
+            return
+        from jacked.api.upgrade_steps import hand_off_mac_upgrade
+        if await hand_off_mac_upgrade(method, ws_registry):
             return
         uv_bin = await asyncio.to_thread(find_bin, "uv")
         if not uv_bin:
@@ -854,11 +858,7 @@ async def _run_upgrade_steps(ws_registry, *, port: int = 8321) -> None:
         await _upgrade_broadcast(ws_registry, "upgrade_complete",
                                  {"message": "Restarting server\u2026"})
         await asyncio.sleep(1.5)  # let WS message flush
-        # Replace the running process with a fresh start (picks up the new
-        # venv). Use the shared exec-target resolver, not a raw
-        # os.execv(sys.argv[0], ...): under `python -m jacked` / `pythonw
-        # -m jacked` argv[0] is __main__.py (no exec bit) and a raw execv
-        # raises OSError, stranding the dashboard on the old code.
+        # The resolver also handles non-executable python -m entry points.
         from jacked.service.restart import _exec_target
 
         prog, argv = _exec_target()
