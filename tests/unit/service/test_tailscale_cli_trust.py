@@ -31,6 +31,7 @@ import re
 import stat
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 from unittest import mock
 
@@ -126,7 +127,8 @@ class _Rig:
         mp.delenv("UV_TOOL_BIN_DIR", raising=False)
         mp.delenv("XDG_BIN_HOME", raising=False)
         mp.delenv("XDG_DATA_HOME", raising=False)
-        mp.setattr(findbin, "_home_dir", lambda: str(self.home))
+        # Explicit home excludes the host's real system fallback directories.
+        mp.setattr(findbin, "fallback_candidates", partial(findbin.fallback_candidates, home=str(self.home)))
         mp.setattr(tailscale_cli, "_tailscale_install_paths", lambda: list(self.installers))
 
 

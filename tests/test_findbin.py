@@ -126,9 +126,8 @@ def test_refuses_world_writable_fallback_dir(tmp_path, caplog):
     exe.parent.chmod(0o777)
     try:
         with patch("jacked.findbin.shutil.which", return_value=None), \
-             patch("jacked.findbin._home_dir", return_value=str(tmp_path)), \
              caplog.at_level("WARNING", logger="jacked.findbin"):
-            assert find_bin("codex") is None
+            assert find_bin("codex", home=str(tmp_path)) is None
     finally:
         exe.parent.chmod(0o755)
     text = caplog.text
@@ -142,10 +141,9 @@ def test_refuses_group_writable_fallback_dir_with_untrusted_group(tmp_path, capl
     exe.parent.chmod(0o775)
     try:
         with patch("jacked.findbin.shutil.which", return_value=None), \
-             patch("jacked.findbin._home_dir", return_value=str(tmp_path)), \
              patch("jacked.findbin._trusted_group_ids", return_value=frozenset()), \
              caplog.at_level("WARNING", logger="jacked.findbin"):
-            assert find_bin("codex") is None
+            assert find_bin("codex", home=str(tmp_path)) is None
     finally:
         exe.parent.chmod(0o755)
     assert "group-writable" in caplog.text
@@ -156,10 +154,9 @@ def test_refuses_fallback_dir_owned_by_another_user(tmp_path, caplog):
     _local_bin_exe(tmp_path, "codex")
     other_uid = os.getuid() + 4242
     with patch("jacked.findbin.shutil.which", return_value=None), \
-         patch("jacked.findbin._home_dir", return_value=str(tmp_path)), \
          patch("jacked.findbin._current_uid", return_value=other_uid), \
          caplog.at_level("WARNING", logger="jacked.findbin"):
-        assert find_bin("codex") is None
+        assert find_bin("codex", home=str(tmp_path)) is None
     text = caplog.text
     assert "codex" in text and "not owned" in text
     assert str(tmp_path) not in text
@@ -170,9 +167,8 @@ def test_refuses_world_writable_binary_file(tmp_path, caplog):
     exe = _local_bin_exe(tmp_path, "codex")
     exe.chmod(0o777)
     with patch("jacked.findbin.shutil.which", return_value=None), \
-         patch("jacked.findbin._home_dir", return_value=str(tmp_path)), \
          caplog.at_level("WARNING", logger="jacked.findbin"):
-        assert find_bin("codex") is None
+        assert find_bin("codex", home=str(tmp_path)) is None
     assert "world-writable" in caplog.text
 
 
@@ -189,12 +185,11 @@ def test_follows_symlink_and_checks_target_directory(tmp_path):
     local_bin.mkdir(parents=True)
     (local_bin / "codex").symlink_to(real)
 
-    with patch("jacked.findbin.shutil.which", return_value=None), \
-         patch("jacked.findbin._home_dir", return_value=str(tmp_path)):
-        assert find_bin("codex") == str(local_bin / "codex")
+    with patch("jacked.findbin.shutil.which", return_value=None):
+        assert find_bin("codex", home=str(tmp_path)) == str(local_bin / "codex")
         real_dir.chmod(0o777)
         try:
-            assert find_bin("codex") is None
+            assert find_bin("codex", home=str(tmp_path)) is None
         finally:
             real_dir.chmod(0o755)
 
@@ -217,9 +212,8 @@ def test_refuses_a_world_writable_ancestor_directory(tmp_path, caplog):
     home.chmod(0o777)
     try:
         with patch("jacked.findbin.shutil.which", return_value=None), \
-             patch("jacked.findbin._home_dir", return_value=str(home)), \
              caplog.at_level("WARNING", logger="jacked.findbin"):
-            assert find_bin("codex") is None
+            assert find_bin("codex", home=str(home)) is None
     finally:
         home.chmod(0o755)
     assert "a directory is world-writable" in caplog.text
@@ -264,10 +258,9 @@ def test_refuses_a_symlink_planted_by_another_user(tmp_path, caplog):
         return st
 
     with patch("jacked.findbin.shutil.which", return_value=None), \
-         patch("jacked.findbin._home_dir", return_value=str(home)), \
          patch("jacked.findbin.os.lstat", side_effect=foreign_lstat), \
          caplog.at_level("WARNING", logger="jacked.findbin"):
-        assert find_bin("codex") is None
+        assert find_bin("codex", home=str(home)) is None
     assert "symlink is not owned" in caplog.text
 
 
