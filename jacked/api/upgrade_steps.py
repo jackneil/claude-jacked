@@ -10,6 +10,7 @@ import asyncio
 import logging
 import os
 import re
+import sys
 
 from jacked.public_errors import PublicError
 
@@ -163,6 +164,46 @@ async def _upgrade_broadcast(ws_registry, event: str, payload: dict) -> None:
             await ws_registry.broadcast(event, payload)
         except Exception:
             logger.exception("Failed to broadcast %s", event)
+
+
+def _spawn_mac_upgrade():
+    """Run the installed CLI outside the launchd job being replaced."""
+    from jacked.service.updater import UPDATE_LOG, _spawn_detached
+
+    with UPDATE_LOG.open("a", encoding="utf-8") as log:
+        return _spawn_detached(
+            [sys.executable, "-I", "-m", "jacked", "upgrade"], log_fh=log
+        )
+
+
+async def hand_off_mac_upgrade(method: str, ws_registry) -> bool:
+    """Let the CLI own preflight, migration, launchd handoff and rollback.
+
+    The installer can shut down the serving tray. The dashboard's normal
+    disconnect handler then polls for health. Sending upgrade_complete now
+    would let the old server answer that poll before the install even starts.
+    """
+    from jacked.service.restart import get_restart_handler
+
+    if sys.platform != "darwin" or method != "uv" or get_restart_handler() is None:
+        return False
+    await _upgrade_broadcast(ws_registry, "upgrade_progress", {
+        "step": "upgrade", "message": "Updating jacked. The dashboard will reconnect automatically."
+    })
+    proc = await asyncio.to_thread(_spawn_mac_upgrade)
+    # Keep the upgrade and switch leases while this server is alive. A
+    # successful handoff cancels this task during shutdown. Never join the
+    # child in an executor or terminate it here: it needs this process to exit.
+    while (code := proc.poll()) is None:
+        await asyncio.sleep(0.5)
+    if code:
+        raise UpgradeStepError(
+            f"Jacked upgrade exited with code {code}. See ~/.claude/jacked-update.log."
+        )
+    await _upgrade_broadcast(ws_registry, "upgrade_noop", {
+        "message": "The updater finished without restarting this dashboard. Check for updates again."
+    })
+    return True
 
 
 async def _drain(stream) -> None:

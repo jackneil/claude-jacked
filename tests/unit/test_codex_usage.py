@@ -4,8 +4,7 @@ Covers the normalizer (against a RECORDED real app-server response), the
 DB cache write (5h/7d percents + ISO reset times land in the same columns the
 Anthropic path uses), a real subprocess round-trip through a fake app-server
 that speaks the newline-delimited JSON-RPC protocol, and the web.auth.fetch_usage
-provider DISPATCH (codex accounts route to the Codex leaf — and only the
-account live in the shared root is polled; non-active ones keep their cache).
+provider dispatch for both the live login and isolated saved logins.
 """
 
 import asyncio
@@ -629,9 +628,8 @@ def _root_auth(account_id, email):
     }
 
 
-def test_fetch_usage_dispatches_codex_active_only(db, tmp_path, monkeypatch):
-    """web.auth.fetch_usage routes a codex account to the Codex leaf, but ONLY
-    the account live in the shared root — non-active ones return cached."""
+def test_fetch_usage_dispatches_live_but_skips_missing_slot(db, tmp_path, monkeypatch):
+    """Only the live account can use the root when there is no saved login."""
     from jacked.web import auth as webauth
 
     webauth._account_usage_state.clear()  # avoid cross-test pacing residue
@@ -652,12 +650,95 @@ def test_fetch_usage_dispatches_codex_active_only(db, tmp_path, monkeypatch):
 
     monkeypatch.setattr("jacked.codex.usage.fetch_codex_usage", fake_fetch)
 
-    # Non-active B → cached sentinel, NOT delegated.
+    # B has no saved login. Never read A's usage for B.
     assert asyncio.run(webauth.fetch_usage(b["id"], db)) == {"_cached": True}
     assert b["id"] not in called
     # Active A (live in the root) → delegated to the Codex leaf.
     assert asyncio.run(webauth.fetch_usage(a["id"], db)) == {"ok": True}
     assert called == [a["id"]]
+
+
+@pytest.fixture
+def saved_logins(db, tmp_path, monkeypatch):
+    from jacked.codex.switching import codex_account_home
+    from jacked.web import auth
+
+    monkeypatch.setattr(auth, "_account_usage_state", {})
+    root = tmp_path / ".codex"
+    monkeypatch.setenv("CODEX_HOME", str(root))
+    live = db.create_account("a@example.com", "managed", 9999999999,
+                             provider="codex", organization_uuid="W")
+    saved = db.create_account("b@example.com", "managed", 9999999999,
+                              provider="codex", organization_uuid="W")
+    slot = codex_account_home(saved["id"], root)
+    slot.mkdir(parents=True)
+    for home, row in ((root, live), (slot, saved)):
+        (home / "auth.json").write_text(json.dumps(_root_auth("W", row["email"])))
+        (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
+    db.set_active_account_id(live["id"], provider="codex")
+    return live["id"], saved["id"], root, slot
+
+
+def test_refresh_live_and_saved_logins_together(db, saved_logins, monkeypatch):
+    """Refresh All runs concurrently. Each reader needs the shared swap lock."""
+    from jacked.web.auth import fetch_usage
+
+    live, saved, root, slot = saved_logins
+    before = (root / "auth.json").read_bytes()
+
+    async def read(*, home, **kwargs):
+        assert (root / ".jacked-codex-swap.lock").is_dir()
+        home = home or cu.codex_home()
+        assert home in (root, slot)
+        await asyncio.sleep(0.1)  # overlap the other refresh attempt
+        return RECORDED_RESULT if home == slot else WEEKLY_ONLY_RESULT
+
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+
+    async def refresh():
+        return await asyncio.gather(
+            fetch_usage(saved, db, manual=True), fetch_usage(live, db, manual=True)
+        )
+
+    assert asyncio.run(refresh()) == [RECORDED_RESULT, WEEKLY_ONLY_RESULT]
+    assert db.get_account(saved)["cached_usage_7d"] == 26
+    assert db.get_account(saved)["usage_cached_at"]
+    assert db.get_account(live)["cached_usage_5h"] is None
+    assert db.get_active_account_id(provider="codex") == live
+    assert (root / "auth.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("email,org", [("a@example.com", "W"), ("b@example.com", "other")])
+def test_saved_login_must_match_seat_and_workspace(
+    db, saved_logins, monkeypatch, email, org
+):
+    from jacked.web.auth import fetch_usage
+
+    _, saved, _, slot = saved_logins
+    (slot / "auth.json").write_text(json.dumps(_root_auth(org, email)))
+
+    async def wrong_login(**kwargs):
+        pytest.fail("never start Codex with another account's login")
+
+    monkeypatch.setattr(cu, "read_codex_rate_limits", wrong_login)
+    asyncio.run(fetch_usage(saved, db, manual=True))
+    assert db.get_account(saved)["usage_cached_at"] is None
+
+
+def test_usage_from_a_replaced_slot_does_not_reach_the_card(db, saved_logins, monkeypatch):
+    from jacked.web.auth import fetch_usage
+
+    _, saved, _, slot = saved_logins
+
+    async def read(**kwargs):
+        (slot / "auth.json").write_text(json.dumps(_root_auth("W", "a@example.com")))
+        return RECORDED_RESULT
+
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+    assert asyncio.run(fetch_usage(saved, db, manual=True)) is None
+    row = db.get_account(saved)
+    assert row["usage_cached_at"] is None
+    assert "login changed" in row["last_error"]
 
 
 def test_read_rate_limits_passes_codex_home_env(tmp_path):
@@ -774,6 +855,7 @@ def _install_home_codex(home):
 
 def _service_path_env(monkeypatch, home):
     import shutil
+    from functools import partial
 
     from jacked import findbin
     from jacked.service.environment import _SAFE_PATHS
@@ -784,7 +866,8 @@ def _service_path_env(monkeypatch, home):
     monkeypatch.setenv("PATH", _DARWIN_SERVICE_PATH)
     monkeypatch.delenv("UV_TOOL_BIN_DIR", raising=False)
     monkeypatch.delenv("XDG_BIN_HOME", raising=False)
-    monkeypatch.setattr(findbin, "_home_dir", lambda: str(home))
+    # An explicit home excludes the real Codex.app after a refused shim.
+    monkeypatch.setattr(cu, "find_bin", partial(findbin.find_bin, home=str(home)))
 
 
 @posix_only
@@ -797,9 +880,7 @@ def test_read_rate_limits_finds_home_codex_under_the_service_path(
     codex_home_dir = tmp_path / ".codex"
     codex_home_dir.mkdir()
 
-    from jacked.findbin import find_bin
-
-    assert find_bin("codex") == str(shim)
+    assert cu.find_bin("codex") == str(shim)
     result = asyncio.run(cu.read_codex_rate_limits(home=codex_home_dir, env=dict(os.environ)))
     norm = cu.normalize_rate_limits(result)
     assert norm["five_hour"]["utilization"] == 7

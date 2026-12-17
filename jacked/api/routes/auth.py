@@ -12,6 +12,7 @@ import logging
 import re
 import time
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -20,7 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from jacked.api import provider_accounts, threaded_json
-from jacked.providers import is_claude, provider_of
+from jacked.providers import CODEX, is_claude, provider_of
 from jacked.api.mutation_gate import denial_message, mutation_decision
 from jacked.api.write_gate import mutation_refusal
 from jacked.api.remote_access import (
@@ -57,10 +58,8 @@ _BULK_REFRESH_STALE_AFTER = (
 # Happy path is 1-2s; 10s is plenty of slack for a slow Anthropic refresh.
 # If refresh takes >10s something's wrong upstream — waiting longer doesn't help.
 _BULK_PER_ACCOUNT_TIMEOUT = 10.0
-# Accounts fetch concurrently — each uses its own OAuth token, and Anthropic's
-# usage-API limit is per-account/per-token, so cross-account parallelism is
-# safe. The cap exists only to bound simultaneous outbound sockets and
-# OAuth-refresh fan-out on the rare all-accounts-401 path.
+# Bound simultaneous outbound sockets and OAuth refreshes. Codex reads
+# share one swap lock, so queue them before starting each account's timer.
 _BULK_MAX_CONCURRENCY = 8
 # Route-level upper bounds for single-account endpoints so a wedged upstream
 # call can't hold the HTTP request open indefinitely — the client gets a
@@ -1455,12 +1454,13 @@ async def refresh_all_usage(
                 if not (skip_account is not None and acct["id"] == skip_account)
             ]
             sem = asyncio.Semaphore(_BULK_MAX_CONCURRENCY)
+            codex_turn = asyncio.Lock()
             completed = {
                 "n": 0
             }  # mutable closure counter; event loop is single-threaded
 
             async def _refresh_one(acct: dict) -> dict:
-                async with sem:
+                async with (codex_turn if provider_of(acct) == CODEX else nullcontext()), sem:
                     # No progress/total on checking events — under concurrency
                     # the completed-count is 0 for the whole first batch and
                     # the frontend would flash "Refreshing 0/N". The button

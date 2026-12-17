@@ -75,6 +75,33 @@ def test_hanging_account_times_out_and_others_complete(monkeypatch):
     assert result_by_id[3]["success"] is True
 
 
+def test_codex_reads_enter_the_timed_fetch_one_at_a_time(monkeypatch):
+    """The next Codex account must still have its full budget after waiting."""
+    from jacked.api.routes import auth as routes_auth
+
+    db = MagicMock()
+    db.list_accounts.return_value = [
+        {"id": i, "provider": "codex", "email": f"{i}@example.com"} for i in (1, 2)
+    ]
+    db.get_account.return_value = {"last_error": None}
+    request = MagicMock()
+    request.app.state.ws_registry = None
+    monkeypatch.setattr(routes_auth, "_get_db", lambda r: db)
+    monkeypatch.setattr(routes_auth, "_get_active_account_id_cached", lambda: None)
+    events = []
+
+    async def fetch(account_id, *args, **kwargs):
+        events.append(("start", account_id))
+        await asyncio.sleep(0)
+        events.append(("end", account_id))
+        return {"_cached": True}
+
+    monkeypatch.setattr(routes_auth, "fetch_usage", fetch)
+    response = asyncio.run(routes_auth.refresh_all_usage(request, skip_account=None))
+    assert all(row["success"] for row in response.results)
+    assert events == [("start", 1), ("end", 1), ("start", 2), ("end", 2)]
+
+
 def test_timeout_writes_validation_status_unknown(monkeypatch):
     """Timeout path MUST write validation_status='unknown' at the same site,
     not rely on the watchdog's 60s tick (/dc PM3 fix)."""
