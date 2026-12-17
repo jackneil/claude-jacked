@@ -299,7 +299,9 @@ async def read_codex_rate_limits(
 
     run_env = build_cli_env(codex, env)
     run_env["CODEX_HOME"] = str(home)
-    argv = cli_exec_argv(codex, "app-server")
+    # Only the file identity was verified. Older saved homes may have no
+    # config.toml, so pin the store for this process without editing it.
+    argv = cli_exec_argv(codex, "app-server", "-c", "cli_auth_credentials_store=file")
     try:
         proc = await asyncio.create_subprocess_exec(
             *argv,
@@ -351,11 +353,7 @@ async def _terminate(proc: asyncio.subprocess.Process) -> None:
 
 
 def live_codex_account_id(db, env: Optional[Mapping[str, str]] = None) -> Optional[int]:
-    """The jacked Codex account currently live in the shared ~/.codex root, or
-    None. Codex reports usage for whichever account is in the shared auth.json,
-    so ONLY this account may be polled against the root — polling a non-active
-    account there would cache the wrong numbers (and risk rotating its tokens).
-    """
+    """Identify the only account that can be polled against the shared root."""
     from .credentials import extract_identity, read_auth_json
     from .switching import find_codex_account_id
 
@@ -373,45 +371,30 @@ async def fetch_codex_usage(
     env: Optional[Mapping[str, str]] = None,
     codex_bin: Optional[str] = None,
 ) -> Optional[dict]:
-    """Fetch + normalize + cache Codex usage. Mirrors the Anthropic leaf in
-    ``web/auth.fetch_usage`` (same cache columns, same error bookkeeping).
-
-    Returns the raw app-server result on success, ``None`` on failure, or a
-    ``{"_cached": True}`` sentinel when a swap holds the lock (poll skipped).
-    """
-    # Serialize against swap_codex_account on the shared root: the app-server we
-    # spawn can rotate the root's single-use refresh token, so it must not
-    # overlap a swap (that would lose the rotation, #15502). Non-blocking — if a
-    # swap holds the lock, skip this poll and keep the cached usage.
-    from .credentials import extract_identity, read_auth_json
-    from .switching import _codex_swap_lock_off_loop, find_codex_account_id
+    """Read and cache one login under the shared lock, or keep cache on contention."""
+    from .switching import _codex_swap_lock_off_loop
+    from .usage_home import slot_matches, usage_home
 
     lock_base = home if home is not None else codex_home(env)
     async with _codex_swap_lock_off_loop(lock_base, retries=1) as locked:
         if not locked:
             logger.debug("Codex usage poll skipped for %s — swap in progress", account_id)
             return {"_cached": True}
-        # TOCTOU guard: the caller's live-account gate runs OUTSIDE this lock,
-        # so a swap can complete in the gap and land another account in the
-        # root. Re-resolve the root's identity under the lock — a read of the
-        # wrong account must never be written (or clear columns) under this
-        # account_id. No auth.json means an unswappable rig (tests, custom
-        # home): nothing to re-verify, proceed.
-        auth = await asyncio.to_thread(read_auth_json, lock_base, env)
-        if auth is not None:
-            live_id = await asyncio.to_thread(
-                find_codex_account_id, db, extract_identity(auth)
-            )
-            if live_id != account_id:
-                logger.info(
-                    "Codex usage poll skipped for %s — root now holds account %s",
-                    account_id, live_id,
-                )
-                return {"_cached": True}
+        selected = await asyncio.to_thread(
+            usage_home, db, account_id, lock_base, explicit=home is not None
+        )
+        if selected is None:
+            logger.info("No matching Codex usage login for account %s", account_id)
+            return {"_cached": True}
         try:
             result = await read_codex_rate_limits(
-                home=home, env=env, codex_bin=codex_bin
+                home=selected, env=env, codex_bin=codex_bin
             )
+            # A separately launched Codex can change the slot without our lock.
+            if selected != lock_base and not await asyncio.to_thread(
+                slot_matches, db, account_id, selected
+            ):
+                raise CodexUsageError("The saved Codex login changed. Refresh usage again.")
         except CodexUsageError as exc:
             logger.warning(
                 "Codex usage fetch failed for account %s: %s", account_id, exc

@@ -7,6 +7,7 @@ per-account CODEX_HOME slot/home + launch env.
 """
 
 import base64
+import contextlib
 import json
 import os
 
@@ -152,6 +153,26 @@ def test_swap_field_complete_and_captures_outgoing(tmp_path, db):
     assert result.outgoing_id == b["id"]
     assert db.get_active_account_id("codex") == a["id"]
     assert db.get_active_account_id("claude") is None  # provider-isolated
+
+
+def test_swap_uses_login_rotated_while_waiting_for_usage(tmp_path, db, monkeypatch):
+    base = tmp_path / ".codex"
+    target = db.create_account("a@example.com", "t", 9999999999, provider="codex",
+                               organization_uuid="A")
+    slot = sw.codex_slot_auth_path(target["id"], base)
+    login = _auth("A", email="a@example.com")
+    _write(slot, login)
+    (base / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
+
+    @contextlib.contextmanager
+    def after_poll(root):
+        login["tokens"]["refresh_token"] = "rotated-by-usage"
+        _write(slot, login)
+        yield True
+
+    monkeypatch.setattr(sw, "_codex_swap_lock", after_poll)
+    sw.swap_codex_account(db, target["id"], base=base)
+    assert json.loads((base / "auth.json").read_text()) == login
 
 
 def test_swap_refuses_stale_replay_same_account(tmp_path, db):

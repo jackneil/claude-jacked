@@ -380,9 +380,6 @@ def _swap_root(
     as the check-to-write gap; it cannot close it completely.
     """
     refuse_unswitchable_store(base, env)
-    target_data = _read_json(codex_slot_auth_path(target_id, base))
-    validate_field_complete(target_data)
-
     lock_cm = _codex_swap_lock(base) if lock else contextlib.nullcontext(True)
     with lock_cm as locked:
         if lock and not locked:
@@ -391,6 +388,9 @@ def _swap_root(
                 "poll is in progress). Retry in a moment.",
                 reason="lock_busy",
             )
+        # A saved-login usage read can rotate the incoming slot while we wait.
+        target_data = _read_json(codex_slot_auth_path(target_id, base))
+        validate_field_complete(target_data)
         root_path = base / "auth.json"
         # Read the live root INSIDE the lock: a concurrent usage poll boots
         # `codex app-server` against the root and can rotate the refresh token,

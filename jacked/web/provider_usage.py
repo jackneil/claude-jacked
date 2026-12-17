@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+from functools import lru_cache
 from typing import Any
 
 from jacked.providers import ANTIGRAVITY, CODEX, provider_of
+
+
+@lru_cache(maxsize=1)
+def _codex_queue(loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
+    """Serialize Refresh All on the current loop. Tray restarts replace the loop."""
+    return asyncio.Lock()
 
 
 async def fetch_non_claude_usage(
@@ -19,12 +26,18 @@ async def fetch_non_claude_usage(
     """Dispatch usage fetch for non-Claude providers (Codex, Antigravity, Grok)."""
     provider = provider_of(account)
     if provider == CODEX:
+        from jacked.codex.switching import codex_slot_auth_path
         from jacked.codex.usage import fetch_codex_usage, live_codex_account_id
 
-        # Poll only the live ~/.codex account; inactive slots keep cached usage.
-        if not allow_refresh or await asyncio.to_thread(live_codex_account_id, db) != account_id:
+        if not allow_refresh:
             return {"_cached": True}
-        return await fetch_codex_usage(account_id, db, state=state)
+        # The cross-process swap lock is non-blocking for polls. Queue the
+        # dashboard's own reads so one poll doesn't cancel all its siblings.
+        async with _codex_queue(asyncio.get_running_loop()):
+            if not await asyncio.to_thread(codex_slot_auth_path(account_id).is_file):
+                if await asyncio.to_thread(live_codex_account_id, db) != account_id:
+                    return {"_cached": True}
+            return await fetch_codex_usage(account_id, db, state=state)
 
     if provider == ANTIGRAVITY:
         from jacked.antigravity.usage import (
