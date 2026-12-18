@@ -106,42 +106,36 @@ async def add_codex(
     app=None,
     new_login: bool = False,
 ):
-    """Import an untracked live Codex login or start an isolated Codex sign-in."""
+    """Import the current login, including a previously saved account.
+
+    Only an explicit new login can start device authorization. The import
+    has no pending browser profile to adopt.
+    """
     from jacked.api.antigravity_accounts import schedule_initial_usage_fetch
     from jacked.codex.accounts import CodexImportError, add_codex_account
-    from jacked.codex.login_import import live_codex_login_owner
-    from jacked.web.pending_profile import adopt_pending_profile, pending_login_account
+    from jacked.web.pending_profile import pending_login_account
 
     if not new_login:
-        signed_in, owner, st = await asyncio.to_thread(live_codex_login_owner, db)
-        if signed_in and owner is None:
-            try:
-                acct = await asyncio.to_thread(
-                    add_codex_account, db, run_login=False, make_active=True
-                )
-            except CodexImportError as exc:
-                logger.info("Codex add refused: code=%s", exc.code)
-                return codex_login_required(exc.public_message, code=exc.code)
-            await asyncio.to_thread(adopt_pending_profile, CODEX, acct.get("email") or "")
-            schedule_initial_usage_fetch(app, db, acct.get("id"))
-            return {
-                "provider": CODEX,
-                "imported": True,
-                "account_id": acct["id"],
-                "email": acct["email"],
-                "plan": acct.get("subscription_type"),
-            }
-        if not signed_in and st.store_mode != "file":
-            logger.info("Codex add refused: code=%s", "CODEX_STORE_UNSWITCHABLE")
-            return codex_login_required(
-                st.reason or _CODEX_LOGIN_ON_HOST, code="CODEX_STORE_UNSWITCHABLE"
+        try:
+            acct = await asyncio.to_thread(
+                add_codex_account, db, run_login=False, make_active=True
             )
+        except CodexImportError as exc:
+            logger.info("Codex add refused: code=%s", exc.code)
+            if exc.code == "CODEX_IMPORT_CONFLICT":
+                return _error(exc.code, exc.public_message, status.HTTP_409_CONFLICT)
+            return codex_login_required(exc.public_message, code=exc.code)
+        schedule_initial_usage_fetch(app, db, acct["id"])
+        return {
+            "provider": CODEX,
+            "imported": True,
+            "account_id": acct["id"],
+            "email": acct["email"],
+            "plan": acct.get("subscription_type"),
+        }
 
     if remote:
-        logger.info("Codex add from a remote dashboard: no new login to import")
-        return codex_login_required(
-            f"jacked found no new Codex login to import. {_CODEX_LOGIN_ON_HOST}"
-        )
+        return codex_login_required(_CODEX_LOGIN_ON_HOST)
     started = await _start_codex_login(
         db, pending_login_account(CODEX), None, notify, app=app
     )

@@ -104,36 +104,24 @@ async def add_antigravity(
     db, remote: bool, notify=None, app=None, new_login: bool = False
 ):
     """Import live ``agy`` sign-in or launch isolated-home Google OAuth sign-in."""
-    from jacked.antigravity.accounts import (
-        AntigravityAuthError,
-        import_live_antigravity,
-        live_login_owner,
-    )
-    from jacked.web.pending_profile import adopt_pending_profile, pending_login_account
+    from jacked.antigravity.accounts import AntigravityAuthError, import_live_antigravity
+    from jacked.web.pending_profile import pending_login_account
 
     if not new_login:
-        signed_in, owner = await asyncio.to_thread(live_login_owner, db)
-        if signed_in and owner is None:
-            try:
-                acct, _ = await asyncio.to_thread(import_live_antigravity, db)
-            except AntigravityAuthError as exc:
-                return antigravity_login_required(
-                    f"{exc.public_message} {_ANTIGRAVITY_LOGIN_ON_HOST}"
-                )
-            await asyncio.to_thread(adopt_pending_profile, ANTIGRAVITY, acct.get("email") or "")
-            schedule_initial_usage_fetch(app, db, acct.get("id"))
-            return {
-                "provider": ANTIGRAVITY,
-                "imported": True,
-                "account_id": acct["id"],
-                "email": acct["email"],
-            }
+        try:
+            acct, _ = await asyncio.to_thread(import_live_antigravity, db)
+        except AntigravityAuthError as exc:
+            return antigravity_login_required(exc.public_message)
+        schedule_initial_usage_fetch(app, db, acct["id"])
+        return {
+            "provider": ANTIGRAVITY,
+            "imported": True,
+            "account_id": acct["id"],
+            "email": acct["email"],
+        }
 
     if remote:
-        logger.info("Antigravity add from remote dashboard: no new live login to import")
-        return antigravity_login_required(
-            f"jacked found no new Antigravity login to import. {_ANTIGRAVITY_LOGIN_ON_HOST}"
-        )
+        return antigravity_login_required(_ANTIGRAVITY_LOGIN_ON_HOST)
 
     started = await _start_antigravity_login(
         db, pending_login_account(ANTIGRAVITY), None, notify, app=app

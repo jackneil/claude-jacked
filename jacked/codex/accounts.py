@@ -16,15 +16,19 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
+from jacked.providers import CODEX, provider_of
 from jacked.public_errors import PublicError
 
 from .credentials import (
     CodexCredentialStatus,
+    CodexIdentity,
     codex_home,
     detect_codex_account,
     ensure_file_storage,
+    extract_identity,
     read_auth_json,
 )
+from .row_match import EXACT, codex_row_match
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +71,36 @@ class CodexStoreUnswitchableError(CodexImportError):
     code = "CODEX_STORE_UNSWITCHABLE"
 
 
+class CodexImportConflict(CodexImportError):
+    """A retry or a deliberate re-auth is safer than overwriting a login."""
+
+    code = "CODEX_IMPORT_CONFLICT"
+
+
+def exact_codex_account_id(db, ident: CodexIdentity) -> Optional[int]:
+    """Only an exact email and workspace match can receive an imported login."""
+    for row in db.list_accounts(include_inactive=True):
+        if provider_of(row) == CODEX and codex_row_match(
+            row.get("email"), row.get("organization_uuid"), ident.email, ident.account_id
+        ) == EXACT:
+            return row["id"]
+    return None
+
+
+def create_codex_row(db, ident: CodexIdentity) -> int:
+    """Keep the live credential out of the DB. Only the slot stores tokens."""
+    row = db.create_account(
+        email=ident.email,
+        access_token="codex-managed",
+        expires_at=CODEX_EXPIRES_SENTINEL,
+        refresh_token=None,
+        subscription_type=ident.plan,
+        organization_uuid=ident.account_id,
+        provider=CODEX,
+    )
+    return row["id"]
+
+
 def import_codex_account(
     db,
     home: Optional[Path] = None,
@@ -78,59 +112,57 @@ def import_codex_account(
     Raises ``CodexImportError`` when there is no readable Codex identity (e.g.
     not logged in, or credentials live only in the OS keyring).
     """
-    home = home if home is not None else codex_home(env)
-    status = detect_codex_account(home, env)
-    ident = status.identity
-    if ident is None or not ident.email:
-        raise CodexImportError(
-            status.reason or "no Codex account found. Run `codex login` first."
-        )
+    from .switching import _codex_swap_lock
 
-    auth = read_auth_json(home, env) or {}
+    home = home if home is not None else codex_home(env)
+    with _codex_swap_lock(home) as locked:
+        if not locked:
+            raise CodexImportConflict("Codex is busy. Try importing again in a moment.")
+        return _import_locked(db, home, env, make_active)
+
+
+def _import_locked(db, home: Path, env, make_active: bool) -> dict:
+    from .swap_guards import slot_copy_allowed
+    from .switching import _atomic_write_json, codex_slot_auth_path
+
+    status = detect_codex_account(home, env)
+    _refuse_unless_importable(status)
+    # A separate Codex process may replace auth.json outside our lock.
+    # The row and slot must come from the same verified snapshot.
+    auth = read_auth_json(home, env)
+    if not auth or extract_identity(auth) != status.identity:
+        raise CodexImportConflict("The Codex login changed. Try importing again.")
+    ident = status.identity
     tokens = auth.get("tokens") or {}
     if not (tokens.get("access_token") or auth.get("OPENAI_API_KEY")):
         raise CodexImportError(
             "Codex auth.json has no usable token. Run `codex login` first."
         )
 
-    acct = db.create_account(
-        email=ident.email,
-        # Do NOT store the live Codex token: switching reads ~/.codex/auth.json
-        # slots and usage uses the app-server, so a DB copy is never read back —
-        # storing it (especially a non-expiring OPENAI_API_KEY) is needless
-        # secret-at-rest. The column is NOT NULL, so write a non-secret marker.
-        access_token="codex-managed",
-        expires_at=CODEX_EXPIRES_SENTINEL,
-        # Codex rotates + refreshes its own (single-use) tokens; jacked never
-        # replays a refresh token, so we don't store one for Codex.
-        refresh_token=None,
-        subscription_type=ident.plan,
-        organization_uuid=ident.account_id,  # org/workspace sentinel ("" if none)
-        provider="codex",
-    )
-
-    # Capture this (currently-live) account's auth.json into its per-account slot
-    # so switching/launch have its credentials. Best-effort — a missing slot just
-    # means switching to it will report "add it while logged in first".
+    owner = exact_codex_account_id(db, ident)
+    account_id = owner if owner is not None else create_codex_row(db, ident)
+    path = codex_slot_auth_path(account_id, home)
+    # A newly added row can also reuse a soft-deleted account's slot.
     try:
-        from .switching import seed_codex_slot
+        saved = read_auth_json(path.parent)
+        if saved != auth:
+            if path.exists() and (not saved or not slot_copy_allowed(saved, auth)):
+                raise CodexImportConflict(
+                    "The saved Codex login may be newer. Use Re-auth for this account."
+                )
+            _atomic_write_json(path, auth)
+    except (OSError, CodexImportConflict) as exc:
+        if owner is None:
+            db.delete_account(account_id)
+        if isinstance(exc, CodexImportConflict):
+            raise
+        raise CodexImportConflict("Could not save the Codex login. Try importing again.") from exc
 
-        seed_codex_slot(acct["id"], base=home, env=env)
-    except Exception:  # pragma: no cover - capture is best-effort
-        logger.debug("seed_codex_slot failed for account %s", acct.get("id"), exc_info=True)
-
-    # A freshly-imported Codex account is signed in → valid. create_account
-    # defaults to 'unknown', and the Claude Anthropic-token validator would
-    # otherwise mark it 'invalid' (its stored token is a sentinel, not a real
-    # Anthropic token). Codex validity is handled by validate_account's codex
-    # branch (signed-in check) + the app-server usage fetch.
-    db.update_account(acct["id"], validation_status="valid")
-    acct = db.get_account(acct["id"]) or acct
-
+    db.update_account(account_id, is_active=1, validation_status="valid", subscription_type=ident.plan)
     if make_active:
-        db.set_active_account_id(acct["id"], provider="codex")
-    logger.info("Imported Codex account %s (id=%s)", ident.email, acct.get("id"))
-    return acct
+        db.set_active_account_id(account_id, provider=CODEX)
+    logger.info("Imported Codex account id=%s", account_id)
+    return db.get_account(account_id)
 
 
 def _run_codex_login(home: Path, env: Optional[Mapping[str, str]]) -> None:

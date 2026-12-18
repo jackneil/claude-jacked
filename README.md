@@ -908,11 +908,13 @@ Yes. Codex accounts sit side by side with Claude accounts in the same pool. When
 
 jacked switches a Codex account only when Codex keeps the credential in the `auth.json` file. If `config.toml` sets `cli_auth_credentials_store` to `"keyring"`, or the store mode is `"auto"` and `auth.json` has no usable credential, jacked does not switch the account and does not change `config.toml`. To switch Codex accounts with jacked, set `cli_auth_credentials_store = "file"` in `config.toml`, then sign in to Codex again. jacked does all of its checks before it writes a file: if a check stops the switch, `config.toml` and each `auth.json` stay the same. jacked never writes an older stored copy of an account over the live credential of the same account, and it stops a switch when the stored copy has a different refresh token and a last-refresh time that is not later than the live time. If jacked stops a switch for one of these reasons, run `codex login` to capture the account again.
 
-**Add Account > Codex** in the dashboard uses the same rule. If the store mode is `"keyring"`, or `"auto"` and `auth.json` has no usable credential, jacked does not add the account, and `config.toml` and `auth.json` stay the same. In these modes, `codex login` alone does not help, because Codex writes the new credential to the keyring again. The dashboard shows the reason and the steps. Do the steps on the computer that runs jacked, also when you use the dashboard from a different computer:
+In **Add Account > Codex**, choose **Import current CLI login** to connect the account already signed in on the computer running jacked. Repeating the import updates the same email and workspace without opening a browser. Choose **Sign in to a new account** to open a separate sign-in with a device code.
+
+Import follows the same storage rule. If the store mode is `"keyring"`, or `"auto"` and `auth.json` has no usable credential, jacked does not add the account, and `config.toml` and `auth.json` stay the same. In these modes, `codex login` alone does not help, because Codex writes the new credential to the keyring again. The dashboard shows the reason and the steps. Do the steps on the computer that runs jacked, also when you use the dashboard from a different computer:
 
 1. Set `cli_auth_credentials_store = "file"` in `~/.codex/config.toml`.
 2. Run `codex login`.
-3. Click **Add Account**, select **Codex**, then click **Continue**.
+3. Click **Add Account**, select **Codex**, choose **Import current CLI login**, then click **Continue**.
 
 On the computer that runs jacked, you can use `jacked codex add` instead. When jacked cannot switch the store, this command sets `cli_auth_credentials_store = "file"`, then runs `codex login`, then adds the account. With `--no-login`, the command does not sign in, so it refuses the same as the dashboard. The command finds the `codex` CLI before it changes the store. If `codex login` fails, or you stop it, jacked puts `config.toml` back as it was, so Codex does not read an `auth.json` that does not exist.
 
