@@ -141,6 +141,64 @@ def test_start_provider_login_returns_codex_device_code(tmp_path, monkeypatch):
     assert seen == [("https://auth.openai.com/codex/device", "ZX9K-7QWER")]
 
 
+def test_import_known_cli_login_syncs_only_its_workspace(client, db, codex_env, codex_logins):
+    live = codex_env / "auth.json"
+    current = _auth_json(account_id="current")
+    live.write_text(json.dumps(current))
+    account = import_codex_account(db, home=codex_env)
+    live.write_text(json.dumps(_auth_json(account_id="other")))
+    other = import_codex_account(db, home=codex_env, make_active=True)
+    other_slot = codex_slot_auth_path(other["id"], codex_env)
+    before = other_slot.read_bytes()
+
+    current["tokens"]["refresh_token"] = "rotated"
+    current["last_refresh"] = "2026-06-28T21:18:58Z"
+    live.write_text(json.dumps(current))
+    original = live.read_bytes()
+    with patch("jacked.api.antigravity_accounts.schedule_initial_usage_fetch") as fetch:
+        for _ in range(2):
+            resp = client.post("/api/auth/accounts/add?provider=codex")
+            assert resp.status_code == 200
+            assert resp.json()["imported"] is True
+            assert resp.json()["account_id"] == account["id"]
+            assert fetch.call_args.args[2] == account["id"]
+    assert not codex_logins
+    assert len(db.list_accounts()) == 2
+    assert db.get_active_account_id("codex") == account["id"]
+    assert json.loads(codex_slot_auth_path(account["id"], codex_env).read_text()) == current
+    assert live.read_bytes() == original
+    assert other_slot.read_bytes() == before
+
+
+def test_import_refuses_to_replace_newer_slot(client, db, codex_env, codex_logins):
+    live = codex_env / "auth.json"
+    live.write_text(json.dumps(_auth_json()))
+    account = import_codex_account(db, home=codex_env)
+    slot = codex_slot_auth_path(account["id"], codex_env)
+    saved = slot.read_bytes()
+    stale = _auth_json()
+    stale["tokens"]["refresh_token"] = "spent"
+    stale["last_refresh"] = "2026-06-26T21:18:58Z"
+    live.write_text(json.dumps(stale))
+
+    resp = client.post("/api/auth/accounts/add?provider=codex")
+
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "CODEX_IMPORT_CONFLICT"
+    assert not codex_logins
+    assert slot.read_bytes() == saved
+    assert db.get_active_account_id("codex") is None
+
+
+def test_failed_import_does_not_leave_an_empty_account(client, db, codex_env, codex_logins):
+    (codex_env / "auth.json").write_text(json.dumps(_auth_json()))
+    with patch("jacked.codex.switching._atomic_write_json", side_effect=PermissionError):
+        resp = client.post("/api/auth/accounts/add?provider=codex")
+    assert resp.status_code == 409
+    assert not db.list_accounts(include_inactive=True)
+    assert not codex_logins
+
+
 def test_adding_second_codex_account_keeps_live_active_account(client, db, codex_env, codex_logins):
     (codex_env / "config.toml").write_text('cli_auth_credentials_store = "file"\n', encoding="utf-8")
     (codex_env / "auth.json").write_text(
@@ -149,7 +207,7 @@ def test_adding_second_codex_account_keeps_live_active_account(client, db, codex
     )
     first = import_codex_account(db, home=codex_env, make_active=True)
 
-    resp = client.post("/api/auth/accounts/add?provider=codex")
+    resp = client.post("/api/auth/accounts/add?provider=codex&new_login=true")
     assert resp.status_code == 200
     body = resp.json()
     assert body["profile_login"] is True

@@ -49,12 +49,16 @@ def test_antigravity_account_add_use_and_refresh_usage_routes(client_and_db):
     assert body["provider"] == ANTIGRAVITY and body["imported"] is True
     id1 = body["account_id"]
 
-    # When live account is already tracked, add starts isolated browser login.
+    # Only a deliberate new sign-in starts an isolated browser login.
     with patch(
         "jacked.web.external_login.start_provider_login",
         return_value={"profile_login": True, "provider": "antigravity", "message": "ok"},
     ) as sp:
-        resp_add2 = local.post("/api/auth/accounts/add?provider=antigravity")
+        repeated = local.post("/api/auth/accounts/add?provider=antigravity")
+        assert repeated.json()["account_id"] == id1
+        assert repeated.json()["imported"] is True
+        sp.assert_not_called()
+        resp_add2 = local.post("/api/auth/accounts/add?provider=antigravity&new_login=true")
     assert resp_add2.status_code == 200, resp_add2.text
     assert resp_add2.json()["needs_login"] is True
     assert sp.call_args.args[0] == ANTIGRAVITY
@@ -167,10 +171,7 @@ def test_add_antigravity_and_codex_schedule_initial_usage_fetch_and_broadcast(cl
         assert res_agy.status_code == 200
         assert sched.called
 
-    from types import SimpleNamespace
-
-    with patch("jacked.codex.login_import.live_codex_login_owner", return_value=(True, None, SimpleNamespace(store_mode="file", reason=None))), \
-            patch("jacked.codex.accounts.add_codex_account", return_value={"id": row["id"], "email": "codex@example.com"}), \
+    with patch("jacked.codex.accounts.add_codex_account", return_value={"id": row["id"], "email": "codex@example.com"}), \
             patch("jacked.api.antigravity_accounts.schedule_initial_usage_fetch") as sched_codex:
         res_codex = local.post("/api/auth/accounts/add?provider=codex")
         assert res_codex.status_code == 200

@@ -15,9 +15,9 @@ import secrets
 import shutil
 import time
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Optional
 
-from jacked.codex.accounts import CODEX_EXPIRES_SENTINEL, CodexImportError
+from jacked.codex.accounts import CodexImportError, create_codex_row, exact_codex_account_id
 from jacked.codex.credentials import (
     CodexCredentialStatus,
     CodexIdentity,
@@ -27,7 +27,6 @@ from jacked.codex.credentials import (
     extract_identity,
     read_auth_json,
 )
-from jacked.codex.row_match import EXACT, codex_row_match
 from jacked.codex.switching import (
     _atomic_write_json,
     _codex_swap_lock,
@@ -134,19 +133,6 @@ def prepare_login_env(
     return {"CODEX_HOME": str(target)}, ()
 
 
-def live_codex_login_owner(
-    db,
-    home: Optional[Path] = None,
-    env: Optional[Mapping[str, str]] = None,
-) -> tuple[bool, Optional[int], CodexCredentialStatus]:
-    """Check whether the live Codex login is swappable and already tracked."""
-    root = home if home is not None else codex_home(env)
-    status = detect_codex_account(root, env)
-    if status.swappable and status.identity and status.identity.email:
-        return True, find_codex_account_id(db, status.identity), status
-    return False, None, status
-
-
 def _same_codex_identity(account: dict, ident: CodexIdentity) -> bool:
     """Return True when ``ident`` belongs to ``account``."""
     stored_org = (account.get("organization_uuid") or "").strip()
@@ -193,31 +179,7 @@ def _resolve_account_id(db, target_id: Optional[int], ident: CodexIdentity) -> O
                 f"{target.get('email')}."
             )
         return target_id
-    for row in db.list_accounts(include_inactive=True):
-        if provider_of(row) == CODEX and codex_row_match(
-            row.get("email"), row.get("organization_uuid"), ident.email, ident.account_id
-        ) == EXACT:
-            return row["id"]
-    return None
-
-
-def _upsert_row(db, account_id: Optional[int], ident: CodexIdentity) -> tuple[int, bool]:
-    """(account id, created) after writing the login's plan and workspace."""
-    if account_id is not None:
-        db.update_account(
-            account_id, subscription_type=ident.plan, organization_uuid=ident.account_id
-        )
-        return account_id, False
-    row = db.create_account(
-        email=ident.email,
-        access_token="codex-managed",
-        expires_at=CODEX_EXPIRES_SENTINEL,
-        refresh_token=None,
-        subscription_type=ident.plan,
-        organization_uuid=ident.account_id,
-        provider=CODEX,
-    )
-    return row["id"], True
+    return exact_codex_account_id(db, ident)
 
 
 def _live_owner(db, status: CodexCredentialStatus) -> Optional[int]:
@@ -259,15 +221,17 @@ def store_signed_in_login(
     """
     root = home if home is not None else codex_home()
     data, ident = _read_signed_in_login(login_dir(root, name))
-    account_id = _resolve_account_id(db, target_id, ident)
     with _codex_swap_lock(root) as acquired:
         if not acquired:
             raise CodexImportError(
                 "Codex switch lock is busy. Wait a moment and try again."
             )
+        account_id = _resolve_account_id(db, target_id, ident)
         root_status = detect_codex_account(root)
         live_owner = _live_owner(db, root_status)
-        account_id, created = _upsert_row(db, account_id, ident)
+        created = account_id is None
+        if created:
+            account_id = create_codex_row(db, ident)
         try:
             _atomic_write_json(codex_slot_auth_path(account_id, root), data)
             ensure_file_storage(codex_account_home(account_id, root))
@@ -281,10 +245,13 @@ def store_signed_in_login(
             ensure_file_storage(root)
             _atomic_write_json(root / "auth.json", data)
 
-    enable = {"is_active": 1} if target_id is None else {}
-    db.update_account(account_id, validation_status="valid", **enable)
-    if make_live:
-        db.set_active_account_id(account_id, provider=CODEX)
+        enable = {"is_active": 1} if target_id is None else {}
+        db.update_account(
+            account_id, subscription_type=ident.plan, organization_uuid=ident.account_id,
+            validation_status="valid", **enable,
+        )
+        if make_live:
+            db.set_active_account_id(account_id, provider=CODEX)
     account = db.get_account(account_id) or {"id": account_id, "email": ident.email}
     logger.info(
         "Stored Codex sign-in for account %s (created=%s, live=%s)",
