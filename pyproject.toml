@@ -150,3 +150,5 @@ select = ["E4", "E7", "E9", "F"]
 # held 139 known advisories (pillow, anyio, certifi, aiohttp, starlette).
 [tool.uv]
 exclude-newer = "2026-10-22T00:00:00Z"
+# Hatch reads the version here. Rebuild editable metadata when it changes.
+cache-keys = [{ file = "pyproject.toml" }, { file = "jacked/__init__.py" }]
