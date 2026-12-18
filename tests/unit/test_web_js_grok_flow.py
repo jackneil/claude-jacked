@@ -45,18 +45,19 @@ def test_an_imported_grok_account_is_announced_and_rendered(tmp_path):
         return { provider: 'grok', imported: true, email: 'g@x.com' };
     }""")
     assert result["posts"] == ["/api/auth/accounts/add?provider=grok"]
-    assert result["toasts"] == [{"msg": "Added Grok account g@x.com", "type": "success"}]
+    assert result["toasts"] == [{"msg": "Connected Grok account g@x.com", "type": "success"}]
     assert result["refreshCalls"] == 1
     assert result["guard"] is False
 
 
 @needs_node
 def test_a_profile_sign_in_shows_the_server_message(tmp_path):
-    result = _run_grok(tmp_path, "await startAddGrokFlow();", """async (path) => {
+    result = _run_grok(tmp_path, "await startAddGrokFlow({newLogin: true});", """async (path) => {
         calls.post.push(path);
         return { profile_login: true, needs_login: true, provider: 'grok',
                  message: 'The Grok sign-in opened. jacked adds the account when the sign-in is done.' };
     }""")
+    assert result["posts"] == ["/api/auth/accounts/add?provider=grok&new_login=true"]
     assert "jacked adds the account when the sign-in is done." in result["text"]
     assert result["refreshCalls"] == 0
     assert result["guard"] is False

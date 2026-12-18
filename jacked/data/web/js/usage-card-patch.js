@@ -275,7 +275,7 @@ function _patchCacheAge(card, merged, noUsage) {
 function _usageUpdateCardDOM(card, acctData) {
     if (!acctData || !card) return false;
     const { resolvedBinding, merged } = _mergeUsageIntoState(acctData);
-    // A provider with no usage reader (Grok) has no bars to replace: its
+    // A provider with no usage reader has no bars to replace: its
     // first children are other rows.
     const noUsage = typeof providerHasUsage === 'function' && !providerHasUsage(merged);
     let complete = _patchUsageBars(card, merged, resolvedBinding, noUsage);

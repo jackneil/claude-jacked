@@ -2555,8 +2555,8 @@ function renderOAuthBrowserCard(card) {
         'p', 'text-xs text-slate-500 mt-2 text-pretty',
         'A dedicated profile keeps each login on its own cookies, so the next '
         + 're-auth is one confirmation. Claude profiles stay under '
-        + '~/.claude/jacked-browser-profiles. A Grok sign-in gets its own '
-        + 'profile there, so one login does not replace another.'));
+        + '~/.claude/jacked-browser-profiles. Grok opens its own browser '
+        + 'and uses a separate CLI folder for each sign-in.'));
 
     select.addEventListener('change', async () => {
         const value = select.value;

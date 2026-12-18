@@ -78,7 +78,7 @@ class AccountView:
             return None
         if value is not None:
             return value
-        if self.session.state == "present" and self.plan.provider not in ("codex", "antigravity"):
+        if self.session.state == "present" and self.plan.provider not in ("codex", "antigravity", "grok"):
             return 0.0
         return None
 

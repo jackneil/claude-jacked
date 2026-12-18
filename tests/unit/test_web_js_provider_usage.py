@@ -1,11 +1,4 @@
-"""Usage text names the account's provider, and Grok shows no usage windows.
-
-usage.js used to call every non-Codex provider "Anthropic" (an unreported
-window) or "The provider" (a usage block), so a Grok row named the wrong
-company. jacked has no Grok usage reader, so a Grok card showed two empty
-bars that read as 0% used. Evals provider.js, usage.js (with usage-windows.js) and
-panel.js under node. Skipped when node is not on PATH.
-"""
+"""Provider-specific usage text, weekly readings and refresh controls."""
 import json
 import shutil
 import subprocess
@@ -78,9 +71,8 @@ const a = {json.dumps(acct)};
 out({{reason: windowReason(a, 'five_hour'), block: usageBlockText(a), has: providerHasUsage(a)}});
 """)
     assert r["block"]["title"].startswith(f"Limit reached. {name} blocks new requests")
-    assert r["has"] is (provider != "grok")
-    if provider != "grok":
-        assert r["reason"]["hint"] == f"{name} does not report this limit for this account."
+    assert r["has"] is True
+    assert r["reason"]["hint"] == f"{name} does not report this limit for this account."
 
 
 def test_the_name_has_a_fallback_without_provider_js(tmp_path):
@@ -89,19 +81,18 @@ def test_the_name_has_a_fallback_without_provider_js(tmp_path):
 
 
 @pytest.mark.parametrize("provider, has", [
-    (None, True), ("claude", True), ("codex", True), ("antigravity", True), ("grok", False), ("GROK", False),
+    (None, True), ("claude", True), ("codex", True), ("antigravity", True), ("grok", True), ("GROK", True), ("unknown", False),
 ])
 def test_only_providers_with_a_usage_reader_have_usage(tmp_path, provider, has):
     r = _run(tmp_path, [USAGE_JS], f"out(providerHasUsage({json.dumps({'provider': provider})}));")
     assert r is has
 
 
-def test_a_grok_panel_row_has_no_usage_bars(tmp_path):
+def test_a_grok_panel_row_shows_the_weekly_reading(tmp_path):
     html = _run(tmp_path, [PROVIDER_JS, USAGE_JS, GROUPING_JS, PANEL_JS], f"""
-out(orgBarsHtml({json.dumps(_acct('grok'))}));
+out(orgBarsHtml({json.dumps(_acct('grok', cached_usage_7d=7))}));
 """)
-    assert "data-no-usage" in html and "No usage data" in html
-    assert "usage-bar" not in html and "%" not in html
+    assert "data-no-usage" not in html and "7%" in html and "5h" not in html
 
 
 def test_a_claude_panel_row_keeps_its_bars(tmp_path):
@@ -111,17 +102,7 @@ out(orgBarsHtml({json.dumps(_acct('claude', cached_usage_5h=40, cached_usage_7d=
     assert "data-no-usage" not in html and "40%" in html
 
 
-def test_the_card_note_names_grok_and_has_no_em_dash(tmp_path):
-    html = _run(tmp_path, [PROVIDER_JS, USAGE_JS], f"""
-out(renderNoUsageNote({json.dumps(_acct('grok'))}) + '|' + renderNoUsageNote({json.dumps(_acct('codex'))}));
-""")
-    note, codex = html.split("|")
-    assert "jacked cannot read the usage limits of Grok accounts." in note
-    assert codex == ""
-    assert "—" not in note
-
-
-def test_the_account_card_hides_bars_and_refresh_for_grok():
+def test_the_account_card_checks_provider_support_for_bars_and_refresh():
     """accounts.js reads providerHasUsage before it renders the bars, the
     usage age and the refresh control (a source check: the card renderer
     needs a full DOM harness)."""

@@ -40,6 +40,17 @@ def home(tmp_path, monkeypatch):
     return h
 
 
+@pytest.fixture(autouse=True)
+def initial_reads(monkeypatch):
+    """Keep fake CLI logins local, including async completion callbacks."""
+    reads = []
+    monkeypatch.setattr("jacked.api.antigravity_accounts.schedule_initial_usage_fetch",
+                        lambda app, db, aid: reads.append(aid))
+    monkeypatch.setattr("jacked.api.antigravity_accounts.schedule_initial_usage_fetch_threadsafe",
+                        lambda app, db, aid, loop: reads.append(aid))
+    return reads
+
+
 @pytest.fixture
 def client(db):
     app = FastAPI()
@@ -91,8 +102,22 @@ def test_add_imports_the_signed_in_grok_login(client, db, home, logins):
     assert logins == []
 
 
-def test_add_without_a_login_opens_the_sign_in_in_a_pending_profile(client, db, home, logins):
-    resp = client.post("/api/auth/accounts/add?provider=grok")
+def test_import_only_connects_the_live_cli_and_refreshes_usage(client, db, home, logins, initial_reads):
+    path = "/api/auth/accounts/add?provider=grok"
+    missing = client.post(path)
+    assert missing.status_code == 400
+    assert "Sign in to a new account" in missing.json()["error"]["message"]
+    _write(home / "auth.json", _auth("a@x.com", "user-a"))
+    aid = client.post(path).json()["account_id"]
+    before = (home / "auth.json").read_bytes()
+    assert client.post(path).json()["account_id"] == aid
+    assert (home / "auth.json").read_bytes() == before
+    assert len(db.list_accounts()) == 1 and initial_reads == [aid, aid]
+    assert logins == []
+
+
+def test_new_login_opens_the_sign_in_in_a_pending_profile(client, db, home, logins, initial_reads):
+    resp = client.post("/api/auth/accounts/add?provider=grok&new_login=true")
     assert resp.status_code == 200
     body = resp.json()
     assert body["profile_login"] is True and body["needs_login"] is True
@@ -105,13 +130,14 @@ def test_add_without_a_login_opens_the_sign_in_in_a_pending_profile(client, db, 
     live = json.loads((home / "auth.json").read_text())
     assert live["https://auth.x.ai::client"]["email"] == "n@x.com"
     assert db.get_active_account_id("grok") == rows[0]["id"]
+    assert initial_reads == [rows[0]["id"]]
 
 
 def test_add_of_a_second_account_keeps_the_live_login(client, db, home, logins):
     _write(home / "auth.json", _auth("a@x.com", "user-a", token="live-a"))
     a = import_grok_account(db, home=home, make_active=True)
 
-    resp = client.post("/api/auth/accounts/add?provider=grok")
+    resp = client.post("/api/auth/accounts/add?provider=grok&new_login=true")
     assert resp.status_code == 200 and resp.json()["needs_login"] is True
     logins.finish(data=_auth("b@x.com", "user-b", token="b"))
 
@@ -142,7 +168,7 @@ def _pushed_result(db, logins, data):
     app.state.db = db
     app.state.ws_registry = _Registry()
     with TestClient(app) as local:
-        assert local.post("/api/auth/accounts/add?provider=grok").status_code == 200
+        assert local.post("/api/auth/accounts/add?provider=grok&new_login=true").status_code == 200
         logins.finish(data=data)
         assert arrived.wait(timeout=10)
     assert sent[0][0] == "provider_login_finished"
@@ -173,7 +199,7 @@ def test_a_storage_failure_after_the_sign_in_is_pushed_to_the_dashboard(
 
 @pytest.mark.parametrize("outcome", ["failed", "timed_out", "no_browser"])
 def test_a_sign_in_that_did_not_finish_changes_no_account(client, db, home, logins, outcome):
-    assert client.post("/api/auth/accounts/add?provider=grok").status_code == 200
+    assert client.post("/api/auth/accounts/add?provider=grok&new_login=true").status_code == 200
     env, _args = logins.finish(outcome, data=_auth("n@x.com", "user-n"))
     assert [r for r in db.list_accounts() if r["provider"] == "grok"] == []
     assert not (home / "auth.json").exists()
@@ -187,7 +213,7 @@ def test_a_second_sign_in_while_one_runs_is_a_409(client, home, monkeypatch):
         raise LoginInProgressError("A Grok sign-in is already open.")
 
     monkeypatch.setattr("jacked.web.external_login.start_provider_login", _busy)
-    resp = client.post("/api/auth/accounts/add?provider=grok")
+    resp = client.post("/api/auth/accounts/add?provider=grok&new_login=true")
     assert resp.status_code == 409
     assert resp.json()["error"]["code"] == "GROK_LOGIN_IN_PROGRESS"
 
@@ -361,9 +387,9 @@ def test_delete_removes_the_slot_under_the_switch_lock(db, home, tmp_path, monke
 def test_each_dashboard_sign_in_gets_its_own_private_home(client, db, home, logins):
     """The result of one sign-in is stored from its own home, so the cleanup
     of one sign-in never removes the login of another."""
-    assert client.post("/api/auth/accounts/add?provider=grok").status_code == 200
+    assert client.post("/api/auth/accounts/add?provider=grok&new_login=true").status_code == 200
     first_prepare, first_exit = logins.hooks[-1]
-    assert client.post("/api/auth/accounts/add?provider=grok").status_code == 200
+    assert client.post("/api/auth/accounts/add?provider=grok&new_login=true").status_code == 200
     second_prepare, _second_exit = logins.hooks[-1]
     env1, _ = first_prepare()
     env2, _ = second_prepare()

@@ -6,7 +6,7 @@ import asyncio
 from functools import lru_cache
 from typing import Any
 
-from jacked.providers import ANTIGRAVITY, CODEX, provider_of
+from jacked.providers import ANTIGRAVITY, CODEX, GROK, provider_of
 
 
 @lru_cache(maxsize=1)
@@ -50,14 +50,37 @@ async def fetch_non_claude_usage(
             return {"_cached": True}
         return await fetch_antigravity_usage(account_id, db, state=state)
 
-    # Grok has no usage reader; return cached marker.
+    if provider == GROK and allow_refresh:
+        from jacked.grok.usage import fetch_grok_usage
+
+        return await fetch_grok_usage(account, db)
+
     return {"_cached": True}
+
+
+def usage_validation_status(row: dict) -> str:
+    """An existing CLI file alone cannot contradict an explicit 401."""
+    if row.get("last_error") and provider_of(row) in (CODEX, GROK):
+        from jacked.codex.usage_rpc import REAUTH as codex_reauth
+        from jacked.grok.usage import REAUTH as grok_reauth
+
+        if row["last_error"] == {CODEX: codex_reauth, GROK: grok_reauth}[provider_of(row)]:
+            return "invalid"
+    return row.get("validation_status", "unknown")
 
 
 def provider_usage_failed_message(account: dict[str, Any] | None) -> str:
     """Human-readable error when live usage refresh returns None."""
     provider = provider_of(account) if account else "claude"
+    if provider == GROK:
+        from jacked.grok.usage import REAUTH, UNAVAILABLE
+
+        return REAUTH if account.get("last_error") == REAUTH else UNAVAILABLE
     if provider == CODEX:
+        from jacked.codex.usage_rpc import REAUTH
+
+        if account.get("last_error") == REAUTH:
+            return REAUTH
         return "Failed to read Codex usage. Make sure `codex` is installed and signed in."
     if provider == ANTIGRAVITY:
         return "Failed to read Antigravity usage. Make sure `agy` is installed and signed in."

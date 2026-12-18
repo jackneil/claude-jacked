@@ -301,7 +301,7 @@ function renderAccountMenu(acct) {
         hasCustomLabel ? 'Rename' : 'Add label',
     );
 
-    const cliReauthTitles = { codex: 'Sign in to this Codex account again, in its browser profile.', grok: 'Sign in to this Grok account again, in its browser profile.', antigravity: 'Sign in to this Antigravity Google account again.' };
+    const cliReauthTitles = { codex: 'Sign in to this Codex account again, in its browser profile.', grok: 'Sign in to this Grok account again.', antigravity: 'Sign in to this Antigravity Google account again.' };
     if (cliReauthTitles[provider]) {
         items += renderAccountMenuItem(`btn-reauth-${provider}`, `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="${cliReauthTitles[provider]}"`, 'reauth', 'Re-auth');
     }
@@ -423,7 +423,7 @@ function renderAccountCard(acct, idx, total) {
 
     // Usage bars: the window key reads the plan's window state and length
     // (acct.windows), so a plan with no 5-hour window reads "none".
-    // A provider with no usage reader (Grok) gets one line in place of the
+    // A provider with no usage reader gets one line in place of the
     // bars, and no usage age or refresh control.
     const hasUsage = typeof providerHasUsage !== 'function' || providerHasUsage(acct);
     const planLabelHtml = renderPlanLabel(acct);
@@ -448,7 +448,7 @@ function renderAccountCard(acct, idx, total) {
 
     // Error display
     let errorHtml = '';
-    if (acct.last_error && (acct.validation_status === 'invalid' || acct.consecutive_failures > 0)) {
+    if (acct.last_error && (acct.provider === 'grok' || acct.validation_status === 'invalid' || acct.consecutive_failures > 0)) {
         errorHtml = `<div class="text-xs text-red-400 mt-2">${escapeHtml(acct.last_error)}</div>`;
     }
 

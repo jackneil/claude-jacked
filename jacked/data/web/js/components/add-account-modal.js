@@ -28,7 +28,7 @@ async function _confirmAddAccount() {
                 <div class="space-y-1.5">
                     <div><b>Claude</b>: opens browser tabs to authorize (usage + Claude Code tokens).</div>
                     <div><b>Codex</b>: imports your signed-in Codex account or signs into a new account in an isolated profile.</div>
-                    <div><b>Grok</b>: imports or opens Grok sign-in in a browser profile.</div>
+                    <div><b>Grok</b>: imports the current CLI login without opening a browser, or starts a new sign-in.</div>
                     <div><b>Antigravity</b>: imports or opens Google sign-in for Gemini Antigravity (<code>agy</code>).</div>
                 </div>
                 <div id="add-acct-cli-mode" class="hidden rounded-lg border border-slate-700 bg-slate-900/60 p-3 space-y-2">
@@ -37,14 +37,14 @@ async function _confirmAddAccount() {
                         <input type="radio" name="jacked-add-mode" value="new_login" class="mt-0.5">
                         <span>
                             <span class="block font-medium text-slate-200">Sign in to a new account</span>
-                            <span class="block text-xs text-slate-400">Opens a fresh browser profile. Your active CLI login stays untouched.</span>
+                            <span class="block text-xs text-slate-400">Opens a separate sign-in. Your active CLI login stays untouched.</span>
                         </span>
                     </label>
                     <label class="flex items-start gap-2 cursor-pointer">
                         <input type="radio" name="jacked-add-mode" value="import" class="mt-0.5">
                         <span>
                             <span class="block font-medium text-slate-200">Import current CLI login</span>
-                            <span class="block text-xs text-slate-400">Adds the account currently signed in on this computer.</span>
+                            <span class="block text-xs text-slate-400">Connects the account signed in on the computer running jacked.</span>
                         </span>
                     </label>
                 </div>

@@ -182,46 +182,35 @@ def ws_notifier(app) -> Optional[Callable[[str, dict], None]]:
     return _notify
 
 
-async def add_grok(db, remote: bool, notify=None, new_login: bool = False):
-    """Import a terminal Grok login, or open a sign-in for a new Grok account.
-
-    A usable live login that matches no stored account came from a terminal
-    ``grok login``. It is imported and is the active Grok account. Else the
-    sign-in runs in an isolated home, so the live login stays. The sign-in
-    runs the Grok CLI and a browser on the computer that runs jacked, so a
-    remote dashboard (``remote``) gets the terminal step. When ``new_login``
-    is True, live import is skipped so the user can add another account.
-    """
-    from jacked.grok.accounts import GrokAccountError, import_grok_account, live_login_owner
-    from jacked.web.pending_profile import adopt_pending_profile, pending_login_account
+async def add_grok(db, remote: bool, notify=None, new_login: bool = False, *, app=None):
+    """Import is idempotent. Only explicit new sign-ins can start a browser."""
+    from jacked.api.antigravity_accounts import schedule_initial_usage_fetch
+    from jacked.grok.accounts import GrokAccountError, import_grok_account
+    from jacked.web.pending_profile import pending_login_account
 
     if not new_login:
-        signed_in, owner = await asyncio.to_thread(live_login_owner, db)
-        if signed_in and owner is None:
-            try:
-                acct = await asyncio.to_thread(import_grok_account, db, make_active=True)
-            except GrokAccountError as exc:
-                return grok_login_required(f"{exc.public_message} {_GROK_LOGIN_ON_HOST}")
-            await asyncio.to_thread(adopt_pending_profile, GROK, acct.get("email") or "")
-            return {
-                "provider": GROK,
-                "imported": True,
-                "account_id": acct["id"],
-                "email": acct["email"],
-            }
+        try:
+            acct = await asyncio.to_thread(import_grok_account, db, make_active=True)
+        except GrokAccountError as exc:
+            hint = _GROK_LOGIN_ON_HOST if remote else "Choose Sign in to a new account to open Grok."
+            return grok_login_required(f"{exc.public_message} {hint}")
+        schedule_initial_usage_fetch(app, db, acct["id"])
+        return {
+            "provider": GROK,
+            "imported": True,
+            "account_id": acct["id"],
+            "email": acct["email"],
+        }
     if remote:
-        logger.info("Grok add from a remote dashboard: no new login to import")
-        return grok_login_required(
-            f"jacked found no new Grok login to import. {_GROK_LOGIN_ON_HOST}"
-        )
-    started = await _start_grok_login(db, pending_login_account(GROK), None, notify)
+        return grok_login_required(_GROK_LOGIN_ON_HOST)
+    started = await _start_grok_login(db, pending_login_account(GROK), None, notify, app=app)
     if isinstance(started, JSONResponse):
         return started
     started["needs_login"] = True
     return started
 
 
-async def _start_grok_login(db, account: dict, target_id: Optional[int], notify):
+async def _start_grok_login(db, account: dict, target_id: Optional[int], notify, *, app=None):
     """Start ``grok login`` in an isolated home for ``account``.
 
     When the CLI exits, the login is stored for ``target_id`` (a re-auth) or
@@ -229,6 +218,7 @@ async def _start_grok_login(db, account: dict, target_id: Optional[int], notify)
     to the dashboard. A start failure is a 400. A sign-in that still runs is
     a 409.
     """
+    from jacked.api.antigravity_accounts import schedule_initial_usage_fetch_threadsafe
     from jacked.grok.login_import import finish_login, new_login_name, prepare_login_env
     from jacked.web.external_login import (
         LoginInProgressError,
@@ -239,9 +229,12 @@ async def _start_grok_login(db, account: dict, target_id: Optional[int], notify)
     # This sign-in's own private home: the cleanup of another sign-in never
     # removes it.
     name = new_login_name()
+    loop = asyncio.get_running_loop()
 
     def _on_exit(outcome: str) -> None:
         payload = finish_login(db, outcome, target_id=target_id, name=name)
+        if payload.get("ok") and payload.get("account_id"):
+            schedule_initial_usage_fetch_threadsafe(app, db, payload["account_id"], loop)
         if notify is not None:
             notify("provider_login_finished", payload)
 
@@ -256,7 +249,7 @@ async def _start_grok_login(db, account: dict, target_id: Optional[int], notify)
         return grok_login_required(f"{exc.public_message} {_GROK_LOGIN_ON_HOST}")
 
 
-async def reauth_grok(db, account: dict, remote: bool, notify=None):
+async def reauth_grok(db, account: dict, remote: bool, notify=None, *, app=None):
     """Open the Grok sign-in for ``account`` in its browser profile.
 
     The sign-in runs in an isolated home, so it never replaces the live login
@@ -265,7 +258,7 @@ async def reauth_grok(db, account: dict, remote: bool, notify=None):
     """
     if remote:
         return grok_login_required(_GROK_LOGIN_ON_HOST)
-    return await _start_grok_login(db, account, account["id"], notify)
+    return await _start_grok_login(db, account, account["id"], notify, app=app)
 
 
 def no_browser_reauth(account: dict) -> JSONResponse:

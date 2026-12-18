@@ -236,7 +236,7 @@ async def add_provider_account(
         )
     if provider == GROK:
         return await provider_accounts.add_grok(
-            db, remote, notify, new_login=new_login
+            db, remote, notify, new_login=new_login, app=app
         )
     return await add_antigravity(
         db, remote, notify, app=app, new_login=new_login
@@ -254,6 +254,6 @@ async def reauth_non_claude(account: dict, db, request, remote: bool):
         if provider == CODEX:
             return await provider_accounts.reauth_codex(db, account, remote, notify, app=app)
         if provider == GROK:
-            return await provider_accounts.reauth_grok(db, account, remote, notify)
+            return await provider_accounts.reauth_grok(db, account, remote, notify, app=app)
         return await reauth_antigravity(db, account, remote, notify, app=app)
     return provider_accounts.no_browser_reauth(account)
