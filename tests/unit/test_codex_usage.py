@@ -673,7 +673,9 @@ def saved_logins(db, tmp_path, monkeypatch):
     slot = codex_account_home(saved["id"], root)
     slot.mkdir(parents=True)
     for home, row in ((root, live), (slot, saved)):
-        (home / "auth.json").write_text(json.dumps(_root_auth("W", row["email"])))
+        auth = _root_auth("W", row["email"])
+        auth["tokens"]["refresh_token"] = f"refresh-{row['id']}"
+        (home / "auth.json").write_text(json.dumps(auth))
         (home / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
     db.set_active_account_id(live["id"], provider="codex")
     return live["id"], saved["id"], root, slot
@@ -1088,3 +1090,50 @@ def test_an_unreadable_used_percent_warns_once_without_its_value(caplog):
     assert "five_hour" in ours[0].getMessage() and "str" in ours[0].getMessage()
     assert "the cache keeps the last reading and reset" in ours[0].getMessage()
     assert all("Infinity" not in r.getMessage() for r in ours)
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_saved_401_renews_once_in_place_or_explains_reauth(db, saved_logins, monkeypatch, recovered):
+    """A 401 inside -32603 is recoverable. The body may contain a credential."""
+    from jacked.api.routes.auth import _account_to_response
+    from jacked.codex import usage_rpc
+    from jacked.web.auth import fetch_usage
+
+    live, saved, root, slot = saved_logins
+    before = (root / "auth.json").read_bytes()
+    sent = []
+
+    async def fake_send(proc, msg):
+        sent.append(msg)
+        if "id" not in msg:
+            return
+        mid = msg["id"]
+        reply = {"id": mid, "result": {}}
+        if mid == 2:
+            reply["error"] = {"code": -32603, "message": "HTTP 401 Unauthorized body sensitive"}
+        if mid == 3:
+            assert msg["params"] == {"refreshToken": True}
+            reply["result"] = {"account": {"type": "chatgpt"} if recovered else None}
+        if mid == 4:
+            reply["result"] = RECORDED_RESULT
+        proc.stdout.feed_data((json.dumps(reply) + "\n").encode())
+
+    async def fake_read(*, home, renew_saved, **kwargs):
+        from types import SimpleNamespace
+
+        assert (root / ".jacked-codex-swap.lock").is_dir()
+        return await usage_rpc.drive(SimpleNamespace(stdout=asyncio.StreamReader()), "1", renew_saved)
+
+    monkeypatch.setattr(usage_rpc, "_send", fake_send)
+    monkeypatch.setattr(cu, "read_codex_rate_limits", fake_read)
+    state = {}
+    result = asyncio.run(cu.fetch_codex_usage(saved, db, state=state))
+    if recovered:
+        assert result == RECORDED_RESULT and db.get_account(saved)["last_error"] is None
+        assert sent[-1]["method"] == "account/rateLimits/read"
+    else:
+        assert result is None and db.get_account(saved)["last_error"] == usage_rpc.REAUTH
+        assert _account_to_response(db.get_account(saved)).validation_status == "invalid"
+        assert asyncio.run(cu.fetch_codex_usage(saved, db, state=state)) is None
+    assert asyncio.run(fetch_usage(live, db, manual=True)) is None
+    assert [m["method"] for m in sent].count("account/read") == 1
+    assert (root / "auth.json").read_bytes() == before

@@ -1,14 +1,9 @@
-"""Start a provider CLI sign-in so the IdP session lands in the account's profile.
+"""Start an isolated provider CLI sign-in and drain its output.
 
-Claude re-auth opens an authorize URL that jacked built, in the account
-profile. A provider CLI (Grok) builds its own sign-in URL. jacked runs that
-CLI with ``login --device-auth``, reads the first https URL that the CLI
-prints, and opens it in the account's browser profile. The profile keeps
-the IdP session, so the next re-auth is one confirmation.
-
-On macOS and Linux, jacked also points ``$BROWSER`` at its profile opener,
-for a CLI that opens a browser by itself. Windows has no ``sh``, so there
-the URL watcher is the only path.
+Grok opens its device link itself. Where available the BROWSER helper
+directs that launch into the account profile. The watcher only takes over
+if Grok reports that it could not open a browser. Other providers use
+the watcher to open the URL and relay separate device codes.
 
 The device URL can carry the one-time user code. It is never logged.
 
@@ -17,9 +12,6 @@ blocks on a full pipe. When the CLI exits, the watcher reports the outcome to
 the caller, which imports the new login. A login that runs longer than the
 device code lives is stopped.
 
-Only Grok is wired to this today. Codex prints its one-time code apart from
-the URL, and the dashboard does not show that code yet, so Codex keeps the
-terminal ``codex login`` flow.
 """
 
 from __future__ import annotations
@@ -168,6 +160,7 @@ def _watch_for_url(
     from jacked.web.browser_launch import open_auth_url
 
     opened = False
+    cli_opens = account.get("provider") == "grok"
     opened_url: Optional[str] = None
     code_sent = False
     usable = True
@@ -192,12 +185,13 @@ def _watch_for_url(
                                 type(exc).__name__,
                             )
                 continue
-            url = _first_url(line)
-            if url is None:
+            if cli_opens and "could not open browser automatically" in line.lower():
+                cli_opens = False
+            opened_url = opened_url or _first_url(line)
+            if not opened_url or cli_opens:
                 continue
             opened = True
-            opened_url = url
-            result = open_auth_url(url, account, db)
+            result = open_auth_url(opened_url, account, db)
             if getattr(result, "mode", None) == "manual":
                 # Nobody can see the URL, so the sign-in cannot finish.
                 usable = False
@@ -337,6 +331,10 @@ def start_provider_login(
         if prepare is not None:
             extra_env, extra_args = prepare()
             run_env.update(extra_env)
+        if provider_name == "grok":
+            # GROK_AUTH_PATH overrides the isolated GROK_HOME on newer builds.
+            run_env.pop("GROK_AUTH_PATH", None)
+            run_env.pop("XAI_API_KEY", None)
         opener = _write_opener(profile_dir)
         if opener is not None:
             run_env["BROWSER"] = str(opener)
@@ -400,6 +398,11 @@ def start_provider_login(
             "sign-in is done."
         ),
     }
+    if provider_name == "grok":
+        result["message"] = (
+            "Finish signing in through Grok in your browser. "
+            "jacked will connect the account automatically."
+        )
     if captured_code["url"]:
         result["verification_url"] = captured_code["url"]
     if captured_code["code"]:

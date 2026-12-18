@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .credentials import detect_codex_account
-from .switching import codex_account_home, find_codex_account_id
+from .switching import _read_json, _refresh_token_of, codex_account_home, find_codex_account_id
 
 
 def usage_home(db, account_id: int, root: Path, *, explicit: bool) -> Path | None:
@@ -35,3 +35,31 @@ def slot_matches(db, account_id: int, slot: Path) -> bool:
     if not saved.swappable or not identity or not identity.email:
         return False
     return find_codex_account_id(db, identity) == account_id
+
+
+def renewal_guard(db, account_id, root: Path, selected: Path, state):
+    """Allow one recovery per saved credential, never rotate the live file.
+
+    Called off the event loop, inside the same swap lock as the initial
+    read. A switch or an external login can change which file is safe.
+    """
+    if selected == root:
+        return None
+
+    def authorize():
+        if usage_home(db, account_id, root, explicit=False) != selected:
+            return False
+        try:
+            stamp = (selected / "auth.json").stat().st_mtime_ns
+        except OSError:
+            return False
+        refresh = _refresh_token_of(_read_json(selected / "auth.json") or {})
+        if not refresh or refresh == _refresh_token_of(_read_json(root / "auth.json") or {}):
+            return False
+        if state is not None:
+            if state.get("codex_renewal_attempt") == stamp:
+                return False
+            state["codex_renewal_attempt"] = stamp
+        return True
+
+    return authorize

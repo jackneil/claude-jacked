@@ -2220,10 +2220,10 @@ async def all_accounts_refresh_loop(app):
             for acct in accounts:
                 if acct.get("id") == active_id:
                     continue  # covered (more often) by active_account_poll_loop
-                is_cli_usage = (acct.get("provider") or "claude") in ("codex", "antigravity")
+                is_cli_usage = (acct.get("provider") or "claude") in ("codex", "antigravity", "grok")
                 # Claude accounts fetch usage with the token the shared chooser
-                # picks (a live CC token, else the primary token). Codex and Antigravity
-                # usage come from their CLIs (no Claude token), so they must NOT be
+                # picks (a live CC token, else the primary token). CLI accounts have
+                # their own usage readers and no Claude token, so they must not be
                 # skipped here.
                 choice = None if is_cli_usage else choose_usage_token(acct)
                 if not is_cli_usage and choice is None:

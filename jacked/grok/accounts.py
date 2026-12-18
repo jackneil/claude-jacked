@@ -319,16 +319,33 @@ def import_grok_account(
     The refresh token is not copied into the database.
     """
     root = home if home is not None else grok_home()
-    live_path = root / "auth.json"
-    data = _read_json(live_path)
+    with _switch_lock(root):
+        return _import_live(db, root, make_active)
+
+
+def _import_live(db, root: Path, make_active: bool) -> dict:
+    data = _read_json(root / "auth.json")
     email = identity_email(data)
     if data is None or not email:
-        raise GrokAccountError(
-            "No Grok login found. Re-auth to sign in. jacked opens that login "
-            "in this account's browser profile."
-        )
+        raise GrokAccountError("No signed-in Grok CLI account was found on this computer.")
     if not usable_login(data):
         raise GrokAccountError("Grok auth.json has no usable login. Re-auth this account.")
+
+    existing = _matching_row(db, data)
+    if existing:
+        stored_id = existing.get("organization_uuid")
+        if stored_id and _user_id(data) and stored_id != _user_id(data):
+            raise GrokAccountError("This Grok login has a different user ID. Check the account.")
+        path = slot_auth_path(existing["id"], root)
+        slot = _read_json(path)
+        if _slot_is_newer(slot, data):
+            raise GrokAccountError("The saved Grok login is newer. Use that account or Re-auth.")
+        if existing.get("is_active"):
+            if slot != data:
+                _atomic_write(path, data)
+            if make_active:
+                db.set_active_account_id(existing["id"], provider="grok")
+            return existing
 
     account = db.create_account(
         email=email,

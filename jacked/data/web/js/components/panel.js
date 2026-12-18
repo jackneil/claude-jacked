@@ -96,7 +96,7 @@ function formatCountdown(nextAt) {
  * payload get just the two window bars. The window key reads the plan's window
  * state and length (org.windows): a plan with no 5-hour window reads "none". */
 function orgBarsHtml(org) {
-    // A provider with no usage reader (Grok): one line, no empty bars.
+    // A provider with no usage reader: one line, no empty bars.
     if (typeof providerHasUsage === 'function' && !providerHasUsage(org)) {
         return renderNoUsageNote(org, true);
     }

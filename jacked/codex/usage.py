@@ -25,7 +25,6 @@ file (null since gpt-5.4) — it's the supported RPC.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import math
 import time
@@ -33,22 +32,19 @@ from pathlib import Path
 from typing import Mapping, Optional
 
 from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
-from jacked.public_errors import PublicError, describe
+from jacked.public_errors import describe
 from jacked.service.menubar_summary import _epoch_to_iso
 from jacked.service.pill_text import percent_reading
 from jacked.winproc import NO_WINDOW
 
 from .credentials import codex_home
+from .usage_rpc import CodexUsageError, drive, _read_result as _read_result
 
 logger = logging.getLogger(__name__)
 
 # Whole handshake + read budget: a read takes ~1-2s, this caps a hung app-server.
 # Kept tight: fetch_codex_usage holds the swap lock that a user swap waits on.
 _APP_SERVER_TIMEOUT = 12.0
-
-
-class CodexUsageError(PublicError):
-    """The codex app-server call failed. The message is written for the user."""
 
 
 # A window under a day (24 * 60 minutes) is the "short" (5h-style) window;
@@ -215,62 +211,6 @@ def normalize_rate_limits(result: Mapping) -> dict:
     }
 
 
-async def _send(proc: asyncio.subprocess.Process, obj: dict) -> None:
-    assert proc.stdin is not None
-    proc.stdin.write((json.dumps(obj) + "\n").encode())
-    await proc.stdin.drain()
-
-
-async def _read_result(proc: asyncio.subprocess.Process, want_id: int) -> dict:
-    """Read newline-delimited JSON-RPC until the message with ``id == want_id``.
-
-    Skips notifications. Raises ``CodexUsageError`` on an error or an early EOF.
-    """
-    assert proc.stdout is not None
-    while True:
-        line = await proc.stdout.readline()
-        if not line:
-            raise CodexUsageError("codex app-server closed the stream unexpectedly")
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            continue  # tolerate non-JSON log lines
-        if msg.get("id") != want_id:
-            continue  # a notification or a different request's reply
-        if error := msg.get("error"):  # values-free: its message can echo an HTTP body
-            code = error.get("code") if isinstance(error, dict) else None
-            raise CodexUsageError(f"codex app-server returned JSON-RPC error {code}")
-        return msg.get("result") or {}
-
-
-async def _drive(proc: asyncio.subprocess.Process, client_version: str) -> dict:
-    await _send(
-        proc,
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "clientInfo": {
-                    "name": "jacked",
-                    "title": "jacked",
-                    "version": client_version,
-                }
-            },
-        },
-    )
-    await _read_result(proc, 1)
-    await _send(proc, {"jsonrpc": "2.0", "method": "initialized", "params": {}})
-    await _send(
-        proc,
-        {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}},
-    )
-    return await _read_result(proc, 2)
-
-
 def _client_version() -> str:
     try:
         from jacked import __version__
@@ -285,6 +225,7 @@ async def read_codex_rate_limits(
     env: Optional[Mapping[str, str]] = None,
     timeout: float = _APP_SERVER_TIMEOUT,
     codex_bin: Optional[str] = None,
+    renew_saved=None,
 ) -> dict:
     """Drive ``codex app-server`` and return the raw ``rateLimits`` result.
 
@@ -317,7 +258,7 @@ async def read_codex_rate_limits(
         raise CodexUsageError(f"failed to start codex app-server: {describe(exc)}") from exc
 
     try:
-        return await asyncio.wait_for(_drive(proc, _client_version()), timeout=timeout)
+        return await asyncio.wait_for(drive(proc, _client_version(), renew_saved), timeout=timeout)
     except asyncio.TimeoutError as exc:
         raise CodexUsageError("codex app-server timed out") from exc
     finally:
@@ -373,7 +314,7 @@ async def fetch_codex_usage(
 ) -> Optional[dict]:
     """Read and cache one login under the shared lock, or keep cache on contention."""
     from .switching import _codex_swap_lock_off_loop
-    from .usage_home import slot_matches, usage_home
+    from .usage_home import renewal_guard, slot_matches, usage_home
 
     lock_base = home if home is not None else codex_home(env)
     async with _codex_swap_lock_off_loop(lock_base, retries=1) as locked:
@@ -388,7 +329,8 @@ async def fetch_codex_usage(
             return {"_cached": True}
         try:
             result = await read_codex_rate_limits(
-                home=selected, env=env, codex_bin=codex_bin
+                home=selected, env=env, codex_bin=codex_bin,
+                renew_saved=renewal_guard(db, account_id, lock_base, selected, state),
             )
             # A separately launched Codex can change the slot without our lock.
             if selected != lock_base and not await asyncio.to_thread(

@@ -3104,6 +3104,7 @@ def test_all_accounts_loop_polls_codex_not_just_cc_accounts(monkeypatch):
         {"id": 1, "provider": "claude", "cc_access_token": "cc-1"},  # polled
         {"id": 2, "provider": "claude", "cc_access_token": None},  # skipped
         {"id": 3, "provider": "codex", "cc_access_token": None},  # NOW polled
+        {"id": 4, "provider": "grok", "cc_access_token": None},
     ]
     fake_db = types.SimpleNamespace(list_accounts=lambda **k: accounts)
     app = types.SimpleNamespace(
@@ -3136,6 +3137,7 @@ def test_all_accounts_loop_polls_codex_not_just_cc_accounts(monkeypatch):
     assert 2 not in fetched  # claude without CC token → skipped
     assert 3 in fetched  # codex → polled (the fix)
     assert (3, None) in calls  # codex polled with no token (app-server path)
+    assert (4, None) in calls  # Grok uses its own verified CLI login
 
 
 def test_all_accounts_loop_never_resends_a_dead_cc_token(monkeypatch):

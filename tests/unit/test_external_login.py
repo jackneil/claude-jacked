@@ -31,6 +31,7 @@ GROK_OUT = (
     "\n"
     "Waiting for authorization...\n"
 )
+GROK_FALLBACK = GROK_OUT + "(Could not open browser automatically. Open the URL above manually.)\n"
 ANTIGRAVITY_OUT = (
     "Opening browser for Google OAuth sign-in...\n"
     "https://accounts.google.com/o/oauth2/auth?client_id=test-agy&state=xyz\n"
@@ -65,15 +66,22 @@ class _Proc:
 
 @pytest.mark.parametrize("text, url", [
     (CODEX_OUT, "https://auth.openai.com/codex/device"),
-    (GROK_OUT, "https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH"),
+    (GROK_FALLBACK, "https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH"),
     (ANTIGRAVITY_OUT, "https://accounts.google.com/o/oauth2/auth?client_id=test-agy&state=xyz"),
 ])
 def test_the_watcher_opens_the_clean_url_once(text, url):
     opened = []
     with patch("jacked.web.browser_launch.open_auth_url",
                side_effect=lambda u, account, db: opened.append(u)):
-        el._watch_for_url(_Proc(text + text), {"provider": "grok"}, db=None)
+        provider = "grok" if text == GROK_FALLBACK else "codex"
+        el._watch_for_url(_Proc(text + text), {"provider": provider}, db=None)
     assert opened == [url]
+
+
+def test_grok_owns_the_browser_launch_even_when_it_prints_the_device_link():
+    with patch("jacked.web.browser_launch.open_auth_url") as opener:
+        assert el._watch_for_url(_Proc(GROK_OUT * 2), {"provider": "grok"}, None)
+    opener.assert_not_called()
 
 
 def test_the_watcher_stops_at_end_of_output_without_spinning():
@@ -96,7 +104,7 @@ def test_the_watcher_reads_every_line_after_the_url():
 
 def test_a_url_that_no_browser_can_open_stops_the_sign_in():
     """Nobody can see the URL ("manual"), so the CLI would wait for 15 minutes."""
-    proc = _Proc(GROK_OUT, code=None)
+    proc = _Proc(GROK_FALLBACK, code=None)
     with patch("jacked.web.browser_launch.open_auth_url",
                return_value=SimpleNamespace(mode="manual")):
         assert el._watch_for_url(proc, {"provider": "grok"}, db=None) is False
@@ -118,7 +126,7 @@ def _watch(proc, open_mode="profile"):
     (None, "manual", el.NO_BROWSER),
 ])
 def test_the_watcher_reports_how_the_login_ended(code, open_mode, outcome):
-    proc = _Proc(GROK_OUT, code=code)
+    proc = _Proc(GROK_FALLBACK if open_mode == "manual" else GROK_OUT, code=code)
     assert _watch(proc, open_mode) == [outcome]
     # The live slot is free again once the result is handled.
     assert "grok" not in el._live_logins

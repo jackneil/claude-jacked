@@ -1914,8 +1914,7 @@ async def fetch_usage(
     if _retry_depth == 0:
         state["last_fetched_at"] = time.time()
 
-    # Provider dispatch for CLI-backed usage readers (Codex, Antigravity)
-    # and marker-only providers (Grok). Pacing/backoff/stamping above are
+    # Dispatch provider-specific usage. Pacing/backoff/stamping above are
     # provider-agnostic; everything below is Anthropic-only.
     if not is_claude(account):
         from jacked.web.provider_usage import fetch_non_claude_usage

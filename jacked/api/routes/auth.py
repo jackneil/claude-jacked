@@ -726,7 +726,7 @@ def _build_account_usage(row: dict, view=None) -> Optional[AccountUsage]:
         row.get("cached_usage_raw"), view.plan if view is not None else None
     )
     binding = per_model.get(binding_key) if (per_model and binding_key) else None
-    cli_reported = (row.get("provider") or "claude") in ("codex", "antigravity")
+    cli_reported = (row.get("provider") or "claude") in ("codex", "antigravity", "grok")
 
     if view is not None:
         five_hour = view.five_hour_reading()
@@ -836,7 +836,7 @@ def _account_to_response(row: dict, db=None) -> AccountResponse:
         plan = PlanInfo(**view.plan_payload())
         windows = AccountWindows(**view.windows_payload())
 
-    # Build response without access_token or refresh_token (never expose)
+    from jacked.web.provider_usage import usage_validation_status
     return AccountResponse(
         id=row["id"],
         provider=row.get("provider") or "claude",
@@ -863,7 +863,7 @@ def _account_to_response(row: dict, db=None) -> AccountResponse:
         last_error_at=row.get("last_error_at"),
         consecutive_failures=row.get("consecutive_failures", 0),
         last_validated_at=row.get("last_validated_at"),
-        validation_status=row.get("validation_status", "unknown"),
+        validation_status=usage_validation_status(row),
         created_at=row.get("created_at"),
         updated_at=row.get("updated_at"),
         # CC token status (computed from DB columns, not stored)
@@ -1291,7 +1291,7 @@ async def refresh_usage(account_id: int, request: Request):
     if usage_data is None:
         from jacked.web.provider_usage import provider_usage_failed_message
 
-        msg = provider_usage_failed_message(account)
+        msg = provider_usage_failed_message(await asyncio.to_thread(db.get_account, account_id))
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content={"error": {"message": msg, "code": "USAGE_FETCH_FAILED"}},
