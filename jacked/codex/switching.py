@@ -265,49 +265,55 @@ def sync_active_slot_from_live(
     base: Optional[Path] = None,
     env: Optional[Mapping[str, str]] = None,
 ) -> bool:
-    """Copy the live auth.json into the active account's slot when Codex rotated it.
-
-    Codex refresh tokens are single-use. A normal ``codex exec`` can spend
-    the refresh token and write a new one into auth.json, so the slot is then
-    the spent copy. The swap captures the live file when it switches away,
-    but a ``codex login`` or another writer can replace the live file first.
-    This copy closes most of that window. It never calls the token endpoint.
-
-    The copy takes the swap lock without waiting: while a swap or a usage
-    poll holds it, this pass skips. It does nothing when the store is not
-    switchable (keyring), when the live file belongs to another account, or
-    when the slot already holds the same tokens. Returns True when it wrote
-    the slot.
-    """
-    active_id = db.get_active_account_id(provider="codex")
-    if not active_id:
-        return False
+    """Capture a known login even when Codex changed accounts outside jacked."""
     base = base or codex_home(env)
-    try:
-        refuse_unswitchable_store(base, env)
-    except CodexSwapError:
-        return False
     with _codex_swap_lock(base, retries=1) as locked:
         if not locked:
             return False
         try:
+            refuse_unswitchable_store(base, env)
             live = _read_live_root(base / "auth.json")
         except CodexSwapError:
             return False
-        if not live:
+        return bool(live and sync_live_login_locked(db, base, live))
+
+
+def sync_live_login_locked(db, base: Path, live: dict) -> bool:
+    """Mirror a verified file login under the swap lock. Return whether we copied.
+
+    The CLI can switch without jacked. The previous active setting is not
+    evidence of who owns the new tokens. Never auto-import a legacy match.
+    """
+    from .accounts import exact_codex_account_id
+
+    tokens = live.get("tokens")
+    if not isinstance(tokens, dict) or not live.get("auth_mode"):
+        return False
+    if not tokens.get("access_token") or not tokens.get("refresh_token"):
+        return False
+    owner = exact_codex_account_id(db, extract_identity(live))
+    if owner is None:
+        return False
+    active = db.get_active_account_id(provider="codex")
+    if owner != active:
+        row = db.get_account(owner)
+        if not row or not row["is_active"]:
             return False
-        if find_codex_account_id(db, extract_identity(live)) != active_id:
-            return False
-        slot_path = codex_slot_auth_path(active_id, base)
-        slot = _read_json(slot_path) or {}
-        same_token = _refresh_token_of(slot) == _refresh_token_of(live)
-        if same_token and slot.get("last_refresh") == live.get("last_refresh"):
-            return False
-        if not slot_copy_allowed(slot, live):
-            logger.debug("Codex slot of account %s is not older than the live login", active_id)
-            return False
-        _atomic_write_json(slot_path, live)
-    logger.info("Copied the live Codex login into the slot of account %s", active_id)
+    path = codex_slot_auth_path(owner, base)
+    slot = _read_json(path)
+    if _read_json(base / "auth.json") != live:
+        return False
+    if owner != active:
+        db.set_active_account_id(owner, provider="codex")
+        logger.info("Detected a live Codex account change to %s", owner)
+    if slot == live or (slot is None and path.exists()) or not slot_copy_allowed(slot, live):
+        return False
+    try:
+        _atomic_write_json(path, live)
+    except OSError:
+        logger.warning("Could not save the live Codex login for account %s", owner)
+        return False
+    logger.info("Copied the live Codex login into the slot of account %s", owner)
     return True
 
 
@@ -344,7 +350,6 @@ def swap_codex_account(
         logger.warning("Codex swap to account %s refused: %s", target_id, exc.reason)
         raise
 
-    db.set_active_account_id(target_id, provider="codex")
     logger.info(
         "Swapped active Codex account -> %s (outgoing=%s, captured=%s)",
         target_id, outgoing_id, captured,
@@ -425,6 +430,7 @@ def _swap_root(
                 captured = True
         # 2. Write the target field-complete into the shared root.
         _atomic_write_json(root_path, target_data)
+        db.set_active_account_id(target_id, provider="codex")
     return outgoing_id, captured
 
 

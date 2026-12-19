@@ -910,6 +910,10 @@ jacked switches a Codex account only when Codex keeps the credential in the `aut
 
 In **Add Account > Codex**, choose **Import current CLI login** to connect the account already signed in on the computer running jacked. Repeating the import updates the same email and workspace without opening a browser. Choose **Sign in to a new account** to open a separate sign-in with a device code.
 
+**Switch accounts without signing out.** In jacked, choose **Use Account** on the Codex account you want, then restart Codex to pick up the change. You can also run `jacked codex use <id>`. Signing out in Codex can revoke the session that jacked uses for that account. If that happens, choose **Re-auth** on the affected card. You can leave the current account signed in.
+
+If you sign in outside jacked, the next successful live usage check recognizes a saved account by email and workspace and updates its saved login when the live copy is newer. Other accounts keep their own logins and last usage readings.
+
 Import follows the same storage rule. If the store mode is `"keyring"`, or `"auto"` and `auth.json` has no usable credential, jacked does not add the account, and `config.toml` and `auth.json` stay the same. In these modes, `codex login` alone does not help, because Codex writes the new credential to the keyring again. The dashboard shows the reason and the steps. Do the steps on the computer that runs jacked, also when you use the dashboard from a different computer:
 
 1. Set `cli_auth_credentials_store = "file"` in `~/.codex/config.toml`.

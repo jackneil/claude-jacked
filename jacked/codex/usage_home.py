@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .credentials import detect_codex_account
+from .credentials import credential_store_mode, detect_codex_account, extract_identity
 from .switching import _read_json, _refresh_token_of, codex_account_home, find_codex_account_id
 
 
@@ -37,6 +37,30 @@ def slot_matches(db, account_id: int, slot: Path) -> bool:
     return find_codex_account_id(db, identity) == account_id
 
 
+def finish_live_read(db, account_id: int, root: Path, *, capture: bool) -> bool:
+    """Check who still owns the root. A CLI sign-in ignores jacked's lock."""
+    from .switching import sync_live_login_locked
+
+    auth = _read_json(root / "auth.json")
+    if not auth or credential_store_mode(root) == "keyring":
+        return False
+    identity = extract_identity(auth)
+    if find_codex_account_id(db, identity) != account_id:
+        return False
+    if capture:
+        sync_live_login_locked(db, root, auth)
+    return True
+
+
+def login_stamp(home: Path) -> tuple | None:
+    """Identify an unchanged saved file without retaining credential data."""
+    try:
+        stat = (home / "auth.json").stat()
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
 def renewal_guard(db, account_id, root: Path, selected: Path, state):
     """Allow one recovery per saved credential, never rotate the live file.
 
@@ -49,9 +73,8 @@ def renewal_guard(db, account_id, root: Path, selected: Path, state):
     def authorize():
         if usage_home(db, account_id, root, explicit=False) != selected:
             return False
-        try:
-            stamp = (selected / "auth.json").stat().st_mtime_ns
-        except OSError:
+        stamp = login_stamp(selected)
+        if stamp is None:
             return False
         refresh = _refresh_token_of(_read_json(selected / "auth.json") or {})
         if not refresh or refresh == _refresh_token_of(_read_json(root / "auth.json") or {}):

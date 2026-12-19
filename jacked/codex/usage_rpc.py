@@ -8,6 +8,10 @@ import json
 from jacked.public_errors import PublicError
 
 REAUTH = "Codex rejected this sign-in. Open the account menu and choose Re-auth."
+REVOKED = (
+    "Codex revoked this session. Choose Re-auth for this account. "
+    "To switch later, choose Use Account in jacked and restart Codex without signing out."
+)
 
 
 class CodexUsageError(PublicError):
@@ -46,9 +50,12 @@ async def _read_result(proc: asyncio.subprocess.Process, want_id: int) -> dict:
         if error := msg.get("error"):  # values-free: its message can echo an HTTP body
             code = error.get("code") if isinstance(error, dict) else None
             message = str(error.get("message", "")) if isinstance(error, dict) else ""
-            if "401 unauthorized" in message.lower() or "token_invalidated" in message.lower():
-                raise _Unauthorized(REAUTH)
-            if "429 too many requests" in message.lower():
+            message = message.lower()
+            if "refresh_token_invalidated" in message or "refresh token was revoked" in message:
+                raise CodexUsageError(REVOKED)
+            if "401 unauthorized" in message or "token_invalidated" in message:
+                raise _Unauthorized(REVOKED if "revoked" in message else REAUTH)
+            if "429 too many requests" in message:
                 raise CodexUsageError("Codex is rate limiting usage checks. Try again later.")
             if type(code) is not int:
                 raise CodexUsageError("Codex rejected the usage request.")
@@ -81,15 +88,18 @@ async def drive(proc: asyncio.subprocess.Process, client_version: str, renew_sav
 
     try:
         return await request(2, "account/rateLimits/read")
-    except _Unauthorized:
+    except _Unauthorized as denied:
+        failure = denied.public_message
         if renew_saved is None or not await asyncio.to_thread(renew_saved):
             raise
     # Only Codex handles the single-use refresh credential. Keep the same
     # app-server, verified saved home, swap lock and original time budget.
     try:
         renewed = await request(3, "account/read", refreshToken=True)
-    except CodexUsageError:
-        raise CodexUsageError(REAUTH) from None
+    except CodexUsageError as exc:
+        if exc.public_message == REVOKED:
+            raise
+        raise CodexUsageError(failure) from None
     if not renewed.get("account"):
-        raise CodexUsageError(REAUTH)
+        raise CodexUsageError(failure)
     return await request(4, "account/rateLimits/read")

@@ -38,7 +38,7 @@ from jacked.service.pill_text import percent_reading
 from jacked.winproc import NO_WINDOW
 
 from .credentials import codex_home
-from .usage_rpc import CodexUsageError, drive, _read_result as _read_result
+from .usage_rpc import REVOKED, CodexUsageError, drive, _read_result as _read_result
 
 logger = logging.getLogger(__name__)
 
@@ -314,7 +314,7 @@ async def fetch_codex_usage(
 ) -> Optional[dict]:
     """Read and cache one login under the shared lock, or keep cache on contention."""
     from .switching import _codex_swap_lock_off_loop
-    from .usage_home import renewal_guard, slot_matches, usage_home
+    from .usage_home import finish_live_read, login_stamp, renewal_guard, slot_matches, usage_home
 
     lock_base = home if home is not None else codex_home(env)
     async with _codex_swap_lock_off_loop(lock_base, retries=1) as locked:
@@ -327,6 +327,13 @@ async def fetch_codex_usage(
         if selected is None:
             logger.info("No matching Codex usage login for account %s", account_id)
             return {"_cached": True}
+        stamp = None
+        if selected != lock_base:
+            stamp = await asyncio.to_thread(login_stamp, selected)
+            if state is not None:
+                if stamp and state.get("codex_revoked_login") == stamp:
+                    return None
+                state.pop("codex_revoked_login", None)
         try:
             result = await read_codex_rate_limits(
                 home=selected, env=env, codex_bin=codex_bin,
@@ -337,7 +344,26 @@ async def fetch_codex_usage(
                 slot_matches, db, account_id, selected
             ):
                 raise CodexUsageError("The saved Codex login changed. Refresh usage again.")
+            norm = normalize_rate_limits(result)
+            five = norm["five_hour"]
+            seven = norm["seven_day"]
+            if selected == lock_base and home is None:
+                valid = five["utilization"] is not None or seven["utilization"] is not None
+                if not await asyncio.to_thread(
+                    finish_live_read, db, account_id, lock_base, capture=valid
+                ):
+                    return {"_cached": True}
         except CodexUsageError as exc:
+            if selected == lock_base and home is None and not await asyncio.to_thread(
+                finish_live_read, db, account_id, lock_base, capture=False
+            ):
+                return {"_cached": True}
+            if stamp and exc.public_message == REVOKED:
+                # Do not attach a rejection to a replacement sign-in.
+                if stamp != await asyncio.to_thread(login_stamp, selected):
+                    return {"_cached": True}
+                if state is not None:
+                    state["codex_revoked_login"] = stamp
             logger.warning(
                 "Codex usage fetch failed for account %s: %s", account_id, exc
             )
@@ -347,9 +373,6 @@ async def fetch_codex_usage(
                 logger.debug("record_account_error failed", exc_info=True)
             return None
 
-    norm = normalize_rate_limits(result)
-    five = norm["five_hour"]
-    seven = norm["seven_day"]
     # An all-None read (empty/partial app-server result) is a soft failure — do
     # NOT stamp it fresh + mark valid, or a degraded read masquerades as healthy.
     if five["utilization"] is None and seven["utilization"] is None:
