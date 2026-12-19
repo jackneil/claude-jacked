@@ -235,13 +235,12 @@ class UsageBlock(BaseModel):
 class PlanInfo(BaseModel):
     """The account's plan, from the plan catalog (:mod:`jacked.usage_plans`).
 
-    ``label`` is the provider's own plan name when the account profile has
-    one, else the catalog label, else the raw subscription type
-    (``label_source`` names which: ``provider``, ``catalog``, ``raw`` or
-    ``none``). ``formerly`` is the plan's previous name (for example
-    "Max 20x" for Ultra). ``drift`` lists the codes for each point where the
-    live payload contradicts the catalog. ``catalog_verified_at`` is the
-    date of the catalog that ships with this jacked release.
+    ``label`` is the provider's own plan name when the profile has one, else
+    the catalog label, else the raw subscription type (``label_source``:
+    ``provider``, ``catalog``, ``raw`` or ``none``). ``formerly`` is the
+    previous name ("Max 20x" for Ultra). ``drift`` lists where the live
+    payload contradicts the catalog. ``catalog_verified_at`` is this release.
+    ``list_price`` is the published offer when the stored plan matches a row.
     """
 
     id: Optional[str] = None
@@ -250,6 +249,7 @@ class PlanInfo(BaseModel):
     label_source: str = "none"
     drift: list[str] = Field(default_factory=list)
     catalog_verified_at: Optional[str] = None
+    list_price: Optional[dict] = None
 
 
 class WindowInfo(BaseModel):

@@ -14,7 +14,9 @@ accounts.js, panel.js, websocket.js and usage-card-patch.js under node, and asse
   did not report keeps "n/a" and "not reported"; a temporary window keeps a
   normal bar with its note in the hover;
 * the plan label comes from ``plan.label`` (no tier multiplier regex), and
-  a WebSocket event refreshes it only when the event carries a plan.
+  a WebSocket event refreshes it only when the event carries a plan. When
+  ``plan.list_price`` is set, the usage multiple and the list price sit
+  inside that same label.
 
 Skipped when node is not on PATH.
 """
@@ -38,6 +40,7 @@ ACCOUNT_STATUS_JS = WEB_JS / "components" / "account-status.js"
 ACCOUNT_SWITCH_HINT_JS = WEB_JS / "components" / "account-switch-hint.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
 WEBSOCKET_JS = WEB_JS / "websocket.js"
+PLAN_OFFER_JS = WEB_JS / "plan-offer.js"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -113,9 +116,9 @@ function fakeCard(planHtml) {
 }
 """
 
-_PANEL_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, GROUPING_JS, PANEL_JS]
-_CARD_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS]
-_WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, ACCOUNTS_JS, WEBSOCKET_JS, WEB_JS / "usage-card-patch.js"]
+_PANEL_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, GROUPING_JS, PLAN_OFFER_JS, PANEL_JS]
+_CARD_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, PLAN_OFFER_JS, ACCOUNTS_JS]
+_WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, PLAN_OFFER_JS, ACCOUNTS_JS, WEBSOCKET_JS, WEB_JS / "usage-card-patch.js"]
 
 
 def _run(tmp_path, files, snippet):
@@ -543,6 +546,45 @@ out({{ text: getSubDisplay(a), html: renderPlanLabel(a) }});
         assert ">Ultra subscription</span>" in r["html"]
         assert "20x tier" not in r["html"]
         assert "decoration-dotted" not in r["html"]
+
+    def test_a_matched_price_sits_inside_the_plan_label(self, tmp_path):
+        """The offer is part of the one span the card patch replaces.
+
+        A sibling next to data-plan-label is dropped on the next plan event.
+        The fixture without a price still says "Ultra subscription".
+        """
+        acct = _ultra()
+        acct["plan"]["list_price"] = {
+            "usage_multiple": "10x", "compared_to": "Pro", "multiple_scope": "weekly",
+            "display": "$200/mo",
+            "note": "Billed monthly. Weekly usage is 10x Pro.",
+            "verified_at": "2026-12-19",
+        }
+        r = self._label(tmp_path, acct)
+        assert r["text"] == "Ultra subscription · 10x weekly · $200/mo"
+        assert r["html"].count("data-plan-label") == 1
+        assert ">Ultra subscription · 10x weekly · $200/mo</span>" in r["html"]
+        assert "20x tier" not in r["html"]
+        assert "10x Pro" in r["html"]
+        assert "Published list price, checked 2026-12-19. Not an invoice." in r["html"]
+        panel = _run(tmp_path, _PANEL_FILES, f"""
+out(orgMetaHtml({json.dumps(acct)}, null));
+""")
+        assert ">Ultra · 10x weekly · $200/mo</span>" in panel
+        web = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web"
+        index = (web / "index.html").read_text(encoding="utf-8")
+        panel_html = (web / "panel.html").read_text(encoding="utf-8")
+        assert index.index("/js/plan-offer.js") < index.index("/js/components/accounts.js")
+        assert panel_html.index("/js/plan-offer.js") < panel_html.index("/js/components/panel.js")
+        patched = _run(tmp_path, _WS_FILES, f"""
+const acct = {json.dumps(acct)};
+window.jackedState.accounts = [acct];
+const card = fakeCard(renderPlanLabel(acct));
+_usageUpdateCardDOM(card, {{ id: 1, plan: acct.plan, cached_usage_7d: 34 }});
+out(card.info.children[0].outerHTML);
+""")
+        assert patched.count("data-plan-label") == 1
+        assert ">Ultra subscription · 10x weekly · $200/mo</span>" in patched
 
     def test_max_and_team(self, tmp_path):
         max_ = self._label(tmp_path, {"subscription_type": "max", "rate_limit_tier": "default_claude_max_5x",

@@ -8677,8 +8677,7 @@ def _usage_row(acct: dict, now, selected_ids: dict, in_use_id=None) -> dict:
         "resets_5h_at": acct.get("cached_5h_resets_at") if has_5h else None,
         "resets_7d_at": acct.get("cached_7d_resets_at"),
         "cache_age_seconds": cache_age_seconds(acct, now),
-        "plan": view.plan.label if view is not None else None,
-        "plan_id": view.plan.id if view is not None else None,
+        "plan": None if view is None else view.plan.label, "plan_id": None if view is None else view.plan.id, "list_price": None if view is None else view.plan_payload().get("list_price"),
         "session_window": session_state,
         "model_limits": model_limits,
         "worst_window_pct": worst[1] if worst else None,
@@ -8726,7 +8725,7 @@ def _render_usage_table(rows: list[dict], summary: dict) -> None:
         no_5h = r["session_window"] == "absent"
         cells = (
             r["id"], r["provider"], r["email"] or "?",
-            r["plan"] or r["subscription_type"] or "?",
+            ((r.get("plan") or r.get("subscription_type") or "?") + ((" · " + r["list_price"]["display"]) if isinstance(r.get("list_price"), dict) and r["list_price"].get("display") else "")),
             "none" if no_5h else _pct(r["usage_5h_pct"]),
             _pct(r["usage_7d_pct"]),
             _model(r["model_limits"]),
@@ -8763,7 +8762,7 @@ def usage_cmd(as_json, provider, include_inactive):
     reset. A plan without a 5-hour window (a verified Ultra plan, ChatGPT
     Pro) shows "none" in the 5h columns. In JSON, its usage_5h_pct and
     resets_5h_at are null. Each JSON row also gives the plan name, the
-    model limits, and its most constrained window (worst_window_pct).
+    list price when a published row matches, the model limits, and worst_window_pct.
 
     This command does not call a provider API. The data is as fresh as the
     last refresh of the dashboard or the menu bar (see cache_age_seconds).

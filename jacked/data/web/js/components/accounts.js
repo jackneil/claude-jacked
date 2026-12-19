@@ -26,7 +26,7 @@ function getSubDisplay(acct) {
         const sub = String((acct && acct.subscription_type) || '').trim();
         label = sub ? sub.charAt(0).toUpperCase() + sub.slice(1) : 'Unknown';
     }
-    return label + ' subscription';
+    return label + ' subscription' + (typeof planOfferSuffix === 'function' ? planOfferSuffix(acct) : '');
 }
 
 // Hover text of a plan label when the account does not match the plan catalog
@@ -52,7 +52,7 @@ function renderPlanLabel(acct) {
     if (plan.formerly) parts.push('Formerly ' + plan.formerly);
     const drift = Array.isArray(plan.drift) && plan.drift.length > 0;
     if (drift) parts.push(PLAN_DRIFT_HINT);
-    const title = parts.join('. ');
+    const title = parts.concat(typeof planOfferTitle === 'function' ? planOfferTitle(acct) : []).filter(Boolean).join('. ');
     const cls = 'text-xs text-slate-400' + (drift ? ' underline decoration-dotted underline-offset-2 cursor-help' : '');
     const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
     return `<span class="${cls}" data-plan-label${titleAttr}>${escapeHtml(getSubDisplay(acct))}</span>`;

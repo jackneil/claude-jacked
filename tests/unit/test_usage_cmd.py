@@ -41,11 +41,24 @@ ROW_KEYS = {
     "id", "provider", "email", "subscription_type", "is_active",
     "validation_status", "usage_5h_pct", "usage_7d_pct",
     "resets_5h_at", "resets_7d_at", "cache_age_seconds",
-    "plan", "plan_id", "session_window", "model_limits",
+    "plan", "plan_id", "list_price", "session_window", "model_limits",
     "worst_window_pct", "worst_window", "worst_window_resets_at", "selected",
     "in_use",
 }
 MODEL_LIMIT_KEYS = {"label", "pct", "resets_at", "window_seconds"}
+
+
+@pytest.fixture(autouse=True)
+def _wide_usage_table():
+    """Pin the table size. A dumb terminal stays at 80 columns, which clips
+    the email out of the row before the plan cell can be checked."""
+    from jacked.cli import console
+
+    previous = (console._width, console._height)
+    # Both dimensions: a dumb terminal ignores a width-only pin and stays at 80.
+    console.size = (300, 80)
+    yield
+    console._width, console._height = previous
 
 
 @pytest.fixture(autouse=True)
@@ -213,6 +226,8 @@ def test_usage_json_contract_and_no_secrets(tmp_path, monkeypatch):
     for row in payload["accounts"]:
         # Allowlist tripwire: a refactor to a row-spread must fail loudly.
         assert set(row) == ROW_KEYS
+        # Max with no rate_limit_tier matches no published row.
+        assert row["list_price"] is None
     # Seeded token material must never reach stdout in either mode.
     assert "tok-secret" not in result.output
     assert "ref-secret" not in result.output
@@ -527,6 +542,10 @@ def test_verified_ultra_row_reports_no_5h_window(tmp_path, monkeypatch):
     assert set(row) == ROW_KEYS
     assert row["plan"] == "Ultra"
     assert row["plan_id"] == "ultra"
+    assert row["list_price"]["usage_multiple"] == "10x"
+    assert row["list_price"]["multiple_scope"] == "weekly"
+    assert row["list_price"]["display"] == "$200/mo"
+    assert row["list_price"]["amount"] == "200"
     assert row["session_window"] == "absent"
     assert row["usage_5h_pct"] is None
     assert row["resets_5h_at"] is None
@@ -773,14 +792,14 @@ def test_table_shows_plan_none_and_model_columns(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
 
     ultra = _table_row(result.output, "ultra@test.com")
-    assert ultra["Plan"] == "Ultra"
+    assert ultra["Plan"] == "Ultra · $200/mo"
     assert ultra["5h %"] == "none"
     assert ultra["5h resets (UTC)"] == "none"
     assert ultra["7d %"] == "33%"
     assert ultra["Model"] == "Fable 61%"
 
     max_row = _table_row(result.output, "max@test.com")
-    assert max_row["Plan"] == "Max"
+    assert max_row["Plan"] == "Max · $100/mo"
     assert max_row["5h %"] == "67%"
     assert max_row["5h resets (UTC)"] == future_5h
     assert max_row["Model"] == "-"
@@ -811,7 +830,7 @@ def test_table_prints_provider_names_as_text(tmp_path, monkeypatch):
     result = CliRunner().invoke(main, ["usage"])
     assert result.exit_code == 0, result.output
     row = _table_row(result.output, "u@test.com")
-    assert row["Plan"] == "Ultra [beta]"
+    assert row["Plan"] == "Ultra [beta] · $200/mo"
     assert row["Model"] == "Fable [/x] 61%"
 
 

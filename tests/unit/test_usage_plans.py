@@ -695,6 +695,16 @@ class TestAccountView:
         assert view.plan_payload() == {
             "id": "ultra", "label": "Ultra", "formerly": "Max 20x",
             "label_source": "provider", "drift": [], "catalog_verified_at": "2026-11-01",
+            "list_price": {
+                "usage_multiple": "10x", "compared_to": "Pro", "multiple_scope": "weekly",
+                "amount": "200", "currency": "USD", "period": "month", "display": "$200/mo",
+                "note": (
+                    "Billed monthly. Weekly usage is 10x Pro. No 5-hour limit on a "
+                    "verified account. This plan was called Max 20x. Includes $200 of "
+                    "API credits a month. The credit is not a second price."
+                ),
+                "source": "https://claude.com/pricing", "verified_at": "2026-12-19",
+            },
         }
         windows = view.windows_payload()
         assert windows["five_hour"]["state"] == "absent"

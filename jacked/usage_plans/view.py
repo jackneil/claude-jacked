@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
 from jacked import usage_plans as _pkg
+from jacked.plan_prices import price_for
 
 from .catalog_file import _BUILTIN_WINDOWS, _MISSING
 from .resolve import (
@@ -38,9 +39,17 @@ class AccountView:
     weekly_seconds: int = _BUILTIN_WINDOWS["weekly"]
 
     def plan_payload(self) -> dict:
-        """The ``plan`` object of the account API and WebSocket payloads."""
+        """The ``plan`` object of the account API and WebSocket payloads.
+
+        ``list_price`` is the published offer for the stored plan, or None
+        when no price row matches. A price failure leaves the rest intact.
+        """
         drift = list(self.plan.drift)
         drift.extend(code for code in self.session.drift if code not in drift)
+        try:
+            offer = price_for(self.row)
+        except Exception:  # noqa: BLE001 - a price bug must not drop the windows
+            offer = None
         return {
             "id": self.plan.id,
             "label": self.plan.label,
@@ -48,6 +57,7 @@ class AccountView:
             "label_source": self.plan.label_source,
             "drift": drift,
             "catalog_verified_at": _pkg.catalog().verified_at,
+            "list_price": offer,
         }
 
     def windows_payload(self) -> dict:
