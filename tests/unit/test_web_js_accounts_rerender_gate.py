@@ -125,6 +125,29 @@ out({ writes, sameNode: same === node, ts: Number(same.dataset.ts), beat, text: 
 
 
 
+def test_a_sign_in_prompt_on_an_account_survives_a_rebuild(tmp_path):
+    """The one-time code sits on the card. A session event must not wipe it."""
+    result = _run(tmp_path, _SETUP + r"""
+const slot = document.querySelector('[data-auth-for="1"]');
+const code = makeEl(null);
+code._text = 'ZX9K-7QWER';
+slot.appendChild(code);
+accountRows = [account({ display_name: 'Work' })];
+await loadAccounts();
+rerenderAccountsView();
+await advance(10);
+const again = document.querySelector('[data-auth-for="1"]');
+out({
+    had: !!slot,
+    kept: !!(again && again.children.includes(code)),
+    text: again && again.children[0] && again.children[0]._text,
+});
+""")
+    assert result["had"] is True
+    assert result["kept"] is True
+    assert result["text"] == "ZX9K-7QWER"
+
+
 def test_the_menu_rows_lookup_text_and_oauth_banner_survive_a_real_rebuild(tmp_path):
     result = _run(tmp_path, "swapsLast24hCount = 4;\n" + _SETUP + r"""
 // The user opened the menu of account 1, typed a session id and has a live

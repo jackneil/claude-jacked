@@ -209,6 +209,16 @@ function _saveAccountsViewState(mounted) {
     // code entry, which can sit for minutes) must survive a session-event
     // re-render. Moving the nodes keeps their listeners and any typed code.
     const savedOauthBanner = [...(document.getElementById('oauth-flow-status')?.childNodes || [])];
+    // A re-auth prompt lives on the account card. A session event rebuilds
+    // the cards, so the code the user is copying has to move with them.
+    const savedAuthSlots = {};
+    if (typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('[data-auth-for]').forEach((slot) => {
+            const id = slot.getAttribute && slot.getAttribute('data-auth-for');
+            const nodes = [...(slot.childNodes || [])];
+            if (id && nodes.length) savedAuthSlots[id] = nodes;
+        });
+    }
     // Save the open account (kebab) menu. This runs on routine websocket events
     // (a Claude Code session starting or stopping), so without this the menu
     // vanishes under the user's pointer with no action of their own.
@@ -227,7 +237,7 @@ function _saveAccountsViewState(mounted) {
         if (box && box.dataset) savedShowAll = box.dataset.showAll;
     }
     return { expandedDetails, savedRepoGroups, savedLookupValue, savedOauthBanner,
-             savedOpenMenuId, savedLogs, savedShowAll };
+             savedAuthSlots, savedOpenMenuId, savedLogs, savedShowAll };
 }
 
 /** Put the saved logs back after a rebuild, or read a log that the page has not drawn yet. */
@@ -256,7 +266,7 @@ function _restoreAccountsLogs({ savedLogs, savedShowAll }) {
 
 /** Put the saved view state back on the rebuilt #content (see _saveAccountsViewState). */
 function _restoreAccountsViewState({ expandedDetails, savedRepoGroups, savedLookupValue,
-                                     savedOauthBanner, savedOpenMenuId }) {
+                                     savedOauthBanner, savedAuthSlots, savedOpenMenuId }) {
     // Restore expanded details
     expandedDetails.forEach(id => {
         const details = document.querySelector(`.account-details[data-details-id="${id}"]`);
@@ -275,6 +285,12 @@ function _restoreAccountsViewState({ expandedDetails, savedRepoGroups, savedLook
     if (savedOauthBanner.length) {
         const oauthSlot = document.getElementById('oauth-flow-status');
         if (oauthSlot) savedOauthBanner.forEach(node => oauthSlot.appendChild(node));
+    }
+    if (savedAuthSlots) {
+        Object.keys(savedAuthSlots).forEach((id) => {
+            const slot = document.querySelector('[data-auth-for="' + id + '"]');
+            if (slot) savedAuthSlots[id].forEach((node) => slot.appendChild(node));
+        });
     }
     // Restore the open account menu on the freshly rendered card. bindAccountEvents()
     // (drawAccountsView) dropped the reference to the detached node, so this re-opens against the

@@ -63,10 +63,15 @@ function codexCopyLine(parts) {
     return line;
 }
 
+function _codexSlot() {
+    return (typeof providerAuthSlot === 'function' && providerAuthSlot('codex'))
+        || document.getElementById('oauth-flow-status');
+}
+
 function showCodexAddRefusal(error) {
     const lines = codexAddRefusalLines(error, isRemoteDashboard());
     const known = error && (error.code === 'CODEX_STORE_UNSWITCHABLE' || error.code === 'CODEX_LOGIN_REQUIRED');
-    const slot = document.getElementById('oauth-flow-status');
+    const slot = _codexSlot();
     if (!slot) {
         showToast(lines.map(codexCopyText).join(' '), known ? 'warning' : 'error', 10000);
         return;
@@ -82,7 +87,7 @@ function _isSafeHttpsUrl(url) {
     return typeof url === 'string' && /^https:\/\/[^\s<>]+$/i.test(url);
 }
 
-function _renderCodexDeviceCodeRow(parent, url, userCode) {
+function _renderCodexDeviceCodeRow(parent, url, userCode, linkText) {
     if (!parent || !userCode) return;
     let existing = parent.querySelector ? parent.querySelector('[data-codex-device-box]') : null;
     if (!existing && Array.isArray(parent.children)) {
@@ -127,14 +132,14 @@ function _renderCodexDeviceCodeRow(parent, url, userCode) {
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.className = OAUTH_ACCENT_BLUE.link;
-        link.textContent = 'Open Codex sign-in';
+        link.textContent = linkText || 'Open Codex sign-in';
         row.appendChild(link);
     }
     parent.appendChild(row);
 }
 
 function showCodexDeviceBanner(result) {
-    const slot = document.getElementById('oauth-flow-status');
+    const slot = _codexSlot();
     const msg = (result && result.message) || 'Finish signing in to Codex in the opened browser profile.';
     if (!slot) {
         showToast(msg, 'info', 10000);
@@ -156,7 +161,7 @@ function showCodexDeviceBanner(result) {
 
 async function _runCodexRequest(path, busyText, onImported) {
     window.jackedState._accountActionInFlight = true;
-    const statusEl = document.getElementById('oauth-flow-status');
+    const statusEl = _codexSlot();
     if (statusEl) buildOAuthBanner(statusEl, OAUTH_ACCENT_BLUE, busyText);
     try {
         const result = await api.post(path);
@@ -164,7 +169,7 @@ async function _runCodexRequest(path, busyText, onImported) {
             showCodexDeviceBanner(result);
             return;
         }
-        const slot = document.getElementById('oauth-flow-status');
+        const slot = _codexSlot();
         if (slot) slot.textContent = '';
         await onImported(result || {});
     } catch (e) {
@@ -175,6 +180,7 @@ async function _runCodexRequest(path, busyText, onImported) {
 }
 
 async function startAddCodexFlow() {
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('codex', null);
     const opts = arguments[0] || {};
     const qs = opts.newLogin ? '&new_login=true' : '';
     return _runCodexRequest(
@@ -188,6 +194,7 @@ async function startAddCodexFlow() {
 }
 
 async function startCodexReauthFlow(id, email) {
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('codex', id);
     return _runCodexRequest(
         `/api/auth/accounts/${encodeURIComponent(id)}/reauth`,
         `Opening Codex sign-in for ${email || 'this account'}…`,
@@ -198,6 +205,9 @@ async function startCodexReauthFlow(id, email) {
 function handleCodexLoginCode(msg) {
     const payload = (msg && msg.payload) || {};
     if (payload.provider !== 'codex' || !payload.user_code) return;
+    if (typeof rememberAuthFlowAccount === 'function' && Object.prototype.hasOwnProperty.call(payload, 'account_id')) {
+        rememberAuthFlowAccount('codex', payload.account_id);
+    }
     showCodexDeviceBanner({
         profile_login: true,
         provider: 'codex',
@@ -210,12 +220,13 @@ function handleCodexLoginCode(msg) {
 async function handleCodexLoginFinished(msg) {
     const result = (msg && msg.payload) || {};
     if (result.provider !== 'codex') return;
-    const slot = document.getElementById('oauth-flow-status');
-    if (slot) slot.textContent = '';
+    const slot = _codexSlot();
     if (result.ok) {
+        if (slot) slot.textContent = '';
         showToast(result.message || 'The Codex sign-in is done.', 'success');
     } else {
         showCodexAddRefusal({ message: result.message || 'The Codex sign-in did not finish.' });
     }
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('codex', null);
     await refreshAndRender();
 }

@@ -84,6 +84,20 @@ def test_grok_owns_the_browser_launch_even_when_it_prints_the_device_link():
     opener.assert_not_called()
 
 
+def test_grok_reports_the_code_in_the_device_url_without_opening_a_browser():
+    """The code is in the URL. The dashboard shows it on the account card."""
+    seen = []
+    with patch("jacked.web.browser_launch.open_auth_url") as opener:
+        assert el._watch_for_url(
+            _Proc(GROK_OUT),
+            {"provider": "grok"},
+            None,
+            on_code=lambda url, code: seen.append((url, code)),
+        )
+    opener.assert_not_called()
+    assert seen == [("https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH", "ABCD-EFGH")]
+
+
 def test_the_watcher_stops_at_end_of_output_without_spinning():
     """A closed pipe returns "" at once. The loop must end, not spin."""
     proc = _Proc("", code=None)

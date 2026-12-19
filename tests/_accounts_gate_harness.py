@@ -132,6 +132,7 @@ let html = '';
 let timeEls = [];
 let idEls = {};
 let classEls = [];
+let authSlotEls = [];
 // '.name' and '.name:not(.hidden)' over the tracked elements.
 function selectAll(sel) {
     const m = /^\.([\w-]+)(:not\(\.hidden\))?$/.exec(sel);
@@ -153,14 +154,17 @@ Object.defineProperty(content, 'innerHTML', {
         timeEls = [];
         idEls = {};
         classEls = [];
+        authSlotEls = [];
         const re = /<([a-zA-Z]+)\b([^>]*)>/g;
         let m;
         while ((m = re.exec(html)) !== null) {
             const tracked = TRACKED_CLASSES.some((c) => new RegExp('class="(?:[^"]* )?' + c + '[ "]').test(m[2]));
-            if (!tracked && !/\s(data-ts|id)="/.test(m[2])) continue;
+            const authSlot = /\sdata-auth-for="/.test(m[2]);
+            if (!tracked && !authSlot && !/\s(data-ts|id)="/.test(m[2])) continue;
             const el = elFromTag(m[2]);
             if ('ts' in el.dataset) timeEls.push(el);
             if (el.id) idEls[el.id] = el;
+            if (authSlot) authSlotEls.push(el);
             if (el._tracked) {
                 // The button text node that the restore rewrites.
                 if (el.classList.contains('btn-toggle-details')) el.children = [makeEl(null)];
@@ -181,9 +185,12 @@ global.document = {
     // An account card, found by data-account-id as the page finds it.
     querySelector: (sel) => {
         const m = /^\[data-account-id="(\d+)"\]$/.exec(sel);
-        return m ? (cards[m[1]] || null) : selectOne(sel);
+        if (m) return cards[m[1]] || null;
+        const auth = /^\[data-auth-for="(\d+)"\]$/.exec(sel);
+        if (auth) return authSlotEls.find((e) => e.dataset.authFor === auth[1]) || null;
+        return selectOne(sel);
     },
-    querySelectorAll: (sel) => selectAll(sel),
+    querySelectorAll: (sel) => sel === '[data-auth-for]' ? authSlotEls.slice() : selectAll(sel),
     createElement: () => makeEl(null),
     createElementNS: () => makeEl(null),
     body: makeEl('body'),

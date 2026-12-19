@@ -407,6 +407,12 @@ def _active_codex(db, base, org="acct-A", email="a@x.com"):
     return a
 
 
+def test_sync_without_codex_leaves_the_home_absent(tmp_path, db):
+    base = tmp_path / ".codex"
+    assert sw.sync_active_slot_from_live(db, base) is False
+    assert not base.exists()
+
+
 def test_sync_copies_a_rotated_live_login_into_the_active_slot(tmp_path, db):
     """Codex spends its refresh token and writes a new one into auth.json. The
     slot is then the spent copy, and a later switch back would replay it."""
@@ -420,6 +426,29 @@ def test_sync_copies_a_rotated_live_login_into_the_active_slot(tmp_path, db):
     slot = json.loads(sw.codex_slot_auth_path(a["id"], base).read_text())
     assert slot["tokens"]["refresh_token"] == "refresh-rotated"
     assert sw.sync_active_slot_from_live(db, base) is False
+
+
+@pytest.mark.parametrize("disabled,org", [(False, "acct-B"), (True, "acct-B"), (False, "")])
+def test_sync_follows_only_an_enabled_exact_external_login(tmp_path, db, disabled, org):
+    base = tmp_path / ".codex"
+    a = _active_codex(db, base)
+    b = db.create_account("b@x.com", "t", 9999999999, provider="codex", organization_uuid=org)
+    if disabled:
+        db.update_account(b["id"], is_active=0)
+    before = sw.codex_slot_auth_path(a["id"], base).read_bytes()
+    live = _auth("acct-B", "b@x.com")
+    _write(base / "auth.json", live)
+
+    follow = not disabled and org == "acct-B"
+    assert sw.sync_active_slot_from_live(db, base) is follow
+    assert db.get_active_account_id("codex") == (b if follow else a)["id"]
+    assert sw.codex_slot_auth_path(a["id"], base).read_bytes() == before
+    assert bool(db.get_account(b["id"])["is_active"]) is not disabled
+    slot = sw.codex_slot_auth_path(b["id"], base)
+    if follow:
+        assert json.loads(slot.read_text()) == live
+    else:
+        assert not slot.exists()
 
 
 def test_sync_never_copies_another_account_into_the_active_slot(tmp_path, db):

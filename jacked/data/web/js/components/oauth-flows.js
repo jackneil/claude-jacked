@@ -79,12 +79,12 @@ function buildOAuthBanner(statusEl, accent, titleText) {
     textDiv.appendChild(title);
     banner.appendChild(textDiv);
     statusEl.appendChild(banner);
+    if (typeof pinAuthSlot === 'function') pinAuthSlot(statusEl);
     return textDiv;
 }
 
 // Mode copy, the authorization link, and the paste-a-code row. Code entry shows
-// in both modes: it's the only way home for a manual flow, and a working
-// fallback when a local browser redirect never lands.
+// in both modes: the only way home for a manual flow, and a fallback when a local redirect never lands.
 function buildOAuthCodeEntry(textDiv, accent, authUrl, manual, identity) {
     const email = (identity && identity.email) || '';
     const orgName = (identity && identity.orgName) || '';
@@ -229,7 +229,7 @@ async function runOAuthFlow(opts) {
     }
     window.jackedState._accountActionInFlight = true;
 
-    const statusEl = document.getElementById('oauth-flow-status');
+    const statusEl = typeof authStatusSlot === 'function' ? authStatusSlot(opts.accountId) : document.getElementById('oauth-flow-status');
     if (!statusEl) {
         window.jackedState._accountActionInFlight = false;
         return;
@@ -256,7 +256,7 @@ async function runOAuthFlow(opts) {
     // (content.innerHTML = renderAccounts(...)), so a held reference can point
     // at a detached node and the message would render invisibly.
     function renderBanner(className, text, clearAfterMs) {
-        const slot = document.getElementById('oauth-flow-status') || statusEl;
+        const slot = (typeof authStatusSlot === 'function' ? authStatusSlot(opts.accountId) : null) || document.getElementById('oauth-flow-status') || statusEl;
         slot.textContent = '';
         const div = document.createElement('div');
         div.className = className;
@@ -273,7 +273,7 @@ async function runOAuthFlow(opts) {
         chainedFlowId = ccFlowId;
         primaryResult = primary;
         flowId = ccFlowId;
-        const slot = document.getElementById('oauth-flow-status') || statusEl;
+        const slot = (typeof authStatusSlot === 'function' ? authStatusSlot(opts.accountId) : null) || document.getElementById('oauth-flow-status') || statusEl;
         chainedTextDiv = buildOAuthBanner(slot, OAUTH_ACCENT_ORANGE,
             primary.text + ' Authorizing the Claude Code token in the browser...');
         // The refresh that just ran re-rendered the route, taking the primary
@@ -635,7 +635,7 @@ async function startAddAccountFlow() {
 // ---------------------------------------------------------------------------
 async function startReauthFlow(accountId, email) {
     return runOAuthFlow({
-        startPath: '/api/auth/accounts/' + accountId + '/reauth',
+        startPath: '/api/auth/accounts/' + accountId + '/reauth', accountId,
         title: 'Re-authenticating ' + email + '...',
         accent: OAUTH_ACCENT_BLUE,
         messages: {
@@ -655,7 +655,7 @@ async function startReauthFlow(accountId, email) {
 // ---------------------------------------------------------------------------
 async function startCcAuthFlow(accountId, email) {
     return runOAuthFlow({
-        startPath: `/api/auth/accounts/${accountId}/authorize-cc`,
+        startPath: `/api/auth/accounts/${accountId}/authorize-cc`, accountId,
         title: `Authorizing CC token for ${email}...`,
         accent: OAUTH_ACCENT_ORANGE,
         messages: {

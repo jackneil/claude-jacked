@@ -143,6 +143,36 @@ def _extract_device_code(line: str) -> Optional[str]:
     return match.group(0) if match else None
 
 
+def _user_code_in_url(url: Optional[str]) -> Optional[str]:
+    """The ``user_code`` query value when it is a device code, else None.
+
+    Grok prints the code inside the device URL. Codex prints it on its own line.
+
+    >>> _user_code_in_url("https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH")
+    'ABCD-EFGH'
+    >>> _user_code_in_url("https://auth.openai.com/codex/device") is None
+    True
+    >>> _user_code_in_url("https://accounts.x.ai/oauth2/device?user_code=not-a-code") is None
+    True
+    """
+    if not url:
+        return None
+    from urllib.parse import parse_qs, urlsplit
+
+    raw = (parse_qs(urlsplit(url).query).get("user_code") or [None])[0]
+    if raw and _DEVICE_CODE_RE.match(raw):
+        return raw
+    return None
+
+
+def _report_code(on_code, url: str, code: str) -> None:
+    """Hand a device code to the dashboard. A bad callback does not kill the sign-in."""
+    try:
+        on_code(url, code)
+    except Exception as exc:
+        logger.debug("Provider login code callback failed: %s", type(exc).__name__)
+
+
 def _watch_for_url(
     proc,
     account: dict,
@@ -177,17 +207,16 @@ def _watch_for_url(
                     code = _extract_device_code(line)
                     if code is not None:
                         code_sent = True
-                        try:
-                            on_code(opened_url or "", code)
-                        except Exception as exc:
-                            logger.debug(
-                                "Provider login code callback failed: %s",
-                                type(exc).__name__,
-                            )
+                        _report_code(on_code, opened_url or "", code)
                 continue
             if cli_opens and "could not open browser automatically" in line.lower():
                 cli_opens = False
             opened_url = opened_url or _first_url(line)
+            if on_code is not None and not code_sent and opened_url:
+                embedded = _user_code_in_url(opened_url)
+                if embedded:
+                    code_sent = True
+                    _report_code(on_code, opened_url, embedded)
             if not opened_url or cli_opens:
                 continue
             opened = True

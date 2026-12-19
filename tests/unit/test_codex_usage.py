@@ -681,6 +681,97 @@ def saved_logins(db, tmp_path, monkeypatch):
     return live["id"], saved["id"], root, slot
 
 
+def test_cancelled_live_read_keeps_lock_through_the_slot_write(db, saved_logins, monkeypatch):
+    import threading
+
+    from jacked.codex import switching
+
+    live, _, root, _ = saved_logins
+    started = threading.Event()
+    finish = threading.Event()
+    lock = root / ".jacked-codex-swap.lock"
+    order = []
+
+    def write(path, auth):
+        started.set()
+        finish.wait(timeout=5)
+        order.append(("write", lock.is_dir()))
+
+    async def read(**kwargs):
+        return RECORDED_RESULT
+
+    async def run():
+        task = asyncio.create_task(cu.fetch_codex_usage(live, db))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            task.cancel()
+            done, _ = await asyncio.wait({task}, timeout=0.1)
+            assert not done and lock.is_dir()
+        finally:
+            finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        order.append(("released", lock.is_dir()))
+
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+    monkeypatch.setattr(switching, "_atomic_write_json", write)
+    asyncio.run(run())
+    assert order == [("write", True), ("released", False)]
+
+
+def test_external_switch_preserves_both_logins_on_the_next_usage_read(db, saved_logins, monkeypatch):
+    """The CLI can rotate B and switch back to A before the next timer tick."""
+    from jacked.codex.switching import codex_slot_auth_path
+
+    a, b, root, slot_b = saved_logins
+    live = root / "auth.json"
+    original = live.read_bytes()
+    slot_a = codex_slot_auth_path(a, root)
+    external = json.loads((slot_b / "auth.json").read_text())
+    external["last_refresh"] = "2026-07-01T00:00:00Z"
+    external["tokens"]["refresh_token"] = "rotated-b"
+
+    async def read(*, home, **kwargs):
+        assert (root / ".jacked-codex-swap.lock").is_dir()
+        if home == root:
+            return WEEKLY_ONLY_RESULT
+        assert home == slot_b and json.loads((home / "auth.json").read_text()) == external
+        return RECORDED_RESULT
+
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+    assert asyncio.run(cu.fetch_codex_usage(a, db)) == WEEKLY_ONLY_RESULT
+    live.write_text(json.dumps(external))
+    assert asyncio.run(cu.fetch_codex_usage(b, db)) == WEEKLY_ONLY_RESULT
+    assert db.get_active_account_id("codex") == b
+    assert json.loads(slot_a.read_text()) == json.loads(original)
+    live.write_bytes(original)
+    assert asyncio.run(cu.fetch_codex_usage(a, db)) == WEEKLY_ONLY_RESULT
+    assert asyncio.run(cu.fetch_codex_usage(b, db)) == RECORDED_RESULT
+    assert db.get_active_account_id("codex") == a
+    assert live.read_bytes() == original
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_external_switch_during_live_read_cannot_change_the_old_card(
+    db, saved_logins, monkeypatch, failed
+):
+    from jacked.codex.switching import codex_slot_auth_path
+
+    a, _, root, slot = saved_logins
+
+    async def read(**kwargs):
+        (root / "auth.json").write_bytes((slot / "auth.json").read_bytes())
+        if failed:
+            raise cu.CodexUsageError("wrong login")
+        return RECORDED_RESULT
+
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+    assert asyncio.run(cu.fetch_codex_usage(a, db)) == {"_cached": True}
+    row = db.get_account(a)
+    assert row["usage_cached_at"] is None and row["last_error"] is None
+    assert not codex_slot_auth_path(a, root).exists()
+
+
 def test_refresh_live_and_saved_logins_together(db, saved_logins, monkeypatch):
     """Refresh All runs concurrently. Each reader needs the shared swap lock."""
     from jacked.web.auth import fetch_usage
@@ -1137,3 +1228,67 @@ def test_saved_401_renews_once_in_place_or_explains_reauth(db, saved_logins, mon
     assert asyncio.run(fetch_usage(live, db, manual=True)) is None
     assert [m["method"] for m in sent].count("account/read") == 1
     assert (root / "auth.json").read_bytes() == before
+
+
+def test_revocation_during_a_new_sign_in_does_not_invalidate_the_replacement(
+    db, saved_logins, monkeypatch
+):
+    from jacked.codex.usage_rpc import REVOKED
+
+    _, saved, _, slot = saved_logins
+
+    async def read(**kwargs):
+        (slot / "auth.json").write_text(json.dumps(_root_auth("W", "b@example.com")))
+        raise cu.CodexUsageError(REVOKED)
+
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+    state = {}
+    assert asyncio.run(cu.fetch_codex_usage(saved, db, state=state)) == {"_cached": True}
+    assert db.get_account(saved)["last_error"] is None
+    assert "codex_revoked_login" not in state
+
+
+def test_revoked_saved_session_waits_for_a_new_login(db, saved_logins, monkeypatch):
+    from types import SimpleNamespace
+
+    from jacked.codex import usage_rpc
+    from jacked.web.provider_usage import provider_usage_failed_message, usage_validation_status
+
+    _, saved, root, slot = saved_logins
+    live = (root / "auth.json").read_bytes()
+    state = {}
+    calls = []
+
+    async def fake_send(proc, msg):
+        if "id" not in msg:
+            return
+        mid = msg["id"]
+        reply = {"id": mid, "result": {}}
+        if mid == 2:
+            reply["error"] = {"message": "401 Unauthorized: token_invalidated, revoked secret"}
+        if mid == 3:
+            reply["error"] = {"message": "refresh token was revoked"}
+        proc.stdout.feed_data((json.dumps(reply) + "\n").encode())
+
+    async def read(*, home, renew_saved, **kwargs):
+        assert home == slot
+        calls.append(home)
+        if len(calls) > 1:
+            return RECORDED_RESULT
+        proc = SimpleNamespace(stdout=asyncio.StreamReader())
+        return await usage_rpc.drive(proc, "1", renew_saved)
+
+    monkeypatch.setattr(usage_rpc, "_send", fake_send)
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+    db.update_account_usage_cache(saved, seven_day=23.0)
+    for _ in range(2):
+        assert asyncio.run(cu.fetch_codex_usage(saved, db, state=state)) is None
+    row = db.get_account(saved)
+    assert row["cached_usage_7d"] == 23 and row["consecutive_failures"] == 1
+    assert usage_validation_status(row) == "invalid"
+    assert provider_usage_failed_message(row) == usage_rpc.REVOKED
+    assert len(calls) == 1
+    (slot / "auth.json").write_text(json.dumps(_root_auth("W", "b@example.com")))
+    assert asyncio.run(cu.fetch_codex_usage(saved, db, state=state)) == RECORDED_RESULT
+    assert db.get_account(saved)["last_error"] is None
+    assert (root / "auth.json").read_bytes() == live

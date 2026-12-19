@@ -231,6 +231,12 @@ body {
     pointer-events: none;
 }
 
+/* Re-auth prompt for the account you clicked. Empty until a sign-in needs a
+   code or a link, then it sits under that account's name. */
+.account-auth-slot:empty {
+    display: none;
+}
+
 /* A disabled card carries opacity-60, which opens its own stacking context —
    the panel's z-30 cannot then lift it above the next card in the grid. Raise
    the whole card while its menu is open instead. */

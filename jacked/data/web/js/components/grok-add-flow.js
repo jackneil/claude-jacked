@@ -17,9 +17,14 @@
 
 const GROK_NOTICE_CLASS = 'bg-amber-900/30 border border-amber-700 rounded-lg px-4 py-3 text-sm text-amber-200';
 
-function showGrokNotice(message) {
+function _grokSlot() {
+    return (typeof providerAuthSlot === 'function' && providerAuthSlot('grok'))
+        || document.getElementById('oauth-flow-status');
+}
+
+function showGrokNotice(message, extra) {
     // Re-look-up the slot: the accounts view can re-render while the request runs.
-    const slot = document.getElementById('oauth-flow-status');
+    const slot = _grokSlot();
     if (!slot) {
         showToast(message, 'warning', 10000);
         return;
@@ -28,20 +33,25 @@ function showGrokNotice(message) {
     const banner = document.createElement('div');
     banner.className = GROK_NOTICE_CLASS;
     banner.appendChild(document.createTextNode(message));
+    const code = extra && extra.user_code;
+    if (code && typeof _renderCodexDeviceCodeRow === 'function') {
+        _renderCodexDeviceCodeRow(banner, (extra && extra.verification_url) || '', code, 'Open Grok sign-in');
+    }
     slot.appendChild(banner);
+    if (typeof pinAuthSlot === 'function') pinAuthSlot(slot);
 }
 
 async function _runGrokRequest(path, busyText, onImported) {
     window.jackedState._accountActionInFlight = true;
-    const statusEl = document.getElementById('oauth-flow-status');
+    const statusEl = _grokSlot();
     if (statusEl) buildOAuthBanner(statusEl, OAUTH_ACCENT_BLUE, busyText);
     try {
         const result = await api.post(path);
         if (result && result.profile_login) {
-            showGrokNotice(result.message || 'Finish signing in to Grok in your browser.');
+            showGrokNotice(result.message || 'Finish signing in to Grok in your browser.', result);
             return;
         }
-        const slot = document.getElementById('oauth-flow-status');
+        const slot = _grokSlot();
         if (slot) slot.textContent = '';
         await onImported(result || {});
     } catch (e) {
@@ -52,6 +62,7 @@ async function _runGrokRequest(path, busyText, onImported) {
 }
 
 async function startAddGrokFlow() {
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('grok', null);
     const opts = arguments[0] || {};
     const qs = opts.newLogin ? '&new_login=true' : '';
     return _runGrokRequest(
@@ -65,6 +76,7 @@ async function startAddGrokFlow() {
 }
 
 async function startGrokReauthFlow(id, email) {
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('grok', id);
     return _runGrokRequest(
         `/api/auth/accounts/${encodeURIComponent(id)}/reauth`,
         `Opening the Grok sign-in for ${email || 'this account'}…`,
@@ -85,12 +97,25 @@ async function handleProviderLoginFinished(msg) {
         return handleAntigravityLoginFinished(msg);
     }
     if (result.provider !== 'grok') return;
-    const slot = document.getElementById('oauth-flow-status');
-    if (slot) slot.textContent = '';
+    const slot = _grokSlot();
     if (result.ok) {
+        if (slot) slot.textContent = '';
         showToast(result.message || 'The Grok sign-in is done.', 'success');
     } else {
         showGrokNotice(result.message || 'The Grok sign-in did not finish.');
     }
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('grok', null);
     await refreshAndRender();
+}
+
+function handleGrokLoginCode(msg) {
+    const payload = (msg && msg.payload) || {};
+    if (payload.provider !== 'grok' || !payload.user_code) return;
+    if (typeof rememberAuthFlowAccount === 'function' && Object.prototype.hasOwnProperty.call(payload, 'account_id')) {
+        rememberAuthFlowAccount('grok', payload.account_id);
+    }
+    showGrokNotice('Enter this one-time code to finish signing in to Grok.', {
+        user_code: payload.user_code,
+        verification_url: payload.verification_url || '',
+    });
 }

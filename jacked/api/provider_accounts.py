@@ -72,7 +72,8 @@ async def _start_codex_login(db, account: dict, target_id: Optional[int], notify
         if notify is not None:
             notify(
                 "provider_login_code",
-                {"provider": CODEX, "verification_url": url, "user_code": code},
+                {"provider": CODEX, "account_id": target_id,
+                 "verification_url": url, "user_code": code},
             )
 
     def _on_exit(outcome: str) -> None:
@@ -232,10 +233,19 @@ async def _start_grok_login(db, account: dict, target_id: Optional[int], notify,
         if notify is not None:
             notify("provider_login_finished", payload)
 
+    def _on_code(url: str, code: str) -> None:
+        if notify is not None:
+            notify(
+                "provider_login_code",
+                {"provider": GROK, "account_id": target_id,
+                 "verification_url": url, "user_code": code},
+            )
+
     try:
         return await asyncio.to_thread(
             start_provider_login, GROK, account, db,
             prepare=lambda: prepare_login_env(name=name), on_exit=_on_exit,
+            on_code=_on_code, wait_for_code_seconds=5.0,
         )
     except LoginInProgressError as exc:
         return _error("GROK_LOGIN_IN_PROGRESS", exc.public_message, status.HTTP_409_CONFLICT)
