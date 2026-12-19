@@ -349,13 +349,11 @@ async def fetch_codex_usage(
             seven = norm["seven_day"]
             if selected == lock_base and home is None:
                 valid = five["utilization"] is not None or seven["utilization"] is not None
-                if not await asyncio.to_thread(
-                    finish_live_read, db, account_id, lock_base, capture=valid
-                ):
+                if not await finish_live_read(db, account_id, lock_base, capture=valid):
                     return {"_cached": True}
         except CodexUsageError as exc:
-            if selected == lock_base and home is None and not await asyncio.to_thread(
-                finish_live_read, db, account_id, lock_base, capture=False
+            if selected == lock_base and home is None and not await finish_live_read(
+                db, account_id, lock_base, capture=False
             ):
                 return {"_cached": True}
             if stamp and exc.public_message == REVOKED:

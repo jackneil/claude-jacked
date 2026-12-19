@@ -681,6 +681,44 @@ def saved_logins(db, tmp_path, monkeypatch):
     return live["id"], saved["id"], root, slot
 
 
+def test_cancelled_live_read_keeps_lock_through_the_slot_write(db, saved_logins, monkeypatch):
+    import threading
+
+    from jacked.codex import switching
+
+    live, _, root, _ = saved_logins
+    started = threading.Event()
+    finish = threading.Event()
+    lock = root / ".jacked-codex-swap.lock"
+    order = []
+
+    def write(path, auth):
+        started.set()
+        finish.wait(timeout=5)
+        order.append(("write", lock.is_dir()))
+
+    async def read(**kwargs):
+        return RECORDED_RESULT
+
+    async def run():
+        task = asyncio.create_task(cu.fetch_codex_usage(live, db))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            task.cancel()
+            done, _ = await asyncio.wait({task}, timeout=0.1)
+            assert not done and lock.is_dir()
+        finally:
+            finish.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        order.append(("released", lock.is_dir()))
+
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+    monkeypatch.setattr(switching, "_atomic_write_json", write)
+    asyncio.run(run())
+    assert order == [("write", True), ("released", False)]
+
+
 def test_external_switch_preserves_both_logins_on_the_next_usage_read(db, saved_logins, monkeypatch):
     """The CLI can rotate B and switch back to A before the next timer tick."""
     from jacked.codex.switching import codex_slot_auth_path

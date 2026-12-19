@@ -267,6 +267,8 @@ def sync_active_slot_from_live(
 ) -> bool:
     """Capture a known login even when Codex changed accounts outside jacked."""
     base = base or codex_home(env)
+    if not (base / "auth.json").is_file():
+        return False
     with _codex_swap_lock(base, retries=1) as locked:
         if not locked:
             return False

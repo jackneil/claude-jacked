@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from .credentials import credential_store_mode, detect_codex_account, extract_identity
@@ -37,7 +38,17 @@ def slot_matches(db, account_id: int, slot: Path) -> bool:
     return find_codex_account_id(db, identity) == account_id
 
 
-def finish_live_read(db, account_id: int, root: Path, *, capture: bool) -> bool:
+async def finish_live_read(db, account_id: int, root: Path, *, capture: bool) -> bool:
+    """Keep the swap lock until the worker has finished any credential write."""
+    task = asyncio.create_task(asyncio.to_thread(_finish_live_read, db, account_id, root, capture))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
+def _finish_live_read(db, account_id: int, root: Path, capture: bool) -> bool:
     """Check who still owns the root. A CLI sign-in ignores jacked's lock."""
     from .switching import sync_live_login_locked
 
