@@ -135,10 +135,12 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
     if (allPatched && typeof syncAccountsGateAfterPatch === 'function') syncAccountsGateAfterPatch(snapshot, ids, true);
 });
 
-// One-time device-auth code for CLI sign-ins (Codex): updates the active
-// banner without requiring another HTTP poll.
+// One-time device-auth code (Codex, Grok): updates the account's sign-in
+// prompt without another HTTP poll.
 jackedWS.on('provider_login_code', (msg) => {
-    if (typeof handleCodexLoginCode === 'function') handleCodexLoginCode(msg);
+    const provider = ((msg && msg.payload) || {}).provider;
+    const handler = provider === 'grok' ? handleGrokLoginCode : handleCodexLoginCode;
+    if (typeof handler === 'function') handler(msg);
 });
 
 // The remote-access setting changed. The event carries no value, because

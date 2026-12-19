@@ -84,9 +84,9 @@ function _renderSinglePill(cfg) {
 
 // The signed-out hint for each provider whose CLI owns the login.
 const MANAGED_CLI_SIGNED_OUT = {
-    codex: 'Signed out of Codex. Open the account menu and select Re-auth.',
-    grok: 'Signed out of Grok. Open the account menu and select Re-auth.',
-    antigravity: 'Signed out of Antigravity. Open the account menu and select Re-auth.',
+    codex: 'Signed out of Codex. Sign in again.',
+    grok: 'Signed out of Grok. Sign in again.',
+    antigravity: 'Signed out of Antigravity. Sign in again.',
 };
 
 /**
@@ -99,10 +99,12 @@ const MANAGED_CLI_SIGNED_OUT = {
 function _renderManagedCliPill(acct, name) {
     const vs = acct.validation_status;
     let dot, text, title;
+    let relogin = false;
     if (vs === 'invalid') {
         dot = 'triangle';
         text = 're-login';
         title = MANAGED_CLI_SIGNED_OUT[acct.provider] || ('Signed out of ' + name + '.');
+        relogin = true;
     } else if (vs === 'checking') {
         dot = 'pulse';
         text = 'checking…';
@@ -111,6 +113,10 @@ function _renderManagedCliPill(acct, name) {
         dot = 'filled green';
         text = 'signed in';
         title = 'Signed in to ' + name;
+    }
+    if (relogin) {
+        const provider = escapeHtml(acct.provider || '');
+        return `<span class="token-pills-container"><button type="button" class="token-pill actionable pill-error" data-action="relogin" data-provider="${provider}" data-account-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="${escapeHtml(title)}" aria-label="${escapeHtml(title)}"><span class="pill-dot ${dot}"></span><span class="pill-label">${text}</span><span class="pill-chevron">\u203A</span></button></span>`;
     }
     return `<span class="token-pills-container"><span class="token-pill" title="${escapeHtml(title)}"><span class="pill-dot ${dot}"></span><span class="pill-label">${text}</span></span></span>`;
 }

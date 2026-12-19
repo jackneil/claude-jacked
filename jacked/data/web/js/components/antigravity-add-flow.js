@@ -8,8 +8,13 @@
 
 const AGY_NOTICE_CLASS = 'bg-amber-900/30 border border-amber-700 rounded-lg px-4 py-3 text-sm text-amber-200';
 
+function _agySlot() {
+    return (typeof providerAuthSlot === 'function' && providerAuthSlot('antigravity'))
+        || document.getElementById('oauth-flow-status');
+}
+
 function showAntigravityNotice(message) {
-    const slot = document.getElementById('oauth-flow-status');
+    const slot = _agySlot();
     if (!slot) {
         showToast(message, 'warning', 10000);
         return;
@@ -22,7 +27,7 @@ function showAntigravityNotice(message) {
 }
 
 async function _runAntigravityRequest(path, busyText, onImported) {
-    const statusEl = document.getElementById('oauth-flow-status');
+    const statusEl = _agySlot();
     if (statusEl) {
         statusEl.textContent = '';
         const box = document.createElement('div');
@@ -46,6 +51,7 @@ async function _runAntigravityRequest(path, busyText, onImported) {
 }
 
 async function startAddAntigravityFlow() {
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('antigravity', null);
     const opts = arguments[0] || {};
     const qs = opts.newLogin ? '&new_login=true' : '';
     return _runAntigravityRequest(
@@ -59,6 +65,7 @@ async function startAddAntigravityFlow() {
 }
 
 async function startReauthAntigravityFlow(id, email) {
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('antigravity', id);
     return _runAntigravityRequest(
         `/api/auth/accounts/${encodeURIComponent(id)}/reauth`,
         `Opening Google sign-in for ${email || 'this account'}...`,
@@ -69,13 +76,14 @@ async function startReauthAntigravityFlow(id, email) {
 async function handleAntigravityLoginFinished(msg) {
     const result = (msg && msg.payload) || {};
     if (result.provider !== 'antigravity') return;
-    const slot = document.getElementById('oauth-flow-status');
-    if (slot) slot.textContent = '';
+    const slot = _agySlot();
     if (result.ok) {
+        if (slot) slot.textContent = '';
         showToast(result.message || 'Antigravity sign-in is complete.', 'success');
     } else {
         showAntigravityNotice(result.message || 'Antigravity sign-in did not finish.');
     }
+    if (typeof rememberAuthFlowAccount === 'function') rememberAuthFlowAccount('antigravity', null);
     await refreshAndRender();
 }
 

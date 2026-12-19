@@ -66,6 +66,16 @@ def test_codex_invalid_renders_relogin(tmp_path):
     assert "Usage Token" not in html and "CC Token" not in html
 
 
+def test_codex_invalid_relogin_is_a_button_for_that_account(tmp_path):
+    """The re-login label used to be a span. Clicking it did nothing."""
+    html = _render(tmp_path, {"provider": "codex", "validation_status": "invalid",
+                              "id": 2, "email": "x@x.com"})
+    assert 'data-action="relogin"' in html
+    assert 'data-provider="codex"' in html
+    assert 'data-account-id="2"' in html
+    assert "<button" in html
+
+
 def test_claude_still_renders_usage_and_cc_pills(tmp_path):
     html = _render(tmp_path, {
         "provider": "claude", "validation_status": "valid", "id": 1,
