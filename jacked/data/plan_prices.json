@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "verified_at": "2026-12-19",
+  "note": "Published US list prices, tax excluded. The card shows the monthly price when the account does not say which billing cycle. A row is shown only when provider, subscription_type and rate_limit_tier all match. attach false is checked by /plan-prices and is not shown on a card. This is not an invoice.",
+  "rows": [
+    {
+      "name": "Free",
+      "provider": "claude",
+      "subscription_type": "free",
+      "amount": "0",
+      "currency": "USD",
+      "period": "month",
+      "note": "Limited usage every 5 hours and every week.",
+      "source": "https://claude.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Pro",
+      "provider": "claude",
+      "subscription_type": "pro",
+      "amount": "20",
+      "currency": "USD",
+      "period": "month",
+      "note": "Or $17 a month when billed annually ($200 up front). The card shows the monthly list. This plan is the usage baseline.",
+      "source": "https://claude.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Max",
+      "provider": "claude",
+      "subscription_type": "max",
+      "rate_limit_tier": "default_claude_max_5x",
+      "amount": "100",
+      "currency": "USD",
+      "period": "month",
+      "usage_multiple": "5x",
+      "compared_to": "Pro",
+      "note": "5x Pro usage every 5 hours and every week. Billed monthly. Includes $100 of API credits a month. The credit is not a second price.",
+      "source": "https://claude.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Ultra",
+      "provider": "claude",
+      "subscription_type": "max",
+      "rate_limit_tier": "default_claude_max_20x",
+      "amount": "200",
+      "currency": "USD",
+      "period": "month",
+      "usage_multiple": "10x",
+      "compared_to": "Pro",
+      "multiple_scope": "weekly",
+      "note": "Billed monthly. Weekly usage is 10x Pro. No 5-hour limit on a verified account. This plan was called Max 20x. Includes $200 of API credits a month. The credit is not a second price.",
+      "source": "https://claude.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Team",
+      "provider": "claude",
+      "subscription_type": "team",
+      "attach": false,
+      "note": "Seat price, and jacked does not store the seat type, so no single price is attached. Standard seat $25 a month, or $20 a seat a month billed annually. Premium seat $125 a month, or $100 a seat a month billed annually, and 5x the usage of the standard seat.",
+      "source": "https://claude.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Enterprise",
+      "provider": "claude",
+      "subscription_type": "enterprise",
+      "amount": "20",
+      "currency": "USD",
+      "period": "seat-month",
+      "display": "$20/seat + usage",
+      "note": "Self-serve list is $20 a seat a month plus tax, billed annually, 20 seat minimum, plus usage at API rates. Not a flat personal price.",
+      "source": "https://claude.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Free",
+      "provider": "codex",
+      "subscription_type": "free",
+      "amount": "0",
+      "currency": "USD",
+      "period": "month",
+      "note": "The ChatGPT pricing page lists Free at $0 a month. The card shows it when the token plan type is free.",
+      "source": "https://chatgpt.com/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Go",
+      "provider": "codex",
+      "subscription_type": "go",
+      "amount": "8",
+      "currency": "USD",
+      "period": "month",
+      "note": "The ChatGPT pricing page lists Go at $8 a month. The card shows it when the token plan type is go.",
+      "source": "https://chatgpt.com/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Plus",
+      "provider": "codex",
+      "subscription_type": "plus",
+      "amount": "20",
+      "currency": "USD",
+      "period": "month",
+      "note": "ChatGPT Plus is $20 a month. Codex stores this as chatgpt_plan_type plus.",
+      "source": "https://chatgpt.com/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Pro",
+      "provider": "codex",
+      "subscription_type": "pro",
+      "display": "from $100/mo",
+      "note": "Three monthly tiers. The public page starts at $100 a month. Codex stores only pro, so the card cannot tell the tier. Pro is billed monthly. API credits printed beside Pro 100, Pro 200 and Pro 500 are credits, not the subscription price. A help-center check on 2026-12-19 came back in GBP, so those tier figures are not this USD list.",
+      "source": "https://chatgpt.com/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Free",
+      "provider": "grok",
+      "subscription_type": "free",
+      "amount": "0",
+      "currency": "USD",
+      "period": "month",
+      "note": "Limited usage. A Grok card stays blank until the account stores this subscription_type.",
+      "source": "https://grok.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Plus",
+      "provider": "grok",
+      "subscription_type": "plus",
+      "amount": "8",
+      "currency": "USD",
+      "period": "month",
+      "note": "Basic usage. This plan is the usage baseline the other Grok multiples are compared to. A Grok card stays blank until the account stores this subscription_type.",
+      "source": "https://grok.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Premium",
+      "provider": "grok",
+      "subscription_type": "premium",
+      "amount": "30",
+      "currency": "USD",
+      "period": "month",
+      "usage_multiple": "4x",
+      "compared_to": "Plus",
+      "note": "A Grok card stays blank until the account stores this subscription_type.",
+      "source": "https://grok.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Super",
+      "provider": "grok",
+      "subscription_type": "super",
+      "amount": "100",
+      "currency": "USD",
+      "period": "month",
+      "usage_multiple": "15x",
+      "compared_to": "Plus",
+      "note": "A Grok card stays blank until the account stores this subscription_type.",
+      "source": "https://grok.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Ultra",
+      "provider": "grok",
+      "subscription_type": "ultra",
+      "amount": "200",
+      "currency": "USD",
+      "period": "month",
+      "usage_multiple": "50x",
+      "compared_to": "Plus",
+      "note": "A Grok card stays blank until the account stores this subscription_type.",
+      "source": "https://grok.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Enterprise",
+      "provider": "grok",
+      "subscription_type": "enterprise",
+      "attach": false,
+      "note": "Contact sales. The page prints no public price.",
+      "source": "https://grok.com/pricing",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "For individuals",
+      "provider": "antigravity",
+      "subscription_type": "free",
+      "amount": "0",
+      "currency": "USD",
+      "period": "month",
+      "note": "The public name is For individuals. Baseline weekly quota. The page publishes no usage multiple. An Antigravity card stays blank until the account stores this subscription_type. The stored string is not confirmed.",
+      "source": "https://antigravity.google/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Google AI Pro",
+      "provider": "antigravity",
+      "subscription_type": "pro",
+      "amount": "19.99",
+      "currency": "USD",
+      "period": "month",
+      "note": "Higher 5-hour quotas. The page publishes no usage multiple. An Antigravity card stays blank until the account stores this subscription_type. The stored string is not confirmed.",
+      "source": "https://antigravity.google/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Google AI Ultra",
+      "provider": "antigravity",
+      "subscription_type": "ultra",
+      "display": "from $99.99/mo",
+      "note": "Highest quotas. The page publishes a starting price, not one tier, and no usage multiple. An Antigravity card stays blank until the account stores this subscription_type. The stored string is not confirmed.",
+      "source": "https://antigravity.google/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Gemini Team Standard",
+      "provider": "antigravity",
+      "subscription_type": "gemini-team-standard",
+      "attach": false,
+      "note": "Seat price, not a personal account. Starting at $20 a seat a month billed annually. The monthly seat price is $25. This key is the public plan, not a stored account string.",
+      "source": "https://antigravity.google/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Gemini Team Premium",
+      "provider": "antigravity",
+      "subscription_type": "gemini-team-premium",
+      "attach": false,
+      "usage_multiple": "5x",
+      "compared_to": "Team Standard",
+      "note": "Seat price, not a personal account. Starting at $100 a seat a month billed annually, or $125 a month. The page says 5x more usage than the standard seat. This key is the public plan, not a stored account string.",
+      "source": "https://antigravity.google/pricing/",
+      "verified_at": "2026-12-19"
+    },
+    {
+      "name": "Gemini Enterprise",
+      "provider": "antigravity",
+      "subscription_type": "gemini-enterprise",
+      "attach": false,
+      "note": "Starting at $30 a seat a month billed annually, or pay as you go with a $0 seat fee. No single personal price. This key is the public plan, not a stored account string.",
+      "source": "https://antigravity.google/pricing/",
+      "verified_at": "2026-12-19"
+    }
+  ]
+}

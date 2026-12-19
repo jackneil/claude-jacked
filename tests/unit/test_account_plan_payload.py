@@ -136,6 +136,22 @@ class TestPlanAndWindows:
             "label_source": "provider",
             "drift": [],
             "catalog_verified_at": "2026-11-01",
+            "list_price": {
+                "usage_multiple": "10x",
+                "compared_to": "Pro",
+                "multiple_scope": "weekly",
+                "amount": "200",
+                "currency": "USD",
+                "period": "month",
+                "display": "$200/mo",
+                "note": (
+                    "Billed monthly. Weekly usage is 10x Pro. No 5-hour limit on a "
+                    "verified account. This plan was called Max 20x. Includes $200 of "
+                    "API credits a month. The credit is not a second price."
+                ),
+                "source": "https://claude.com/pricing",
+                "verified_at": "2026-12-19",
+            },
         }
         five = resp.windows.five_hour
         assert (five.state, five.temporary, five.seconds) == ("absent", False, 5 * 3600)

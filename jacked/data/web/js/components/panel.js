@@ -63,10 +63,13 @@ function applyPanelColorTheme(theme) {
  * a payload from an older server, else ''. */
 function planLabel(org) {
     const plan = org && org.plan;
-    const label = plan && typeof plan.label === 'string' ? plan.label.trim() : '';
-    if (label) return label;
-    const sub = String((org && org.subscription_type) || '').trim();
-    return sub ? sub.charAt(0).toUpperCase() + sub.slice(1) : '';
+    let label = plan && typeof plan.label === 'string' ? plan.label.trim() : '';
+    if (!label) {
+        const sub = String((org && org.subscription_type) || '').trim();
+        label = sub ? sub.charAt(0).toUpperCase() + sub.slice(1) : '';
+    }
+    if (!label) return '';
+    return label + (typeof planOfferSuffix === 'function' ? planOfferSuffix(org) : '');
 }
 
 /** Short data-freshness label from usage_cached_at (unix seconds): now/5m/2h/3d. */
@@ -116,7 +119,9 @@ function orgMetaHtml(org, nextRefreshAt, panelOpts) {
     const plan = planLabel(org);
     // The former plan name rides the hover ("Formerly Max 20x").
     const formerly = org.plan && org.plan.formerly ? 'Formerly ' + org.plan.formerly : '';
-    const planTitle = formerly ? ` title="${escapeHtml(formerly)}"` : '';
+    const extra = typeof planOfferTitle === 'function' ? planOfferTitle(org) : [];
+    const planTitleText = [formerly].concat(extra).filter(Boolean).join('. ');
+    const planTitle = planTitleText ? ` title="${escapeHtml(planTitleText)}"` : '';
     const planHtml = plan ? `<span class="plan-badge"${planTitle}>${escapeHtml(plan)}</span>` : '';
     const activeHtml = org.isActive
         ? '<span class="active-badge" title="Active in Claude Code">active</span>'
