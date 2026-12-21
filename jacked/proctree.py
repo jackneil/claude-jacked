@@ -78,6 +78,7 @@ def run_tree(
     *,
     timeout: float | None = None,
     capture: bool = False,
+    stdin: IO | None = None,
     relay: bool = False,
     log_fh: IO | None = None,
     env: dict[str, str] | None = None,
@@ -94,14 +95,17 @@ def run_tree(
     ``relay``: copy each output line to this process's stdout (errors from a
     closed terminal are ignored) and to ``log_fh`` when given.
     Otherwise stdout and stderr go to ``log_fh`` (or are inherited when it is
-    None). stdin is always /dev/null: the child never waits for input.
+    None). stdin defaults to /dev/null or can be an open input file.
 
     Raises ``subprocess.TimeoutExpired`` after the whole group is stopped,
     ``OSError`` when the child cannot start, and re-raises any interrupt
     (KeyboardInterrupt, a signal turned into an exception) after the group
     is stopped.
     """
-    kwargs: dict[str, Any] = {"stdin": subprocess.DEVNULL, "env": env, "cwd": cwd, "executable": executable}
+    kwargs: dict[str, Any] = {
+        "stdin": subprocess.DEVNULL if stdin is None else stdin,
+        "env": env, "cwd": cwd, "executable": executable,
+    }
     if sys.platform == "win32":
         kwargs["creationflags"] = NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
