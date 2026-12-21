@@ -63,7 +63,7 @@ function renderPlanLabel(acct) {
  */
 function getPriorityBadge(priority) {
     if (priority === 0) {
-        return '<span class="badge badge-primary">Primary</span>';
+        return '<span class="badge badge-primary" title="First in the priority order">#1</span>';
     }
     return `<span class="badge badge-muted">#${priority + 1}</span>`;
 }
@@ -366,20 +366,15 @@ function renderAccountMenu(acct) {
  * (Use Account) on the left, everything else behind the kebab on the right.
  */
 function renderActionButtons(acct) {
-    const isActiveInCC = window.jackedState.activeCredentialAccountId === acct.id;
-
-    // "Use Account" button or "Active" badge.
-    // Show on all enabled accounts — backend validates and returns clear
-    // error messages for cc-missing, invalid, etc.
+    const claude = (acct.provider || 'claude') === 'claude';
+    const active = claude ? window.jackedState.activeCredentialAccountId === acct.id : acct.is_active_account;
     let setActiveHtml = '';
-    if (isActiveInCC) {
-        setActiveHtml = '<span class="text-xs px-3 py-1.5 bg-green-600/20 text-green-400 border border-green-600/30 rounded font-medium">Active in Claude Code</span>';
+    if (active) {
+        const label = claude ? 'Active in Claude Code' : acct.provider === 'codex'
+            ? 'Active for new Codex sessions' : `Active in ${providerMeta(acct.provider).label}`;
+        setActiveHtml = `<span class="text-xs px-3 py-1.5 bg-green-600/20 text-green-400 border border-green-600/30 rounded font-medium">${escapeHtml(label)}</span>`;
     } else if (acct.is_active) {
-        // A remote browser can only switch accounts while remote access is on
-        // and its address is inside the enabled scope (the server publishes
-        // that as allow_credential_activation). Render the same button at the
-        // same size either way so the card row never shifts, but make the
-        // denied one inert and say why in the tooltip.
+        // Keep the button's size and explain denied remote switches in its tooltip.
         const base = 'btn-use-account text-xs px-3 py-1.5 bg-teal-600/20 text-teal-400 border border-teal-600/30 rounded font-medium transition';
         const data = `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}"`;
         if (window.jackedState.credentialActivationAllowed === false) {
@@ -531,9 +526,9 @@ function renderAccounts(accounts) {
             <div id="session-tip-banner" class="bg-slate-700/50 border border-slate-600 rounded-lg px-4 py-3 mb-4 text-sm text-slate-300">
                 <div class="flex items-start justify-between">
                     <div>
-                        <strong class="text-slate-200">Per-account sessions:</strong>
-                        <strong>Use Account</strong> changes the desired global account. Existing sessions update only when fresh evidence confirms it. Use <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude &lt;id&gt;</code> to launch with per-account credentials.
-                        Supports pass-through args: <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude 2 --resume</code>
+                        <strong>Use Account</strong> changes the login for one provider. Restart Codex or its app or IDE after switching.
+                        The numbered badge shows priority. The green badge marks the active login.
+                        For a separate Claude session, run <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude &lt;id&gt;</code> or <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude 2 --resume</code>.
                     </div>
                     <button id="btn-dismiss-tip" class="text-slate-500 hover:text-slate-300 ml-3 shrink-0 text-lg leading-none" title="Dismiss">&times;</button>
                 </div>

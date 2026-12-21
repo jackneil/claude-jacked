@@ -210,9 +210,15 @@ function _keepPollSchedule(before, after) {
     }
 }
 
+// A push and a switch can read concurrently. Never let the older response
+// undo a login already confirmed by the newer one.
+let accountsRead = 0, accountsApplied = 0;
 async function loadAccounts() {
+    const read = ++accountsRead;
     try {
         const data = await api.get('/api/auth/accounts?include_inactive=true');
+        if (read < accountsApplied) return;
+        accountsApplied = read;
         const rows = data.accounts || data || [];
         // Read the old rows after the await: a poll can land during it.
         _keepPollSchedule(window.jackedState.accounts, rows);

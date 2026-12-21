@@ -23,7 +23,7 @@ def _b64url(obj):
     return base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b"=").decode()
 
 
-def _jwt(account_id, email="dev@example.com"):
+def _jwt(account_id, email="dev@example.com", user_id=None):
     h = _b64url({"alg": "RS256", "typ": "JWT"})
     p = _b64url({
         "email": email,
@@ -31,6 +31,7 @@ def _jwt(account_id, email="dev@example.com"):
         "https://api.openai.com/auth": {
             "chatgpt_account_id": account_id,
             "chatgpt_plan_type": "pro",
+            "chatgpt_user_id": user_id,
         },
     })
     s = base64.urlsafe_b64encode(b"sig").rstrip(b"=").decode()
@@ -220,6 +221,36 @@ def test_swap_different_account_not_treated_as_stale(tmp_path, db):
     assert json.loads((base / "auth.json").read_text())["tokens"]["account_id"] == "acct-B"
 
 
+def test_swap_distinguishes_verified_seats_in_one_workspace(tmp_path, db):
+    base = tmp_path / ".codex"
+    a, b = [db.create_account(email, "t", 9999999999, provider="codex", organization_uuid="W")
+            for email in ("a@x.com", "b@x.com")]
+    live = _auth("W", last_refresh="2026-06-28T12:00:00Z")
+    live["tokens"]["id_token"] = _jwt("W", a["email"], "member-a")
+    _write(base / "auth.json", live)
+    slot = sw.codex_slot_auth_path(b["id"], base)
+    older = _auth("W", last_refresh="2026-06-27T12:00:00Z")
+    older["tokens"]["refresh_token"] = "refresh-b"
+    for member in (None, "member-a"):
+        older["tokens"]["id_token"] = _jwt("W", b["email"], member)
+        _write(slot, older)
+        with pytest.raises(sw.CodexSwapError, match="stale"):
+            sw.swap_codex_account(db, b["id"], base=base)
+        assert json.loads((base / "auth.json").read_text()) == live
+    older["tokens"]["id_token"] = _jwt("W", b["email"], "member-b")
+    # An isolated session signed into B inside A's home. Do not replace A.
+    _write(sw.codex_slot_auth_path(a["id"], base), older)
+    with pytest.raises(sw.CodexSwapError, match="does not match"):
+        sw.swap_codex_account(db, a["id"], base=base)
+    assert json.loads((base / "auth.json").read_text()) == live
+    assert not (base / "config.toml").exists()
+    _write(slot, older)
+    result = sw.swap_codex_account(db, b["id"], base=base)
+    assert result.outgoing_id == a["id"] and result.captured_outgoing
+    assert json.loads((base / "auth.json").read_text()) == older
+    assert json.loads(sw.codex_slot_auth_path(a["id"], base).read_text()) == live
+
+
 def test_swap_captures_to_live_root_owner_not_tracked_pointer(tmp_path, db):
     """Hardening: capture the live tokens to the slot of the live auth.json's
     TRUE owner (e.g. after an out-of-band `codex login`), not jacked's possibly
@@ -385,6 +416,10 @@ def test_use_account_route_swaps_codex(tmp_path, db, monkeypatch):
     app.state.db = db
     client = TestClient(app)
 
+    def active_ids():
+        return [r["id"] for r in client.get("/api/auth/accounts").json() if r["is_active_account"]]
+
+    assert active_ids() == [b["id"]]
     resp = client.post(f"/api/auth/accounts/{a['id']}/use")
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -394,6 +429,16 @@ def test_use_account_route_swaps_codex(tmp_path, db, monkeypatch):
     # root now holds account A
     root = json.loads((base / "auth.json").read_text())
     assert root["tokens"]["account_id"] == "acct-A"
+    assert active_ids() == [a["id"]]
+
+    # Signing in outside Jacked can leave the saved selection pointing at A.
+    _write(base / "auth.json", _auth("acct-B", email="b@x.com"))
+    assert active_ids() == [b["id"]]
+    _write(base / "auth.json", _auth("", email="b@x.com"))
+    assert active_ids() == []  # No team badge for a personal login with the same email.
+    _write(base / "auth.json", _auth("acct-B", email="b@x.com"))
+    (base / "config.toml").write_text('cli_auth_credentials_store = "keyring"\n')
+    assert active_ids() == []
 
 
 # --------------------------------------------------------------------------

@@ -27,7 +27,7 @@ function getAccountStatus(acct) {
     }
 
     // CC worst-of-two (only if CC fields present — backward compat)
-    if (acct.has_cc_token !== undefined) {
+    if ((acct.provider || 'claude') === 'claude' && acct.has_cc_token !== undefined) {
         if (!acct.has_cc_token) return 'cc-missing';
         if (clock.ccNeedsAuth) return 'warning';
         // CC expiry check — only flag for non-refreshable CC tokens

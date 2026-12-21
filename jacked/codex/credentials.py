@@ -192,6 +192,20 @@ class CodexIdentity:
     expires_at: Optional[int]
 
 
+def live_chatgpt_identity() -> Optional[CodexIdentity]:
+    """Read the file-backed Codex subscription identity without refreshing it."""
+    if credential_store_mode() == "keyring":
+        return None
+    auth = read_auth_json()
+    if not auth or auth.get("OPENAI_API_KEY"):
+        return None
+    access = (auth.get("tokens") or {}).get("access_token")
+    if not isinstance(access, str) or not access.strip():
+        return None
+    identity = extract_identity(auth)
+    return identity if identity.auth_mode in (None, "chatgpt") else None
+
+
 def extract_identity(auth: Mapping) -> CodexIdentity:
     """Extract identity from a parsed ``auth.json`` dict.
 

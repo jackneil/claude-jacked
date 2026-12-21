@@ -345,14 +345,10 @@ function sessionsFollowCopy(result, email, lead) {
 function showCredentialActivationResult(result, email) {
     if (result && result.code === 'CC_REAUTH_REQUIRED') {
         showToast(CC_REAUTH_REQUIRED_NOTICE, 'warning', 10000);
-    } else if (result && result.provider === 'grok' && result.success) {
-        showToast(result.message || 'Switched the active Grok account.', 'success', 7000);
     } else if (result && result.restart_required) {
-        showToast(
-            result.message || 'Switched the active Codex account. Restart Codex to pick it up.',
-            'info',
-            7000,
-        );
+        showToast(result.message || 'Restart Codex to use the new account.', 'info', 10000);
+    } else if (result && result.provider && result.provider !== 'claude' && result.success) {
+        showToast(result.message || 'Switched accounts.', 'success', 7000);
     } else if (result.status === 'committed') {
         showToast(sessionsFollowCopy(result, email, `Switched to ${email}.`), 'success', 6000);
     } else if (result.status === 'committed_degraded') {
@@ -418,18 +414,20 @@ async function requestSwitch(id, email, ids) {
         'X-Jacked-Operation-Id': operationId,
         'X-Jacked-Page-Session': pageSessionId,
     };
-    // The session observer sends credentials_changed for this switch, and it
-    // can arrive before the response (or during a slow switch's poll). Note
-    // the target first: a switch that fails moves no credential, so an early
-    // note is harmless.
-    if (typeof noteExpectedCredential === 'function') noteExpectedCredential(id);
+    // Only Claude has a credential observer and an operation to poll on timeout.
+    const account = globalThis.window?.jackedState?.accounts?.find(a => a.id === Number(id));
+    const claude = (account?.provider || 'claude') === 'claude';
+    if (claude && typeof noteExpectedCredential === 'function') noteExpectedCredential(id);
     try {
         const result = await api.post(`/api/auth/accounts/${id}/use`, undefined, { headers });
+        if (!claude) return result;
         showCredentialActivationResult(result, email);
         await loadActiveCredential();
     } catch (e) {
         const outcome = e.payload || {};
-        if (e.code === 'TIMEOUT') {
+        if (e.code === 'TIMEOUT' && !claude) {
+            showToast('The switch timed out. Check the active account before trying again.', 'warning', 8000);
+        } else if (e.code === 'TIMEOUT') {
             await pollCredentialOperation(
                 actionId, operationId, pageSessionId, email
             );
@@ -440,22 +438,15 @@ async function requestSwitch(id, email, ids) {
         } else if (outcome.status === 'observed_target_unfenced') {
             showCredentialActivationResult(outcome, email);
         } else if (e.code === 'CREDENTIAL_SWITCH_RATE_LIMITED') {
-            // A remote peer hit the per-browser switch cap. Not the user's
-            // mistake and the wait IS the message, so warn rather than error,
-            // with the same long reading time as its siblings. (ApiError
-            // already carries error.message/error.code from the body.)
+            // A remote peer hit the per-browser switch cap.
             showToast(e.message || 'Too many account switches from this browser. Wait a minute and try again.', 'warning', 8000);
         } else if (e.code === 'OUTGOING_ACCOUNT_BUSY') {
             // The current account's row was being updated, so the server
             // refused to overwrite its newest tokens. Transient: warn, retry.
             showToast(e.message || 'The current account is being updated. Try the switch again.', 'warning', 8000);
         } else if (outcome.code === 'CC_REAUTH_REQUIRED') {
-            // The 422 refusal. The shared renderer owns the notice, so the
-            // poll after a timed-out POST shows the same one.
             showCredentialActivationResult(outcome, email);
         } else {
-            // Mostly the 403 local-only refusal, which is long: give it the
-            // same reading time as its siblings, and never render `undefined`.
             showToast(outcome.message || e.message || 'The switch could not be completed.', 'error', 8000);
         }
     }
@@ -467,16 +458,23 @@ async function activateAccountFromDashboard(id, email, sourceButton) {
         return;
     }
     window.jackedState._accountActionInFlight = true;
+    let refreshed = false;
     const originalButtonText = sourceButton ? sourceButton.textContent : '';
     if (sourceButton) {
         sourceButton.disabled = true;
         sourceButton.textContent = 'Switching\u2026';
     }
     try {
-        // Minted inside the try: generateUuid() and sessionStorage can both
-        // throw, and a throw out here would strand the button on "Switching"
-        // and latch _accountActionInFlight true for the life of the page.
-        await requestSwitch(id, email, mintSwitchIds());
+        // ID generation can throw. Keep it inside the cleanup guard.
+        const switched = await requestSwitch(id, email, mintSwitchIds());
+        if (switched?.success) {
+            // Keep the guard held until the provider's live login is confirmed.
+            await refreshAndRender();
+            refreshed = true;
+            const current = window.jackedState.accounts.find(a => a.id === Number(id));
+            if (current?.is_active_account) showCredentialActivationResult(switched, email);
+            else showToast('Could not confirm the new login. Refresh Accounts before switching again.', 'warning', 10000);
+        }
     } catch (e) {
         console.error('Account switch failed:', e);
         showToast('Could not start the switch: ' + (e && e.message ? e.message : String(e)), 'error', 8000);
@@ -486,7 +484,7 @@ async function activateAccountFromDashboard(id, email, sourceButton) {
             sourceButton.textContent = originalButtonText;
         }
         window.jackedState._accountActionInFlight = false;
-        await refreshAndRender().catch((err) => showToast('The page could not refresh: ' + (err && err.message ? err.message : String(err)), 'warning', 8000));
+        if (!refreshed) await refreshAndRender().catch((err) => showToast('The page could not refresh: ' + (err && err.message ? err.message : String(err)), 'warning', 8000));
     }
 }
 
@@ -655,10 +653,7 @@ function bindAccountEvents() {
     // evidence-qualified outcome determines what the UI may claim.
     document.querySelectorAll('.btn-use-account').forEach(btn => {
         btn.addEventListener('click', async () => {
-            // A disabled button fires no click, but the flag can flip between
-            // the render and the click (the poll loop re-reads it every cycle),
-            // so check the live flag as well as the rendered attributes rather
-            // than start a switch the server will refuse.
+            // Remote access may have changed since the last render.
             if (window.jackedState.credentialActivationAllowed === false) return;
             if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
             const id = btn.dataset.id;

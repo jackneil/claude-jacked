@@ -70,7 +70,7 @@ function buildPaletteCommands() {
             // The accounts whose card shows Use Account (accounts.js
             // renderActionButtons): enabled, and not the account Claude Code uses now.
             if (!a || a.is_deleted || !a.is_active || a.id == null) return;
-            if (st.activeCredentialAccountId === a.id) return;
+            if ((a.provider || 'claude') === 'claude' ? st.activeCredentialAccountId === a.id : a.is_active_account) return;
             const name = a.display_name || a.email || `account ${a.id}`;
             cmds.push({
                 label: `Use ${name}`, hint: providerMeta(a.provider).label,

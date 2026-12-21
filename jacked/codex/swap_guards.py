@@ -162,11 +162,34 @@ def slot_is_newer(slot: Optional[Mapping], live: Mapping) -> bool:
     return slot_ref is not None and live_ref is not None and slot_ref > live_ref
 
 
+def verify_slot_owner(db, target_id: int, login: Mapping, live: Optional[Mapping]) -> None:
+    """An isolated Codex sign-in can replace the login in a registered slot."""
+    from .accounts import exact_codex_account_id
+
+    if not live and db.get_account(target_id) is None:
+        return  # Restoring a standalone slot into a signed-out home.
+    if login.get("tokens") and exact_codex_account_id(db, extract_identity(login)) != target_id:
+        raise CodexSwapError(
+            "The saved Codex login does not match this account. Sign in again and add it to Accounts.",
+            reason="slot_owner_mismatch",
+        )
+
+
 def same_codex_identity(a, b) -> bool:
-    """Same account across two auth blobs — by account_id when present, else email."""
+    """A workspace may have several seats. Require proof before separating them."""
     ia, ib = extract_identity(a), extract_identity(b)
     if ia.account_id and ib.account_id:
-        return ia.account_id == ib.account_id
+        if ia.account_id != ib.account_id:
+            return False
+        # An email change alone cannot rule out a replay. Only distinguish
+        # two registered seats when both member IDs and emails differ.
+        fields = (ia.user_id, ib.user_id, ia.email, ib.email)
+        if not all(isinstance(value, str) and value.strip() for value in fields):
+            return True
+        return (
+            ia.user_id.strip() == ib.user_id.strip()
+            or ia.email.strip().casefold() == ib.email.strip().casefold()
+        )
     if ia.email and ib.email:
         return ia.email.lower() == ib.email.lower()
     return False
@@ -194,8 +217,8 @@ def refuse_stale_replay(target: dict, live: Optional[dict]) -> None:
     """Refuse writing ``target`` over ``live`` when that can lose the rotated
     refresh token of the SAME account (Codex rejects a used one).
 
-    "Same account" is matched by account_id when present, else by email, so
-    personal accounts (account_id == "") are still protected. API-key creds
+    Match workspace and seat when available, else email. This also protects
+    personal accounts (account_id == ""). API-key creds
     (no email/id_token, no token rotation) have no stale-replay hazard.
 
     A strictly older snapshot is refused. A snapshot with a different refresh

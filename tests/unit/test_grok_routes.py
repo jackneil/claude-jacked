@@ -259,6 +259,16 @@ def test_use_switches_the_live_grok_login(client, db, home):
     assert live["https://auth.x.ai::client"]["email"] == "b@x.com"
     assert db.get_active_account_id("grok") == b["id"]
     assert a["id"] != b["id"]
+    rows = client.get("/api/auth/accounts").json()
+    assert [r["id"] for r in rows if r["is_active_account"]] == [b["id"]]
+    db.update_account(b["id"], is_active=False)
+    rows = client.get("/api/auth/accounts?include_inactive=true").json()
+    assert [r["id"] for r in rows if r["is_active_account"]] == [b["id"]]
+    db.update_account(b["id"], is_active=True)
+    _write(home / "auth.json", _auth("b@x.com", "different-id"))
+    assert not any(r["is_active_account"] for r in client.get("/api/auth/accounts").json())
+    (home / "auth.json").unlink()
+    assert not any(r["is_active_account"] for r in client.get("/api/auth/accounts").json())
 
 
 def test_reauth_of_the_live_account_opens_its_profile_sign_in(client, db, home, logins):
