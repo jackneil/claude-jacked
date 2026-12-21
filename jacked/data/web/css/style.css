@@ -172,7 +172,9 @@ body {
 }
 
 .account-status {
-    margin-block: 0.375rem;
+    /* Reserve the re-login button's hit area even on healthy cards. */
+    min-height: 36px;
+    margin-block: 0.125rem;
 }
 
 .account-plan,

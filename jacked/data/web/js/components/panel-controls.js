@@ -56,7 +56,8 @@ function openPanelDashboard() {
 function renderPanelAccountActions(acct, remoteLocked) {
     if (!acct) return '';
     const parts = [];
-    if (acct.needs_reauth) {
+    const invalid = acct.validation_status === 'invalid';
+    if (acct.needs_reauth || invalid) {
         parts.push(
             `<button type="button" class="panel-chip-warn panel-open-dash" ` +
             `data-account-id="${escapeHtml(acct.id)}" ` +
@@ -70,7 +71,7 @@ function renderPanelAccountActions(acct, remoteLocked) {
         );
     }
     const isActive = !!(acct.isActive || acct.is_active_account);
-    if (!isActive && acct.id !== undefined && acct.id !== null) {
+    if (!isActive && !invalid && acct.id !== undefined && acct.id !== null) {
         if (remoteLocked) {
             parts.push(
                 `<button type="button" class="panel-use-btn" disabled ` +
