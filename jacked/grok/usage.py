@@ -21,10 +21,13 @@ UNAVAILABLE = "Grok did not report a weekly limit. Check /usage in the Grok CLI.
 REAUTH = "Grok rejected this login. Open Grok to refresh it or choose Re-auth."
 
 
-def _login_key(account):
+def _login_key(account, *, live_only=False):
     """Use one unambiguous xAI login, matching both the row and its user ID."""
     home = grok_home()
-    for path in (home / "auth.json", slot_auth_path(account["id"], home)):
+    paths = [home / "auth.json"]
+    if not live_only:
+        paths.append(slot_auth_path(account["id"], home))
+    for path in paths:
         data = _read_json(path)
         if not data or len(data) != 1:
             continue
@@ -43,6 +46,11 @@ def _login_key(account):
                 and record.get("refresh_token")):
             return key
     return None
+
+
+def matches_live_subscription(account: dict) -> bool:
+    """A child CLI spends the live login, never the saved slot of an account."""
+    return _login_key(account, live_only=True) is not None
 
 
 def weekly_usage(payload):

@@ -41,6 +41,18 @@ def _yaml_block(path: Path) -> str:
 FILES = _frontmatter_files()
 
 
+def test_advisor_trigger_resolves_without_shadowing_claude_builtin():
+    """Claude Code resolves the folder name, while other clients read the metadata."""
+    name = "jacked-advisor"
+    skill = DATA / "skills" / name / "SKILL.md"
+    assert yaml.safe_load(_yaml_block(skill))["name"] == name
+    rules = (DATA / "rules" / "jacked_behaviors.md").read_text(encoding="utf-8")
+    assert f"/{name}" in rules.split()
+    # A bare alias in either tree would take over Claude's native /advisor.
+    assert not (DATA / "commands" / "advisor.md").exists()
+    assert not (DATA / "skills" / "advisor" / "SKILL.md").exists()
+
+
 def test_the_sweep_finds_every_kind_of_shipped_file():
     kinds = {p.relative_to(REPO_ROOT).parts[2] if p.is_relative_to(DATA) else ".claude" for p in FILES}
     assert {"skills", "commands", "agents", ".claude"} <= kinds

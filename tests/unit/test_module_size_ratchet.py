@@ -57,7 +57,7 @@ BASELINE: dict[str, int] = {
     "jacked/api/routes/features.py": 1462,
     "jacked/api/routes/system.py": 1138,
     "jacked/api/usage_monitor.py": 2254,
-    "jacked/cli.py": 9012,
+    "jacked/cli.py": 9010,
     "jacked/codex/installer.py": 570,
     "jacked/credentials/macos_store.py": 509,
     "jacked/credentials/runtime.py": 567,
@@ -65,7 +65,7 @@ BASELINE: dict[str, int] = {
     "jacked/dcr_settings.py": 737,
     "jacked/install_manifest.py": 601,
     "jacked/launch.py": 1565,
-    "jacked/memory/capture.py": 784,
+    "jacked/memory/capture.py": 781,
     "jacked/memory/migrate.py": 657,
     "jacked/memory/recall.py": 598,
     "jacked/memory/vault.py": 1238,
@@ -92,7 +92,7 @@ WEB_JS = PACKAGE / "data" / "web" / "js"
 # as for BASELINE.
 SCRIPT_BASELINE: dict[str, int] = {
     "jacked/data/web/js/components/account-actions.js": 1262,
-    "jacked/data/web/js/components/accounts.js": 625,
+    "jacked/data/web/js/components/accounts.js": 623,
     "jacked/data/web/js/components/auto-swap.js": 757,
     "jacked/data/web/js/components/installations.js": 527,
     "jacked/data/web/js/components/oauth-flows.js": 671,

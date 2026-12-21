@@ -19,13 +19,11 @@ import click
 from rich.console import Console
 from rich.panel import Panel
 
-# The only eager jacked imports in this file: click.Choice needs these values at
-# decoration time (see the `jacked dcr engine set` command), and
-# _wait_owned_service_ready's default budget is evaluated at import time.
-# jacked.dcr_settings is stdlib-only at import time, and jacked.service is
-# stdlib-only at import time too, so this costs nothing at startup.
+# Keep command registration lightweight. Import provider and database code
+# inside the commands that use it so unrelated CLI calls stay fast.
 from jacked.dcr_settings import EFFORT_CHOICES as _DCR_EFFORT_CHOICES
 from jacked.dcr_settings import ENGINE_CHOICES as _DCR_ENGINE_CHOICES
+from jacked.advisor.command import advisor
 from jacked.issues_cli import issues_group
 from jacked.testdiet.commands import recorder_group
 from jacked.antigravity_cli import antigravity_group
@@ -6777,7 +6775,7 @@ def dcr_engine_clear():
         console.print("[dim](No config file was present.)[/dim]")
 
 
-for _group in (issues_group, grok_group, antigravity_group, recorder_group):
+for _group in (advisor, issues_group, grok_group, antigravity_group, recorder_group):
     main.add_command(_group)
 main.add_command(antigravity_group, name="agy")
 from jacked.native_update.commands import register_native_commands as _reg_native  # noqa: E402

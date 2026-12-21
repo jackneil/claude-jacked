@@ -18,7 +18,7 @@ Read this when the user asks about jacked features, installation, logs, or troub
 | `~/.claude/jacked-reference.md` | This reference doc |
 | `~/.claude/agents/*.md` | 10 specialized review/workflow agents |
 | `~/.claude/commands/*.md` | Slash commands (20 total; the 7 quick ones detailed under Quick Commands below: /dc, /pr, /learn, /blindspot, /redo, /techdebt, /audit-rules) |
-| `~/.claude/skills/*/SKILL.md` | Skills (33 total; every skill is slash-invocable as /name). Ten used to ship as commands: /dcr, /qa, /ux, /qa-video, /demo-video, /docs-sync, /swarm-research, /whats-next, /release, /lockdown. They carry their full engine body in SKILL.md now, so there is no command file for them. /test-diet, /review-animations and /reimagine are skills that only the user starts |
+| `~/.claude/skills/*/SKILL.md` | Skills (34 total; every skill is slash-invocable as /name). Ten used to ship as commands: /dcr, /qa, /ux, /qa-video, /demo-video, /docs-sync, /swarm-research, /whats-next, /release, /lockdown. They carry their full engine body in SKILL.md now, so there is no command file for them. /test-diet, /review-animations and /reimagine are skills that only the user starts |
 | `~/.claude/jacked-guardrails/*.md` | Guardrails templates (base + 4 languages) |
 | `~/.claude/jacked-hooks/*.sh` | Git hook templates (installed extensionless) |
 | `~/.claude/jacked-templates/*.html` | HTML scaffolds for human-readable artifacts (plans, specs, research, checkpoints) |
@@ -86,13 +86,50 @@ jacked lint-hook init [--repo PATH] [--force]        # Install pre-push lint hoo
 jacked dcr engine [--json]                          # Show the /dcr review engine config + Codex readiness
 jacked dcr engine set codex --model M --effort E    # Route /dcr volume reviewers to the Codex CLI
 jacked dcr engine clear                             # Back to Claude reviewers (the default)
+jacked advisor --from codex --lens ux               # Preview one other subscription without a model call
+jacked advisor --from claude --provider grok --lens rebuttal --tier deep --ask  # Read brief from stdin
 jacked tests run [--kind full|targeted] -- CMD...   # Run a test gate, record the run, return its exit code
 jacked tests seen -- CMD...                         # Exit 0 when this tree passed this gate command here
 jacked tests profile / history / loss               # Gate time, run history, tests a change removes
 python -m jacked                                    # Alternative invocation
 ```
 
-DCR review engine (0.91.0+): `/dcr` can run its volume reviewers on the OpenAI
+### Subscription advisors
+
+Use `/jacked-advisor` in Claude Code or `$jacked-advisor` in Codex for one independent opinion.
+Claude Code keeps its own `/advisor` command.
+Antigravity gets the shared skill. Grok Build can discover it through Claude
+compatibility. The skill requires the Jacked CLI and a recent usage reading for
+the signed-in account. It leaves the `/dcr` engine setting alone.
+
+`jacked advisor --from claude` previews a choice without a model call. Set
+`--from` to the current harness (`claude`, `codex`, `grok`, `agy` or
+`antigravity`). Use `--provider` to restrict the destination. Choose one
+`--lens` from `review` (default), `design`, `ux`, `human-factors`, `technical`,
+`cto`, `cso`, `ideas` and `rebuttal`. The default `--tier quick` requests a
+cheaper model or lower effort. `--tier deep` requests a stronger model or
+higher effort. Claude uses the Haiku and Opus aliases respectively. The other
+CLIs use their default model with low or high effort. To choose a model for
+one tier, set `JACKED_ADVISOR_<PROVIDER>_<TIER>_MODEL` in your environment,
+for example `JACKED_ADVISOR_CODEX_QUICK_MODEL`. Use `ANTIGRAVITY` for agy.
+Choose a model ID your subscription supports. Preview shows the requested
+`model` or `null` for the CLI default.
+
+Jacked checks the live login against the selected account. It skips blocked or
+unverifiable subscriptions and readings older than 15 minutes. Each applicable
+window at 90% or more must reset within the next hour. A window at 100% always
+blocks the call. Jacked prefers the lowest usage band (10 percentage points
+wide), then considers the lens. A named provider gets the same checks.
+
+`--ask` checks again and sends at most one authorized, sanitized brief from
+standard input (UTF-8, up to 4,000 characters). Read the JSON `status` and
+`reasons`. A preview can return `ready`. On `ok`, verify the returned `advice`
+before using it. On `skipped` or `error`, stay local without retrying or
+switching accounts.
+
+### DCR review engine
+
+`/dcr` (0.91.0+) can run its volume reviewers on the OpenAI
 Codex CLI instead of Claude Task subagents, so review fan-out spends the user's
 OpenAI subscription instead of their Anthropic plan. Config lives in
 `~/.claude/jacked-dcr.json`, written by `jacked dcr engine set` or the dashboard

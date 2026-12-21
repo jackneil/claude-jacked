@@ -209,9 +209,7 @@ function renderExpandableDetails(acct) {
 }
 
 /**
- * Organization label for an account: the org name when the API returned one,
- * otherwise a truncated org UUID, otherwise ''. Shared by the card body and
- * the overflow menu's metadata header.
+ * The account menu keeps the provider's full org name or a short org ID.
  */
 function accountOrgLabel(acct) {
     if (acct.organization_name) return acct.organization_name;
@@ -392,7 +390,7 @@ function renderActionButtons(acct) {
     }
 
     return `
-        <div class="flex items-center gap-2 mt-2 pt-2 border-t border-slate-700/50">
+        <div class="account-actions flex items-center gap-2 mt-2 pt-2 border-t border-slate-700/50">
             ${setActiveHtml}
             <div class="flex-1"></div>
             ${renderAccountMenu(acct)}
@@ -403,23 +401,24 @@ function renderActionButtons(acct) {
 /**
  * Render a single account card.
  */
-function renderAccountCard(acct, idx, total) {
+function renderAccountCard(acct, idx, total, peers = []) {
     const status = getAccountStatus(acct);
+    const provider = acct.provider || 'claude';
     const email = acct.email || 'Unknown';
-    // Show display_name as custom label only when it differs from email
-    const hasCustomLabel = acct.display_name && acct.display_name !== acct.email;
-    const label = hasCustomLabel ? acct.display_name : '';
-    const orgLabel = accountOrgLabel(acct);
+    const label = acct.display_name && acct.display_name !== email ? acct.display_name : '';
+    // Only distinct org names belong in the heading. Same-email workspaces
+    // with identical labels need a stable account number even after reordering.
+    const org = (acct.organization_name || '').trim();
+    const redundant = [label, email, email + "'s Organization", email + "’s Organization", acct.organization_uuid];
+    const showOrg = org && !redundant.includes(org);
+    const duplicate = peers.some(other => other.id !== acct.id && (other.provider || 'claude') === provider
+        && other.email === acct.email && (other.display_name || email) === (label || email)
+        && (!showOrg || (other.organization_name || '').trim() === org));
+    const secondary = [duplicate ? `Account #${acct.id}` : '', label ? email : '',
+        showOrg ? `(${org})` : ''].filter(Boolean).join(' ');
     const priorityBadge = getPriorityBadge(acct.priority || 0);
-
-    // Token pills replace status/CC badges
     const pillsHtml = renderTokenPills(acct);
-
-    // Disabled badge (pills don't cover disabled state)
-    let disabledBadge = '';
-    if (status === 'disabled') {
-        disabledBadge = '<span class="badge badge-muted">Disabled</span>';
-    }
+    const disabledBadge = status === 'disabled' ? '<span class="badge badge-muted">Disabled</span>' : '';
 
     // Usage bars: the window key reads the plan's window state and length
     // (acct.windows), so a plan with no 5-hour window reads "none".
@@ -453,50 +452,49 @@ function renderAccountCard(acct, idx, total) {
     }
 
     // Extra usage flag
-    let extraUsageHtml = '';
-    if (acct.has_extra_usage) {
-        extraUsageHtml = '<span class="badge badge-success ml-2">Extra Usage</span>';
-    }
+    const extraUsageHtml = acct.has_extra_usage
+        ? '<span class="badge badge-success">Extra Usage</span>' : '';
 
     const detailsHtml = renderExpandableDetails(acct);
     const actionsHtml = renderActionButtons(acct);
 
     const disabledClass = status === 'disabled' ? ' opacity-60' : '';
     const primaryName = label || email;
-    const provider = (acct.provider || 'claude');
     return `
         <div class="bg-slate-800 border border-slate-700 rounded-lg px-4 py-3 card-hover provider-card provider-${provider}${disabledClass}" data-account-id="${acct.id}">
-            <div class="flex items-start">
+            <div class="account-layout flex items-start">
                 ${priorityButtons}
-                <div class="flex-1 min-w-0">
-                    <div class="flex items-center gap-2 flex-wrap">
+                <div class="account-body flex-1 min-w-0">
+                    <div class="account-identity flex items-center gap-2">
                         ${providerBadge(provider)}
                         <span class="status-dot ${status}"></span>
                         <span class="font-medium text-white truncate max-w-[300px]" title="${escapeHtml(primaryName)}">${escapeHtml(primaryName)}</span>
                         ${priorityBadge}
+                        ${secondary ? `<span class="account-secondary text-xs text-slate-400 truncate" title="${escapeHtml(secondary)}">${escapeHtml(secondary)}</span>` : ''}
+                    </div>
+                    <div class="account-status flex items-center gap-2 flex-wrap">
+                        ${pillsHtml}
                         ${disabledBadge}
                         ${usageBlockBadge}
-                        ${pillsHtml}
                         ${extraUsageHtml}
                     </div>
-                    <div class="flex items-center gap-3 mb-2 ml-5">
-                        <span class="text-xs text-slate-400">${escapeHtml(email)}${orgLabel ? ` (${escapeHtml(orgLabel)})` : ''}</span>
-                        ${planLabelHtml ? `<span class="text-slate-600">|</span>${planLabelHtml}` : ''}
-                        ${hasUsage ? `<span class="text-slate-600">|</span>
+                    <div class="account-plan">
+                        ${planLabelHtml}
+                        ${hasUsage ? `<div class="account-refresh">
                         ${cacheAgeHtml}
                         <button class="btn-refresh-single text-slate-500 hover:text-slate-300 transition-colors p-1.5 -m-1 rounded relative" data-id="${acct.id}" title="Refresh usage" aria-label="Refresh usage">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                        </button>` : ''}
+                        </button></div>` : ''}
                     </div>
-                    <div class="account-auth-slot mt-2 ml-5" data-auth-for="${acct.id}"></div>
-                    <div class="ml-5" data-usage-container>
+                    <div class="account-auth-slot mt-2" data-auth-for="${acct.id}"></div>
+                    <div data-usage-container>
                         ${usage5h}
                         ${usage7d}
                         ${renderBindingBar(acct)}
                         ${renderActiveSessions(acct)}
                         ${detailsHtml}
                     </div>
-                    ${errorHtml ? '<div class="ml-5">' + errorHtml + '</div>' : ''}
+                    ${errorHtml}
                     ${actionsHtml}
                 </div>
             </div>
@@ -551,11 +549,11 @@ function renderAccounts(accounts) {
 
     const shown = typeof filterAccountsByProvider === 'function' ? filterAccountsByProvider(visible) : visible;
     const sorted = [...shown].sort((a, b) => (a.priority || 0) - (b.priority || 0));
-    const cardsHtml = sorted.map((acct, idx) => renderAccountCard(acct, idx, sorted.length)).join('');
+    const cardsHtml = sorted.map((acct, idx) => renderAccountCard(acct, idx, sorted.length, sorted)).join('');
 
     return `
         <div class="max-w-[1700px]">
-            <div class="flex items-center justify-between mb-5">
+            <div class="accounts-toolbar flex items-center justify-between mb-5">
                 <h2 class="text-xl font-semibold text-white text-balance">Accounts</h2>
                 <div class="flex items-center gap-2">
                     <button id="btn-refresh-all-usage" class="flex items-center gap-2 px-4 py-2 text-slate-300 hover:text-white hover:bg-slate-700 text-sm font-medium rounded-lg border border-slate-600 transition active:scale-[0.96]">

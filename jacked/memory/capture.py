@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import subprocess
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -478,33 +479,29 @@ def _build_triage_prompt(excerpt: str, kind: str) -> str:
 
 
 def call_claude(
-    prompt: str, model: str, schema: dict | None = None
+    prompt: str, model: str, schema: dict | None = None, *,
+    launch: Callable[[list[str], str], str] | None = None,
 ) -> tuple[str | None, str | None]:
-    """Run ONE `claude -p` triage pass.
+    """Run one isolated `claude -p` pass with the prompt on stdin.
 
-    ``schema`` is a JSON Schema the CLI enforces on the reply (``--json-schema``
-    + ``--output-format json``); stdout is then the CLI's JSON envelope and
-    ``parse_triage`` unwraps it. Without a schema the reply is plain text.
+    The CLI returns plain text or, with ``schema``, a JSON envelope for
+    ``parse_triage``. Triage returns (stdout, None) even for malformed replies
+    and (None, cause) on launch failure, timeout or non-zero exit.
 
-    Returns ``(stdout, None)`` on success and ``(None, cause)`` on failure, where
-    ``cause`` is a short human string naming WHY triage failed -- one of a launch
-    failure, a timeout, or a non-zero exit. That lets the caller record a
-    distinguishable capture-health error (a hung binary reads very differently
-    from a crashed one). A non-empty but unparseable response is NOT a call_claude
-    failure -- it returns ``(stdout, None)`` and the caller names that case itself.
-
-    The prompt is piped on stdin (a 300KB transcript excerpt would blow past
-    ARG_MAX as an argv).
+    A custom launcher receives the same restricted arguments and stdin text.
+    It supplies its verified binary, environment, timeout and error handling.
     """
-    claude_bin = find_bin("claude") or "claude"
     # NO TOOLS, NO MCP. The prompt is a transcript, and DATA_FRAMING alone does
     # not hold: a pre-compaction excerpt ends in "continue the task" text, and a
     # tool-enabled triage session obeyed it (it killed a running gate and
     # started its own in the user's worktree, 2026-10-12). Triage only writes
     # JSON, so it gets nothing it could act with.
-    argv = [claude_bin, "-p", "--model", model, *_ISOLATION_ARGS]
+    args = ["-p", "--model", model, *_ISOLATION_ARGS]
     if schema is not None:
-        argv += ["--output-format", "json", "--json-schema", json.dumps(schema)]
+        args += ["--output-format", "json", "--json-schema", json.dumps(schema)]
+    if launch is not None:
+        return launch(args, prompt), None
+    argv = [find_bin("claude") or "claude", *args]
     try:
         proc = subprocess.run(
             argv,
