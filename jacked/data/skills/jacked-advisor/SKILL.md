@@ -1,5 +1,5 @@
 ---
-name: advisor
+name: jacked-advisor
 description: "Get one independent second opinion from another signed-in CLI. Use for a requested critique, fresh idea or rebuttal, or a consequential design, UX, human factors, engineering, CTO or CSO decision. Skip routine work."
 ---
 

@@ -96,7 +96,8 @@ python -m jacked                                    # Alternative invocation
 
 ### Subscription advisors
 
-Use `/advisor` in Claude Code or `$advisor` in Codex for one independent opinion.
+Use `/jacked-advisor` in Claude Code or `$jacked-advisor` in Codex for one independent opinion.
+Claude Code keeps its own `/advisor` command.
 Antigravity gets the shared skill. Grok Build can discover it through Claude
 compatibility. The skill requires the Jacked CLI and a recent usage reading for
 the signed-in account. It leaves the `/dcr` engine setting alone.

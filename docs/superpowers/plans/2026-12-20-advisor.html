@@ -273,7 +273,7 @@
 <ul class="tasks">
 <li>In <code>jacked/advisor/</code> implement provider selection with existing usage views and live identity helpers. Use fixtures to test partial, mismatched and conflicting readings, including a 99% session about to reset with a 92% weekly limit days away.</li>
 <li>Register <code>jacked advisor</code> in <code>jacked/cli.py</code>. Default to preview. Only <code>--ask</code> reads a bounded brief from standard input and launches one trusted CLI in a scratch directory with constrained permissions and a timeout. Verify command arguments and child failures with fakes.</li>
-<li>Add <code>jacked/data/skills/advisor/SKILL.md</code> and a trigger in <code>jacked/data/rules/jacked_behaviors.md</code>. Verify discovery in Claude Code, Codex, Antigravity and Grok. Document selection and controls in the reference and README.</li>
+<li>Add <code>jacked/data/skills/jacked-advisor/SKILL.md</code> and a trigger in <code>jacked/data/rules/jacked_behaviors.md</code>. Verify discovery in Claude Code, Codex, Antigravity and Grok. Document selection and controls in the reference and README.</li>
 <li>Run <code>uv run python -m pytest -q tests/unit/test_advisor*.py</code> with the test paths expanded, affected installer and packaging tests, Ruff, preview, and one combined full gate with a read-only review. Keep all verification free of real model calls.</li>
 </ul>
 </body></html>

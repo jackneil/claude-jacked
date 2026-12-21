@@ -62,3 +62,4 @@
 
 - [1x] (2026-12-18) Treat "Import current CLI login" as import only across providers. Test the dashboard route with a known account and with no usable login. Only an explicit new sign-in or Re-auth may start browser authorization.
 - [1x] (2026-12-18) When checking Codex usage after an account switch, verify the inactive accounts as well as the live one. Distinguish a revoked session from an outdated saved copy, and test switching back before the timer runs.
+- [1x] (2026-12-20) Check the built-in command lists of supported harnesses before naming a Jacked skill. Successful discovery alone misses collisions. Claude Code lets a local skill shadow its built-in `/advisor`, so Jacked uses `/jacked-advisor`.
