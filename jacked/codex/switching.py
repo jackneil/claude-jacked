@@ -60,6 +60,7 @@ from .swap_guards import (
     slot_copy_allowed,
     slot_is_newer,
     validate_field_complete,
+    verify_slot_owner,
 )
 
 logger = logging.getLogger(__name__)
@@ -420,6 +421,7 @@ def _swap_root(
                 reason="unknown_live_login",
             )
 
+        verify_slot_owner(db, target_id, target_data, live)
         ensure_file_storage(base, env)
         # 1. CAPTURE the live root into the outgoing account's slot FIRST, so
         #    the tokens Codex rotated while it was active are not lost.

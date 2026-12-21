@@ -232,6 +232,17 @@ def find_grok_account_id(db, data: Optional[dict]) -> Optional[int]:
     return row["id"] if row else None
 
 
+def live_grok_account_id(db) -> Optional[int]:
+    """Show the current login even if its owner disabled usage checks."""
+    live = _read_json(grok_home() / "auth.json")
+    if not usable_login(live):
+        return None
+    row = _matching_row(db, live)
+    if not row or (row.get("organization_uuid") and row["organization_uuid"] != _user_id(live)):
+        return None
+    return row["id"]
+
+
 def live_login_owner(db, home: Optional[Path] = None) -> tuple[bool, Optional[int]]:
     """Who the live Grok login belongs to: ``(signed_in, account_id)``.
 

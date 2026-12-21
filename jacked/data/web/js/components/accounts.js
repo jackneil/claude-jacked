@@ -527,7 +527,7 @@ function renderAccounts(accounts) {
                 <div class="flex items-start justify-between">
                     <div>
                         <strong>Use Account</strong> changes the login for one provider. Restart Codex or its app or IDE after switching.
-                        Numbers show priority. The green badge marks the active login.
+                        The numbered badge shows priority. The green badge marks the active login.
                         For a separate Claude session, run <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude &lt;id&gt;</code> or <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude 2 --resume</code>.
                     </div>
                     <button id="btn-dismiss-tip" class="text-slate-500 hover:text-slate-300 ml-3 shrink-0 text-lg leading-none" title="Dismiss">&times;</button>

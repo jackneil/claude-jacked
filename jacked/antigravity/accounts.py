@@ -153,19 +153,19 @@ def resolve_live_email(
     return probe_agy_login_status(home=home, env=env)
 
 
-def _antigravity_accounts(db) -> list[dict]:
-    return [a for a in db.list_accounts() if provider_of(a) == ANTIGRAVITY]
-
-
 def find_matching_slot(
     db,
     email: str | None,
     raw_json: str | None = None,
     root: Path | None = None,
+    *,
+    include_inactive: bool = False,
 ) -> dict | None:
     """Locate an existing Antigravity account slot by fingerprint or email."""
     fp = token_fingerprint(raw_json)
-    accounts = _antigravity_accounts(db)
+    accounts = [
+        a for a in db.list_accounts(include_inactive=include_inactive) if provider_of(a) == ANTIGRAVITY
+    ]
     if fp:
         for acct in accounts:
             slot_fp = token_fingerprint(load_slot_token(acct["id"], root))
@@ -184,6 +184,7 @@ def live_antigravity_account_id(
     *,
     root: Path | None = None,
     home: Path | None = None,
+    include_inactive: bool = False,
 ) -> int | None:
     """Return the DB account id matching the live Antigravity credential, or None."""
     raw = read_live_token_raw(home=home)
@@ -204,7 +205,7 @@ def live_antigravity_account_id(
         email = extract_token_fields(raw).get("email")
     except ValueError:
         email = None
-    matched = find_matching_slot(db, email, raw, root=root)
+    matched = find_matching_slot(db, email, raw, root=root, include_inactive=include_inactive)
     return int(matched["id"]) if matched else None
 
 

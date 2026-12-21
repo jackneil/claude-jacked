@@ -12,18 +12,18 @@ logger = logging.getLogger(__name__)
 def _live_id(db, provider: str) -> int | None:
     if provider == CODEX:
         from jacked.codex.credentials import live_chatgpt_identity
-        from jacked.codex.switching import find_codex_account_id
+        from jacked.codex.accounts import exact_codex_account_id
 
         identity = live_chatgpt_identity()
-        return find_codex_account_id(db, identity) if identity and identity.email else None
+        return exact_codex_account_id(db, identity) if identity and identity.email else None
     if provider == GROK:
-        from jacked.grok.accounts import live_login_owner
+        from jacked.grok.accounts import live_grok_account_id
 
-        return live_login_owner(db)[1]
+        return live_grok_account_id(db)
     if provider == ANTIGRAVITY:
         from jacked.antigravity.accounts import live_antigravity_account_id
 
-        return live_antigravity_account_id(db)
+        return live_antigravity_account_id(db, include_inactive=True)
     return None
 
 

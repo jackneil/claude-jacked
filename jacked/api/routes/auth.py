@@ -316,16 +316,18 @@ class AccountResponse(BaseModel):
     has_cc_refresh_token: bool = False
     # Computed / enriched fields
     is_default: bool = False
-    is_active_account: bool = False
     is_expired: bool = False
     expires_in_seconds: int = 0
     usage: Optional[AccountUsage] = None
     keeper_state: Optional[KeeperState] = None
     usage_block: Optional[UsageBlock] = None
-    # The plan and its windows from the plan catalog. None only when the plan
-    # resolver fails for this row (logged); the row is still served.
     plan: Optional[PlanInfo] = None
     windows: Optional[AccountWindows] = None
+
+
+class AccountListItem(AccountResponse):
+    # Usage-only updates cannot overwrite the observed login. Claude has /active-credential.
+    is_active_account: Optional[bool] = None
 
 
 class AccountPatchRequest(BaseModel):
@@ -806,7 +808,7 @@ def _get_active_account_id_cached() -> int | None:
     return account_id
 
 
-def _account_to_response(row: dict, db=None) -> AccountResponse:
+def _account_to_response(row: dict, db=None, *, model=AccountResponse) -> AccountResponse:
     """Convert a DB account row to an API response with computed fields."""
     now = int(time.time())
 
@@ -836,7 +838,7 @@ def _account_to_response(row: dict, db=None) -> AccountResponse:
         windows = AccountWindows(**view.windows_payload())
 
     from jacked.web.provider_usage import usage_validation_status
-    return AccountResponse(
+    return model(
         id=row["id"],
         provider=row.get("provider") or "claude",
         email=row["email"],
@@ -1061,7 +1063,7 @@ async def reopen_flow_browser(flow_id: str):
     return _flow_status_response(await flow.reopen_browser())
 
 
-@router.get("/accounts", response_model=list[AccountResponse])
+@router.get("/accounts", response_model=list[AccountListItem])
 async def list_accounts(request: Request, include_inactive: bool = False):
     """List all accounts, ordered by priority. Active only by default."""
     db = _get_db(request)
@@ -1070,12 +1072,12 @@ async def list_accounts(request: Request, include_inactive: bool = False):
 
     def response():
         rows = db.list_accounts(include_inactive=include_inactive)
-        accounts = [_account_to_response(row, db=db) for row in rows]
-        claude_id = _get_active_account_id_cached() if any(map(is_claude, rows)) else None
-        active = active_ids_by_provider(db, rows, claude_id)
+        accounts = [_account_to_response(row, db=db, model=AccountListItem) for row in rows]
+        active = active_ids_by_provider(db, rows, None)
         for account in accounts:
-            account.is_active_account = account.id == active.get(account.provider)
-        return threaded_json.model_response(list[AccountResponse], accounts, request)
+            if account.provider != "claude":
+                account.is_active_account = account.id == active.get(account.provider)
+        return threaded_json.model_response(list[AccountListItem], accounts, request)
 
     return await asyncio.to_thread(response)
 
@@ -1735,8 +1737,6 @@ async def use_account(account_id: int, request: Request):
     The response reports separately what was stored, what was committed, and
     what can be claimed about existing sessions.
 
-    Rejects disabled accounts, accounts with invalid validation status,
-    and accounts without CC tokens (which would be un-refreshable).
     """
     allowed, reason, client_host = await asyncio.to_thread(
         _credential_mutation_decision, request, audit="switch"

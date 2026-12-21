@@ -355,6 +355,26 @@ activateAccountFromDashboard('5', 'x@y', btn).then(() => out(report()));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_codex_verification_blocks_another_switch_until_the_live_login_arrives(tmp_path):
+    result = _run_switch(tmp_path, """
+window.jackedState.accounts = [{id: 5, provider: 'codex', is_active_account: false}];
+global.api.post = async (url, body, opts) => {
+    _posts.push({url, opts});
+    return {success: true, provider: 'codex', restart_required: true};
+};
+global.refreshAndRender = async () => {
+    _refreshed++;
+    if (_refreshed === 1) await activateAccountFromDashboard('5', 'x@y', btn);
+};
+activateAccountFromDashboard('5', 'x@y', btn).then(() => out(report()));
+""")
+    assert len(result["posts"]) == 1
+    assert result["shownResults"] == 0
+    assert "Could not confirm" in str(result["toasts"])
+    assert not result["inFlight"] and not result["disabled"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_switch_over_plain_http_restores_the_button_on_the_success_path(
     tmp_path,
 ) -> None:

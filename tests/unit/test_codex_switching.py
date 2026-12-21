@@ -238,6 +238,12 @@ def test_swap_distinguishes_verified_seats_in_one_workspace(tmp_path, db):
             sw.swap_codex_account(db, b["id"], base=base)
         assert json.loads((base / "auth.json").read_text()) == live
     older["tokens"]["id_token"] = _jwt("W", b["email"], "member-b")
+    # An isolated session signed into B inside A's home. Do not replace A.
+    _write(sw.codex_slot_auth_path(a["id"], base), older)
+    with pytest.raises(sw.CodexSwapError, match="does not match"):
+        sw.swap_codex_account(db, a["id"], base=base)
+    assert json.loads((base / "auth.json").read_text()) == live
+    assert not (base / "config.toml").exists()
     _write(slot, older)
     result = sw.swap_codex_account(db, b["id"], base=base)
     assert result.outgoing_id == a["id"] and result.captured_outgoing
@@ -428,6 +434,9 @@ def test_use_account_route_swaps_codex(tmp_path, db, monkeypatch):
     # Signing in outside Jacked can leave the saved selection pointing at A.
     _write(base / "auth.json", _auth("acct-B", email="b@x.com"))
     assert active_ids() == [b["id"]]
+    _write(base / "auth.json", _auth("", email="b@x.com"))
+    assert active_ids() == []  # No team badge for a personal login with the same email.
+    _write(base / "auth.json", _auth("acct-B", email="b@x.com"))
     (base / "config.toml").write_text('cli_auth_credentials_store = "keyring"\n')
     assert active_ids() == []
 

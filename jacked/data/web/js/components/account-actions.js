@@ -445,12 +445,8 @@ async function requestSwitch(id, email, ids) {
             // refused to overwrite its newest tokens. Transient: warn, retry.
             showToast(e.message || 'The current account is being updated. Try the switch again.', 'warning', 8000);
         } else if (outcome.code === 'CC_REAUTH_REQUIRED') {
-            // The 422 refusal. The shared renderer owns the notice, so the
-            // poll after a timed-out POST shows the same one.
             showCredentialActivationResult(outcome, email);
         } else {
-            // Mostly the 403 local-only refusal, which is long: give it the
-            // same reading time as its siblings, and never render `undefined`.
             showToast(outcome.message || e.message || 'The switch could not be completed.', 'error', 8000);
         }
     }
@@ -462,7 +458,7 @@ async function activateAccountFromDashboard(id, email, sourceButton) {
         return;
     }
     window.jackedState._accountActionInFlight = true;
-    let switched;
+    let refreshed = false;
     const originalButtonText = sourceButton ? sourceButton.textContent : '';
     if (sourceButton) {
         sourceButton.disabled = true;
@@ -470,7 +466,15 @@ async function activateAccountFromDashboard(id, email, sourceButton) {
     }
     try {
         // ID generation can throw. Keep it inside the cleanup guard.
-        switched = await requestSwitch(id, email, mintSwitchIds());
+        const switched = await requestSwitch(id, email, mintSwitchIds());
+        if (switched?.success) {
+            // Keep the guard held until the provider's live login is confirmed.
+            await refreshAndRender();
+            refreshed = true;
+            const current = window.jackedState.accounts.find(a => a.id === Number(id));
+            if (current?.is_active_account) showCredentialActivationResult(switched, email);
+            else showToast('Could not confirm the new login. Refresh Accounts before switching again.', 'warning', 10000);
+        }
     } catch (e) {
         console.error('Account switch failed:', e);
         showToast('Could not start the switch: ' + (e && e.message ? e.message : String(e)), 'error', 8000);
@@ -480,12 +484,7 @@ async function activateAccountFromDashboard(id, email, sourceButton) {
             sourceButton.textContent = originalButtonText;
         }
         window.jackedState._accountActionInFlight = false;
-        await refreshAndRender().catch((err) => showToast('The page could not refresh: ' + (err && err.message ? err.message : String(err)), 'warning', 8000));
-    }
-    if (switched?.success) {
-        const current = window.jackedState.accounts.find(a => a.id === Number(id));
-        if (current?.is_active_account) showCredentialActivationResult(switched, email);
-        else showToast('Could not confirm the new login. Refresh Accounts before switching again.', 'warning', 10000);
+        if (!refreshed) await refreshAndRender().catch((err) => showToast('The page could not refresh: ' + (err && err.message ? err.message : String(err)), 'warning', 8000));
     }
 }
 
