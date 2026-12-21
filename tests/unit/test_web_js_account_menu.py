@@ -315,6 +315,13 @@ class TestMenuItems:
 
 
 class TestCardHeader:
+    def test_personal_org_identifiers_stay_in_the_menu(self, tmp_path):
+        for org, detail in [("a@x.com's Organization", "Organization"), (None, "abcdef12")]:
+            html = _card(tmp_path, organization_name=org, organization_uuid="abcdef1234567890")
+            heading, menu = html.split('<div class="account-menu-wrap', 1)
+            assert detail in menu and detail not in heading
+            assert ">a@x.com</span>" in heading
+
     def test_pencil_removed_from_header_but_card_keeps_the_rest(self, tmp_path):
         html = _card(tmp_path, display_name="Work Max", organization_name="Acme")
         header = html[:html.index('<div class="account-menu-wrap')]
