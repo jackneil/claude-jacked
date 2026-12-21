@@ -69,6 +69,8 @@ def test_antigravity_account_add_use_and_refresh_usage_routes(client_and_db):
     assert resp_use.status_code == 200, resp_use.text
     assert resp_use.json()["provider"] == ANTIGRAVITY
     assert json.loads(agy_store.read_live_token_raw())["email"] == "u2@gmail.com"
+    rows = local.get("/api/auth/accounts").json()
+    assert [r["id"] for r in rows if r["is_active_account"]] == [a2["id"]]
 
     # Refresh usage for active Antigravity account.
     usage_payload = {

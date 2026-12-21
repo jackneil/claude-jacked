@@ -229,17 +229,6 @@ def _needs_reauth(row: dict) -> bool:
         return False
 
 
-def _active_ids_by_provider(db, claude_active_id: Optional[int]) -> dict[str, Optional[int]]:
-    ids: dict[str, Optional[int]] = {"claude": claude_active_id}
-    for prov in ("codex", "grok", "antigravity"):
-        try:
-            ids[prov] = db.get_active_account_id(provider=prov)
-        except Exception as exc:  # noqa: BLE001 - that provider just shows no active card
-            logger.debug("Active %s account unreadable (%s)", prov, type(exc).__name__)
-            ids[prov] = None
-    return ids
-
-
 def _compact_account(row: dict, active_ids: dict, session_counts: dict) -> dict[str, Any]:
     """One account as the quick controls show it."""
     from jacked.usage_plans import clean_label
@@ -277,9 +266,11 @@ def build_menubar_context(
     remote_locked: bool = False,
 ) -> dict[str, Any]:
     """Build extended quick-control & overlay context from *db* and *rows*."""
+    from jacked.provider_logins import active_ids_by_provider
+
     settings = read_overlay_settings(db)
     session_counts = _session_counts_by_account(db)
-    active_ids = _active_ids_by_provider(db, active_id)
+    active_ids = active_ids_by_provider(db, rows, active_id)
     compact_accounts = [
         _compact_account(row, active_ids, session_counts)
         for row in rows

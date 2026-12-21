@@ -80,24 +80,12 @@ def _claude_matches(account_id: int) -> bool:
 
 
 def _codex_matches(row: dict) -> bool:
-    from jacked.codex.credentials import (
-        credential_store_mode,
-        extract_identity,
-        read_auth_json,
-    )
+    from jacked.codex.credentials import live_chatgpt_identity
     from jacked.codex.row_match import EXACT, codex_row_match
 
-    if credential_store_mode() == "keyring":
-        return False
-    auth = read_auth_json()
-    if not auth or auth.get("OPENAI_API_KEY"):
-        return False
-    access = (auth.get("tokens") or {}).get("access_token")
-    if not isinstance(access, str) or not access.strip():
-        return False
-    identity = extract_identity(auth)
+    identity = live_chatgpt_identity()
     return (
-        identity.auth_mode in (None, "chatgpt")
+        identity is not None
         and codex_row_match(
             row["email"], row["organization_uuid"], identity.email, identity.account_id
         )

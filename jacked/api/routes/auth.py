@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from jacked.api import provider_accounts, threaded_json
+from jacked.provider_logins import active_ids_by_provider
 from jacked.providers import CODEX, is_claude, provider_of
 from jacked.api.mutation_gate import denial_message, mutation_decision
 from jacked.api.write_gate import mutation_refusal
@@ -315,6 +316,7 @@ class AccountResponse(BaseModel):
     has_cc_refresh_token: bool = False
     # Computed / enriched fields
     is_default: bool = False
+    is_active_account: bool = False
     is_expired: bool = False
     expires_in_seconds: int = 0
     usage: Optional[AccountUsage] = None
@@ -808,9 +810,8 @@ def _account_to_response(row: dict, db=None) -> AccountResponse:
     """Convert a DB account row to an API response with computed fields."""
     now = int(time.time())
 
-    # On-demand credential reconciliation for active account
-    # If CC tokens are missing/expired, try importing from live store
-    if db is not None:
+    # Reconcile missing or expired Claude tokens from the live store.
+    if db is not None and is_claude(row):
         _active_id = _get_active_account_id_cached()
         if row["id"] == _active_id and (
             row.get("cc_refresh_token") is None or (row.get("cc_expires_at") or 0) < now
@@ -825,9 +826,7 @@ def _account_to_response(row: dict, db=None) -> AccountResponse:
             except Exception:
                 pass
 
-    # Resolve the plan and its windows once, from the final row. A resolver
-    # failure is logged and serves the row without plan and windows: one
-    # account must never fail the account list.
+    # Resolve the plan and windows once from the final row.
     from jacked.service.menubar_summary import safe_account_view
 
     view = safe_account_view(row)
@@ -877,7 +876,6 @@ def _account_to_response(row: dict, db=None) -> AccountResponse:
         ),
         has_refresh_token=bool(row.get("refresh_token")),
         has_cc_refresh_token=bool(row.get("cc_refresh_token")),
-        # Computed fields per design doc
         is_default=row.get("priority", 0) == 0,
         is_expired=now >= row["expires_at"],
         expires_in_seconds=max(0, row["expires_at"] - now),
@@ -1070,15 +1068,16 @@ async def list_accounts(request: Request, include_inactive: bool = False):
     if db is None:
         return _db_unavailable()
 
-    # _account_to_response can reconcile the active account, which reads the
-    # Keychain and may call the profile endpoint. The list read, the conversion
-    # and the JSON encoding run off the loop, in one thread hop.
-    return await asyncio.to_thread(
-        lambda: threaded_json.model_response(list[AccountResponse], [
-            _account_to_response(row, db=db)
-            for row in db.list_accounts(include_inactive=include_inactive)
-        ], request)
-    )
+    def response():
+        rows = db.list_accounts(include_inactive=include_inactive)
+        accounts = [_account_to_response(row, db=db) for row in rows]
+        claude_id = _get_active_account_id_cached() if any(map(is_claude, rows)) else None
+        active = active_ids_by_provider(db, rows, claude_id)
+        for account in accounts:
+            account.is_active_account = account.id == active.get(account.provider)
+        return threaded_json.model_response(list[AccountResponse], accounts, request)
+
+    return await asyncio.to_thread(response)
 
 
 @router.patch("/accounts/{account_id}")
@@ -1819,10 +1818,11 @@ async def use_account(account_id: int, request: Request):
             },
         )
 
-    # Codex and Grok switch by swapping their own auth.json (guardrailed), not
-    # by writing the Claude credential stores, and they have no CC tokens.
     if not is_claude(account):
-        return await provider_accounts.switch(db, account)
+        result = await provider_accounts.switch(db, account)
+        if result.status_code == 200 and (notify := provider_accounts.ws_notifier(request.app)):
+            notify("accounts_changed", {})
+        return result
 
     if not account.get("cc_access_token"):
         return JSONResponse(

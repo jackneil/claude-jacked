@@ -123,8 +123,9 @@ function orgMetaHtml(org, nextRefreshAt, panelOpts) {
     const planTitleText = [formerly].concat(extra).filter(Boolean).join('. ');
     const planTitle = planTitleText ? ` title="${escapeHtml(planTitleText)}"` : '';
     const planHtml = plan ? `<span class="plan-badge"${planTitle}>${escapeHtml(plan)}</span>` : '';
+    const claude = (org.provider || 'claude') === 'claude';
     const activeHtml = org.isActive
-        ? '<span class="active-badge" title="Active in Claude Code">active</span>'
+        ? `<span class="active-badge" title="${claude ? 'Active in Claude Code' : 'Active CLI login'}">active</span>`
         : '';
     // The provider's own "usage blocked" verdict (a spend limit can block
     // below 100%, so the bars alone do not show it). Same text as the
@@ -138,7 +139,7 @@ function orgMetaHtml(org, nextRefreshAt, panelOpts) {
         ? `<span class="acct-age" title="Usage updated ${escapeHtml(age)} ago">${escapeHtml(age)}</span>`
         : '';
     let nextHtml = '';
-    if (org.isActive && nextRefreshAt) {
+    if (claude && org.isActive && nextRefreshAt) {
         nextHtml =
             `<span class="next-refresh" data-next-at="${nextRefreshAt}"` +
             ` title="Next automatic usage refresh">${escapeHtml(formatCountdown(nextRefreshAt))}</span>`;
@@ -147,7 +148,7 @@ function orgMetaHtml(org, nextRefreshAt, panelOpts) {
     const mergedOrg = meta ? Object.assign({}, org, {
         needs_reauth: meta.needs_reauth,
         live_session_count: meta.live_session_count,
-        is_active_account: meta.is_active_account,
+        is_active_account: org.isActive ?? meta.is_active_account,
     }) : org;
     const actionsHtml = typeof renderPanelAccountActions === 'function'
         ? renderPanelAccountActions(mergedOrg, !!(panelOpts && panelOpts.remoteLocked))

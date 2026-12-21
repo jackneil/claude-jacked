@@ -62,7 +62,8 @@ function groupAccountsByLogin(accounts, activeAccountId) {
             grp = { email: email || 'Unknown', displayName: '', hasActive: false, orgs: [] };
             groups.set(key, grp);
         }
-        const isActive = activeAccountId != null && acct.id === activeAccountId;
+        const isActive = (acct.provider || 'claude') === 'claude'
+            ? activeAccountId != null && acct.id === activeAccountId : !!acct.is_active_account;
         if (isActive) grp.hasActive = true;
         grp.orgs.push(Object.assign({}, acct, { orgLabel: orgLabel(acct), isActive }));
     }

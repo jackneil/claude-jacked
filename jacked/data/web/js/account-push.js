@@ -107,12 +107,15 @@ jackedWS.on('accounts_usage_changed', async (msg) => {
     if (!ids.length || typeof loadAccounts !== 'function') return;
     const find = (id) => (window.jackedState.accounts || []).find((a) => a.id === id);
     const before = new Map(ids.map((id) => [id, _usageCardShape(find(id))]));
+    // The same read can reveal an external sign-in on a different card.
+    const activeIds = () => (window.jackedState.accounts || []).filter(a => a.is_active_account).map(a => a.id).join(',');
+    const previousActive = activeIds();
     // The gate's view of the page before the new values arrive (accounts-gate.js).
     const snapshot = typeof accountsGateSnapshot === 'function' ? accountsGateSnapshot() : null;
     await loadAccounts();
     // A bulk usage refresh draws every card itself when it finishes.
     if (window.jackedState._usageRefreshInProgress) return;
-    if (ids.some((id) => _usageCardShape(find(id)) !== before.get(id))) {
+    if (activeIds() !== previousActive || ids.some((id) => _usageCardShape(find(id)) !== before.get(id))) {
         _rerenderAfterPush();
         return;
     }

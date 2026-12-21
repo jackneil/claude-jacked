@@ -62,6 +62,7 @@ global.usageTextClass = () => 'text-green-400';
 const out = (o) => process.stdout.write('\n' + JSON.stringify(o) + '\n');
 eval(__TARGET__.map((f) => require('fs').readFileSync(f, 'utf8')).join('\n;\n'));
 escapeHtml = global.escapeHtml;
+providerBadge = global.providerBadge;
 """
 
 
@@ -69,7 +70,7 @@ def _run_render(tmp_path, snippet):
     # utils.js, accounts.js, account-status.js and account-switch-hint.js in
     # page order, in one scope.
     files = [
-        WEB / "js" / "utils.js", ACCOUNTS_JS,
+        WEB / "js" / "utils.js", WEB / "js" / "util" / "provider.js", ACCOUNTS_JS,
         ACCOUNTS_JS.with_name("account-status.js"), ACCOUNTS_JS.with_name("account-switch-hint.js"),
     ]
     program = _RENDER_HARNESS.replace("__TARGET__", json.dumps([str(f) for f in files])) + snippet
@@ -96,6 +97,18 @@ def _card(tmp_path, **acct):
             "validation_status": "valid", "priority": 0}
     base.update(acct)
     return _run_render(tmp_path, f"out({{ html: renderAccountCard({json.dumps(base)}, 0, 1) }});")["html"]
+
+
+def test_account_actions_mark_each_live_login_separately(tmp_path):
+    html = _run_render(tmp_path, """
+window.jackedState.activeCredentialAccountId = 1;
+out(['claude', 'codex', 'grok', 'antigravity', 'codex'].map((provider, i) =>
+    renderActionButtons({id: i + 1, provider, is_active: true, is_active_account: i > 0 && i < 4})));
+""")
+    for card, label in zip(html, ["Claude Code", "new Codex sessions", "Grok", "Antigravity"]):
+        assert "Active" in card and label in card
+        assert "btn-use-account" not in card
+    assert "btn-use-account" in html[4]
 
 
 def _item(html, cls):
