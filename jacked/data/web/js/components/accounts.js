@@ -374,13 +374,15 @@ function renderActionButtons(acct) {
             ? 'Active for new Codex sessions' : `Active in ${providerMeta(acct.provider).label}`;
         setActiveHtml = `<span class="text-xs px-3 py-1.5 bg-green-600/20 text-green-400 border border-green-600/30 rounded font-medium">${escapeHtml(label)}</span>`;
     } else if (acct.is_active) {
-        // Keep the button's size and explain denied remote switches in its tooltip.
-        const base = 'btn-use-account text-xs px-3 py-1.5 bg-teal-600/20 text-teal-400 border border-teal-600/30 rounded font-medium transition';
+        const base = 'text-xs px-3 py-1.5 bg-teal-600/20 text-teal-400 border border-teal-600/30 rounded font-medium transition';
         const data = `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}"`;
         if (window.jackedState.credentialActivationAllowed === false) {
-            setActiveHtml = `<button class="${base} opacity-50 cursor-not-allowed" ${data} disabled aria-disabled="true" title="${credentialSwitchHint()}">Use Account</button>`;
+            setActiveHtml = `<button class="btn-use-account ${base} opacity-50 cursor-not-allowed" ${data} disabled aria-disabled="true" title="${credentialSwitchHint()}">Use Account</button>`;
+        } else if (acct.validation_status === 'invalid') {
+            const action = claude ? 'btn-reauth' : `btn-reauth-${escapeHtml(acct.provider)}`;
+            setActiveHtml = `<button type="button" class="${action} ${base} hover:bg-teal-600/40" ${data}>Re-auth</button>`;
         } else {
-            setActiveHtml = `<button class="${base} hover:bg-teal-600/40 active:scale-[0.96]" ${data}>Use Account</button>`;
+            setActiveHtml = `<button class="btn-use-account ${base} hover:bg-teal-600/40 active:scale-[0.96]" ${data}>Use Account</button>`;
         }
     }
 
@@ -498,9 +500,6 @@ function renderAccountCard(acct, idx, total, peers = []) {
     `;
 }
 
-/**
- * Render the full accounts page.
- */
 function renderAccounts(accounts) {
     const visible = (accounts || []).filter(a => !a.is_deleted);
 

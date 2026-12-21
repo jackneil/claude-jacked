@@ -136,6 +136,12 @@ def test_codex_account_gets_isolated_reauth(tmp_path):
             "id": 5, "email": "e@x.com", "provider": "codex", "is_active": True,
             "validation_status": status,
         })
+        face = html[:html.index('<div class="account-menu-wrap')]
+        if status == "invalid":
+            assert 'class="btn-reauth-codex ' in face and 'data-id="5"' in face
+            assert "btn-use-account" not in face
+        else:
+            assert "btn-use-account" in face and "btn-reauth-codex" not in face
         panel = _menu_panel(html)
         assert 'class="btn-reauth ' not in panel, "Codex must not render Claude btn-reauth"
         assert 'class="btn-reauth-codex ' in panel, (
