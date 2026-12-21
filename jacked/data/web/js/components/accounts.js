@@ -401,25 +401,24 @@ function renderActionButtons(acct) {
 /**
  * Render a single account card.
  */
-function renderAccountCard(acct, idx, total) {
+function renderAccountCard(acct, idx, total, peers = []) {
     const status = getAccountStatus(acct);
+    const provider = acct.provider || 'claude';
     const email = acct.email || 'Unknown';
     const label = acct.display_name && acct.display_name !== email ? acct.display_name : '';
-    // Personal organizations often repeat the email with "'s Organization".
-    // Keep identifiers in the menu and show distinct names on the card.
+    // Only distinct org names belong in the heading. Same-email workspaces
+    // with identical labels need a stable account number even after reordering.
     const org = (acct.organization_name || '').trim();
     const redundant = [label, email, email + "'s Organization", email + "’s Organization", acct.organization_uuid];
     const showOrg = org && !redundant.includes(org);
-    const secondary = [label ? email : '', showOrg ? `(${org})` : ''].filter(Boolean).join(' ');
+    const duplicate = peers.some(other => other.id !== acct.id && (other.provider || 'claude') === provider
+        && other.email === acct.email && (other.display_name || email) === (label || email)
+        && (!showOrg || (other.organization_name || '').trim() === org));
+    const secondary = [duplicate ? `Account #${acct.id}` : '', label ? email : '',
+        showOrg ? `(${org})` : ''].filter(Boolean).join(' ');
     const priorityBadge = getPriorityBadge(acct.priority || 0);
-
     const pillsHtml = renderTokenPills(acct);
-
-    // Disabled badge (pills don't cover disabled state)
-    let disabledBadge = '';
-    if (status === 'disabled') {
-        disabledBadge = '<span class="badge badge-muted">Disabled</span>';
-    }
+    const disabledBadge = status === 'disabled' ? '<span class="badge badge-muted">Disabled</span>' : '';
 
     // Usage bars: the window key reads the plan's window state and length
     // (acct.windows), so a plan with no 5-hour window reads "none".
@@ -461,7 +460,6 @@ function renderAccountCard(acct, idx, total) {
 
     const disabledClass = status === 'disabled' ? ' opacity-60' : '';
     const primaryName = label || email;
-    const provider = (acct.provider || 'claude');
     return `
         <div class="bg-slate-800 border border-slate-700 rounded-lg px-4 py-3 card-hover provider-card provider-${provider}${disabledClass}" data-account-id="${acct.id}">
             <div class="account-layout flex items-start">
@@ -551,7 +549,7 @@ function renderAccounts(accounts) {
 
     const shown = typeof filterAccountsByProvider === 'function' ? filterAccountsByProvider(visible) : visible;
     const sorted = [...shown].sort((a, b) => (a.priority || 0) - (b.priority || 0));
-    const cardsHtml = sorted.map((acct, idx) => renderAccountCard(acct, idx, sorted.length)).join('');
+    const cardsHtml = sorted.map((acct, idx) => renderAccountCard(acct, idx, sorted.length, sorted)).join('');
 
     return `
         <div class="max-w-[1700px]">

@@ -315,6 +315,20 @@ class TestMenuItems:
 
 
 class TestCardHeader:
+    def test_same_email_workspaces_keep_stable_numbers_after_reordering(self, tmp_path):
+        headings = _run_render(tmp_path, r"""
+global.localStorage = { getItem: () => 'dismissed' };
+const rows = [21, 47].map(id => ({ id, provider: 'codex', email: 'shared@example.org',
+    is_active: true, validation_status: 'valid', organization_uuid: 'workspace-' + id }));
+function numbers() {
+    return Array.from(renderAccounts(rows).matchAll(/class="account-secondary [^>]+>Account #(\d+)</g), m => m[1]);
+}
+const before = numbers();
+rows[0].priority = 1;
+out([before, numbers()]);
+""")
+        assert headings == [["21", "47"], ["47", "21"]]
+
     def test_personal_org_identifiers_stay_in_the_menu(self, tmp_path):
         for org, detail in [("a@x.com's Organization", "Organization"), (None, "abcdef12")]:
             html = _card(tmp_path, organization_name=org, organization_uuid="abcdef1234567890")
