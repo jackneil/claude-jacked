@@ -9,6 +9,10 @@ on:
         description: Release tag to attach native installables to (e.g. v0.118.0)
         required: true
         type: string
+      dry_run:
+        description: Build, sign and verify everything, but upload nothing to the release.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -162,6 +166,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      signed: ${{ steps.devid.outputs.signed }}
     steps:
       - name: Harden Runner
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
@@ -189,6 +195,7 @@ jobs:
           tar -xf "$IN_DIR/Jacked-unsigned-app.tar" -C "$STAGE_DIR"
 
       - name: Developer ID sign and notarize macOS DMG
+        id: devid
         if: ${{ vars.MAC_SIGNING == 'true' }}
         env:
           MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
@@ -196,6 +203,9 @@ jobs:
           APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
           STAGE_DIR: ${{ runner.temp }}/mac-stage
           OUT_DIR: ${{ runner.temp }}/mac-out
@@ -205,12 +215,18 @@ jobs:
           P12_FILE="$RUNNER_TEMP/cert.p12"
           P8_FILE="$RUNNER_TEMP/notary.p8"
           printf '%s' "$MAC_CERT_P12" | base64 -d > "$P12_FILE"
-          if printf '%s' "$APPLE_NOTARY_KEY" | grep -q "BEGIN PRIVATE KEY"; then
-            printf '%s\n' "$APPLE_NOTARY_KEY" > "$P8_FILE"
-          else
-            printf '%s' "$APPLE_NOTARY_KEY" | base64 -d > "$P8_FILE"
+          chmod 600 "$P12_FILE"
+          # Notary sign-in is an API key when one is stored, else the Apple ID.
+          NOTARY_KEY_FILE=""
+          if [ -n "$APPLE_NOTARY_KEY" ]; then
+            if printf '%s' "$APPLE_NOTARY_KEY" | grep -q "BEGIN PRIVATE KEY"; then
+              printf '%s\n' "$APPLE_NOTARY_KEY" > "$P8_FILE"
+            else
+              printf '%s' "$APPLE_NOTARY_KEY" | base64 -d > "$P8_FILE"
+            fi
+            chmod 600 "$P8_FILE"
+            NOTARY_KEY_FILE="$P8_FILE"
           fi
-          chmod 600 "$P12_FILE" "$P8_FILE"
           security create-keychain -p "$KC_PASS" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
@@ -219,10 +235,14 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
           KIT_KEYCHAIN="$KEYCHAIN" \
           KIT_SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:-}" \
-          KIT_NOTARY_KEY="$P8_FILE" \
+          KIT_NOTARY_KEY="$NOTARY_KEY_FILE" \
           KIT_NOTARY_KEY_ID="$APPLE_NOTARY_KEY_ID" \
           KIT_NOTARY_ISSUER="$APPLE_NOTARY_ISSUER" \
+          KIT_APPLE_ID="$APPLE_ID" \
+          KIT_APPLE_PASSWORD="$APPLE_APP_SPECIFIC_PASSWORD" \
+          KIT_APPLE_TEAM_ID="$APPLE_TEAM_ID" \
             bash packaging/macos/sign_macos.sh --sign "$STAGE_DIR" "$OUT_DIR/Jacked-macos-arm64.dmg"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Clean up temporary macOS signing material
         if: always()
@@ -247,9 +267,48 @@ jobs:
           path: ${{ runner.temp }}/mac-out/Jacked-macos-arm64.dmg
           retention-days: 1
 
+  verify-mac:
+    # Holds no signing material: it installs the finished DMG the way a
+    # person does, and a signed build must pass Gatekeeper and the updater pin.
+    name: Verify the macOS DMG installs
+    needs: sign-mac
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download macOS release DMG
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-macos
+          path: ${{ runner.temp }}/mac-dmg
+
+      - name: Mount, drag-install and run the DMG
+        env:
+          SIGNED: ${{ needs.sign-mac.outputs.signed }}
+          DMG: ${{ runner.temp }}/mac-dmg/Jacked-macos-arm64.dmg
+        run: |
+          VERSION=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' jacked/__init__.py)
+          [ -n "$VERSION" ] || { echo "Could not read the version" >&2; exit 1; }
+          if [ "$SIGNED" = "true" ]; then
+            bash packaging/macos/check_dmg.sh "$DMG" "$VERSION" --signed
+          else
+            bash packaging/macos/check_dmg.sh "$DMG" "$VERSION"
+          fi
+
   publish-assets:
     name: Assemble SHA256SUMS and upload to GitHub Release
-    needs: [build, sign-windows, sign-mac]
+    needs: [build, sign-windows, sign-mac, verify-mac]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -314,6 +373,7 @@ jobs:
           python packaging/sums.py "$OUT"
 
       - name: Upload assets to GitHub Release
+        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
