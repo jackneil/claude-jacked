@@ -112,7 +112,7 @@ def _safelist():
 # test_every_fragment_and_marker_citation_is_current checks each citation.
 MARKERS = {
     "dark": ("the darkMode: 'class' switch; no dark: variant is in use", "index.html <html>", None),
-    "account-menu-item": ("a hook of the gate tests", "js/components/accounts.js renderAccountMenuItem()",
+    "account-menu-item": ("a hook of the gate tests", "js/components/account-menu.js renderAccountMenuItem()",
                           "tests/unit/test_web_js_accounts_rerender_gate.py"),
     "reset-caption": ("a hook of the panel tests", "js/components/usage.js renderUsageBar()",
                       "tests/unit/test_web_js_panel.py"),

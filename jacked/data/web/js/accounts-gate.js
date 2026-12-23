@@ -134,7 +134,9 @@ function armAccountsBoundaryTimer() {
  * A noted time is here. At a fade time the page reads the session states
  * again: the server leaves out the sessions that passed the staleness
  * setting, and keeps a session that had new activity. The page never drops
- * a session from its own old copy. Then the view renders through the gate.
+ * a session from its own old copy. When a usage reset of an account expired,
+ * the page reads the accounts again for the count that is left. Then the
+ * view renders through the gate.
  */
 async function onAccountsTimeBoundary(fade) {
     if (window.jackedState.activeRoute !== 'accounts') return;
@@ -144,6 +146,8 @@ async function onAccountsTimeBoundary(fade) {
     let handedOn = false;
     try {
         if (fade) await loadActiveSessions();
+        const expired = typeof resetCreditsExpired === 'function' && (window.jackedState.accounts || []).some(resetCreditsExpired);
+        if (expired) await loadAccounts();
         // A bulk usage refresh draws the view, and sets the timer, when it
         // finishes. Setting it here would fire again each second.
         if (window.jackedState._usageRefreshInProgress) {
@@ -191,8 +195,8 @@ function drawAccountsView() {
 
 /**
  * Save what a rebuild of #content must keep: the expanded accounts, the
- * repo groups, the lookup text, the OAuth banner, the open account menu,
- * and (when the view is mounted) the drawn swap and decision logs.
+ * repo groups, the lookup text, the OAuth banner, the open account menu and
+ * its focus, and (when the view is mounted) the drawn swap and decision logs.
  * @param {boolean} mounted
  */
 function _saveAccountsViewState(mounted) {
@@ -223,6 +227,7 @@ function _saveAccountsViewState(mounted) {
     // (a Claude Code session starting or stopping), so without this the menu
     // vanishes under the user's pointer with no action of their own.
     const savedOpenMenuId = typeof openAccountMenuId === 'function' ? openAccountMenuId() : null;
+    const savedMenuFocus = typeof savedAccountMenuFocus === 'function' ? savedAccountMenuFocus() : null;
     // Save the drawn swap log and decision log. Each has its own event
     // (swap_log_changed, decision_log_entry), so a rebuild moves the drawn
     // nodes and reads neither log again.
@@ -237,7 +242,7 @@ function _saveAccountsViewState(mounted) {
         if (box && box.dataset) savedShowAll = box.dataset.showAll;
     }
     return { expandedDetails, savedRepoGroups, savedLookupValue, savedOauthBanner,
-             savedAuthSlots, savedOpenMenuId, savedLogs, savedShowAll };
+             savedAuthSlots, savedOpenMenuId, savedMenuFocus, savedLogs, savedShowAll };
 }
 
 /** Put the saved logs back after a rebuild, or read a log that the page has not drawn yet. */
@@ -266,17 +271,12 @@ function _restoreAccountsLogs({ savedLogs, savedShowAll }) {
 
 /** Put the saved view state back on the rebuilt #content (see _saveAccountsViewState). */
 function _restoreAccountsViewState({ expandedDetails, savedRepoGroups, savedLookupValue,
-                                     savedOauthBanner, savedAuthSlots, savedOpenMenuId }) {
+                                     savedOauthBanner, savedAuthSlots, savedOpenMenuId, savedMenuFocus }) {
     // Restore expanded details
     expandedDetails.forEach(id => {
         const details = document.querySelector(`.account-details[data-details-id="${id}"]`);
         const btn = document.querySelector(`.btn-toggle-details[data-id="${id}"]`);
-        if (details) {
-            details.classList.remove('hidden');
-            const arrow = btn?.querySelector('.details-arrow');
-            if (arrow) arrow.innerHTML = '&#9650;';
-            if (btn) btn.childNodes[0].textContent = 'Hide details ';
-        }
+        if (details) setAccountDetailsOpen(btn, details, true);
     });
     // Restore session lookup input value
     const restoredInput = document.getElementById('inp-session-lookup');
@@ -298,6 +298,7 @@ function _restoreAccountsViewState({ expandedDetails, savedRepoGroups, savedLook
     if (savedOpenMenuId !== null && typeof openAccountMenuForId === 'function') {
         openAccountMenuForId(savedOpenMenuId);
     }
+    if (typeof restoreAccountMenuFocus === 'function') restoreAccountMenuFocus(savedMenuFocus);
     // Restore repo group expansion
     window.jackedState.expandedRepoGroups = savedRepoGroups;
     savedRepoGroups.forEach(key => {

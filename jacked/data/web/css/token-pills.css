@@ -107,6 +107,23 @@
     text-overflow: ellipsis;
 }
 
+/* A card too narrow for the whole labels shows "Usage · valid" for
+   "Usage Token · valid", and wraps only when that does not fit either. The
+   width is that of the card's own column (.account-body in style.css), not
+   of the window. The word is out of view and not display: none, so a screen
+   reader still reads it. */
+@container (max-width: 53rem) {
+    .pill-label { position: relative; }
+    .pill-label-word {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
+
 .pill-status {
     color: #94a3b8;
     min-width: 0;

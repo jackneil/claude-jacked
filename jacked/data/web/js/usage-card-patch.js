@@ -89,8 +89,8 @@ function _usageRemoveOverlay(card) {
  * The account fields that an in-place usage patch draws, and only those.
  * _usageUpdateCardDOM draws them into the bars (the values, the resets and
  * the windows), the binding bar (usage.binding_model, from _binding_model or
- * usage), the plan label (plan) and the cache age (usage_cached_at and the
- * poll fields). The details section (usage.per_model, usage.extra_usage) is
+ * usage), the plan label (plan), the reset chip (reset_credits) and the cache
+ * age (usage_cached_at and the poll fields). The details section (usage.per_model, usage.extra_usage) is
  * drawn only by the accounts_usage_changed path. keeper_state is not here:
  * the bars read it, but the menu dot draws it too, and the patch does not
  * draw the dot. The gate (accounts-gate.js syncAccountsGateAfterPatch) reads this
@@ -98,7 +98,7 @@ function _usageRemoveOverlay(card) {
  */
 const USAGE_PATCH_FIELDS = [
     'cached_usage_5h', 'cached_usage_7d', 'cached_5h_resets_at', 'cached_7d_resets_at',
-    'windows', 'plan', 'usage_cached_at', '_binding_model',
+    'windows', 'plan', 'usage_cached_at', '_binding_model', 'reset_credits',
     '_poll_interval', '_poll_tier', '_last_poll_at',
 ];
 
@@ -176,11 +176,9 @@ function _mergeUsageIntoState(acctData) {
 /** Replace the 5h, 7d and binding-model bars of a card. False when a part or a helper is missing. */
 function _patchUsageBars(card, merged, resolvedBinding, noUsage) {
     let complete = true;
-    // Re-render usage bars using the shared bar helpers (usage.js)
+    // Re-render usage bars with the function that the card draws them with
     const usageContainer = card.querySelector('[data-usage-container]');
-    const barHelpers = typeof renderUsageBar === 'function' &&
-        typeof windowElapsed === 'function' &&
-        typeof usageBarOpts === 'function' &&
+    const barHelpers = typeof renderCardWindowBar === 'function' &&
         typeof renderModelBar === 'function';
     if (!noUsage && (!usageContainer || !barHelpers)) complete = false;
     if (usageContainer && !noUsage && barHelpers) {
@@ -190,12 +188,12 @@ function _patchUsageBars(card, merged, resolvedBinding, noUsage) {
         const bar7d = usageContainer.children[1];
         if (bar5h && bar7d) {
             const temp5h = document.createElement('div');
-            temp5h.insertAdjacentHTML('afterbegin', renderUsageBar(merged.cached_usage_5h, merged.cached_5h_resets_at, windowElapsed(merged, 'five_hour'), '5h limit', usageBarOpts(merged, 'five_hour')));
+            temp5h.insertAdjacentHTML('afterbegin', renderCardWindowBar(merged, 'five_hour'));
             if (temp5h.firstElementChild) bar5h.replaceWith(temp5h.firstElementChild);
             else complete = false;
 
             const temp7d = document.createElement('div');
-            temp7d.insertAdjacentHTML('afterbegin', renderUsageBar(merged.cached_usage_7d, merged.cached_7d_resets_at, windowElapsed(merged, 'seven_day'), '7d limit', usageBarOpts(merged, 'seven_day')));
+            temp7d.insertAdjacentHTML('afterbegin', renderCardWindowBar(merged, 'seven_day'));
             if (temp7d.firstElementChild) bar7d.replaceWith(temp7d.firstElementChild);
             else complete = false;
         } else {
@@ -238,6 +236,19 @@ function _patchPlanLabel(card, acctData, merged) {
     return complete;
 }
 
+/** Replace the reset chip of a card. False when the event carries the resets and the card has no slot. */
+function _patchResetCredits(card, acctData, merged) {
+    // The active-poll payload does not carry the resets: the card keeps its chip.
+    if (acctData.reset_credits === undefined) return true;
+    const slot = card.querySelector('[data-reset-credits]');
+    if (!slot || typeof renderResetCredits !== 'function') return false;
+    const temp = document.createElement('div');
+    temp.insertAdjacentHTML('afterbegin', renderResetCredits(merged));
+    if (!temp.firstElementChild) return false;
+    slot.replaceWith(temp.firstElementChild);
+    return true;
+}
+
 /** Replace the cache age of a card. False when a card with usage has no cache age part. */
 function _patchCacheAge(card, merged, noUsage) {
     let complete = true;
@@ -262,15 +273,17 @@ function _patchCacheAge(card, merged, noUsage) {
  * Surgically update usage bars + cache age in an existing card DOM
  * without replacing the entire card (preserves event listeners).
  * Returns true only when it replaced every part that it owns (the bars, the
- * binding bar, the plan label when the event carries a plan, the cache age).
+ * binding bar, the plan label when the event carries a plan, the reset chip
+ * when the event carries the resets, the cache age).
  * A card that lacks a part, or a missing helper, returns false: the caller
  * then leaves the gate as it is, so the next render writes.
  *
  * Depends on data attributes set in accounts.js card template:
  *   [data-usage-container] — wraps 5h + 7d bar elements (children 0, 1)
  *   [data-binding-bar]     — the inline binding-model bar wrapper
- *   [data-plan-label]      — the plan label in the info row
- *   [data-cache-age]       — the cache age span in the info row
+ *   [data-plan-label]      — the plan label in row 2
+ *   [data-reset-credits]   — the slot of the reset chip in row 2
+ *   [data-cache-age]       — the cache age span in row 2
  */
 function _usageUpdateCardDOM(card, acctData) {
     if (!acctData || !card) return false;
@@ -280,6 +293,7 @@ function _usageUpdateCardDOM(card, acctData) {
     const noUsage = typeof providerHasUsage === 'function' && !providerHasUsage(merged);
     let complete = _patchUsageBars(card, merged, resolvedBinding, noUsage);
     complete = _patchPlanLabel(card, acctData, merged) && complete;
+    complete = _patchResetCredits(card, acctData, merged) && complete;
     complete = _patchCacheAge(card, merged, noUsage) && complete;
 
     // The patched bars and cache age hold time values with no text yet, and

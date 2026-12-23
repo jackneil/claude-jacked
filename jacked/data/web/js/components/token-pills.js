@@ -8,6 +8,15 @@ const PRIMARY_LABEL = 'Usage Token';
 const CC_LABEL = 'CC Token';
 
 /**
+ * The label of a token pill. The word " Token" is a span of its own: a narrow
+ * card hides it from view (token-pills.css), so the pills stay next to the
+ * email. A screen reader still reads the whole label.
+ */
+function _pillLabel(label) {
+    return `<span class="pill-label">${label.replace(/ Token$/, '<span class="pill-label-word"> Token</span>')}</span>`;
+}
+
+/**
  * Render a single token pill (primary or CC).
  * Status pills are <span>, actionable pills are <button> with dashed border + chevron.
  */
@@ -63,7 +72,7 @@ function _renderSinglePill(cfg) {
         // warning threshold, which the token clock notes as a time boundary.
         const timeStr = formatTimeRemaining(expiresInSecs);
         if (!timeStr) {
-            return `<span class="token-pill"><span class="pill-dot filled green"></span><span class="pill-label">${label}</span></span>`;
+            return `<span class="token-pill"><span class="pill-dot filled green"></span>${_pillLabel(label)}</span>`;
         }
         dotClass = expiresInSecs < TOKEN_EXPIRY_WARN_SECS ? 'filled yellow' : 'filled green';
         // An older server sends no absolute expiry: the text of the answer.
@@ -77,9 +86,9 @@ function _renderSinglePill(cfg) {
 
     if (isActionable) {
         const cls = `token-pill actionable ${cssModifier}`;
-        return `<button type="button" class="${cls}" data-action="${action}" data-account-id="${accountId}" data-email="${escapeHtml(email)}" aria-label="${ariaLabel}"><span class="pill-dot ${dotClass}"></span><span class="pill-label">${label}</span>${statusHtml}${chevronHtml}</button>`;
+        return `<button type="button" class="${cls}" data-action="${action}" data-account-id="${accountId}" data-email="${escapeHtml(email)}" aria-label="${ariaLabel}"><span class="pill-dot ${dotClass}"></span>${_pillLabel(label)}${statusHtml}${chevronHtml}</button>`;
     }
-    return `<span class="token-pill"><span class="pill-dot ${dotClass}"></span><span class="pill-label">${label}</span>${statusHtml}</span>`;
+    return `<span class="token-pill"><span class="pill-dot ${dotClass}"></span>${_pillLabel(label)}${statusHtml}</span>`;
 }
 
 // The signed-out hint for each provider whose CLI owns the login.

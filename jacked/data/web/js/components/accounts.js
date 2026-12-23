@@ -101,7 +101,7 @@ function renderCacheAge(usageCachedAt, acctId) {
         var countdown = timeValueSpan(lastPollAt * 1000, 'countdown', { 'next-check': ' ', interval: pollInterval, tier: tier }, 'text-teal-500');
         checkHtml = ' \u00b7 ' + countdown;
     }
-    return '<span class="text-xs text-slate-500" data-cache-age>Usage updated ' + ago + checkHtml + '</span>';
+    return '<span class="text-xs text-slate-500" data-cache-age>updated ' + ago + checkHtml + '</span>';
 }
 
 /**
@@ -183,187 +183,89 @@ function renderExtraUsageCredits(usage) {
 }
 
 
-/**
- * Render expandable details section for an account.
- */
-function renderExpandableDetails(acct) {
+/** True when a card has details to show: per-model limits or extra usage credits. */
+function hasAccountDetails(acct) {
     const usage = acct.usage;
-    const hasPerModel = usage && usage.per_model && Object.keys(usage.per_model).length > 0;
-    const hasExtraUsage = usage && usage.extra_usage && usage.extra_usage.is_enabled;
+    return !!(usage && ((usage.per_model && Object.keys(usage.per_model).length > 0)
+        || (usage.extra_usage && usage.extra_usage.is_enabled)));
+}
 
-    if (!hasPerModel && !hasExtraUsage) {
-        return '';
-    }
+/** The "Details" button of row 2, or '' when the card has no details. */
+function renderDetailsToggle(acct) {
+    if (!hasAccountDetails(acct)) return '';
+    return `<button type="button" class="btn-toggle-details text-xs text-slate-400 hover:text-slate-200 transition-colors" data-id="${acct.id}" aria-expanded="false" aria-controls="account-details-${acct.id}">Details <span class="details-arrow" aria-hidden="true">\u25BC</span></button>`;
+}
 
+/** The details section, closed, under the usage bars. renderDetailsToggle draws its button. */
+function renderExpandableDetails(acct) {
+    if (!hasAccountDetails(acct)) return '';
     return `
-        <div class="mt-2">
-            <button class="btn-toggle-details text-xs text-slate-400 hover:text-slate-200 transition-colors" data-id="${acct.id}">
-                Show details <span class="details-arrow">&#9660;</span>
-            </button>
-            <div class="account-details hidden mt-2 pt-2 border-t border-slate-700/30" data-details-id="${acct.id}">
-                ${renderPerModelBars(usage)}
-                ${renderExtraUsageCredits(usage)}
-            </div>
+        <div class="account-details hidden mt-2 pt-2 border-t border-slate-700/30" id="account-details-${acct.id}" data-details-id="${acct.id}">
+            ${renderPerModelBars(acct.usage)}
+            ${renderExtraUsageCredits(acct.usage)}
         </div>
     `;
 }
 
-/**
- * The account menu keeps the provider's full org name or a short org ID.
- */
-function accountOrgLabel(acct) {
-    if (acct.organization_name) return acct.organization_name;
-    if (acct.organization_uuid) return acct.organization_uuid.slice(0, 8) + '…';
-    return '';
-}
-
-// Icon paths for the overflow-menu rows (same stroke style as the rest of the
-// card: fill="none", stroke="currentColor", viewBox 0 0 24 24).
-const ACCOUNT_MENU_ICONS = {
-    copy: 'M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z',
-    rename: 'M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z',
-    reauth: 'M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15',
-    key: 'M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z',
-    disable: 'M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636',
-    enable: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
-    delete: 'M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16',
-};
-
-/**
- * Render one overflow-menu row.
- *
- * `cls` MUST stay the legacy button class (btn-copy-cmd, btn-edit-label,
- * btn-reauth, btn-authorize-cc, btn-toggle, btn-delete) and `attrs` MUST
- * carry the same data-* attributes the old inline buttons carried — the
- * handlers in account-actions.js bind by those classes and read those
- * attributes.
- */
-function renderAccountMenuItem(cls, attrs, iconKey, text, colorCls) {
-    const color = colorCls || 'text-slate-300 hover:bg-slate-700/60';
-    return `<button class="${cls} account-menu-item w-full flex items-center gap-2.5 px-3 py-2 text-xs text-left ${color} transition-colors" role="menuitem" ${attrs}>
-                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="${ACCOUNT_MENU_ICONS[iconKey]}"/></svg>
-                <span>${text}</span>
-            </button>`;
+/** Open or close a details section and make its button say so. The click handler and the restore after a rebuild both use this. */
+function setAccountDetailsOpen(btn, details, open) {
+    details.classList.toggle('hidden', !open);
+    if (!btn) return;
+    btn.setAttribute('aria-expanded', String(open));
+    const arrow = btn.querySelector('.details-arrow');
+    if (arrow) arrow.textContent = open ? '\u25B2' : '\u25BC';
 }
 
 /**
- * Render the kebab (three-dot) overflow menu for an account card.
- *
- * Everything the user does rarely lives here instead of on the card face:
- * copy launch command, rename, re-auth, authorize the Claude Code token,
- * enable/disable, delete — plus the account id and organization, which are
- * worth seeing occasionally but not worth permanent card space.
- *
- * Re-auth is ALWAYS present for Claude accounts, never gated on
- * validation_status: accounts revalidate at most hourly, so the DB can still
- * say 'valid' after a token died, and gating the only re-auth affordance on
- * jacked's own state hid it exactly when that state was wrong. The kebab
- * carries a small attention dot when jacked does know re-auth is needed, so
- * the now-hidden action stays discoverable at a glance.
+ * The usage resets a Codex account can still spend: "2 resets \u00b7 exp Jan 3".
+ * Only a count above zero shows; no reading and no resets show nothing. The
+ * server leaves out what has expired. The first expiry is a time boundary:
+ * an open page then reads the accounts again (onAccountsTimeBoundary).
+ * NOTE: the [data-reset-credits] slot is always there, so that
+ * _patchResetCredits (usage-card-patch.js) can fill it on an open page.
  */
-function renderAccountMenu(acct) {
-    const status = getAccountStatus(acct);
-    // The window keeper's needs_reauth verdict lights the same dot: every
-    // token it holds was rejected, and Re-auth in this menu is the fix.
-    const keeperNeedsReauth = !!(acct.keeper_state && acct.keeper_state.last_status === 'needs_reauth');
-    const needsAttention = status === 'invalid' || status === 'expired' || keeperNeedsReauth;
-    const provider = acct.provider || 'claude';
-    const hasCustomLabel = acct.display_name && acct.display_name !== acct.email;
-    const orgLabel = accountOrgLabel(acct);
-
-    // Metadata header — non-interactive. The account id is here because the
-    // REST fallback (`jacked claude <id>`, PATCH /api/auth/accounts/<id>)
-    // needs it and nothing else on the card shows it.
-    const orgLine = orgLabel
-        ? `<div class="text-[11px] text-slate-500 truncate" title="${escapeHtml(orgLabel)}">${escapeHtml(orgLabel)}</div>`
-        : '';
-    const header = `<div class="px-3 py-2 border-b border-slate-700" role="presentation">
-                <div class="text-xs text-slate-500">Account #${escapeHtml(String(acct.id))}</div>
-                ${orgLine}
-            </div>`;
-
-    // Grok has no jacked launcher, so it gets no launch command to copy.
-    const launchCmd = provider === 'codex' ? `jacked codex launch ${acct.id}`
-        : ((provider === 'grok' || provider === 'antigravity') ? '' : `jacked claude ${acct.id}`);
-    let items = launchCmd ? renderAccountMenuItem(
-        'btn-copy-cmd',
-        `data-id="${acct.id}" data-cmd="${launchCmd}"`,
-        'copy',
-        'Copy launch command',
-    ) : '';
-
-    items += renderAccountMenuItem(
-        'btn-edit-label',
-        `data-id="${acct.id}" data-label="${escapeHtml(hasCustomLabel ? acct.display_name : '')}"`,
-        'rename',
-        hasCustomLabel ? 'Rename' : 'Add label',
-    );
-
-    const cliReauthTitles = { codex: 'Sign in to this Codex account again, in its browser profile.', grok: 'Sign in to this Grok account again.', antigravity: 'Sign in to this Antigravity Google account again.' };
-    if (cliReauthTitles[provider]) {
-        items += renderAccountMenuItem(`btn-reauth-${provider}`, `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}" title="${cliReauthTitles[provider]}"`, 'reauth', 'Re-auth');
+function renderResetCredits(acct) {
+    const credits = acct && acct.reset_credits;
+    const count = credits ? credits.available : null;
+    const expires = credits && credits.next_expires_at ? new Date(credits.next_expires_at) : null;
+    const known = !!expires && Number.isFinite(expires.getTime());
+    if (known) noteTimeBoundary(expires.getTime());
+    let chip = '';
+    if (Number.isInteger(count) && count > 0 && !resetCreditsExpired(acct)) {
+        const text = `${count} reset${count === 1 ? '' : 's'}`;
+        const when = known ? ' \u00b7 exp ' + expires.toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
+        const title = `${text} available for this account.` + (known
+            ? ` The first one expires ${expires.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.` : '');
+        chip = `<span class="reset-chip tabular-nums" title="${escapeHtml(title)}">${escapeHtml(text + when)}</span>`;
     }
-    if (provider === 'claude') {
-        const emailAttr = `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}"`;
-        items += renderAccountMenuItem(
-            'btn-reauth',
-            `${emailAttr} title="Sign in to this account again. jacked then gets a new usage token and a new Claude Code token."`,
-            'reauth',
-            'Re-auth',
-        );
-        // The Claude Code token alone, always offered: the CC Token pill is
-        // clickable only while it looks unhealthy, and a switch refused with
-        // CC_REAUTH_REQUIRED names this row while the pill looks healthy.
-        items += renderAccountMenuItem(
-            'btn-authorize-cc',
-            `${emailAttr} title="Authorize only the Claude Code token. The account sign-in stays the same."`,
-            'key',
-            'Authorize Claude Code Token',
-        );
-    }
+    return `<span data-reset-credits>${chip}</span>`;
+}
 
-    items += renderAccountMenuItem(
-        'btn-toggle',
-        `data-id="${acct.id}" data-active="${acct.is_active}"`,
-        acct.is_active ? 'disable' : 'enable',
-        acct.is_active ? 'Disable' : 'Enable',
-    );
-
-    items += '<div class="border-t border-slate-700 my-1" role="separator"></div>';
-
-    items += renderAccountMenuItem(
-        'btn-delete',
-        `data-id="${acct.id}"`,
-        'delete',
-        'Delete account',
-        'text-red-400 hover:text-red-300 hover:bg-red-900/30',
-    );
-
-    const dot = needsAttention
-        ? '<span class="account-menu-dot" aria-hidden="true"></span>'
-        : '';
-
-    // z-30 clears the sibling cards in .accounts-grid (they carry no z-index).
-    // A disabled card also gets opacity-60, which opens its own stacking
-    // context — .provider-card.menu-open in style.css lifts the whole card
-    // while its menu is open so the panel still paints over the next card.
-    return `
-        <div class="account-menu-wrap relative">
-            <button class="btn-account-menu relative p-1.5 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-700 transition-colors" data-id="${acct.id}" aria-haspopup="menu" aria-expanded="false" aria-label="Account actions" title="More actions">
-                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z"/></svg>
-                ${dot}
-            </button>
-            <div class="account-menu hidden absolute right-0 top-full mt-1 min-w-[13rem] py-1 bg-slate-800 border border-slate-700 rounded-md shadow-lg z-30" role="menu" aria-label="Account actions" data-menu-for="${acct.id}">
-                ${header}
-                ${items}
-            </div>
-        </div>
-    `;
+/** True when the first expiry of the resets has passed: the count of the last read is no longer right. */
+function resetCreditsExpired(acct) {
+    const at = acct && acct.reset_credits && acct.reset_credits.next_expires_at;
+    return !!at && Date.now() >= new Date(at).getTime();
 }
 
 /**
- * Render the action row for an account card: the one action people take often
- * (Use Account) on the left, everything else behind the kebab on the right.
+ * One window bar of a card. A window that the plan does not have draws no row:
+ * its hidden element keeps the child positions that the patch reads
+ * (usage-card-patch.js draws its bars with this function too). The menu-bar
+ * panel keeps its own "none" row.
+ * @param {object} acct - Account payload.
+ * @param {'five_hour'|'seven_day'} windowKey - The window.
+ */
+function renderCardWindowBar(acct, windowKey) {
+    const hideAbsent = (opts) => (opts && opts.reason && opts.reason.none ? Object.assign({}, opts, { hidden: true }) : opts);
+    if (windowKey === 'five_hour') {
+        return renderUsageBar(acct.cached_usage_5h, acct.cached_5h_resets_at, windowElapsed(acct, 'five_hour'), '5h limit', hideAbsent(usageBarOpts(acct, 'five_hour')));
+    }
+    return renderUsageBar(acct.cached_usage_7d, acct.cached_7d_resets_at, windowElapsed(acct, 'seven_day'), '7d limit', hideAbsent(usageBarOpts(acct, 'seven_day')));
+}
+
+/**
+ * The right side of row 1: the one action people take often (Use Account), and
+ * everything else behind the kebab (renderAccountMenu, account-menu.js).
  */
 function renderActionButtons(acct) {
     const claude = (acct.provider || 'claude') === 'claude';
@@ -372,9 +274,9 @@ function renderActionButtons(acct) {
     if (active) {
         const label = claude ? 'Active in Claude Code' : acct.provider === 'codex'
             ? 'Active for new Codex sessions' : `Active in ${providerMeta(acct.provider).label}`;
-        setActiveHtml = `<span class="text-xs px-3 py-1.5 bg-green-600/20 text-green-400 border border-green-600/30 rounded font-medium">${escapeHtml(label)}</span>`;
+        setActiveHtml = `<span class="text-xs px-3 py-1.5 bg-green-600/20 text-green-400 border border-green-600/30 rounded font-medium whitespace-nowrap">${escapeHtml(label)}</span>`;
     } else if (acct.is_active) {
-        const base = 'text-xs px-3 py-1.5 bg-teal-600/20 text-teal-400 border border-teal-600/30 rounded font-medium transition';
+        const base = 'text-xs px-3 py-1.5 bg-teal-600/20 text-teal-400 border border-teal-600/30 rounded font-medium whitespace-nowrap transition';
         const data = `data-id="${acct.id}" data-email="${escapeHtml(acct.email || '')}"`;
         if (window.jackedState.credentialActivationAllowed === false) {
             setActiveHtml = `<button class="btn-use-account ${base} opacity-50 cursor-not-allowed" ${data} disabled aria-disabled="true" title="${credentialSwitchHint()}">Use Account</button>`;
@@ -387,51 +289,19 @@ function renderActionButtons(acct) {
     }
 
     return `
-        <div class="account-actions flex items-center gap-2 mt-2 pt-2 border-t border-slate-700/50">
+        <div class="account-actions flex items-center gap-2 shrink-0">
             ${setActiveHtml}
-            <div class="flex-1"></div>
             ${renderAccountMenu(acct)}
         </div>
     `;
 }
 
-/**
- * Render a single account card.
- */
-function renderAccountCard(acct, idx, total, peers = []) {
-    const status = getAccountStatus(acct);
-    const provider = acct.provider || 'claude';
-    const email = acct.email || 'Unknown';
-    const label = acct.display_name && acct.display_name !== email ? acct.display_name : '';
-    // Only distinct org names belong in the heading. Same-email workspaces
-    // with identical labels need a stable account number even after reordering.
-    const org = (acct.organization_name || '').trim();
-    const redundant = [label, email, email + "'s Organization", email + "’s Organization", acct.organization_uuid];
-    const showOrg = org && !redundant.includes(org);
-    const duplicate = peers.some(other => other.id !== acct.id && (other.provider || 'claude') === provider
-        && other.email === acct.email && (other.display_name || email) === (label || email)
-        && (!showOrg || (other.organization_name || '').trim() === org));
-    const secondary = [duplicate ? `Account #${acct.id}` : '', label ? email : '',
-        showOrg ? `(${org})` : ''].filter(Boolean).join(' ');
-    const priorityBadge = getPriorityBadge(acct.priority || 0);
-    const pillsHtml = renderTokenPills(acct);
-    const disabledBadge = status === 'disabled' ? '<span class="badge badge-muted">Disabled</span>' : '';
-
-    // Usage bars: the window key reads the plan's window state and length
-    // (acct.windows), so a plan with no 5-hour window reads "none".
-    // A provider with no usage reader gets one line in place of the
-    // bars, and no usage age or refresh control.
-    const hasUsage = typeof providerHasUsage !== 'function' || providerHasUsage(acct);
-    const planLabelHtml = renderPlanLabel(acct);
-    const usage5h = hasUsage ? renderUsageBar(acct.cached_usage_5h, acct.cached_5h_resets_at, windowElapsed(acct, 'five_hour'), '5h limit', usageBarOpts(acct, 'five_hour')) : renderNoUsageNote(acct);
-    const usage7d = hasUsage ? renderUsageBar(acct.cached_usage_7d, acct.cached_7d_resets_at, windowElapsed(acct, 'seven_day'), '7d limit', usageBarOpts(acct, 'seven_day')) : '';
-    const usageBlockBadge = renderUsageBlockBadge(acct);
-    const cacheAgeHtml = hasUsage ? renderCacheAge(acct.usage_cached_at, acct.id) : '';
-
-    // Priority reorder buttons
+/** The up and down buttons that change the priority order. */
+function renderPriorityButtons(acct, idx, total) {
+    if (total <= 1) return '<div class="w-6 mr-2"></div>';
     const upDisabled = idx === 0 ? 'disabled' : '';
     const downDisabled = idx === total - 1 ? 'disabled' : '';
-    const priorityButtons = total > 1 ? `
+    return `
         <div class="flex flex-col gap-0.5 mr-2">
             <button class="priority-btn btn-priority-up" data-id="${acct.id}" ${upDisabled} title="Move up">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 15l7-7 7 7"/></svg>
@@ -440,59 +310,58 @@ function renderAccountCard(acct, idx, total, peers = []) {
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
             </button>
         </div>
-    ` : '<div class="w-6 mr-2"></div>';
+    `;
+}
 
-    // Error display
-    let errorHtml = '';
-    if (acct.last_error && (acct.provider === 'grok' || acct.validation_status === 'invalid' || acct.consecutive_failures > 0)) {
-        errorHtml = `<div class="text-xs text-red-400 mt-2">${escapeHtml(acct.last_error)}</div>`;
-    }
+/** Row 2: the subscription, the Codex resets, the usage age with its refresh button, and "Details". */
+function renderAccountPlanRow(acct, hasUsage) {
+    const cacheAgeHtml = hasUsage ? renderCacheAge(acct.usage_cached_at, acct.id) : '';
+    return `
+        <div class="account-plan">
+            ${renderPlanLabel(acct)}
+            ${renderResetCredits(acct)}
+            ${hasUsage ? `<div class="account-refresh">
+                ${cacheAgeHtml}
+                <button class="btn-refresh-single text-slate-500 hover:text-slate-300 transition-colors p-1.5 -m-1 rounded relative" data-id="${acct.id}" title="Refresh usage" aria-label="Refresh usage">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                </button></div>` : ''}
+            ${renderDetailsToggle(acct)}
+        </div>`;
+}
 
-    // Extra usage flag
-    const extraUsageHtml = acct.has_extra_usage
-        ? '<span class="badge badge-success">Extra Usage</span>' : '';
-
-    const detailsHtml = renderExpandableDetails(acct);
-    const actionsHtml = renderActionButtons(acct);
-
-    const disabledClass = status === 'disabled' ? ' opacity-60' : '';
-    const primaryName = label || email;
+/**
+ * Render a single account card: row 1 (who it is, its tokens, Use Account and
+ * the menu), row 2 (the subscription and the usage age), then the usage bars.
+ */
+function renderAccountCard(acct, idx, total, peers = []) {
+    const provider = acct.provider || 'claude';
+    // A provider with no usage reader gets one line in place of the
+    // bars, and no usage age or refresh control.
+    const hasUsage = typeof providerHasUsage !== 'function' || providerHasUsage(acct);
+    const usage5h = hasUsage ? renderCardWindowBar(acct, 'five_hour') : renderNoUsageNote(acct);
+    const usage7d = hasUsage ? renderCardWindowBar(acct, 'seven_day') : '';
+    const showError = acct.last_error
+        && (provider === 'grok' || acct.validation_status === 'invalid' || acct.consecutive_failures > 0);
+    const disabledClass = getAccountStatus(acct) === 'disabled' ? ' opacity-60' : '';
     return `
         <div class="bg-slate-800 border border-slate-700 rounded-lg px-4 py-3 card-hover provider-card provider-${provider}${disabledClass}" data-account-id="${acct.id}">
             <div class="account-layout flex items-start">
-                ${priorityButtons}
+                ${renderPriorityButtons(acct, idx, total)}
                 <div class="account-body flex-1 min-w-0">
-                    <div class="account-identity flex items-center gap-2">
-                        ${providerBadge(provider)}
-                        <span class="status-dot ${status}"></span>
-                        <span class="font-medium text-white truncate max-w-[300px]" title="${escapeHtml(primaryName)}">${escapeHtml(primaryName)}</span>
-                        ${priorityBadge}
-                        ${secondary ? `<span class="account-secondary text-xs text-slate-400 truncate" title="${escapeHtml(secondary)}">${escapeHtml(secondary)}</span>` : ''}
+                    <div class="account-head">
+                        ${renderAccountIdentity(acct, peers)}
+                        ${renderActionButtons(acct)}
                     </div>
-                    <div class="account-status flex items-center gap-2 flex-wrap">
-                        ${pillsHtml}
-                        ${disabledBadge}
-                        ${usageBlockBadge}
-                        ${extraUsageHtml}
-                    </div>
-                    <div class="account-plan">
-                        ${planLabelHtml}
-                        ${hasUsage ? `<div class="account-refresh">
-                        ${cacheAgeHtml}
-                        <button class="btn-refresh-single text-slate-500 hover:text-slate-300 transition-colors p-1.5 -m-1 rounded relative" data-id="${acct.id}" title="Refresh usage" aria-label="Refresh usage">
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                        </button></div>` : ''}
-                    </div>
-                    <div class="account-auth-slot mt-2" data-auth-for="${acct.id}"></div>
+                    ${renderAccountPlanRow(acct, hasUsage)}
+                    ${showError ? `<div class="account-error text-xs text-red-400">${escapeHtml(acct.last_error)}</div>` : ''}
+                    <div class="account-auth-slot mb-2" data-auth-for="${acct.id}"></div>
                     <div data-usage-container>
                         ${usage5h}
                         ${usage7d}
                         ${renderBindingBar(acct)}
                         ${renderActiveSessions(acct)}
-                        ${detailsHtml}
+                        ${renderExpandableDetails(acct)}
                     </div>
-                    ${errorHtml}
-                    ${actionsHtml}
                 </div>
             </div>
             <div class="delete-confirm-container hidden" data-id="${acct.id}"></div>

@@ -42,8 +42,8 @@ ROW_KEYS = {
     "validation_status", "usage_5h_pct", "usage_7d_pct",
     "resets_5h_at", "resets_7d_at", "cache_age_seconds",
     "plan", "plan_id", "list_price", "session_window", "model_limits",
-    "worst_window_pct", "worst_window", "worst_window_resets_at", "selected",
-    "in_use",
+    "worst_window_pct", "worst_window", "worst_window_resets_at", "reset_credits",
+    "selected", "in_use",
 }
 MODEL_LIMIT_KEYS = {"label", "pct", "resets_at", "window_seconds"}
 
@@ -604,6 +604,27 @@ def test_codex_pro_row_reports_no_5h_window(tmp_path, monkeypatch):
     assert row["usage_5h_pct"] is None
     assert row["worst_window"] == "7d"
     assert row["worst_window_pct"] == 38.0
+    assert row["reset_credits"] is None, "this payload has no count: no reading, not 0"
+
+
+def test_codex_row_carries_its_reset_credits_and_nothing_else_of_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    now = int(datetime.now(timezone.utc).timestamp())
+    raw = json.loads(_codex_pro_raw(now + 86400))
+    # Read an hour ago. The first had expired before that, so the count of 2
+    # never held it. The second expired since: one reset is left.
+    raw["rateLimitResetCredits"] = {"availableCount": 2, "credits": [
+        {"id": "should-not-leak", "status": "available", "expiresAt": now - 30 * 86400},
+        {"id": "should-not-leak", "status": "available", "expiresAt": now - 60},
+        {"id": "should-not-leak", "status": "available", "expiresAt": now + 86400},
+    ]}
+    _seed_db(tmp_path, [{"email": "codex@test.com", "provider": "codex", "cached_usage_7d": 38.0,
+                         "usage_cached_at": now - 3600,
+                         "cached_usage_raw": json.dumps(raw)}])
+    result, payload = _run_json()
+    assert payload["accounts"][0]["reset_credits"] == {
+        "available": 1, "next_expires_at": datetime.fromtimestamp(now + 86400, timezone.utc).isoformat()}
+    assert "should-not-leak" not in result.output
 
 
 def test_model_limit_entries_are_allowlisted_and_coerced(tmp_path, monkeypatch):

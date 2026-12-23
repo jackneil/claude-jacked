@@ -1,9 +1,10 @@
-"""The open account menu survives a rerender of the accounts view.
+"""The open account menu and its focus survive a rerender of the accounts view.
 
 A push event or a poll rerenders the accounts view through the gate
 (app.js, accounts-gate.js). An open menu stays open on the new card, a menu
 of a removed account opens nothing, and no menu is left open on a detached
-list. The menu harness is in test_web_js_account_menu.py. Skipped when node
+list. The focus of a menu goes to the button of the same account on the new
+card, or to its neighbour when the account is gone. The menu harness is in test_web_js_account_menu.py. Skipped when node
 is not on PATH.
 """
 
@@ -35,6 +36,8 @@ let renders = 0;
 
 function mountCards() {
     renders++;
+    // A browser moves the focus to the body when its element leaves the page.
+    if (content.contains(document.activeElement)) document.activeElement = __body;
     content.children.length = 0;
     cards = {};
     list = __makeEl('div');
@@ -74,6 +77,157 @@ def _run_rerender(tmp_path, snippet):
     return _run_behavior(
         tmp_path, _RERENDER_HARNESS.replace("__APP_JS__", json.dumps([str(APP_JS), str(APP_JS.with_name("accounts-gate.js"))])) + snippet
     )
+
+
+# The rows that change an account read the accounts again and rebuild every card.
+# `server` is what that read answers. The page's own functions do the rest.
+_FOCUS = r"""
+window.location = { hash: '#accounts' };
+const add = __makeEl('button');
+add.id = 'btn-add-account';
+__body.appendChild(add);
+let server = null;
+loadAllData = async () => { window.jackedState.accounts = server; };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function show(ids) {
+    server = window.jackedState.accounts = ids.map((id) => ({ id }));
+    rerenderAccountsView();
+}
+// The account whose menu button has the focus, on the page as it is now.
+function focused() {
+    const id = Object.keys(cards).find((k) => cards[k].kebab === document.activeElement);
+    return id || (document.activeElement === add ? 'add' : document.activeElement === __body ? 'body' : 'other');
+}
+function run(id, row) {
+    __click(list, cards[id].kebab);
+    __keydown(list, cards[id].kebab, 'ArrowDown');
+    __click(list, cards[id].items[row]);
+}
+// The delete question of a card, with its two buttons.
+function askDelete(id) {
+    const box = __makeEl('div');
+    box.setAttribute('class', 'delete-confirm-container hidden');
+    box.setAttribute('data-id', String(id));
+    const buttons = ['btn-confirm-yes', 'btn-confirm-cancel'].map((cls) => {
+        const b = __makeEl('button');
+        b.setAttribute('class', cls);
+        return box.appendChild(b);
+    });
+    cards[id].card.appendChild(box);
+    run(id, 'btn-delete');
+    return { yes: buttons[0], cancel: buttons[1] };
+}
+const go = (body) => body().then((r) => { out(r); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+class TestMenuFocus:
+    def test_running_an_item_returns_focus_to_the_button(self, tmp_path):
+        """Disable reads the accounts again, and the rebuild replaces the
+        button that had the focus. A keyboard user must not start again at the
+        top of the page."""
+        result = _run_rerender(tmp_path, _FOCUS + r"""
+go(async () => {
+    show([1, 2]);
+    const old = cards[2].kebab;
+    run(2, 'btn-toggle');
+    await wait(20);
+    return { rebuilt: cards[2].kebab !== old, focused: focused() };
+});
+""")
+        assert result == {"rebuilt": True, "focused": "2"}
+
+    @pytest.mark.parametrize("confirmed, saves_in, closes_in", [
+        (True, 0, 20),   # the usual order: the cards are new before the dialog is gone
+        (True, 20, 0),
+        (False, 0, 20),
+    ])
+    def test_the_label_dialog_returns_focus_to_the_button(self, tmp_path, confirmed, saves_in, closes_in):
+        """The dialog library remembers the button itself, which the rebuild
+        replaced: its own focus return reaches nothing."""
+        result = _run_rerender(tmp_path, _FOCUS + f"""
+go(async () => {{
+    show([1, 2]);
+    global.api.patch = () => wait({saves_in});
+    // As SweetAlert2 closes: fire() answers at once, and later the focus goes
+    // to the element that had it, unless returnFocus is false; then didClose.
+    global.Swal = {{ fire: async (opts) => {{
+        const before = document.activeElement;
+        document.activeElement = __body;             // the dialog has the focus
+        setTimeout(() => {{
+            if (opts.returnFocus !== false && list.contains(before)) before.focus();  // a replaced element takes none
+            if (opts.didClose) opts.didClose();
+        }}, {closes_in});
+        return {{ isConfirmed: {json.dumps(confirmed)}, value: 'Work' }};
+    }} }};
+    run(2, 'btn-edit-label');
+    await wait(60);
+    return {{ focused: focused() }};
+}});
+""")
+        assert result == {"focused": "2"}
+
+    def test_the_label_dialog_leaves_a_focus_that_the_user_moved(self, tmp_path):
+        """The dialog closes with an animation. A user who is in another field
+        by then must not lose it."""
+        result = _run_rerender(tmp_path, _FOCUS + r"""
+const field = __makeEl('input');
+__body.appendChild(field);
+go(async () => {
+    show([1, 2]);
+    global.Swal = { fire: async (opts) => {
+        document.activeElement = __body;
+        setTimeout(() => { field.focus(); opts.didClose(); }, 5);
+        return { isConfirmed: false };
+    } };
+    run(2, 'btn-edit-label');
+    await wait(20);
+    return { kept: document.activeElement === field };
+});
+""")
+        assert result == {"kept": True}
+
+    @pytest.mark.parametrize("ids, gone, target", [
+        ([1, 2, 3], 2, "3"),    # the next card
+        ([1, 2, 3], 3, "2"),    # none after it: the one before
+        ([1], 1, "add"),        # none left
+    ])
+    def test_a_delete_moves_the_focus_to_the_nearest_account(self, tmp_path, ids, gone, target):
+        result = _run_rerender(tmp_path, _FOCUS + f"""
+go(async () => {{
+    show({json.dumps(ids)});
+    const {{ yes }} = askDelete({gone});
+    yes.focus();
+    server = {json.dumps([{"id": i} for i in ids if i != gone])};
+    __click(list, yes);
+    await wait(20);
+    return {{ gone: cards[{gone}] === undefined, focused: focused() }};
+}});
+""")
+        assert result == {"gone": True, "focused": target}
+
+    def test_cancelling_a_delete_returns_focus_to_the_button(self, tmp_path):
+        result = _run_rerender(tmp_path, _FOCUS + r"""
+go(async () => {
+    show([1, 2]);
+    const { cancel } = askDelete(1);
+    cancel.focus();
+    __click(list, cancel);
+    return { focused: focused() };
+});
+""")
+        assert result == {"focused": "1"}
+
+    def test_a_rebuild_takes_no_focus_that_is_not_in_a_menu(self, tmp_path):
+        """A session event rebuilds the cards while the user types elsewhere."""
+        result = _run_rerender(tmp_path, _FOCUS + r"""
+const field = __makeEl('input');
+__body.appendChild(field);
+field.focus();
+show([1, 2]);
+out({ kept: document.activeElement === field });
+""")
+        assert result == {"kept": True}
 
 
 class TestMenuBehavior:

@@ -107,6 +107,30 @@ out({ before, atWarning, warning, between, atExpiry: writes - atWarning - betwee
     assert result["clock"] is True, "the CC token needs auth from cc_expires_at on"
 
 
+@pytest.mark.parametrize("left, chip", [
+    # The second reset is still there: the server says so.
+    ("{ available: 1, next_expires_at: iso(now + 5 * DAY) }", ["1 reset \u00b7 exp Dec 1"]),
+    # The clock of this page runs ahead: the server still counts both.
+    ("accountRows[0].reset_credits", []),
+])
+def test_an_expired_reset_reads_the_accounts_once_and_shows_what_is_left(tmp_path, left, chip):
+    """No event comes at that time: without a boundary the page offers a
+    usage reset that is gone, and without the read it hides the other one."""
+    result = _run(tmp_path, r"""
+accountRows = [account({ reset_credits: { available: 2, next_expires_at: iso(now + 10 * 60000) } })];
+await mount();
+const chips = () => [...html.matchAll(/class="reset-chip[^>]*>([^<]*)</g)].map((m) => m[1]);
+const reads = () => take().filter((p) => p.startsWith('/api/auth/accounts?')).length;
+const before = chips().length;
+accountRows = [account({ reset_credits: __LEFT__ })];   // what the server answers from now on
+await advance(9 * 60000);
+const early = [writes, reads()];
+await advance(4 * 60000);              // the expiry passes
+out({ before, early, late: [writes, reads()], chips: chips() });
+""".replace("__LEFT__", left))
+    assert result == {"before": 1, "early": [0, 0], "late": [1, 1], "chips": chip}
+
+
 def test_midnight_changes_the_reset_text(tmp_path):
     # 23:50 local time on the start day.
     start = "(() => { const d = new Date(2026, 10, 26, 23, 50, 0, 0); return d.getTime(); })()"

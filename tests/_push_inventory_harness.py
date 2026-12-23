@@ -28,6 +28,7 @@ SOURCES = [
     WEB_JS / "components" / "auto-swap-pause.js",
     WEB_JS / "components" / "decision-detail.js",
     WEB_JS / "components" / "swap-log.js",
+    WEB_JS / "components" / "account-menu.js",
     WEB_JS / "components" / "account-actions.js",
     WEB_JS / "websocket.js",
     WEB_JS / "account-push.js",

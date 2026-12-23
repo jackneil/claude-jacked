@@ -307,6 +307,7 @@ async function loadAllData() {
         loadActiveSessions(),
         loadSettings(),
         loadVersion(),
+        typeof loadProviderCatalog === 'function' ? loadProviderCatalog() : Promise.resolve(),
         typeof loadActiveCredential === 'function' ? loadActiveCredential() : Promise.resolve(),
         typeof loadAutoSwapSettings === 'function' ? loadAutoSwapSettings() : Promise.resolve(),
     ]);

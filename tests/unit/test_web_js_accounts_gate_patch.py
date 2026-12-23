@@ -46,6 +46,42 @@ out({ viaPoll, writes });
     assert result == {"viaPoll": 0, "writes": 0}
 
 
+def test_a_usage_patch_draws_the_reset_chip_and_keeps_the_gate_in_step(tmp_path):
+    """A spent or granted reset arrives as a usage change. The open page must
+    show it, and the next render must not rebuild the view for it."""
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+const slot = cards['1'].querySelector('[data-reset-credits]');
+const chips = [];
+for (const available of [2, 0]) {
+    accountRows = [account({ reset_credits: { available, next_expires_at: null } })];
+    serverSend({ type: 'accounts_usage_changed', payload: { account_ids: [1] } });
+    await advance(10);
+    chips.push(slot.replacedBy.markup.replace(/<[^>]+>/g, ''));
+}
+rerenderAccountsView();
+await advance(10);
+// The active poll does not carry the resets: the card keeps what it shows.
+slot.replacedBy = null;
+poll(45);
+await advance(10);
+out({ chips, writes, pollTouchedIt: slot.replacedBy !== null });
+""")
+    assert result == {"chips": ["2 resets", ""], "writes": 0, "pollTouchedIt": False}
+
+
+def test_a_card_with_no_slot_for_the_resets_is_written_by_the_next_render(tmp_path):
+    result = _run(tmp_path, _PATCH_SETUP + r"""
+cards['1'] = fakeCard(['resets']);
+accountRows = [account({ reset_credits: { available: 2, next_expires_at: null } })];
+serverSend({ type: 'accounts_usage_changed', payload: { account_ids: [1] } });
+await advance(10);
+rerenderAccountsView();
+await advance(10);
+out({ writes });
+""")
+    assert result == {"writes": 1}
+
+
 def test_a_usage_patch_while_the_gate_is_out_of_step_still_writes(tmp_path):
     result = _run(tmp_path, _PATCH_SETUP + r"""
 // The state changed with no render: the page shows the old label.

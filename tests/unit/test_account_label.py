@@ -4,6 +4,8 @@ Labels are changed exclusively through db.set_account_label() — the
 update_account() whitelist deliberately excludes display_name.
 """
 
+import doctest
+import json
 import time
 from unittest.mock import MagicMock
 
@@ -280,6 +282,56 @@ class TestSetAccountLabel:
 
         db = Database(":memory:")
         assert db.set_account_label(999, "Nope") is False
+
+
+class TestCustomLabel:
+    """custom_label in the account response: a typed label, never the name of
+    the Anthropic profile. Both real writers of display_name are used:
+    create_account(), as the sign-in calls it, and set_account_label()."""
+
+    @pytest.fixture()
+    def signed_in(self):
+        from jacked.web.database import Database
+
+        db = Database(":memory:")
+        row = db.create_account(
+            "alex@example.com", "tok", 9999999999, display_name="Alex", organization_uuid="org-1",
+        )
+        db.update_account(row["id"], profile_json=json.dumps({
+            "account": {"email": "alex@example.com", "display_name": "Alex"},
+            "organization": {"uuid": "org-1"},
+        }))
+        return db, row["id"]
+
+    @staticmethod
+    def _label(db, account_id):
+        from jacked.api.routes.auth import _account_to_response
+
+        return _account_to_response(db.get_account(account_id)).custom_label
+
+    def test_the_profile_name_is_not_a_label_and_a_typed_one_is(self, signed_in):
+        db, account_id = signed_in
+        assert db.get_account(account_id)["display_name"] == "Alex"
+        assert self._label(db, account_id) is None
+
+        db.set_account_label(account_id, "Work seat")
+        assert self._label(db, account_id) == "Work seat"
+
+        db.set_account_label(account_id, None)
+        assert self._label(db, account_id) is None
+
+    def test_a_move_to_another_organization_keeps_the_profile_name_hidden(self, signed_in):
+        """A re-auth can move the row to another organization before the new
+        profile arrives. It is the same person: the name is still the profile's."""
+        db, account_id = signed_in
+        db.update_account(account_id, organization_uuid="org-2")
+        assert self._label(db, account_id) is None
+
+    def test_the_doctests_of_the_module_pass(self):
+        from jacked.api import account_label
+
+        results = doctest.testmod(account_label)
+        assert results.failed == 0 and results.attempted > 0
 
 
 class TestLabelAuditLog:

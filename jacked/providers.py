@@ -22,19 +22,26 @@ ANTIGRAVITY = "antigravity"
 
 
 class Provider(NamedTuple):
-    """A provider that jacked supports: its id, its display name, its CLI command."""
+    """A provider that jacked supports: its id, its display name, its CLI command.
+
+    ``usage_url`` is the provider's own page of the account's usage. It is the
+    one place that holds the address: the dashboard reads it from
+    ``GET /api/providers`` and shows no link when it is None.
+    """
 
     id: str
     name: str
     bin: str
+    usage_url: Optional[str] = None
 
 
 # Every provider, in display order. A new provider constant above needs an
 # entry here (tests/unit/api/test_providers_route.py).
 CATALOG = (
-    Provider(CLAUDE, "Claude Code", "claude"),
-    Provider(CODEX, "Codex", "codex"),
-    Provider(GROK, "Grok Build", "grok"),
+    Provider(CLAUDE, "Claude Code", "claude", "https://claude.ai/settings/usage"),
+    Provider(CODEX, "Codex", "codex", "https://chatgpt.com/settings/usage"),
+    Provider(GROK, "Grok Build", "grok", "https://grok.com/dashboard/usage"),
+    # No usage page that we could confirm.
     Provider(ANTIGRAVITY, "Antigravity", "agy"),
 )
 
