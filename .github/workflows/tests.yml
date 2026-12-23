@@ -178,7 +178,13 @@ jobs:
           print(f"auditing {len(audited)} of {len(locked)} locked packages")
           sys.exit(0 if locked and audited == locked else f"coverage mismatch: missing {sorted(locked - audited)}, extra {sorted(audited - locked)}")
           PY
-          pip-audit -r "$RUNNER_TEMP/locked.txt" --no-deps --disable-pip --vulnerability-service osv
+          # GHSA-rr9w-vmjp-9cg9 (2026-12-22): Pillow ImageMath integer divide or
+          # modulo on an untrusted mode-I image can crash the process. Every
+          # Pillow release is affected and none carries the fix yet. jacked
+          # only draws its own icons (Image, ImageDraw, ImageFont) and never
+          # opens an outside image or calls ImageMath. Remove this exception
+          # when a fixed Pillow is past the pin cooldown (#458).
+          pip-audit -r "$RUNNER_TEMP/locked.txt" --no-deps --disable-pip --vulnerability-service osv --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       - name: Audit the workflows (zizmor)
         # --strict-collection: a workflow zizmor cannot parse fails the job
