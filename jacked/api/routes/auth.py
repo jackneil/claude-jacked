@@ -21,6 +21,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from jacked.api import provider_accounts, threaded_json
+from jacked.api.account_label import custom_label
+from jacked.api.account_models import AccountWindows, PlanInfo, ResetCredits, UsageBlock
+from jacked.codex.reset_credits import reset_credits_of_row
 from jacked.provider_logins import active_ids_by_provider
 from jacked.providers import CODEX, is_claude, provider_of
 from jacked.api.mutation_gate import denial_message, mutation_decision
@@ -220,63 +223,6 @@ def _build_keeper_state(raw) -> Optional[KeeperState]:
         return None
 
 
-class UsageBlock(BaseModel):
-    """The provider's own verdict that the account may not send requests.
-
-    reason is ``limit_reached``, ``spend_limit`` or ``blocked``; resets_at
-    is when the provider says the block lifts (None when it did not say).
-    """
-
-    reason: str
-    resets_at: Optional[str] = None
-    # usage_cached_at of the reading that carried the verdict (epoch seconds).
-    read_at: Optional[int] = None
-
-
-class PlanInfo(BaseModel):
-    """The account's plan, from the plan catalog (:mod:`jacked.usage_plans`).
-
-    ``label`` is the provider's own plan name when the profile has one, else
-    the catalog label, else the raw subscription type (``label_source``:
-    ``provider``, ``catalog``, ``raw`` or ``none``). ``formerly`` is the
-    previous name ("Max 20x" for Ultra). ``drift`` lists where the live
-    payload contradicts the catalog. ``catalog_verified_at`` is this release.
-    ``list_price`` is the published offer when the stored plan matches a row.
-    """
-
-    id: Optional[str] = None
-    label: Optional[str] = None
-    formerly: Optional[str] = None
-    label_source: str = "none"
-    drift: list[str] = Field(default_factory=list)
-    catalog_verified_at: Optional[str] = None
-    list_price: Optional[dict] = None
-
-
-class WindowInfo(BaseModel):
-    """One usage window of the account.
-
-    ``state`` is ``present`` (the account has the window), ``absent`` (the
-    account does not have it) or ``unknown`` (jacked cannot tell yet; every
-    decision counts it as a window). ``temporary`` marks a window that the
-    provider removes later (an Ultra account before verification).
-    ``seconds`` is the length of the window. ``note`` is the text to show
-    for the window state, or None.
-    """
-
-    state: str
-    temporary: bool = False
-    seconds: int
-    note: Optional[str] = None
-
-
-class AccountWindows(BaseModel):
-    """The account's 5-hour and 7-day windows."""
-
-    five_hour: WindowInfo
-    seven_day: WindowInfo
-
-
 class AccountResponse(BaseModel):
     """Account data with computed fields for API responses."""
 
@@ -286,6 +232,8 @@ class AccountResponse(BaseModel):
     organization_uuid: Optional[str] = None
     organization_name: Optional[str] = None
     display_name: Optional[str] = None
+    # The label the user typed: display_name can also hold the provider's own name.
+    custom_label: Optional[str] = None
     expires_at: int
     scopes: Optional[str] = None
     subscription_type: Optional[str] = None
@@ -323,6 +271,8 @@ class AccountResponse(BaseModel):
     usage_block: Optional[UsageBlock] = None
     plan: Optional[PlanInfo] = None
     windows: Optional[AccountWindows] = None
+    # None: no reading. A Codex account with no reset left has a count of 0.
+    reset_credits: Optional[ResetCredits] = None
 
 
 class AccountListItem(AccountResponse):
@@ -845,6 +795,7 @@ def _account_to_response(row: dict, db=None, *, model=AccountResponse) -> Accoun
         organization_uuid=row.get("organization_uuid") or None,
         organization_name=row.get("organization_name"),
         display_name=row.get("display_name"),
+        custom_label=custom_label(row),
         expires_at=row["expires_at"],
         scopes=row.get("scopes"),
         subscription_type=row.get("subscription_type"),
@@ -885,6 +836,7 @@ def _account_to_response(row: dict, db=None, *, model=AccountResponse) -> Accoun
         usage_block=_build_usage_block(row),
         plan=plan,
         windows=windows,
+        reset_credits=reset_credits_of_row(row),
     )
 
 

@@ -232,8 +232,8 @@ const group = document.querySelectorAll('.repo-group-sessions').find((e) => e.da
 const chevron = document.querySelectorAll('.repo-group-chevron').find((e) => e.dataset.groupKey === key);
 const button = document.querySelector('.btn-toggle-details[data-id="1"]');
 out({ writes, detailsOpen: !details.classList.contains('hidden'), groupOpen: !group.classList.contains('hidden'),
-      chevron: chevron.classList.contains('expanded'), button: button.childNodes[0].textContent,
+      chevron: chevron.classList.contains('expanded'), button: button.attrs['aria-expanded'],
       groups: [...window.jackedState.expandedRepoGroups] });
 """)
     assert result == {"writes": 1, "detailsOpen": True, "groupOpen": True, "chevron": True,
-                      "button": "Hide details ", "groups": ["1:/work/repo"]}
+                      "button": "true", "groups": ["1:/work/repo"]}

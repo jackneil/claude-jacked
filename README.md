@@ -326,7 +326,7 @@ jacked webux --hosted --port 8399
 - **Stops with its parent.** Give the command a pipe as stdin, keep it open, and write nothing to it. When the pipe closes, because the app closed it or died, the server stops. If it is still running 10 seconds later, the process ends anyway. Do not give it `/dev/null`: on macOS and Linux that reads as closed, so the server stops at once. When you run the command by hand in a terminal, nothing watches stdin.
 - **What the page shows.** Accounts and Analytics only: no Installations, Settings or Logs page, and no update button.
 - **What the API says.** `GET /api/version` has `"hosted": true`. The API accepts only the writes that those two pages need: accounts and their sign-in, auto-swap, and dismissing a usage flag. Every other write answers 409, `POST /api/upgrade` and `POST /api/settings/remote-access/restart` included, because the app that started jacked also updates and restarts it.
-- **Supported providers.** `GET /api/providers` lists each provider that jacked supports with its `id`, `name`, CLI command (`bin`) and whether that CLI is `installed`. It works in every mode.
+- **Supported providers.** `GET /api/providers` lists each provider that jacked supports with its `id`, `name`, CLI command (`bin`), the provider's own usage page (`usage_url`, null when there is none) and whether that CLI is `installed`. It works in every mode.
 
 ### Troubleshooting
 

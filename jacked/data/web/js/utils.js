@@ -327,7 +327,7 @@ function generateUuid() {
 // One retry can help: the authority can carry the account's rotation under
 // another stamp until the guard pass adopts it (about 10 s). A second refusal
 // needs a new Claude Code authorization, from the account menu row that
-// accounts.js renders for every Claude account. The dashboard
+// account-menu.js renders for every Claude account. The dashboard
 // (account-actions.js) and /panel (panel-controls.js) both show it.
 const CC_REAUTH_REQUIRED_NOTICE = 'Try the switch again in a moment. If jacked refuses it again, authorize the Claude Code token for this account again from the account menu (Authorize Claude Code Token). A running session holds a working token, and jacked does not replace it.';
 

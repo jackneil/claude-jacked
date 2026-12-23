@@ -7,11 +7,13 @@ payload says ``ordinaryUsageAllowed: false``. Every surface used to coerce
 the null 5h to 0, which read as free headroom on a locked-out account.
 """
 import base64
+import doctest
 import json
 import time
 from unittest.mock import patch
 
 from jacked.api.routes.auth import _account_to_response, _build_account_usage
+from jacked.codex import reset_credits
 from jacked.service.menubar_summary import (
     compute_worst_account_summary,
     summarize_account,
@@ -126,6 +128,36 @@ class TestAccountApi:
         assert resp.usage.five_hour is None
         assert resp.windows.five_hour.state == "absent"
         assert resp.plan.label == "Pro"
+
+
+class TestResetCredits:
+    """The usage resets a Codex account can still spend, on the account response."""
+
+    EARLY, LATE = 1798977600, 1799582400  # 2027-01-03 and 2027-01-10, 12:00 UTC
+
+    @staticmethod
+    def _credits(raw_credits, **row):
+        raw = {**OPEN, "rateLimitResetCredits": raw_credits}
+        return _account_to_response({**_codex_row(raw, seven=40.0), **row}).reset_credits
+
+    def test_the_count_and_the_soonest_expiry_reach_the_response(self):
+        credits = self._credits({"availableCount": 2, "credits": [
+            {"status": "available", "expiresAt": self.LATE},
+            {"status": "available", "expiresAt": self.EARLY},
+        ]})
+        assert credits.model_dump() == {"available": 2, "next_expires_at": "2027-01-03T12:00:00+00:00"}
+
+    def test_a_payload_with_no_count_is_no_reading_and_never_zero(self):
+        assert _account_to_response(_codex_row(OPEN, seven=40.0)).reset_credits is None
+        assert self._credits({"credits": []}) is None
+        assert self._credits({"availableCount": 0}).available == 0
+
+    def test_a_claude_row_has_none(self):
+        assert self._credits({"availableCount": 2}, provider="claude") is None
+
+    def test_the_doctests_of_the_module_pass(self):
+        results = doctest.testmod(reset_credits)
+        assert results.failed == 0 and results.attempted > 0
 
 
 class TestMenubarSummary:
@@ -406,8 +438,9 @@ class TestCallSites:
 
     def test_every_usage_bar_passes_an_elapsed_fraction(self):
         calls = self._calls("renderUsageBar")
-        # card 5h/7d, panel 5h/7d, WebSocket 5h/7d and renderModelBar.
-        assert len(calls) >= 7, calls
+        # card 5h/7d (the WebSocket patch draws them with the same function),
+        # panel 5h/7d and renderModelBar.
+        assert len(calls) >= 5, calls
         for name, line, args in calls:
             assert len(args) >= 3, (name, line, args)
             assert args[2] not in ("null", "undefined", "void 0"), (
@@ -418,7 +451,7 @@ class TestCallSites:
 
     def test_every_usage_bar_opts_call_names_its_window(self):
         calls = self._calls("usageBarOpts")
-        assert len(calls) >= 6, calls
+        assert len(calls) >= 4, calls
         for name, line, args in calls:
             assert len(args) >= 2 and self._is_window_key(args[1]), (
                 f"{name}:{line} must pass a quoted window key "
@@ -427,6 +460,17 @@ class TestCallSites:
 
     def test_every_window_elapsed_call_names_its_window(self):
         calls = self._calls("windowElapsed")
-        assert len(calls) >= 6, calls
+        assert len(calls) >= 4, calls
         for name, line, args in calls:
             assert len(args) == 2 and self._is_window_key(args[1]), (name, line, args)
+
+    def test_the_card_and_its_live_patch_draw_each_window_with_the_same_function(self):
+        """A patch that drew a bar its own way brought back the row of a
+        window that the plan does not have."""
+        calls = self._calls("renderCardWindowBar")
+        for name, _line, args in calls:
+            assert len(args) == 2 and self._is_window_key(args[1]), (name, args)
+        assert sorted((name, args[1]) for name, _line, args in calls) == [
+            ("accounts.js", "'five_hour'"), ("accounts.js", "'seven_day'"),
+            ("usage-card-patch.js", "'five_hour'"), ("usage-card-patch.js", "'seven_day'"),
+        ]

@@ -271,12 +271,7 @@ function _restoreAccountsViewState({ expandedDetails, savedRepoGroups, savedLook
     expandedDetails.forEach(id => {
         const details = document.querySelector(`.account-details[data-details-id="${id}"]`);
         const btn = document.querySelector(`.btn-toggle-details[data-id="${id}"]`);
-        if (details) {
-            details.classList.remove('hidden');
-            const arrow = btn?.querySelector('.details-arrow');
-            if (arrow) arrow.innerHTML = '&#9650;';
-            if (btn) btn.childNodes[0].textContent = 'Hide details ';
-        }
+        if (details) setAccountDetailsOpen(btn, details, true);
     });
     // Restore session lookup input value
     const restoredInput = document.getElementById('inp-session-lookup');

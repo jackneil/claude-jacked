@@ -47,7 +47,7 @@ const OAUTH_SUBTITLE_NO_WINDOW = 'jacked could not open a browser window for thi
 // Every chained-step failure ends the same way: the sign-in is stored, only
 // the token is missing, and there is a way to get it. Reasons are written
 // without trailing punctuation so this reads as one sentence after them. The
-// hint names the account menu row exactly (accounts.js renderAccountMenu).
+// hint names the account menu row exactly (account-menu.js renderAccountMenu).
 const OAUTH_CHAINED_RETRY_HINT = '. To get the token, click Authorize Claude Code Token in the account menu.';
 
 // Poll every 1s. Manual flows get the longer window because a human is copying

@@ -27,10 +27,14 @@ def test_the_answer_names_each_provider_and_gives_no_path(monkeypatch):
 
     assert TestClient(app).get("/api/providers").json() == {
         "providers": [
-            {"id": "claude", "name": "Claude Code", "bin": "claude", "installed": True},
-            {"id": "codex", "name": "Codex", "bin": "codex", "installed": False},
-            {"id": "grok", "name": "Grok Build", "bin": "grok", "installed": False},
-            {"id": "antigravity", "name": "Antigravity", "bin": "agy", "installed": True},
+            {"id": "claude", "name": "Claude Code", "bin": "claude",
+             "usage_url": "https://claude.ai/settings/usage", "installed": True},
+            {"id": "codex", "name": "Codex", "bin": "codex",
+             "usage_url": "https://chatgpt.com/settings/usage", "installed": False},
+            {"id": "grok", "name": "Grok Build", "bin": "grok",
+             "usage_url": "https://grok.com/dashboard/usage", "installed": False},
+            {"id": "antigravity", "name": "Antigravity", "bin": "agy",
+             "usage_url": None, "installed": True},
         ]
     }
 

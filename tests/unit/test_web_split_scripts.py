@@ -26,6 +26,8 @@ SPLITS = {
     "/js/components/usage-windows.js": ("/js/components/usage.js", ("/js/components/panel.js",)),
     "/js/components/panel-controls.js": ("/js/components/panel.js", ()),
     "/js/components/account-status.js": ("/js/components/accounts.js", ()),
+    "/js/components/account-identity.js": ("/js/components/accounts.js", ()),
+    "/js/components/account-menu.js": ("/js/components/accounts.js", ()),
     "/js/components/account-switch-hint.js": ("/js/components/accounts.js", ()),
     "/js/components/auto-swap-pause.js": ("/js/components/auto-swap.js", ()),
     "/js/components/decision-detail.js": ("/js/components/auto-swap.js", ()),

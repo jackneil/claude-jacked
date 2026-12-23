@@ -57,11 +57,11 @@ module.exports = {
         'underline-offset-2', // js/components/accounts.js renderPlanLabel(): its cls, plan label cls
         'cursor-help', // js/components/accounts.js renderPlanLabel(): its cls, plan label cls
         'text-teal-500', // js/components/accounts.js renderCacheAge(): countdown cls, used in js/utils.js
-        'text-slate-300', // js/components/accounts.js renderAccountMenuItem(): its color, menu item default color
-        'hover:bg-slate-700/60', // js/components/accounts.js renderAccountMenuItem(): its color, menu item default color
-        'text-red-400', // js/components/accounts.js renderAccountMenu(): delete menu item color
-        'hover:text-red-300', // js/components/accounts.js renderAccountMenu(): delete menu item color
-        'hover:bg-red-900/30', // js/components/accounts.js renderAccountMenu(): delete menu item color
+        'text-slate-300', // js/components/account-menu.js renderAccountMenuItem(): its color, menu item default color
+        'hover:bg-slate-700/60', // js/components/account-menu.js renderAccountMenuItem(): its color, menu item default color
+        'text-red-400', // js/components/account-menu.js renderAccountMenu(): delete menu item color
+        'hover:text-red-300', // js/components/account-menu.js renderAccountMenu(): delete menu item color
+        'hover:bg-red-900/30', // js/components/account-menu.js renderAccountMenu(): delete menu item color
         'px-3', // js/components/accounts.js renderActionButtons(): its base, Use button base
         'py-1.5', // js/components/accounts.js renderActionButtons(): its base, Use button base
         'bg-teal-600/20', // js/components/accounts.js renderActionButtons(): its base, Use button base

@@ -2,14 +2,15 @@
 
 The rare actions (copy launch command, rename, re-auth, enable/disable,
 delete) and the occasionally-useful metadata (account id, organization) moved
-off the card face into an overflow menu. Two properties matter and are pinned
-here:
+off the card face into an overflow menu. These properties matter and are
+pinned here:
 
 * every menu row keeps the LEGACY button class and data-* attributes, so the
   handlers already bound in account-actions.js keep working untouched;
 * the menu cannot get stuck open — a re-render drops the open reference, and
   the close listener runs in the CAPTURE phase so an item handler that calls
-  stopPropagation() (.btn-edit-label does) cannot strand it.
+  stopPropagation() (.btn-edit-label does) cannot strand it;
+* it opens up when it does not fit below its button in the window.
 
 The web UI is plain browser JS with no bundler or JS test harness, so these
 tests drive ``node`` from pytest: each case evals the component source inside a
@@ -28,6 +29,7 @@ import pytest
 WEB = Path(__file__).resolve().parents[2] / "jacked" / "data" / "web"
 ACCOUNTS_JS = WEB / "js" / "components" / "accounts.js"
 ACCOUNT_ACTIONS_JS = WEB / "js" / "components" / "account-actions.js"
+ACCOUNT_MENU_JS = WEB / "js" / "components" / "account-menu.js"
 APP_JS = WEB / "js" / "app.js"
 STYLE_CSS = WEB / "css" / "style.css"
 
@@ -67,10 +69,10 @@ providerBadge = global.providerBadge;
 
 
 def _run_render(tmp_path, snippet):
-    # utils.js, accounts.js, account-status.js and account-switch-hint.js in
-    # page order, in one scope.
+    # utils.js, accounts.js and the scripts split from it, in page order, in one scope.
     files = [
         WEB / "js" / "utils.js", WEB / "js" / "util" / "provider.js", ACCOUNTS_JS,
+        ACCOUNTS_JS.with_name("account-identity.js"), ACCOUNT_MENU_JS,
         ACCOUNTS_JS.with_name("account-status.js"), ACCOUNTS_JS.with_name("account-switch-hint.js"),
     ]
     program = _RENDER_HARNESS.replace("__TARGET__", json.dumps([str(f) for f in files])) + snippet
@@ -129,7 +131,7 @@ def _menu_panel(html):
 # Syntax
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("js_file", [ACCOUNTS_JS, ACCOUNT_ACTIONS_JS], ids=lambda p: p.name)
+@pytest.mark.parametrize("js_file", [ACCOUNTS_JS, ACCOUNT_ACTIONS_JS, ACCOUNT_MENU_JS], ids=lambda p: p.name)
 def test_node_syntax_check(js_file):
     proc = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
@@ -343,7 +345,7 @@ out([before, numbers()]);
         assert headings == [["21", "47"], ["47", "21"]]
 
     def test_personal_org_identifiers_stay_in_the_menu(self, tmp_path):
-        for org, detail in [("a@x.com's Organization", "Organization"), (None, "abcdef12")]:
+        for org, detail in [("a@x.com's Organization", "a@x.com's Organization"), (None, "abcdef12")]:
             html = _card(tmp_path, organization_name=org, organization_uuid="abcdef1234567890")
             heading, menu = html.split('<div class="account-menu-wrap', 1)
             assert detail in menu and detail not in heading
@@ -354,12 +356,14 @@ out([before, numbers()]);
         header = html[:html.index('<div class="account-menu-wrap')]
         assert "btn-edit-label" not in header, "Rename lives in the menu now"
         # Everything else in the header survives untouched
-        assert "btn-refresh-single" in header
+        assert "btn-refresh-single" in html, "the refresh button is in row 2, after the menu"
         assert 'data-stub="pills"' in header, "token pills"
         assert 'data-stub="badge">claude' in header, "provider badge"
         assert '<span class="status-dot' in header
-        assert "Work Max" in header, "custom label is still the card title"
-        assert "(Acme)" in header, "org still shown on the card body line"
+        assert ">a@x.com</span>" in header, "the email is the title"
+        assert ">Work Max</span>" in header, "the label sits next to it"
+        assert ">Acme</span>" in header, "and so does the organization"
+
     def test_card_renders_exactly_one_menu(self, tmp_path):
         html = _card(tmp_path)
         assert html.count("btn-account-menu") == 1
@@ -399,7 +403,7 @@ function makeEl(tag) {
         add: (...cs) => cs.forEach(c => el._classes.add(c)),
         remove: (...cs) => cs.forEach(c => el._classes.delete(c)),
         contains: (c) => el._classes.has(c),
-        toggle: (c) => el._classes.has(c) ? el._classes.delete(c) : el._classes.add(c),
+        toggle: (c, on) => (on === undefined ? !el._classes.has(c) : on) ? el._classes.add(c) : el._classes.delete(c),
     };
     el.setAttribute = (k, v) => {
         el.attributes[k] = String(v);
@@ -493,7 +497,9 @@ const _toasts = [];
 const _docListeners = {};
 const _localStore = {};
 
-global.window = { jackedState: {}, addEventListener: () => {} };
+const _winListeners = {};
+global.window = { jackedState: {}, innerHeight: 900,
+    addEventListener: (type, cb) => { (_winListeners[type] = _winListeners[type] || []).push(cb); } };
 global.localStorage = {
     getItem: (k) => Object.prototype.hasOwnProperty.call(_localStore, k) ? _localStore[k] : null,
     setItem: (k, v) => { _localStore[k] = String(v); },
@@ -524,6 +530,7 @@ global.refreshAndRender = async () => {};
 global.Swal = { fire: async () => ({ isConfirmed: false }) };
 global.__toasts = _toasts;
 global.__docListeners = _docListeners;
+global.__winListeners = _winListeners;
 global.__makeEl = makeEl;
 global.__body = body;
 
@@ -603,8 +610,12 @@ eval(fs.readFileSync(TARGET, 'utf8'));
 
 
 def _run_behavior(tmp_path, snippet):
+    # account-menu.js then account-actions.js, in one scope as on the page.
+    combined = tmp_path / "menu-and-actions.js"
+    combined.write_text("\n;\n".join(
+        p.read_text(encoding="utf-8") for p in (ACCOUNT_MENU_JS, ACCOUNT_ACTIONS_JS)), encoding="utf-8")
     program = (
-        _BEHAVIOR_HARNESS.replace("__TARGET__", json.dumps(str(ACCOUNT_ACTIONS_JS)))
+        _BEHAVIOR_HARNESS.replace("__TARGET__", json.dumps(str(combined)))
         + "\n" + snippet
     )
     script = tmp_path / "behavior.js"
@@ -827,12 +838,98 @@ out({ first, second, back, wrappedUp, wrappedDown, prevented: ev.defaultPrevente
         assert result["wrappedDown"] == "btn-copy-cmd"
         assert result["prevented"] is True, "arrow keys must not scroll the page"
 
+    def test_running_an_item_returns_focus_to_the_button(self, tmp_path):
+        """The row that had the focus is hidden when the menu closes. Without
+        this, a keyboard user starts again at the top of the page."""
+        result = _run_behavior(tmp_path, _TWO_CARDS + r"""
+__click(list, a.kebab);
+__keydown(list, a.kebab, 'ArrowDown');
+__click(list, a.items['btn-toggle']);
+out({ open: isOpen(a), focused: document.activeElement === a.kebab });
+""")
+        assert result == {"open": False, "focused": True}
+
+    def test_space_runs_a_link_row_as_it_runs_a_button_row(self, tmp_path):
+        result = _run_behavior(tmp_path, _TWO_CARDS + r"""
+const link = __makeEl('a');
+link.setAttribute('class', 'account-menu-item');
+link.setAttribute('role', 'menuitem');
+let clicks = 0;
+link.click = () => { clicks++; };
+a.menu.appendChild(link);
+__click(list, a.kebab);
+const onLink = __keydown(list, link, ' ').defaultPrevented;
+const onButton = __keydown(list, a.items['btn-toggle'], ' ').defaultPrevented;
+out({ clicks, onLink, onButton });
+""")
+        # A button gets its own click from the browser: a second one would toggle twice.
+        assert result == {"clicks": 1, "onLink": True, "onButton": False}
+
     def test_arrow_keys_ignored_when_no_menu_is_open(self, tmp_path):
         result = _run_behavior(tmp_path, _TWO_CARDS + r"""
 __keydown(list, a.items['btn-copy-cmd'], 'ArrowDown');
 out({ focused: document.activeElement === null });
 """)
         assert result["focused"] is True
+
+
+# ---------------------------------------------------------------------------
+# The side that the menu opens to
+# ---------------------------------------------------------------------------
+
+class TestMenuPlacement:
+    # A 28 px button and a menu with its 4 px gap.
+    @pytest.mark.parametrize("top, menu, viewport, side", [
+        (100, 300, 900, "down"),
+        (568, 300, 900, "down"),  # 304 px below: it fits exactly
+        (569, 300, 900, "up"),    # one pixel less
+        (20, 300, 200, "down"),   # it fits on neither side: more room below
+        (150, 300, 200, "up"),    # it fits on neither side: more room above
+    ])
+    def test_the_side_with_room(self, tmp_path, top, menu, viewport, side):
+        assert _run_behavior(tmp_path, f"""
+out({{ side: accountMenuPlacement({{ top: {top}, bottom: {top + 28} }}, {menu}, {viewport}) }});
+""") == {"side": side}
+
+    def test_the_open_menu_takes_its_side_at_open_and_again_on_a_resize(self, tmp_path):
+        result = _run_behavior(tmp_path, _TWO_CARDS + r"""
+const up = (c) => c.menu.classList.contains('opens-up');
+let bTop = 850;
+a.kebab.getBoundingClientRect = () => ({ top: 100, bottom: 128 });
+b.kebab.getBoundingClientRect = () => ({ top: bTop, bottom: bTop + 28 });
+// A hidden menu has no height: the side is decided after it shows.
+for (const c of [a, b]) Object.defineProperty(c.menu, 'offsetHeight', { get: () => (isOpen(c) ? 300 : 0) });
+const resize = (h) => { window.innerHeight = h; __winListeners.resize.forEach((cb) => cb()); };
+__click(list, a.kebab);
+const first = up(a);
+__click(list, b.kebab);
+const last = up(b);
+resize(1400);
+const taller = up(b);
+resize(900);
+const back = up(b);
+__click(list, b.kebab);           // close, scroll, open again
+bTop = 100;
+__click(list, b.kebab);
+out({ first, last, taller, back, reopened: up(b) });
+""")
+        assert result == {"first": False, "last": True, "taller": False, "back": True, "reopened": False}
+
+
+class TestUsagePageLink:
+    def test_the_first_row_is_a_link_that_opens_in_a_new_tab(self, tmp_path):
+        html = _run_render(tmp_path, """
+providerUsageUrl = (p) => (p === 'claude' ? 'https://claude.example/usage?a=1&b="2"' : '');
+out({ claude: renderActionButtons({ id: 1, email: 'a@x.com', provider: 'claude', is_active: true }),
+      antigravity: renderActionButtons({ id: 2, email: 'b@x.com', provider: 'antigravity', is_active: true }) });
+""")
+        panel = _menu_panel(html["claude"])
+        link = panel[panel.index("<a "):panel.index("</a>")]
+        assert 'href="https://claude.example/usage?a=1&amp;b=&quot;2&quot;"' in link
+        assert 'target="_blank"' in link and 'rel="noopener noreferrer"' in link
+        assert 'role="menuitem"' in link and ">Usage page<" in link
+        assert panel.index("<a ") < panel.index("btn-copy-cmd")
+        assert "<a " not in html["antigravity"] and "Usage page" not in html["antigravity"]
 
 
 # ---------------------------------------------------------------------------

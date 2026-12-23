@@ -9,8 +9,9 @@ accounts.js, panel.js, websocket.js and usage-card-patch.js under node, and asse
 * every bar class (card binding row, per-model list, panel binding row and
   the WebSocket binding refresh) draws the white elapsed marker when its
   window has a length and a future reset, and none without a reset;
-* a 5-hour window that the plan does not have reads "none" and
-  "not on Ultra" with the catalog note as the hover; a window the provider
+* a 5-hour window that the plan does not have draws no row on the card; the
+  bar itself (the panel row) reads "none" and "not on Ultra" with the
+  catalog note as the hover; a window the provider
   did not report keeps "n/a" and "not reported"; a temporary window keeps a
   normal bar with its note in the hover;
 * the plan label comes from ``plan.label`` (no tier multiplier regex), and
@@ -36,6 +37,8 @@ GROUPING_JS = WEB_JS / "util" / "account-grouping.js"
 USAGE_JS = WEB_JS / "components" / "usage.js"
 USAGE_WINDOWS_JS = WEB_JS / "components" / "usage-windows.js"
 ACCOUNTS_JS = WEB_JS / "components" / "accounts.js"
+ACCOUNT_IDENTITY_JS = WEB_JS / "components" / "account-identity.js"
+ACCOUNT_MENU_JS = WEB_JS / "components" / "account-menu.js"
 ACCOUNT_STATUS_JS = WEB_JS / "components" / "account-status.js"
 ACCOUNT_SWITCH_HINT_JS = WEB_JS / "components" / "account-switch-hint.js"
 PANEL_JS = WEB_JS / "components" / "panel.js"
@@ -123,8 +126,9 @@ _WS_FILES = [UTILS_JS, PROVIDER_JS, USAGE_JS, PLAN_OFFER_JS, ACCOUNTS_JS, WEBSOC
 
 def _run(tmp_path, files, snippet):
     # usage.js draws each bar with the window helpers of usage-windows.js, and
-    # accounts.js draws each card with account-status.js and account-switch-hint.js, as on each page.
-    split = {USAGE_JS: (USAGE_WINDOWS_JS,), ACCOUNTS_JS: (ACCOUNT_STATUS_JS, ACCOUNT_SWITCH_HINT_JS)}
+    # accounts.js draws each card with the scripts split from it, as on each page.
+    split = {USAGE_JS: (USAGE_WINDOWS_JS,),
+             ACCOUNTS_JS: (ACCOUNT_IDENTITY_JS, ACCOUNT_MENU_JS, ACCOUNT_STATUS_JS, ACCOUNT_SWITCH_HINT_JS)}
     files = [g for f in files for g in (f, *split.get(f, ()))]
     program = (
         _HARNESS.replace("__FILES__", json.dumps([str(f) for f in files]))
@@ -316,10 +320,19 @@ out([windowElapsed({ cached_5h_resets_at: null }, 'five_hour'),
 # ---------------------------------------------------------------------------
 
 
+_FIVE_HOUR_BAR = ("const a = %s; out(renderUsageBar(a.cached_usage_5h, a.cached_5h_resets_at,"
+                  " windowElapsed(a, 'five_hour'), '5h limit', usageBarOpts(a, 'five_hour')));")
+
+
 class TestAbsentWindow:
-    def test_card_reads_none_and_not_on_ultra_with_the_note(self, tmp_path):
+    def test_card_draws_no_row_for_it(self, tmp_path):
         html = _run(tmp_path, _CARD_FILES, f"out(renderAccountCard({json.dumps(_ultra())}, 0, 1));")
-        five = _bars(html)[0]
+        assert "5h limit" not in html and "not on Ultra" not in html
+        (seven,) = _bars(html)
+        assert ">33%</span>" in seven
+
+    def test_the_bar_reads_none_and_not_on_ultra_with_the_note(self, tmp_path):
+        five = _bars(_run(tmp_path, _CARD_FILES, _FIVE_HOUR_BAR % json.dumps(_ultra())))[0]
         assert ">none</span>" in five
         assert ">not on Ultra</span>" in five
         assert f'title="{ULTRA_NOTE}"' in five
@@ -376,8 +389,8 @@ out(renderUsageBar(a.cached_usage_5h, a.cached_5h_resets_at, windowElapsed(a, 'f
         assert r["none"] is True
 
     def test_absent_track_is_dimmed_and_a_live_track_is_not(self, tmp_path):
-        html = _run(tmp_path, _CARD_FILES, f"out(renderAccountCard({json.dumps(_ultra())}, 0, 1));")
-        five, seven = _bars(html)[0], _bars(html)[1]
+        five = _bars(_run(tmp_path, _CARD_FILES, _FIVE_HOUR_BAR % json.dumps(_ultra())))[0]
+        (seven,) = _bars(_run(tmp_path, _CARD_FILES, f"out(renderAccountCard({json.dumps(_ultra())}, 0, 1));"))
         assert five.startswith(' flex-1 opacity-40"'), five[:60]
         assert "opacity-40" not in seven.split(">")[0]
 
@@ -652,8 +665,7 @@ _usageUpdateCardDOM(card, {{ id: 1, cached_usage_5h: null, cached_usage_7d: 35,
 out({{ five: card.usage.children[0].outerHTML, seven: card.usage.children[1].outerHTML,
        plan: card.info.children[0].outerHTML }});
 """)
-        assert ">none</span>" in r["five"]
-        assert ">not on Ultra</span>" in r["five"]
+        assert r["five"] == "<div hidden></div>"
         assert ">35%</span>" in r["seven"]
         assert _markers(r["seven"]) == [pytest.approx(71.4, abs=0.15)]
         assert ">Ultra subscription</span>" in r["plan"]
@@ -686,7 +698,7 @@ out(card.info.children[0].outerHTML);
 """)
         assert r == "<span data-plan-label>Team subscription</span>"
 
-    def test_full_refresh_payload_with_windows_renders_the_absent_window(self, tmp_path):
+    def test_full_refresh_payload_with_windows_takes_the_absent_window_away(self, tmp_path):
         """usage_refresh_progress sends the full account response."""
         r = _run(tmp_path, _WS_FILES, f"""
 window.jackedState.accounts = [{{ id: 1, provider: 'claude', cached_usage_5h: 50, cached_usage_7d: 20 }}];
@@ -694,5 +706,5 @@ const card = fakeCard('<span data-plan-label>Max subscription</span>');
 _usageUpdateCardDOM(card, {json.dumps(_ultra())});
 out({{ five: card.usage.children[0].outerHTML, plan: card.info.children[0].outerHTML }});
 """)
-        assert ">not on Ultra</span>" in r["five"]
+        assert r["five"] == "<div hidden></div>"
         assert ">Ultra subscription</span>" in r["plan"]

@@ -34,6 +34,7 @@ ATTENTION_DOT = '<span class="account-menu-dot"'
 def _page_text():
     paths = [
         ACCOUNTS_JS.parents[1] / "utils.js", ACCOUNTS_JS,
+        ACCOUNTS_JS.with_name("account-identity.js"), ACCOUNTS_JS.with_name("account-menu.js"),
         ACCOUNTS_JS.with_name("account-status.js"), ACCOUNTS_JS.with_name("account-switch-hint.js"),
     ]
     return "\n;\n".join(p.read_text(encoding="utf-8") for p in paths)

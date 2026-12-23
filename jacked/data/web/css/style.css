@@ -139,14 +139,15 @@ body {
     align-items: stretch;
 }
 
-/* Keep identity, authentication and billing on separate lines. The usage
-   patcher replaces individual labels, so layout belongs to their parents. */
 .accounts-toolbar,
 .accounts-toolbar > div {
     flex-wrap: wrap;
     row-gap: 0.75rem;
 }
 
+/* An account card is two text rows, then the usage bars. The usage patcher
+   (usage-card-patch.js) replaces single labels, so layout belongs to their
+   parents. */
 .accounts-grid .provider-card,
 .account-body {
     display: flex;
@@ -163,54 +164,87 @@ body {
     overflow-wrap: anywhere;
 }
 
+/* Row 1. The left side wraps when it runs out of room; Use Account and the
+   menu keep their place at the right end of the first line. */
+.account-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.25rem 0.75rem;
+}
+
+.account-identity {
+    flex: 1;
+    min-width: 0;
+    min-height: 30px; /* the height of the Use Account button: one center line */
+}
+
 .account-identity > :is(.provider-badge, .status-dot, .badge) {
     flex-shrink: 0;
 }
 
-.account-secondary {
-    margin-left: auto;
+.account-identity > :is(.account-email, .account-org, .account-secondary) {
+    max-width: 100%;
 }
 
-.account-status {
-    /* Reserve the re-login button's hit area even on healthy cards. */
-    min-height: 36px;
-    margin-block: 0.125rem;
+/* The organization that the email belongs to. Not a .badge: those are upper
+   case, and a name keeps its own case. */
+.account-org {
+    padding: 1px 7px;
+    border: 1px solid #64748b;
+    border-radius: 4px;
+    background-color: #334155;
+    color: #f1f5f9;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
 }
 
+/* Row 2 */
 .account-plan,
 .account-refresh {
     display: flex;
     align-items: center;
-    gap: 0.25rem 0.75rem;
 }
 
 .account-plan {
     flex-wrap: wrap;
-    justify-content: space-between;
+    gap: 0.125rem 0.75rem;
     min-height: 1.25rem;
-    margin-bottom: 0.375rem;
+    margin: 0.125rem 0 0.375rem;
+}
+
+.account-refresh {
+    gap: 0.25rem;
 }
 
 .account-plan [data-plan-label] {
     color: #cbd5e1;
     font-variant-numeric: tabular-nums;
-    text-wrap: balance;
-}
-
-.account-refresh {
-    margin-left: auto;
 }
 
 .account-refresh [data-cache-age] {
     color: #94a3b8;
 }
 
-.account-body [data-usage-container] {
-    padding-bottom: 0.5rem;
+/* The slot of the reset chip stays in the row when there is no chip. */
+[data-reset-credits]:empty {
+    display: none;
 }
 
-.account-body .account-actions {
-    margin-top: auto;
+.reset-chip {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 9999px;
+    background-color: #1e3a5f;
+    color: #bfdbfe;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+
+.account-error {
+    margin-bottom: 0.375rem;
 }
 
 .account-body [data-usage-container] :has(> .usage-bar) > :first-child {
@@ -223,30 +257,9 @@ body {
 }
 
 @container (max-width: 30rem) {
-    .account-body .account-identity {
-        display: grid;
-        grid-template-columns: auto auto 1fr auto;
-        row-gap: 0.125rem;
-    }
-    .account-identity .badge { grid-column: 4; grid-row: 1; }
-    .account-identity .font-medium {
-        grid-area: 2 / 1 / 3 / -1;
-        max-width: none;
-        white-space: normal;
-    }
-    .account-identity .account-secondary {
-        grid-column: 1 / -1;
-        margin-left: 0;
-        white-space: normal;
-    }
-    .account-plan {
-        flex-direction: column;
-        align-items: flex-start;
-    }
-    .account-refresh {
-        width: 100%;
-        justify-content: space-between;
-    }
+    .account-head { flex-wrap: wrap; }
+    .account-identity { flex-basis: 100%; }
+    .account-actions { margin-left: auto; }
     .account-body [data-usage-container] :has(> .usage-bar) {
         display: grid;
         grid-template-columns: 4.75rem minmax(0, 1fr) 2.5rem;
@@ -337,9 +350,19 @@ body {
 
 /* Account overflow (kebab) menu.
    Panel geometry and colors are Tailwind utilities on the element itself (see
-   renderAccountMenu in accounts.js), including z-30 — high enough to clear the
+   renderAccountMenu in account-menu.js), including z-30 — high enough to clear the
    sibling cards in .accounts-grid, which carry no z-index of their own.
    Nothing here sets `display`: the panel toggles with Tailwind's .hidden. */
+
+/* The menu of a card near the bottom of the window opens up
+   (placeAccountMenu, account-menu.js). Two classes: this wins over the
+   top-full and mt-1 utilities of the panel. */
+.account-menu.opens-up {
+    top: auto;
+    bottom: 100%;
+    margin-top: 0;
+    margin-bottom: 0.25rem;
+}
 
 /* Attention dot on the kebab: solid 6px, no glow. Present only when the
    account is invalid/expired, so the Re-auth row hidden inside the menu is

@@ -53,7 +53,7 @@ BASELINE: dict[str, int] = {
     "jacked/api/credential_helpers.py": 1326,
     "jacked/api/identity_watcher.py": 799,
     "jacked/api/main.py": 725,
-    "jacked/api/routes/auth.py": 2347,
+    "jacked/api/routes/auth.py": 2299,
     "jacked/api/routes/features.py": 1462,
     "jacked/api/routes/system.py": 1138,
     "jacked/api/usage_monitor.py": 2254,
@@ -91,8 +91,7 @@ WEB_JS = PACKAGE / "data" / "web" / "js"
 # count on master, or the real count where it is lower. The same rules apply
 # as for BASELINE.
 SCRIPT_BASELINE: dict[str, int] = {
-    "jacked/data/web/js/components/account-actions.js": 1257,
-    "jacked/data/web/js/components/accounts.js": 617,
+    "jacked/data/web/js/components/account-actions.js": 1070,
     "jacked/data/web/js/components/auto-swap.js": 757,
     "jacked/data/web/js/components/installations.js": 527,
     "jacked/data/web/js/components/oauth-flows.js": 671,

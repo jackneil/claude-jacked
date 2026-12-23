@@ -94,6 +94,36 @@ function providerBadge(provider) {
     );
 }
 
+// ---------------------------------------------------------------------------
+// The provider catalog of the server (GET /api/providers, jacked/providers.py)
+// ---------------------------------------------------------------------------
+let _providerCatalog = null;      // provider id -> its entry, or null before a read
+let _providerCatalogRead = null;  // the read in flight
+// The first draw of the page waits for this read, so it is short.
+const PROVIDER_CATALOG_TIMEOUT_MS = 5000;
+
+/** Read the provider catalog once. A read that failed runs again at the next call. */
+function loadProviderCatalog() {
+    if (_providerCatalog) return Promise.resolve();
+    if (!_providerCatalogRead) {
+        _providerCatalogRead = api.get('/api/providers', { timeout: PROVIDER_CATALOG_TIMEOUT_MS })
+            .then((data) => {
+                if (!data || !Array.isArray(data.providers)) return;
+                _providerCatalog = Object.fromEntries(data.providers.map((p) => [p.id, p]));
+            })
+            .catch((e) => console.error('Failed to load the provider catalog:', e))
+            .finally(() => { _providerCatalogRead = null; });
+    }
+    return _providerCatalogRead;
+}
+
+/** The provider's own usage page, or '' when the catalog has no https address for it. */
+function providerUsageUrl(provider) {
+    const entry = _providerCatalog && _providerCatalog[String(provider || 'claude').toLowerCase()];
+    const url = entry && entry.usage_url;
+    return typeof url === 'string' && url.startsWith('https://') ? url : '';
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = { providerMeta, providerGlyph, providerBadge };
 }

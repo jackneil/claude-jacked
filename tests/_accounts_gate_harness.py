@@ -34,6 +34,8 @@ SOURCES = [
     WEB_JS / "components" / "decision-detail.js",
     WEB_JS / "components" / "swap-log.js",
     WEB_JS / "components" / "accounts.js",
+    WEB_JS / "components" / "account-identity.js",
+    WEB_JS / "components" / "account-menu.js",
     WEB_JS / "components" / "account-status.js",
     WEB_JS / "components" / "account-switch-hint.js",
     WEB_JS / "components" / "sessions.js",
@@ -74,7 +76,7 @@ function makeEl(id) {
         // Enough of the parse for _usageUpdateCardDOM's temp nodes.
         _html: '',
         insertAdjacentHTML(pos, h) { this._html = String(h); },
-        get firstElementChild() { return /<[a-zA-Z]/.test(this._html) ? makeEl(null) : null; },
+        get firstElementChild() { return /<[a-zA-Z]/.test(this._html) ? Object.assign(makeEl(null), { markup: this._html }) : null; },
         replaceWith(n) { this.replacedBy = n; },
     };
     return el;
@@ -87,12 +89,13 @@ function fakeCard(omit) {
     const usage = makeEl(null);
     usage.children = [bar5h, bar7d, binding];
     usage.querySelector = (sel) => (sel === '[data-binding-bar]' ? binding : null);
-    const plan = makeEl(null), cache = makeEl(null);
+    const plan = makeEl(null), cache = makeEl(null), resets = makeEl(null);
     const card = makeEl(null);
     card.querySelector = (sel) => {
         if (sel === '[data-usage-container]') return skip.has('usage') ? null : usage;
         if (sel === '[data-plan-label]') return skip.has('plan') ? null : plan;
         if (sel === '[data-cache-age]') return skip.has('cache') ? null : cache;
+        if (sel === '[data-reset-credits]') return skip.has('resets') ? null : resets;
         return null;
     };
     return card;
@@ -166,8 +169,9 @@ Object.defineProperty(content, 'innerHTML', {
             if (el.id) idEls[el.id] = el;
             if (authSlot) authSlotEls.push(el);
             if (el._tracked) {
-                // The button text node that the restore rewrites.
-                if (el.classList.contains('btn-toggle-details')) el.children = [makeEl(null)];
+                // The restore writes the state of the button to an attribute.
+                el.attrs = {};
+                el.setAttribute = (n, v) => { el.attrs[n] = v; };
                 classEls.push(el);
             }
         }

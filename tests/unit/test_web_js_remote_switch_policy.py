@@ -62,7 +62,8 @@ def _run_js(tmp_path, snippet, js_file=ACCOUNTS_JS):
     # hint with account-switch-hint.js and the token clock of utils.js, as on
     # the page. utils.js escapeHtml needs a DOM: the string stub of the
     # harness replaces it after the eval.
-    also = [WEB_JS / "utils.js", ACCOUNTS_JS.with_name("account-status.js"), SWITCH_HINT_JS] if js_file == ACCOUNTS_JS else []
+    split = [ACCOUNTS_JS.with_name(f"account-{part}.js") for part in ("identity", "menu", "status")]
+    also = [WEB_JS / "utils.js", *split, SWITCH_HINT_JS] if js_file == ACCOUNTS_JS else []
     evals = "".join(f"eval(fs.readFileSync({json.dumps(str(p))}, 'utf8'));\n" for p in also)
     evals += "escapeHtml = global.escapeHtml;\n" if also else ""
     program = _HARNESS.replace("__TARGET__", json.dumps(str(js_file))) + "\n" + evals + snippet
