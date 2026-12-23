@@ -10,6 +10,7 @@ payloads in the first place.
 import asyncio
 import json
 import logging
+import threading
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -109,18 +110,23 @@ def test_the_ws_endpoint_marks_a_socket_local_by_the_write_gate_rule(monkeypatch
     seen = []
     real_connect = registry.connect
 
+    recorded = threading.Event()
+
     async def _record(ws, topics=None, *, local=False):
         seen.append((ws.headers.get("x-forwarded-host"), local))
         await real_connect(ws, topics, local=local)
+        recorded.set()
 
     registry.connect = _record
     monkeypatch.setattr(app.state, "ws_registry", registry, raising=False)
     client = TestClient(app)
     origin = {"origin": "http://127.0.0.1:8321"}
-    with client.websocket_connect("/api/ws", headers=origin):
-        pass
-    with client.websocket_connect("/api/ws", headers={**origin, "X-Forwarded-Host": "studio.example.ts.net"}):
-        pass
+    for proxy in ({}, {"X-Forwarded-Host": "studio.example.ts.net"}):
+        recorded.clear()
+        with client.websocket_connect("/api/ws", headers={**origin, **proxy}):
+            # Leaving the block cancels the endpoint, and the endpoint registers
+            # the socket only after accept(): wait for that, or the cancel can win.
+            assert recorded.wait(10)
 
     assert seen == [(None, True), ("studio.example.ts.net", False)]
 
