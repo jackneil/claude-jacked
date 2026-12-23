@@ -711,12 +711,14 @@ if WEB_DIR.exists():
             )
 
         index_path = WEB_DIR / "index.html"
-        if is_hosted() and index_path.exists() and (file_path == index_path.resolve() or not file_path.is_file()):
-            return await asyncio.to_thread(hosted_page, index_path)
         if file_path.exists() and file_path.is_file():
+            if is_hosted() and file_path == index_path.resolve():
+                return await asyncio.to_thread(hosted_page, index_path)
             return FileResponse(file_path)
 
         if index_path.exists():
+            if is_hosted():
+                return await asyncio.to_thread(hosted_page, index_path)
             return FileResponse(index_path, headers={"Cache-Control": "no-cache, must-revalidate"})
 
         return JSONResponse(

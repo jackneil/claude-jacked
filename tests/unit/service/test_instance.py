@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import tempfile
@@ -92,7 +93,8 @@ def test_only_a_live_holder_makes_the_lease_busy(tmp_path, monkeypatch, held):
         error = PermissionError(13, "Permission denied") if held else ValueError("not a private file")
     else:
         target = "fcntl.flock"
-        error = BlockingIOError(11, "would block") if held else OSError(37, "No locks available")
+        # Named codes: number 37 is "no locks" on Linux and "would block" on macOS.
+        error = OSError(errno.EAGAIN, "would block") if held else OSError(errno.ENOLCK, "No locks available")
     monkeypatch.setattr(target, fail)
 
     with pytest.raises(ServiceLeaseBusy) as raised:
