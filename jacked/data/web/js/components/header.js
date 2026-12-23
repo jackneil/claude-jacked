@@ -58,6 +58,7 @@ async function _refreshVersion() {
 }
 
 async function startUpgrade() {
+    if (window.jackedState.version?.hosted === true) return; // the host app updates jacked
     const btn = document.getElementById('version-upgrade-btn');
     if (btn) btn.disabled = true;
     try {
@@ -221,7 +222,10 @@ function updateVersionDisplay(versionData) {
     const upgrade = `<button id="version-upgrade-btn" class="version-upgrade-btn" onclick="startUpgrade()" title="Install update">\u2B06</button>`;
 
     let badge;
-    if (outdated && latest) {
+    if (versionData.hosted === true) {
+        // Another app hosts this dashboard and updates jacked: the version only, no controls.
+        badge = `<span class="version-badge version-badge--current">v${escapeHtml(current)}</span>`;
+    } else if (outdated && latest) {
         badge = `<span class="version-badge version-badge--outdated" title="${escapeHtml(tooltip)}">v${escapeHtml(current)} \u2192 v${escapeHtml(latest)} ${upgrade}${refresh}</span>`;
     } else if (ahead && latest) {
         badge = `<span class="version-badge version-badge--ahead" title="${escapeHtml(tooltip)}">v${escapeHtml(current)} dev ${refresh}</span>`;

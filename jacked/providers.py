@@ -13,12 +13,30 @@ for ``== "codex"`` lets every later provider through.
 
 from __future__ import annotations
 
-from typing import Mapping, Optional
+from typing import Mapping, NamedTuple, Optional
 
 CLAUDE = "claude"
 CODEX = "codex"
 GROK = "grok"
 ANTIGRAVITY = "antigravity"
+
+
+class Provider(NamedTuple):
+    """A provider that jacked supports: its id, its display name, its CLI command."""
+
+    id: str
+    name: str
+    bin: str
+
+
+# Every provider, in display order. A new provider constant above needs an
+# entry here (tests/unit/api/test_providers_route.py).
+CATALOG = (
+    Provider(CLAUDE, "Claude Code", "claude"),
+    Provider(CODEX, "Codex", "codex"),
+    Provider(GROK, "Grok Build", "grok"),
+    Provider(ANTIGRAVITY, "Antigravity", "agy"),
+)
 
 
 def provider_of(account: Optional[Mapping]) -> str:

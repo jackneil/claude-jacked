@@ -1872,10 +1872,8 @@ class ServiceRunner:
         except Exception:
             logger.exception("Could not check for a stale update recovery file")
 
-        from jacked.service.lifecycle import (
-            claim_service_ownership,
-            provision_service_contract,
-        )
+        from jacked.hosted import hosted_owner_notice
+        from jacked.service.lifecycle import claim_service_ownership, provision_service_contract
 
         try:
             candidate, environment = provision_service_contract()
@@ -1897,6 +1895,8 @@ class ServiceRunner:
             self._ownership = claim_service_ownership(self._service_spec)
         except ServiceLeaseBusy as exc:
             logger.info("Service starter lost the singleton lease; yielding: %s", exc)
+            if notice := hosted_owner_notice():
+                logger.warning("%s", notice)
             raise SystemExit(0) from exc
         except ServiceOwnershipInvalid as exc:
             logger.error("Service ownership recovery is required: %s", exc)

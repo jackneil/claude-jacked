@@ -312,6 +312,22 @@ jacked service recover     # safely reconcile a provably owned native definition
 jacked service preflight   # prove this build can provision and boot its service contract
 ```
 
+### Hosted mode (for apps that embed the dashboard)
+
+A desktop app can run the accounts and usage dashboard as its own child process, also on a machine where `jacked install` never ran:
+
+```bash
+jacked webux --hosted --port 8399
+```
+
+- **Local only.** The server binds `127.0.0.1`, whatever the Remote access setting says, and it never opens a browser. `--hosted` cannot be combined with `--host` or `--reload`, and `--port` must be between 1 and 65535.
+- **One jacked service per user.** Hosted mode takes the same lock as the tray service. If another jacked service holds it, the command prints one line, `{"jacked_hosted": "busy", "port": 8321}`, and exits with code 3. `port` is where the other service listens, or `null` when jacked cannot tell. While hosted mode runs, `jacked service status` names its port and process, and `jacked service start`, `stop`, `restart` and `recover` do nothing except say so.
+- **The start line.** Otherwise the first line on stdout is `{"jacked_hosted": "starting", "port": 8399, "version": "<version>"}`. The port is then reserved and the server is about to start, so poll `GET /api/health` until it answers. Every failure other than busy exits with code 1 and writes the reason to stderr: the port is in use, the lock file is not usable, or the server cannot start.
+- **Stops with its parent.** Give the command a pipe as stdin, keep it open, and write nothing to it. When the pipe closes, because the app closed it or died, the server stops. If it is still running 10 seconds later, the process ends anyway. Do not give it `/dev/null`: on macOS and Linux that reads as closed, so the server stops at once. When you run the command by hand in a terminal, nothing watches stdin.
+- **What the page shows.** Accounts and Analytics only: no Installations, Settings or Logs page, and no update button.
+- **What the API says.** `GET /api/version` has `"hosted": true`. The API accepts only the writes that those two pages need: accounts and their sign-in, auto-swap, and dismissing a usage flag. Every other write answers 409, `POST /api/upgrade` and `POST /api/settings/remote-access/restart` included, because the app that started jacked also updates and restarts it.
+- **Supported providers.** `GET /api/providers` lists each provider that jacked supports with its `id`, `name`, CLI command (`bin`) and whether that CLI is `installed`. It works in every mode.
+
 ### Troubleshooting
 
 If the tray icon disappears, will not come back, or port 8321 is already occupied, start with evidence instead of a PID file:
@@ -1028,6 +1044,7 @@ Your local database (`~/.claude/jacked.db`) stays intact - reinstall anytime wit
 
 | Version | Changes |
 |---------|---------|
+| **0.123.0** | **The Mac download installs by dragging it to Applications, and Jacked can run inside another app.** The Mac disk image now carries an Applications shortcut, and Mac builds can be signed with Developer ID and notarized by Apple. Hosted mode (`jacked webux --hosted`) serves the Accounts and Analytics pages for an app such as Jacked Kids, with one Jacked service per user and no install step. `GET /api/providers` lists the supported assistants. |
 | **0.122.2** | **Accounts offers Re-auth when a login has been revoked.** Sign back in from the card, then choose Use Account. The plan and usage rows stay aligned with neighboring cards while the sign-in button is visible. |
 | **0.122.1** | **Accounts shows the active login for each provider.** The dashboard checks the live login after you switch. Restart Codex or reopen its app or IDE to use the new login. Two verified members of the same Codex workspace can now switch even when one saved login is older. |
 | **0.122.0** | **Get a second opinion with `/jacked-advisor`.** Ask one other signed-in CLI for a critique, a design alternative or a rebuttal. Jacked checks Claude Code, Codex, Grok and Antigravity usage first. It skips stale readings and protects any window at 90% or more unless it resets within an hour. A fully used window always blocks the call. Preview the choice with `jacked advisor --from claude`. **Accounts** now aligns plan prices and usage bars, keeps technical IDs in the menu and stacks details on narrow screens. |

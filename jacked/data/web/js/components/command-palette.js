@@ -54,7 +54,9 @@ function _swapPauseCommand(ss) {
 
 /** Every command, in display order. Account switches come last. */
 function buildPaletteCommands() {
-    const cmds = _PALETTE_ROUTES.map(([route, label]) => ({
+    // A page that this dashboard does not show gets no command (app.js).
+    const shown = typeof visibleRoutes === 'function' ? visibleRoutes() : null;
+    const cmds = _PALETTE_ROUTES.filter(([route]) => !shown || shown.includes(route)).map(([route, label]) => ({
         label, hint: 'Navigate', run: () => navigateTo(route),
     }));
     const st = window.jackedState || {};

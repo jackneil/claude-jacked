@@ -25,6 +25,7 @@ import logging
 from collections.abc import Callable
 
 from jacked.api.switch_rate_limit import SwitchRateLimiter  # noqa: F401 - re-exported
+from jacked.hosted import is_hosted
 from jacked.service.bind import TAILSCALE_CGNAT
 
 logger = logging.getLogger(__name__)
@@ -82,12 +83,34 @@ REASON_NOT_DIRECT = "not_direct"
 # because the steps differ by state: with no CLI found, turning off the forward
 # does not lift the lock (ruling R4-e). HTTP mode is a second step: it does not
 # lift the lock. No em-dash: the text is user-facing.
-RAW_TCP_FORWARD_MESSAGE = (
+_RAW_TCP_FORWARD_LEAD = (
     "jacked counts a raw TCP forward to this dashboard (tailscale serve in TCP mode, "
     "or tailscaled in userspace-networking mode), so it cannot tell where this change "
-    "comes from and refuses it. Settings > Advanced shows the steps that remove the "
+    "comes from and refuses it. "
+)
+RAW_TCP_FORWARD_MESSAGE = _RAW_TCP_FORWARD_LEAD + (
+    "Settings > Advanced shows the steps that remove the "
     "lock in this state. Then, to keep remote access, use HTTP mode."
 )
+# The fix where another app hosts the dashboard (jacked.hosted) and shows no
+# Settings page. It is true in each state: the lock clears when a check reads
+# the serve config and finds neither relay. No HTTP mode: a hosted dashboard has
+# no remote access. account-switch-hint.js has the same words.
+RAW_TCP_FORWARD_HOSTED_FIX = (
+    "To remove the lock, turn off each TCP forward of tailscale serve to the port of this "
+    "dashboard, and run tailscaled without userspace-networking mode. Tailscale must be running, "
+    "and jacked must be able to run its tailscale command, so that jacked can see the change."
+)
+
+
+# The one copy of a remote_access_off and an outside_scope denial there: a hosted
+# dashboard has no remote access to turn on. account-switch-hint.js has the same words.
+HOSTED_REMOTE_MESSAGE = "Make this change in the app on the computer that runs jacked."
+
+
+def raw_tcp_forward_message() -> str:
+    """The copy of a raw_tcp_forward denial for this dashboard."""
+    return _RAW_TCP_FORWARD_LEAD + RAW_TCP_FORWARD_HOSTED_FIX if is_hosted() else RAW_TCP_FORWARD_MESSAGE
 
 
 # The copy of a not_direct denial, for every action. ``{port}`` is the service

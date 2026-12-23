@@ -21,9 +21,9 @@ from fastapi.responses import JSONResponse
 from jacked.api.remote_access import (
     ADDRESS_NOT_LOCAL,
     HOST_NAME_NOT_LOCAL,
+    HOSTED_REMOTE_MESSAGE,
     NOT_DIRECT_MESSAGE,
     RAW_TCP_FORWARD,
-    RAW_TCP_FORWARD_MESSAGE,
     REASON_NOT_DIRECT,
     REASON_OUTSIDE_SCOPE,
     REASON_RAW_TCP_FORWARD,
@@ -32,10 +32,12 @@ from jacked.api.remote_access import (
     credential_mutation_decision,
     forwarding_header_names,
     is_loopback_address,
+    raw_tcp_forward_message,
     read_enabled_scope,
     request_is_local,
     why_not_local,
 )
+from jacked.hosted import is_hosted
 
 logger = logging.getLogger(__name__)
 
@@ -225,9 +227,10 @@ def denial_message(reason: str, messages: Mapping[str, str]) -> str:
     """The copy of a refusal: the action's own sentence, or the copy of the reason.
 
     A raw_tcp_forward or a not_direct denial has the same fix for every
-    action, so each has one sentence (``remote_access.RAW_TCP_FORWARD_MESSAGE``
+    action, so each has one copy (``remote_access.raw_tcp_forward_message``
     and ``NOT_DIRECT_MESSAGE``), never "turn on remote access" or "widen the
-    scope".
+    scope". Where another app hosts the dashboard there is no Settings page, so
+    every other reason has ``HOSTED_REMOTE_MESSAGE``.
 
     >>> denial_message("raw_tcp_forward", {}).startswith("jacked counts a raw TCP forward")
     True
@@ -235,12 +238,12 @@ def denial_message(reason: str, messages: Mapping[str, str]) -> str:
     'Widen it.'
     """
     if reason == REASON_RAW_TCP_FORWARD:
-        return RAW_TCP_FORWARD_MESSAGE
+        return raw_tcp_forward_message()
     if reason == REASON_NOT_DIRECT:
         from jacked.service.serve_forward import service_port
 
         return NOT_DIRECT_MESSAGE.format(port=service_port())
-    return messages[reason]
+    return HOSTED_REMOTE_MESSAGE if is_hosted() else messages[reason]
 
 
 def not_direct(conn) -> bool:
