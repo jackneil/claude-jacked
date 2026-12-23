@@ -108,10 +108,14 @@ def _recover_interrupted_hardlink(path: Path, temp_prefix: str) -> bool:
 def publish_manifest(path: Path, manifest: InstanceManifest) -> None:
     """Durably and atomically publish a private manifest."""
 
+    publish_private_json(path, manifest.to_dict())
+
+
+def publish_private_json(path: Path, payload: dict[str, Any]) -> None:
+    """Durably and atomically write ``payload`` to a file only this user can read."""
+
     _ensure_private_directory(path.parent)
-    encoded = json.dumps(
-        manifest.to_dict(), sort_keys=True, separators=(",", ":")
-    ).encode("utf-8")
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     descriptor, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     temp_path = Path(temp_name)
     try:
@@ -186,6 +190,11 @@ def load_or_create_machine_id(path: Path) -> str:
 
 
 def read_manifest(path: Path) -> InstanceManifest:
+    return InstanceManifest.from_dict(read_private_json(path))
+
+
+def read_private_json(path: Path) -> dict[str, Any]:
+    """Read an object that :func:`publish_private_json` wrote. Raises OSError or ValueError."""
     before = _validate_private_file(path)
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
@@ -201,7 +210,7 @@ def read_manifest(path: Path) -> InstanceManifest:
         os.close(descriptor)
     if not isinstance(payload, dict):
         raise ValueError("manifest must be an object")
-    return InstanceManifest.from_dict(payload)
+    return payload
 
 
 def _strict_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

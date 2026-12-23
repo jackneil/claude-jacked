@@ -32,6 +32,7 @@ from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnread
 from jacked.memory.settings_io import read_settings as _read_settings_strict
 from jacked.hook_command import build_hook_command as _build_hook_command
 from jacked.hook_entries import is_managed_hook_path as _is_jacked_managed_hook_path
+from jacked.hosted import exit_if_app_hosts_jacked, hosted_owner_notice, run_hosted
 from jacked.service import REPLACEMENT_READY_TIMEOUT
 from jacked import __version__ as _JACKED_VERSION, retired_integrity  # the files of the retired settings integrity check (#99i)
 
@@ -145,8 +146,6 @@ def _is_headless() -> bool:
     start: pystray opens the display when it loads. So `jacked install` skips
     the tray there and names `jacked webux --no-browser`, the foreground
     dashboard with no tray."""
-    import os
-
     if sys.platform in ("darwin", "win32"):
         return False
     return not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
@@ -298,8 +297,11 @@ def recover(cwd, exclude, session_id, as_digest, limit, depth, budget, as_json):
 @click.option("--port", default=8321, type=int, help="Port to bind to")
 @click.option("--no-browser", is_flag=True, help="Don't auto-open browser")
 @click.option("--reload", is_flag=True, help="Auto-reload on file changes (dev mode); ignores the Remote access setting and binds a single host (the reloader subprocess can't inherit pre-bound sockets)")
-def webux(host: str | None, port: int, no_browser: bool, reload: bool):
+@click.option("--hosted", is_flag=True, help="Run as the child process of another app: 127.0.0.1 only, no browser, one jacked service per user; stops when the parent closes stdin")
+def webux(host: str | None, port: int, no_browser: bool, reload: bool, hosted: bool):
     """Start the jacked web dashboard."""
+    if hosted:
+        return run_hosted(port, host=host, reload=reload)
     try:
         import uvicorn
 
@@ -310,16 +312,14 @@ def webux(host: str | None, port: int, no_browser: bool, reload: bool):
         console.print(r'  [bold]uv tool install "claude-jacked\[web]" --force[/bold]')
         sys.exit(1)
 
-    import os as _os
-
     # --reload stays on the single-host uvicorn.run path: uvicorn's reloader
     # re-execs a child process that cannot inherit our pre-bound sockets, so the
     # BindPlan / Remote access setting does not apply. An explicit --host still
     # overrides; otherwise dev binds loopback.
     if reload:
         dev_host = host or "127.0.0.1"
-        _os.environ["JACKED_HOST"] = dev_host
-        _os.environ["JACKED_PORT"] = str(port)
+        os.environ["JACKED_HOST"] = dev_host
+        os.environ["JACKED_PORT"] = str(port)
         url = f"http://{dev_host}:{port}"
         console.print(f"[bold]Starting jacked dashboard at {url}[/bold]")
         console.print(
@@ -353,15 +353,13 @@ def webux(host: str | None, port: int, no_browser: bool, reload: bool):
     plan = resolve_bind(host, port)
     # Publish the live plan so the settings API reports the real effective bind.
     set_active_plan(plan)
-    # One line when reachability goes past loopback. An explicit --host
-    # bypasses the settings read entirely, so this is the only place the two
-    # decisions (who can reach it, who may switch credentials) are stated
-    # together.
-    _os.environ["JACKED_HOST"] = plan.primary_host
-    _os.environ["JACKED_PORT"] = str(port)
+    os.environ["JACKED_HOST"] = plan.primary_host
+    os.environ["JACKED_PORT"] = str(port)
 
     try:
         socks = create_sockets(plan)
+        # The only line that states both decisions when --host skips the
+        # settings read: who can reach the port, and who may switch credentials.
         log_remote_exposure(plan)
     except OSError as exc:
         console.print(f"[red]Error:[/red] {exc}")
@@ -2731,9 +2729,7 @@ def _jacked_home() -> Path:
     Honors $JACKED_HOME so tests (and unusual setups) can redirect the
     ~/.claude tree; defaults to the real home directory.
     """
-    import os as _os
-
-    return Path(_os.getenv("JACKED_HOME") or Path.home())
+    return Path(os.getenv("JACKED_HOME") or Path.home())
 
 
 def _snapshot_settings(settings_path: Path) -> Path | None:
@@ -2793,12 +2789,10 @@ def _link_or_copy(src: Path, dst: Path) -> str:
     >>> isinstance(_link_or_copy.__doc__, str)
     True
     """
-    import os as _os
-
     from jacked.atomic_install import atomic_copy_file, atomic_hardlink, atomic_symlink
 
     try:
-        if dst.exists() and _os.path.samefile(src, dst):
+        if dst.exists() and os.path.samefile(src, dst):
             return "linked-already"
     except OSError:
         pass
@@ -4375,8 +4369,6 @@ def _detect_project_env() -> str | None:
     >>> import sys; _detect_project_env() is None or isinstance(_detect_project_env(), str)
     True
     """
-    import os as _os
-
     exe = Path(sys.executable).resolve()
     # Windows: envs/jacked/python.exe  -> parent = envs/jacked
     # Linux:   envs/jacked/bin/python  -> parent.parent = envs/jacked
@@ -4384,7 +4376,7 @@ def _detect_project_env() -> str | None:
         if (env_root / "conda-meta").exists() or (env_root / "pyvenv.cfg").exists():
             return str(env_root).replace("\\", "/")
 
-    prefix = _os.environ.get("CONDA_PREFIX")
+    prefix = os.environ.get("CONDA_PREFIX")
     if prefix and (Path(prefix) / "conda-meta").exists():
         return prefix.replace("\\", "/")
     return None
@@ -5018,9 +5010,7 @@ def _run_install(
         console.print("[dim][-][/dim] Analytics database setup skipped")
 
     # Detect and store project env if we're inside a git repo
-    import os as _os
-
-    cwd = _os.getcwd()
+    cwd = os.getcwd()
     if (Path(cwd) / ".git").is_dir():
         env_path = _detect_project_env()
         if env_path:
@@ -7577,6 +7567,10 @@ def service():
 @click.option("--port", default=None, type=int, help="Port to bind to (default: 8321)")
 def service_start(host: str | None, port: int | None):
     """Start jacked as a background service with system tray icon."""
+    # A supervisor runs this command too, and it would retry an exit 1 forever.
+    # Its start goes on to the tray, which logs the owner and exits 0.
+    if not os.environ.get("JACKED_SERVICE_GENERATION"):
+        exit_if_app_hosts_jacked()
     from jacked.service import DEFAULT_PORT
     from jacked.service.tray import ServiceRunner
 
@@ -7677,6 +7671,7 @@ def service_preflight(as_json: bool, timeout_seconds: float | None):
 @service.command(name="stop")
 def service_stop():
     """Stop only an instance proven by its private v2 control channel."""
+    exit_if_app_hosts_jacked()
     from jacked.service.lifecycle import default_service_paths
 
     paths = default_service_paths()
@@ -7726,6 +7721,7 @@ def service_restart(host: str | None, port: int | None, foreground: bool):
 
     Use --foreground to run interactively (tray logs to your terminal).
     """
+    exit_if_app_hosts_jacked()
     from jacked.service import DEFAULT_PORT
     from jacked.service.lifecycle import default_service_paths
 
@@ -7862,6 +7858,7 @@ def service_status():
 
     paths = default_service_paths()
     endpoint = discover_service(paths)
+    hosted_notice = hosted_owner_notice(paths)
     autostart = inspect_autostart()
     stopped = False
     if autostart.state is AutostartState.OWNED_ENABLED:
@@ -7909,7 +7906,7 @@ def service_status():
             )
         return autostart_base
 
-    if endpoint.source == "manifest":
+    if endpoint.source == "manifest" and hosted_notice is None:
         from jacked.service.ipc import ControlAction, send_native_control
 
         try:
@@ -7958,7 +7955,9 @@ def service_status():
                 console.print(f"  Dashboard: http://127.0.0.1:{state.get('port')}")
             _print_start_failure_breaker(paths)
             return
-    if endpoint.source == "legacy":
+    if hosted_notice is not None:
+        console.print(f"[bold yellow]{hosted_notice}[/bold yellow]")
+    elif endpoint.source == "legacy":
         console.print("[bold yellow]Jacked Service: legacy service running[/bold yellow]")
         console.print(
             f"  Evidence:  health fingerprint on 127.0.0.1:{endpoint.port}; "
@@ -8011,6 +8010,7 @@ def service_install(host: str | None, port: int | None):
 @service.command(name="recover")
 def service_recover():
     """Safely reconcile owned service state without PID/port-based control."""
+    exit_if_app_hosts_jacked()
     from jacked.service.lifecycle import (
         default_service_paths,
         discover_service,

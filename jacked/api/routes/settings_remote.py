@@ -15,11 +15,12 @@ import threading
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from jacked.api.remote_access import read_enabled_scope, request_is_local
+from jacked.hosted import refuse_when_hosted
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +249,7 @@ async def _restart_broadcast(ws_registry, event: str, payload: dict) -> None:
             logger.exception("Failed to broadcast %s", event)
 
 
-@router.post("/remote-access/restart")
+@router.post("/remote-access/restart", dependencies=[Depends(refuse_when_hosted)])
 async def restart_remote_access(request: Request):
     """Broadcast a restart notice, then restart the service to apply the new
     bind. Mirrors POST /api/upgrade: 409 if one is already in flight, a WS

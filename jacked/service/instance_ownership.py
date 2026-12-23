@@ -32,6 +32,14 @@ class ServiceLeaseBusy(RuntimeError):
     """The singleton lease is already held by another live starter."""
 
 
+class ServiceLeaseUnusable(ServiceLeaseBusy):
+    """The lease file cannot be locked, and no live holder is the reason.
+
+    A subclass: a starter that yields to a busy lease yields to this one too.
+    A caller that must not call it "busy" catches it first.
+    """
+
+
 class ServiceOwnershipInvalid(RuntimeError):
     """Persistent ownership evidence is unsafe to recover automatically."""
 
@@ -63,7 +71,7 @@ class ServiceLease:
                 try:
                     ensure_private_windows_file(self.path)
                 except (OSError, ValueError) as exc:
-                    raise ServiceLeaseBusy(
+                    raise ServiceLeaseUnusable(
                         "the existing service lease is unsafe"
                     ) from exc
             handle = open(self.path, "a+b")
@@ -84,8 +92,15 @@ class ServiceLease:
 
                     fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                     os.fchmod(handle.fileno(), 0o600)
-            except (OSError, BlockingIOError) as exc:
+            except OSError as exc:
                 handle.close()
+                # POSIX says "would block" when another process holds the lock.
+                # Windows gives a plain PermissionError for that, so there every
+                # lock error still counts as a live holder.
+                if os.name == "posix" and not isinstance(exc, BlockingIOError):
+                    raise ServiceLeaseUnusable(
+                        "the service lease cannot be locked"
+                    ) from exc
                 raise ServiceLeaseBusy(
                     "another process holds the service lease"
                 ) from exc

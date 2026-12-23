@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import tempfile
@@ -70,6 +71,36 @@ def test_lease_is_kernel_held_and_exclusive(tmp_path):
         first.release()
     second.acquire()
     second.release()
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["a live holder", "no holder"])
+def test_only_a_live_holder_makes_the_lease_busy(tmp_path, monkeypatch, held):
+    """Both used to read as busy, so a starter that waits for the holder of a
+    broken lock file waited for a process that does not exist."""
+    from jacked.service.instance import ServiceLeaseBusy
+    from jacked.service.instance_ownership import ServiceLeaseUnusable
+
+    paths = ServicePaths.in_directory(tmp_path)
+    with ServiceLease(paths.lease):
+        pass  # the file exists
+
+    def fail(*_args):
+        raise error
+
+    if os.name == "nt":
+        # Another process holds the lock: locking() raises PermissionError.
+        target = "msvcrt.locking" if held else "jacked.service.windows_state.ensure_private_windows_file"
+        error = PermissionError(13, "Permission denied") if held else ValueError("not a private file")
+    else:
+        target = "fcntl.flock"
+        # Named codes: number 37 is "no locks" on Linux and "would block" on macOS.
+        error = OSError(errno.EAGAIN, "would block") if held else OSError(errno.ENOLCK, "No locks available")
+    monkeypatch.setattr(target, fail)
+
+    with pytest.raises(ServiceLeaseBusy) as raised:
+        ServiceLease(paths.lease).acquire()
+
+    assert raised.type is (ServiceLeaseBusy if held else ServiceLeaseUnusable)
 
 
 def test_private_manifest_roundtrip_and_instance_guarded_cleanup(tmp_path):

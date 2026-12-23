@@ -173,6 +173,11 @@ jobs:
             --archive dist/native/Jacked-macos-arm64.dmg \
             --version "$VERSION"
 
+      - name: Check the DMG installs by drag to Applications
+        run: |
+          VERSION=$(python packaging/build_bundle.py --print-version)
+          bash packaging/macos/check_dmg.sh dist/native/Jacked-macos-arm64.dmg "$VERSION"
+
       - name: Archive unsigned .app preserving symlinks
         if: ${{ inputs.upload }}
         run: |

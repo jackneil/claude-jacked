@@ -7,6 +7,7 @@ import json
 import plistlib
 import stat
 import subprocess
+import sys
 import tarfile
 import zipfile
 from types import SimpleNamespace
@@ -119,3 +120,18 @@ def test_verify_macos_app_bundle_id_and_signature(tmp_path):
     with patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout="", stderr="invalid")):
         bad_signed = verify.verify_macos_app(app, require_signature=True)
         assert not bad_signed.ok
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="csreq ships with macOS")
+def test_macos_requirement_compiles_as_literal_source(tmp_path):
+    """codesign -R reads a bare argument as a requirements FILE, so a pin that
+    is not literal source refuses every signed update. csreq parses the
+    argument by the same rule and needs no signed app."""
+    compiled = tmp_path / "requirement.bin"
+    proc = subprocess.run(
+        ["/usr/bin/csreq", "-r", verify.macos_requirement(), "-b", str(compiled)],
+        capture_output=True,
+        text=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert compiled.stat().st_size > 0

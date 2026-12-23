@@ -8,9 +8,9 @@ from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from jacked import upgrade_guard
 from jacked.api import threaded_json
@@ -23,9 +23,11 @@ from jacked.api.project_paths import (
 )
 from jacked.api.remote_access import REASON_OUTSIDE_SCOPE, REASON_REMOTE_ACCESS_OFF
 from jacked.api.routes.debug import router as debug_router
+from jacked.api.routes.providers import router as providers_router
 from jacked.api.routes.settings_swap import SWAP_SETTING_KEYS
 from jacked.api.upgrade_steps import UpgradeStepError, _drain, _stop_child, _upgrade_broadcast, _upgrade_run_cmd, run_package_step  # noqa: F401
 from jacked.findbin import find_bin
+from jacked.hosted import is_hosted, refuse_when_hosted
 from jacked.install_summary import last_install_path
 from jacked.memory.vault import atomic_write_text
 from jacked.public_errors import describe, public_message
@@ -37,6 +39,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 # The /admin/debug routes, behind their loopback-only gate.
 router.include_router(debug_router)
+router.include_router(providers_router)
 
 
 # --- Pydantic v2 response models ---
@@ -56,6 +59,7 @@ class VersionResponse(BaseModel):
     next_check_at: Optional[str] = None
     update_status_file: Optional[str] = None
     install_method: Optional[str] = None
+    hosted: bool = Field(default_factory=is_hosted)
 
 
 class InstallationResponse(BaseModel):
@@ -133,8 +137,6 @@ async def health_check(request: Request):
 
 def _version_response(result: dict | None) -> "VersionResponse":
     """Build VersionResponse from check_version_cached result."""
-    from datetime import datetime, timezone
-
     from jacked import __version__
 
     if result is None:
@@ -479,8 +481,6 @@ def get_project_lessons(repo_path: str, request: Request):
 @router.put("/project/lessons")
 def update_project_lessons(body: LessonsUpdateRequest, request: Request):
     """Write updated lessons back to lessons.md."""
-    from pathlib import Path
-
     if len(body.lessons) > 200:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -872,7 +872,7 @@ async def _run_upgrade_steps(ws_registry, *, port: int = 8321) -> None:
         await _upgrade_broadcast(ws_registry, "upgrade_failed", {"error": public_message(exc, fixed)})
 
 
-@router.post("/upgrade")
+@router.post("/upgrade", dependencies=[Depends(refuse_when_hosted)])
 async def system_upgrade(request: Request):
     """Upgrade claude-jacked, reinstall files, and restart the server.
 

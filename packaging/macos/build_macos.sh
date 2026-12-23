@@ -39,7 +39,5 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Jacked.icns"
 rm -rf "$ICONSET"
 
 sed "s/__VERSION__/$VERSION/g" "$REPO_ROOT/packaging/macos/Info.plist.template" > "$APP/Contents/Info.plist"
-chmod -R u+w "$APP"
-codesign --force --deep --sign - "$APP"
-hdiutil create -volname "Jacked $VERSION" -srcfolder "$APP" -ov -format UDZO "$DMG_OUT"
+bash "$REPO_ROOT/packaging/macos/sign_macos.sh" --adhoc "$OUT_DIR" "$DMG_OUT" "Jacked $VERSION"
 echo "Built macOS app bundle at $APP and DMG at $DMG_OUT"

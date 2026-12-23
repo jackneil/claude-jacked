@@ -95,11 +95,31 @@ class ApiError extends Error {
 // Router
 // ---------------------------------------------------------------------------
 const ROUTES = ['accounts', 'installations', 'settings', 'logs', 'analytics'];
+// The pages that another app's window does not show (`jacked webux --hosted`).
+const HOSTED_HIDDEN_ROUTES = ['installations', 'settings', 'logs'];
+
+/** Whether another app hosts this dashboard: the server marks the page, and /api/version says it too. */
+function isHostedDashboard() {
+    return document.documentElement?.dataset?.hosted === '1' || window.jackedState.version?.hosted === true;
+}
+
+/** The pages this dashboard shows. */
+function visibleRoutes() {
+    return isHostedDashboard() ? ROUTES.filter((route) => !HOSTED_HIDDEN_ROUTES.includes(route)) : ROUTES;
+}
+
+function hideHostedNavLinks() {
+    if (!isHostedDashboard()) return;
+    document.querySelectorAll('.nav-link').forEach((link) => {
+        link.classList.toggle('hidden', !visibleRoutes().includes(link.getAttribute('data-route')));
+    });
+}
+hideHostedNavLinks();  // now, from the page marker: /api/version can take seconds
 
 function getRoute() {
     const raw = window.location.hash.replace('#', '') || 'accounts';
     const route = raw.split('?')[0];
-    return ROUTES.includes(route) ? route : 'accounts';
+    return visibleRoutes().includes(route) ? route : 'accounts';
 }
 
 function navigateTo(route) {
@@ -251,6 +271,7 @@ async function loadVersion() {
     try {
         const data = await api.get('/api/version');
         window.jackedState.version = data;
+        hideHostedNavLinks();
         if (typeof updateVersionDisplay === 'function') {
             updateVersionDisplay(data);
         }

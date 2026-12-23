@@ -22,6 +22,7 @@ from starlette.requests import HTTPConnection
 
 from jacked.api.mutation_gate import denied_response, mutation_decision
 from jacked.api.remote_access import REASON_OUTSIDE_SCOPE, REASON_REMOTE_ACCESS_OFF
+from jacked.hosted import refuse_when_hosted
 
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
@@ -92,6 +93,23 @@ GATE_SKIPS: dict[tuple[str, str], str] = {
 }
 
 
+# The only writes of a dashboard that another app hosts (jacked.hosted): what its
+# Accounts and Analytics pages and the quick panel (/panel) call. Each entry is a
+# prefix of a route path. Every other write route answers 409, also a new one.
+HOSTED_WRITE_PREFIXES = (
+    # Accounts and /panel: add, re-auth, authorize Claude Code, Use Account, label,
+    # enable, disable, delete, reorder, refresh usage, and the check of a stale account.
+    "/api/auth/accounts/",
+    # The sign-in that one of those started: paste its code, bring its window back.
+    "/api/auth/flow/",
+    # The auto-swap and window keeper panel, and Pause and Resume in the command
+    # palette and /panel: swap-settings, swap-pause, swap-resume.
+    "/api/settings/swap-",
+    # Analytics: dismiss or snooze a usage flag.
+    "/api/analytics/usage-flag-",
+)
+
+
 class MutationRefused(Exception):
     """The app-wide gate refused this write. ``reason`` is a policy reason."""
 
@@ -103,15 +121,19 @@ class MutationRefused(Exception):
 def require_mutation_access(conn: HTTPConnection) -> None:
     """Refuse a write by a client that may not change this host.
 
-    A read, a WebSocket handshake and a route in :data:`GATE_SKIPS` pass.
-    FastAPI runs this plain function in a worker thread, so the settings
-    read stays off the event loop.
+    A read, a WebSocket handshake and a route in :data:`GATE_SKIPS` pass. A
+    hosted dashboard first refuses (409) each write that is not in
+    :data:`HOSTED_WRITE_PREFIXES`, also a route in the skips. FastAPI runs
+    this plain function in a worker thread, so the settings read stays off
+    the event loop.
     """
     method = conn.scope.get("method")
     if conn.scope.get("type") != "http" or method not in UNSAFE_METHODS:
         return
     route = conn.scope.get("route")
     path = getattr(route, "path", None) or conn.url.path
+    if not path.startswith(HOSTED_WRITE_PREFIXES):
+        refuse_when_hosted()
     if (method, path) in GATE_SKIPS:
         return
     allowed, reason, _host = mutation_decision(conn, audit=f"{method} {path}")

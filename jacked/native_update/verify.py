@@ -222,6 +222,26 @@ def verify_windows_bundle_signatures(
     return last_ok
 
 
+def macos_requirement(bundle_id: str = MAC_BUNDLE_ID, team_id: str = MAC_TEAM_ID) -> str:
+    """Return the ``codesign -R`` argument that pins a Developer ID build.
+
+    ``codesign`` and ``csreq`` read a bare argument as a FILE of requirements;
+    literal source text must start with ``=``. The two certificate fields are
+    Apple's Developer ID intermediate and Developer ID Application leaf.
+
+    >>> macos_requirement("ai.example.app", "TEAM123456")[:42]
+    '=identifier "ai.example.app" and anchor ap'
+    >>> 'certificate leaf[subject.OU] = "TEAM123456"' in macos_requirement("a.b", "TEAM123456")
+    True
+    """
+    return (
+        f'=identifier "{bundle_id}" and anchor apple generic '
+        "and certificate 1[field.1.2.840.113635.100.6.2.6] exists "
+        "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists "
+        f'and certificate leaf[subject.OU] = "{team_id}"'
+    )
+
+
 def verify_macos_app(
     app_path: Path,
     *,
@@ -251,12 +271,8 @@ def verify_macos_app(
         )
         if deep.returncode != 0:
             return VerifyResult(False, "codesign", "codesign deep verification failed")
-        req = (
-            f'designated => identifier "{bundle_id}" and anchor apple generic '
-            f'and certificate leaf[subject.OU] = "{team_id}"'
-        )
         pinned = subprocess.run(
-            [codesign_bin, "--verify", "-R", req, str(app_path)],
+            [codesign_bin, "--verify", "-R", macos_requirement(bundle_id, team_id), str(app_path)],
             capture_output=True,
             text=True,
             timeout=30,

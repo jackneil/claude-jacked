@@ -37,6 +37,7 @@ from jacked.api.security import build_allowed_origins, origin_allowed
 from jacked.api.websocket import WebSocketRegistry
 from jacked.api.write_gate import MutationRefused, mutation_refused_handler, require_mutation_access
 from jacked.credentials.startup_recovery import recover_pending_switches
+from jacked.hosted import hosted_page, is_hosted
 from jacked.service import serve_lifespan
 from jacked.service.issue_queue_refresh import issue_queue_refresh_loop
 
@@ -709,16 +710,15 @@ if WEB_DIR.exists():
                 content={"error": {"message": "Invalid path", "code": "BAD_REQUEST"}},
             )
 
+        index_path = WEB_DIR / "index.html"
+        if is_hosted() and index_path.exists() and file_path == index_path.resolve():
+            return await asyncio.to_thread(hosted_page, index_path)
         if file_path.exists() and file_path.is_file():
             return FileResponse(file_path)
-
-        index_path = WEB_DIR / "index.html"
+        if is_hosted() and index_path.exists():
+            return await asyncio.to_thread(hosted_page, index_path)
         if index_path.exists():
-            return FileResponse(
-                index_path,
-                headers={"Cache-Control": "no-cache, must-revalidate"},
-            )
-
+            return FileResponse(index_path, headers={"Cache-Control": "no-cache, must-revalidate"})
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"error": {"message": "Frontend not found", "code": "NOT_FOUND"}},

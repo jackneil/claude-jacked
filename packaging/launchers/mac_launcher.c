@@ -49,12 +49,15 @@ int main(int argc, char **argv) {
     const char *base = argv[0] ? strrchr(argv[0], '/') : NULL;
     base = base ? base + 1 : (argv[0] ? argv[0] : "");
     int extra = (filtered == 0 && strcmp(base, "Jacked") == 0) ? 1 : 0;
-    char **child_argv = calloc((size_t)(filtered + extra + 5), sizeof(char *));
+    char **child_argv = calloc((size_t)(filtered + extra + 6), sizeof(char *));
     if (!child_argv) return 127;
 
     int idx = 0;
     child_argv[idx++] = python_path;
     child_argv[idx++] = "-I";
+    /* -B: never write bytecode. A file written into the app breaks the seal
+     * of its signature, and -I already ignores PYTHONDONTWRITEBYTECODE. */
+    child_argv[idx++] = "-B";
     child_argv[idx++] = "-m";
     child_argv[idx++] = "jacked";
     if (extra) {
