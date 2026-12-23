@@ -872,8 +872,11 @@ class TestMenuPlacement:
         (100, 300, 900, 0, "down"),
         (568, 300, 900, 0, "down"),    # 304 px below: it fits exactly
         (569, 300, 900, 0, "up"),      # one pixel less
-        # It fits on neither side of the button in the window. Up only when
-        # the page holds it: nothing scrolls above the top of the page.
+        # It fits on neither side of the button in the window: the side with
+        # more room, however far the page is scrolled.
+        (20, 300, 200, 600, "down"),
+        (80, 293, 400, 600, "down"),   # 5 px short below, 217 px short above
+        # More room above, but nothing scrolls above the top of the page.
         (150, 300, 200, 0, "down"),
         (150, 300, 200, 153, "down"),  # 303 px of page above
         (150, 300, 200, 154, "up"),    # 304 px: it fits exactly

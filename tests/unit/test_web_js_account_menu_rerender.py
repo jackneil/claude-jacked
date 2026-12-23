@@ -167,6 +167,26 @@ go(async () => {{
 """)
         assert result == {"focused": "2"}
 
+    def test_the_label_dialog_leaves_a_focus_that_the_user_moved(self, tmp_path):
+        """The dialog closes with an animation. A user who is in another field
+        by then must not lose it."""
+        result = _run_rerender(tmp_path, _FOCUS + r"""
+const field = __makeEl('input');
+__body.appendChild(field);
+go(async () => {
+    show([1, 2]);
+    global.Swal = { fire: async (opts) => {
+        document.activeElement = __body;
+        setTimeout(() => { field.focus(); opts.didClose(); }, 5);
+        return { isConfirmed: false };
+    } };
+    run(2, 'btn-edit-label');
+    await wait(20);
+    return { kept: document.activeElement === field };
+});
+""")
+        assert result == {"kept": True}
+
     @pytest.mark.parametrize("ids, gone, target", [
         ([1, 2, 3], 2, "3"),    # the next card
         ([1, 2, 3], 3, "2"),    # none after it: the one before

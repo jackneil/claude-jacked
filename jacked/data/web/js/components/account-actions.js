@@ -451,7 +451,7 @@ function bindAccountEvents() {
                 confirmButtonText: 'Save',
                 cancelButtonText: 'Cancel',
                 inputAttributes: { maxlength: 50, autocomplete: 'off' },
-                returnFocus: false, didClose: () => focusAccountMenuButton(id),  // the save can rebuild the card before this
+                returnFocus: false, didClose: () => { if ([null, document.body].includes(document.activeElement)) focusAccountMenuButton(id); },  // the save can rebuild the card before this
             });
             if (!result.isConfirmed) return;
             const value = (result.value || '').trim();

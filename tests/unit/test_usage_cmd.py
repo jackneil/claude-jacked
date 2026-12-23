@@ -611,12 +611,15 @@ def test_codex_row_carries_its_reset_credits_and_nothing_else_of_them(tmp_path, 
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     now = int(datetime.now(timezone.utc).timestamp())
     raw = json.loads(_codex_pro_raw(now + 86400))
-    # The cached reading is older than the first expiry: that reset is gone.
+    # Read an hour ago. The first had expired before that, so the count of 2
+    # never held it. The second expired since: one reset is left.
     raw["rateLimitResetCredits"] = {"availableCount": 2, "credits": [
+        {"id": "should-not-leak", "status": "available", "expiresAt": now - 30 * 86400},
         {"id": "should-not-leak", "status": "available", "expiresAt": now - 60},
         {"id": "should-not-leak", "status": "available", "expiresAt": now + 86400},
     ]}
     _seed_db(tmp_path, [{"email": "codex@test.com", "provider": "codex", "cached_usage_7d": 38.0,
+                         "usage_cached_at": now - 3600,
                          "cached_usage_raw": json.dumps(raw)}])
     result, payload = _run_json()
     assert payload["accounts"][0]["reset_credits"] == {

@@ -204,10 +204,10 @@ function closeAccountMenu(opts) {
 }
 
 /**
- * Which way the menu opens: 'down', or 'up' when it does not fit below its
- * button in the viewport and the page above the button holds all of it. The
- * page grows downward for a menu that sticks out, so it can scroll to that;
- * nothing can scroll above the top of the page.
+ * Which way the menu opens: 'down', or 'up' when it fits in the viewport
+ * above its button and not below. When it fits on neither side it takes the
+ * side with more room, and up only when the page above the button holds all
+ * of it: nothing can scroll above the top of the page.
  * @param {{top: number, bottom: number}} trigger - The button's bounding rect.
  * @param {number} menuHeight - The height of the open menu (px).
  * @param {number} viewportHeight - The height of the viewport (px).
@@ -216,8 +216,10 @@ function closeAccountMenu(opts) {
  */
 function accountMenuPlacement(trigger, menuHeight, viewportHeight, scrollY) {
     const need = menuHeight + ACCOUNT_MENU_GAP;
-    if (need <= viewportHeight - trigger.bottom) return 'down';
-    return need <= trigger.top + scrollY ? 'up' : 'down';
+    const below = viewportHeight - trigger.bottom;
+    if (need <= below) return 'down';
+    if (need <= trigger.top) return 'up';
+    return trigger.top > below && need <= trigger.top + scrollY ? 'up' : 'down';
 }
 
 /** Put the open menu on the side that has room. The menu must be visible: a hidden one has no height. */

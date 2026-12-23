@@ -134,7 +134,9 @@ function armAccountsBoundaryTimer() {
  * A noted time is here. At a fade time the page reads the session states
  * again: the server leaves out the sessions that passed the staleness
  * setting, and keeps a session that had new activity. The page never drops
- * a session from its own old copy. Then the view renders through the gate.
+ * a session from its own old copy. When a usage reset of an account expired,
+ * the page reads the accounts again for the count that is left. Then the
+ * view renders through the gate.
  */
 async function onAccountsTimeBoundary(fade) {
     if (window.jackedState.activeRoute !== 'accounts') return;
@@ -144,6 +146,8 @@ async function onAccountsTimeBoundary(fade) {
     let handedOn = false;
     try {
         if (fade) await loadActiveSessions();
+        const expired = typeof resetCreditsExpired === 'function' && (window.jackedState.accounts || []).some(resetCreditsExpired);
+        if (expired) await loadAccounts();
         // A bulk usage refresh draws the view, and sets the timer, when it
         // finishes. Setting it here would fire again each second.
         if (window.jackedState._usageRefreshInProgress) {
