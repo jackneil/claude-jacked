@@ -68,5 +68,15 @@ else
   put APPLE_TEAM_ID "$TEAM_ID"
   drop APPLE_NOTARY_KEY; drop APPLE_NOTARY_KEY_ID; drop APPLE_NOTARY_ISSUER
 fi
+# A sign-in that failed to delete would keep winning without a word.
+LEFT=$(gh secret list -R "$REPO" --env release | /usr/bin/awk '{print $1}')
+if [ -n "$P8" ]; then STALE="APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID"
+else STALE="APPLE_NOTARY_KEY APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER"; fi
+for name in $STALE; do
+  if printf '%s\n' "$LEFT" | /usr/bin/grep -qx "$name"; then
+    echo "Could not delete the old secret $name. Delete it by hand, then run this again." >&2
+    exit 1
+  fi
+done
 gh variable set MAC_SIGNING --body true -R "$REPO"
 echo "Stored for $REPO. The next release ships a signed and notarized DMG."

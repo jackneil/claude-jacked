@@ -234,6 +234,8 @@ jobs:
           security import "$P12_FILE" -P "$MAC_CERT_PASS" -A -t cert -f pkcs12 -k "$KEYCHAIN"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KEYCHAIN"
           security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          # The tight mask was for the secret files. The DMG must not carry it.
+          umask 022
           KIT_KEYCHAIN="$KEYCHAIN" \
           KIT_SIGN_IDENTITY="${APPLE_SIGN_IDENTITY:-}" \
           KIT_NOTARY_KEY="$NOTARY_KEY_FILE" \

@@ -18,17 +18,26 @@ __all__ = [
 ]
 
 
-def _keep_bundle_sealed(prefix: str) -> bool:
-    """Stop bytecode writes when ``prefix`` is the runtime of a native bundle.
+def _keep_bundle_sealed(prefix: str, platform: str = _sys.platform) -> bool:
+    """Stop bytecode writes when ``prefix`` is the runtime of the macOS app.
 
     The macOS app is sealed by its signature: one ``__pycache__`` file written
     into it and the seal no longer verifies. The bundle's Python runs with
     ``-I``, which ignores ``PYTHONDONTWRITEBYTECODE``, so every process that
-    imports jacked from a bundle sets the flag itself. True when it did.
+    imports jacked from the app sets the flag itself. True when it did.
 
-    >>> _keep_bundle_sealed("/no/such/runtime")
+    macOS only. The Windows and Linux bundles are not sealed, and their
+    updaters do not keep file times, so the shipped bytecode is stale after an
+    update: there the first run must be free to write a fresh cache, or every
+    start compiles the whole package again.
+
+    >>> _keep_bundle_sealed("/no/such/runtime", "darwin")
+    False
+    >>> _keep_bundle_sealed("/no/such/runtime", "win32")
     False
     """
+    if platform != "darwin":
+        return False
     if not _os.path.isfile(_os.path.join(prefix, _os.pardir, "jacked-bundle.json")):
         return False
     _sys.dont_write_bytecode = True

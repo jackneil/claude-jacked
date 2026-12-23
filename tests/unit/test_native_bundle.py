@@ -142,17 +142,21 @@ def test_prune_old_versions_keeps_specified_and_skips_staging(tmp_path):
     assert (tmp_path / "versions" / "0.119.0.staging").exists()
 
 
-def test_a_bundle_runtime_never_writes_bytecode(tmp_path, monkeypatch):
+def test_only_the_macos_app_stops_writing_bytecode(tmp_path, monkeypatch):
     """`python -I` ignores PYTHONDONTWRITEBYTECODE, and one cache file written
-    into the signed macOS app breaks the seal of its signature."""
+    into the signed macOS app breaks the seal of its signature. The Windows
+    and Linux bundles must keep writing: their updaters do not keep file
+    times, so without a fresh cache every start compiles the package again."""
     import jacked
 
     runtime = tmp_path / "runtime"
     runtime.mkdir()
     monkeypatch.setattr(sys, "dont_write_bytecode", False)
-    assert jacked._keep_bundle_sealed(str(runtime)) is False
-    assert sys.dont_write_bytecode is False
+    assert jacked._keep_bundle_sealed(str(runtime), "darwin") is False
 
     (tmp_path / "jacked-bundle.json").write_text("{}", encoding="utf-8")
-    assert jacked._keep_bundle_sealed(str(runtime)) is True
+    for unsealed in ("win32", "linux"):
+        assert jacked._keep_bundle_sealed(str(runtime), unsealed) is False
+        assert sys.dont_write_bytecode is False
+    assert jacked._keep_bundle_sealed(str(runtime), "darwin") is True
     assert sys.dont_write_bytecode is True
