@@ -711,14 +711,14 @@ if WEB_DIR.exists():
             )
 
         index_path = WEB_DIR / "index.html"
+        if is_hosted() and index_path.exists() and file_path == index_path.resolve():
+            return await asyncio.to_thread(hosted_page, index_path)
         if file_path.exists() and file_path.is_file():
-            if not is_hosted() or file_path != index_path.resolve():
-                return FileResponse(file_path)
-        if index_path.exists() and is_hosted():
+            return FileResponse(file_path)
+        if is_hosted() and index_path.exists():
             return await asyncio.to_thread(hosted_page, index_path)
         if index_path.exists():
             return FileResponse(index_path, headers={"Cache-Control": "no-cache, must-revalidate"})
-
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"error": {"message": "Frontend not found", "code": "NOT_FOUND"}},
