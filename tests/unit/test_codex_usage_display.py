@@ -10,6 +10,7 @@ import base64
 import doctest
 import json
 import time
+from datetime import datetime
 from unittest.mock import patch
 
 from jacked.api.routes.auth import _account_to_response, _build_account_usage
@@ -133,19 +134,19 @@ class TestAccountApi:
 class TestResetCredits:
     """The usage resets a Codex account can still spend, on the account response."""
 
-    EARLY, LATE = 1798977600, 1799582400  # 2027-01-03 and 2027-01-10, 12:00 UTC
-
     @staticmethod
     def _credits(raw_credits, **row):
         raw = {**OPEN, "rateLimitResetCredits": raw_credits}
         return _account_to_response({**_codex_row(raw, seven=40.0), **row}).reset_credits
 
     def test_the_count_and_the_soonest_expiry_reach_the_response(self):
+        soon = int(time.time()) + 5 * 86400
         credits = self._credits({"availableCount": 2, "credits": [
-            {"status": "available", "expiresAt": self.LATE},
-            {"status": "available", "expiresAt": self.EARLY},
+            {"status": "available", "expiresAt": soon + 86400},
+            {"status": "available", "expiresAt": soon},
         ]})
-        assert credits.model_dump() == {"available": 2, "next_expires_at": "2027-01-03T12:00:00+00:00"}
+        assert credits.available == 2
+        assert datetime.fromisoformat(credits.next_expires_at).timestamp() == soon
 
     def test_a_payload_with_no_count_is_no_reading_and_never_zero(self):
         assert _account_to_response(_codex_row(OPEN, seven=40.0)).reset_credits is None

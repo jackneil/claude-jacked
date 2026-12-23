@@ -40,6 +40,7 @@ def _text(html, cls):
     ("Northwind Labs", ["Northwind Labs"]),
     # Another person's organization is not this account's personal one.
     ("b@example.test's Organization", ["b@example.test's Organization"]),
+    (EMAIL.upper(), []),  # only the email again
     (None, []),
 ])
 def test_a_claude_card_names_its_organization_with_no_other_account_to_compare(tmp_path, org, tag):
@@ -53,6 +54,7 @@ def test_a_claude_card_names_its_organization_with_no_other_account_to_compare(t
     ({"display_name": "Work", "custom_label": "Work"}, ["Work"]),
     ({"display_name": "Work"}, ["Work"]),                        # an older server sends no custom_label
     ({"display_name": EMAIL}, []),
+    ({"custom_label": EMAIL.upper()}, []),
 ])
 def test_the_title_stays_the_email_and_only_a_typed_label_shows(tmp_path, fields, label):
     html = _card(tmp_path, **fields)
@@ -93,6 +95,7 @@ def test_a_window_with_no_reading_keeps_its_row(tmp_path):
     ({"available": 2, "next_expires_at": "2027-01-03T12:00:00+00:00"}, ["2 resets \u00b7 exp Jan 3"]),
     ({"available": 1, "next_expires_at": None}, ["1 reset"]),
     ({"available": 1, "next_expires_at": "garbage"}, ["1 reset"]),
+    ({"available": 2, "next_expires_at": "2026-11-26T14:59:59+00:00"}, []),  # a second before the page clock
     ({"available": 0, "next_expires_at": None}, []),
     ({"available": None, "next_expires_at": None}, []),
     (None, []),

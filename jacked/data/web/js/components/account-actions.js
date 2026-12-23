@@ -442,16 +442,16 @@ function bindAccountEvents() {
             e.stopPropagation();
             if (window.jackedState._accountActionInFlight) return;
             const id = btn.dataset.id;
-            const current = btn.dataset.label || '';
             const result = await Swal.fire({
                 title: 'Account Label',
                 input: 'text',
-                inputValue: current,
+                inputValue: btn.dataset.label || '',
                 inputPlaceholder: 'e.g., Work Max, Personal Pro',
                 showCancelButton: true,
                 confirmButtonText: 'Save',
                 cancelButtonText: 'Cancel',
                 inputAttributes: { maxlength: 50, autocomplete: 'off' },
+                returnFocus: false, didClose: () => focusAccountMenuButton(id),  // the save can rebuild the card before this
             });
             if (!result.isConfirmed) return;
             const value = (result.value || '').trim();
@@ -551,8 +551,7 @@ function bindAccountEvents() {
     // Expandable details toggle
     document.querySelectorAll('.btn-toggle-details').forEach(btn => {
         btn.addEventListener('click', () => {
-            const id = btn.dataset.id;
-            const details = document.querySelector(`.account-details[data-details-id="${id}"]`);
+            const details = document.querySelector(`.account-details[data-details-id="${btn.dataset.id}"]`);
             if (details) setAccountDetailsOpen(btn, details, details.classList.contains('hidden'));
         });
     });
@@ -618,6 +617,7 @@ function hideDeleteConfirm(accountId) {
     const container = document.querySelector(`.delete-confirm-container[data-id="${accountId}"]`);
     if (!container) return;
     if (container.dataset.timer) clearTimeout(Number(container.dataset.timer));
+    if (container.contains(document.activeElement)) focusAccountMenuButton(accountId);
     container.classList.add('hidden');
     container.innerHTML = '';
 }

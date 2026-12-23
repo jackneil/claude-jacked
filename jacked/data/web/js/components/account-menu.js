@@ -205,18 +205,19 @@ function closeAccountMenu(opts) {
 
 /**
  * Which way the menu opens: 'down', or 'up' when it does not fit below its
- * button in the viewport. When it fits on neither side it takes the side with
- * more room, so the page can still scroll to all of it.
+ * button in the viewport and the page above the button holds all of it. The
+ * page grows downward for a menu that sticks out, so it can scroll to that;
+ * nothing can scroll above the top of the page.
  * @param {{top: number, bottom: number}} trigger - The button's bounding rect.
  * @param {number} menuHeight - The height of the open menu (px).
  * @param {number} viewportHeight - The height of the viewport (px).
+ * @param {number} scrollY - How far the page is scrolled down (px).
  * @returns {'up'|'down'}
  */
-function accountMenuPlacement(trigger, menuHeight, viewportHeight) {
+function accountMenuPlacement(trigger, menuHeight, viewportHeight, scrollY) {
     const need = menuHeight + ACCOUNT_MENU_GAP;
-    const below = viewportHeight - trigger.bottom;
-    if (need <= below) return 'down';
-    return trigger.top > below ? 'up' : 'down';
+    if (need <= viewportHeight - trigger.bottom) return 'down';
+    return need <= trigger.top + scrollY ? 'up' : 'down';
 }
 
 /** Put the open menu on the side that has room. The menu must be visible: a hidden one has no height. */
@@ -224,7 +225,7 @@ function placeAccountMenu() {
     if (!_openAccountMenu) return;
     const { btn, menu } = _openAccountMenu;
     if (typeof btn.getBoundingClientRect !== 'function') return;
-    const side = accountMenuPlacement(btn.getBoundingClientRect(), menu.offsetHeight, window.innerHeight);
+    const side = accountMenuPlacement(btn.getBoundingClientRect(), menu.offsetHeight, window.innerHeight, window.scrollY || 0);
     menu.classList.toggle('opens-up', side === 'up');
 }
 
@@ -264,19 +265,61 @@ function openAccountMenuId() {
 // user is still reading. Returns true when a menu was opened.
 //
 // The account can legitimately be gone (deleted, filtered out, disabled between
-// renders): that is a no-op, never a throw. Buttons are matched by dataset
-// rather than an interpolated attribute selector so an exotic id can't build a
-// malformed selector.
+// renders): that is a no-op, never a throw.
 function openAccountMenuForId(id) {
-    if (id === null || id === undefined || id === '') return false;
-    const wanted = String(id);
-    const scope = document.getElementById('accounts-list') || document;
-    if (!scope || typeof scope.querySelectorAll !== 'function') return false;
-    const buttons = Array.prototype.slice.call(scope.querySelectorAll('.btn-account-menu'));
-    const btn = buttons.find(b => b && b.dataset && String(b.dataset.id) === wanted);
+    const btn = _accountMenuButton(id);
     if (!btn) return false;
     openAccountMenu(btn);
     return !!_openAccountMenu;
+}
+
+/**
+ * The menu button of an account on the CURRENT page, or null. Buttons are
+ * matched by dataset rather than an interpolated attribute selector so an
+ * exotic id can't build a malformed selector.
+ */
+function _accountMenuButton(id) {
+    if (id === null || id === undefined || id === '') return null;
+    const scope = document.getElementById('accounts-list') || document;
+    if (!scope || typeof scope.querySelectorAll !== 'function') return null;
+    const buttons = Array.prototype.slice.call(scope.querySelectorAll('.btn-account-menu'));
+    return buttons.find(b => b && b.dataset && String(b.dataset.id) === String(id)) || null;
+}
+
+/** Put the focus on the menu button of an account. False when it has no card on the page. */
+function focusAccountMenuButton(id) {
+    const btn = _accountMenuButton(id);
+    if (btn) btn.focus({ preventScroll: true });
+    return !!btn;
+}
+
+/**
+ * The account whose menu or delete question holds the focus, and the order of
+ * the cards, or null. A rebuild of the cards (accounts-gate.js) takes the
+ * focused element away, and the focus would fall to the top of the page.
+ */
+function savedAccountMenuFocus() {
+    const active = document.activeElement;
+    if (!active || typeof active.closest !== 'function') return null;
+    const held = active.closest('.account-menu-wrap, .delete-confirm-container');
+    const card = held && held.closest('[data-account-id]');
+    if (!card) return null;
+    const order = [...document.querySelectorAll('.btn-account-menu')].map((b) => String(b.dataset.id));
+    return { id: String(card.dataset.accountId), order };
+}
+
+/**
+ * Put the saved focus back after a rebuild: on the menu button of the same
+ * account. When that account is gone (deleted), on the next card, else on the
+ * one before it, else on Add Account.
+ */
+function restoreAccountMenuFocus(saved) {
+    if (!saved) return;
+    const at = saved.order.indexOf(saved.id);
+    const nearest = [saved.id, ...saved.order.slice(at + 1), ...saved.order.slice(0, Math.max(at, 0)).reverse()];
+    if (nearest.some((id) => focusAccountMenuButton(id))) return;
+    const add = document.getElementById('btn-add-account');
+    if (add) add.focus({ preventScroll: true });
 }
 
 function _accountMenuItems() {

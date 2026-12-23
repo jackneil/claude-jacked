@@ -10,25 +10,26 @@
  * The label that the user typed for this account, or ''. The server tells it
  * apart from the name that the provider's profile put in display_name
  * (custom_label, jacked/api/account_label.py). An older server sends no
- * custom_label: then the stored name, unless it is the email.
+ * custom_label: then the stored name, unless it is the email in any case.
  */
 function accountCustomLabel(acct) {
     const name = acct.custom_label === undefined ? acct.display_name : acct.custom_label;
     const label = String(name || '').trim();
-    return label === acct.email ? '' : label;
+    return label.toLowerCase() === String(acct.email || '').trim().toLowerCase() ? '' : label;
 }
 
 /**
  * The text of the organization tag, or '' when jacked knows no name. One
  * email can be a personal account and a team seat, so the tag is on every
  * Claude card. Anthropic names a personal organization "<email>'s
- * Organization": that says only "Personal".
+ * Organization": that says only "Personal". A name that is only the email
+ * again gets no tag: the email is the title.
  */
 function accountOrgTag(acct) {
     const name = String(acct.organization_name || '').trim();
-    if (!name || name === acct.organization_uuid) return '';
-    const personal = String(acct.email || '').trim().toLowerCase() + "'s organization";
-    return name.toLowerCase().replace('\u2019', "'") === personal ? 'Personal' : name;
+    const email = String(acct.email || '').trim().toLowerCase();
+    if (!name || name === acct.organization_uuid || name.toLowerCase() === email) return '';
+    return name.toLowerCase().replace('\u2019', "'") === email + "'s organization" ? 'Personal' : name;
 }
 
 /**

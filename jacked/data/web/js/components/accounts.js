@@ -218,18 +218,22 @@ function setAccountDetailsOpen(btn, details, open) {
 
 /**
  * The usage resets a Codex account can still spend: "2 resets \u00b7 exp Jan 3".
- * Only a count above zero shows; no reading and no resets show nothing.
+ * Only a count above zero shows; no reading and no resets show nothing. The
+ * server leaves out what has expired. When the first expiry passes on an open
+ * page (a time boundary), the count is no longer known: the chip goes until
+ * the next read of the accounts.
  * NOTE: the [data-reset-credits] slot is always there, so that
  * _patchResetCredits (usage-card-patch.js) can fill it on an open page.
  */
 function renderResetCredits(acct) {
     const credits = acct && acct.reset_credits;
     const count = credits ? credits.available : null;
+    const expires = credits && credits.next_expires_at ? new Date(credits.next_expires_at) : null;
+    const known = !!expires && Number.isFinite(expires.getTime());
+    if (known) noteTimeBoundary(expires.getTime());
     let chip = '';
-    if (Number.isInteger(count) && count > 0) {
+    if (Number.isInteger(count) && count > 0 && !(known && Date.now() >= expires.getTime())) {
         const text = `${count} reset${count === 1 ? '' : 's'}`;
-        const expires = credits.next_expires_at ? new Date(credits.next_expires_at) : null;
-        const known = !!expires && Number.isFinite(expires.getTime());
         const when = known ? ' \u00b7 exp ' + expires.toLocaleDateString([], { month: 'short', day: 'numeric' }) : '';
         const title = `${text} available for this account.` + (known
             ? ` The first one expires ${expires.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.` : '');

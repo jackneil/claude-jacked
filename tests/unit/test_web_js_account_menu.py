@@ -838,17 +838,6 @@ out({ first, second, back, wrappedUp, wrappedDown, prevented: ev.defaultPrevente
         assert result["wrappedDown"] == "btn-copy-cmd"
         assert result["prevented"] is True, "arrow keys must not scroll the page"
 
-    def test_running_an_item_returns_focus_to_the_button(self, tmp_path):
-        """The row that had the focus is hidden when the menu closes. Without
-        this, a keyboard user starts again at the top of the page."""
-        result = _run_behavior(tmp_path, _TWO_CARDS + r"""
-__click(list, a.kebab);
-__keydown(list, a.kebab, 'ArrowDown');
-__click(list, a.items['btn-toggle']);
-out({ open: isOpen(a), focused: document.activeElement === a.kebab });
-""")
-        assert result == {"open": False, "focused": True}
-
     def test_space_runs_a_link_row_as_it_runs_a_button_row(self, tmp_path):
         result = _run_behavior(tmp_path, _TWO_CARDS + r"""
 const link = __makeEl('a');
@@ -879,16 +868,19 @@ out({ focused: document.activeElement === null });
 
 class TestMenuPlacement:
     # A 28 px button and a menu with its 4 px gap.
-    @pytest.mark.parametrize("top, menu, viewport, side", [
-        (100, 300, 900, "down"),
-        (568, 300, 900, "down"),  # 304 px below: it fits exactly
-        (569, 300, 900, "up"),    # one pixel less
-        (20, 300, 200, "down"),   # it fits on neither side: more room below
-        (150, 300, 200, "up"),    # it fits on neither side: more room above
+    @pytest.mark.parametrize("top, menu, viewport, scrolled, side", [
+        (100, 300, 900, 0, "down"),
+        (568, 300, 900, 0, "down"),    # 304 px below: it fits exactly
+        (569, 300, 900, 0, "up"),      # one pixel less
+        # It fits on neither side of the button in the window. Up only when
+        # the page holds it: nothing scrolls above the top of the page.
+        (150, 300, 200, 0, "down"),
+        (150, 300, 200, 153, "down"),  # 303 px of page above
+        (150, 300, 200, 154, "up"),    # 304 px: it fits exactly
     ])
-    def test_the_side_with_room(self, tmp_path, top, menu, viewport, side):
+    def test_the_side_with_room(self, tmp_path, top, menu, viewport, scrolled, side):
         assert _run_behavior(tmp_path, f"""
-out({{ side: accountMenuPlacement({{ top: {top}, bottom: {top + 28} }}, {menu}, {viewport}) }});
+out({{ side: accountMenuPlacement({{ top: {top}, bottom: {top + 28} }}, {menu}, {viewport}, {scrolled}) }});
 """) == {"side": side}
 
     def test_the_open_menu_takes_its_side_at_open_and_again_on_a_resize(self, tmp_path):

@@ -8682,7 +8682,7 @@ def _usage_row(acct: dict, now, selected_ids: dict, in_use_id=None) -> dict:
         "worst_window_pct": worst[1] if worst else None,
         "worst_window": worst[0] if worst else None,
         "worst_window_resets_at": worst[2].isoformat() if worst and worst[2] else None,
-        "reset_credits": reset_credits_of_row(acct),
+        "reset_credits": reset_credits_of_row(acct, now.timestamp()),
         "selected": selected_id is not None and acct.get("id") == selected_id,
         "in_use": in_use_id is not None and acct.get("id") == in_use_id,
     }

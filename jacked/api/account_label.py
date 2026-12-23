@@ -64,17 +64,17 @@ def custom_label(row: Mapping) -> Optional[str]:
     >>> custom_label({**claude, "display_name": "Work"})
     'Work'
 
-    The email is the title of every card, so it is not a label. A provider
+    The email is the title of every card, so it is not a label, in any case. A provider
     other than Claude never writes the column, so its value is the user's:
 
-    >>> custom_label({**claude, "display_name": "a@x.com"}) is None, custom_label(claude) is None
-    (True, True)
+    >>> [custom_label({**claude, "display_name": n}) for n in ("a@x.com", "A@X.com", None)]
+    [None, None, None]
     >>> custom_label({"provider": "codex", "email": "a@x.com", "display_name": "Alex"})
     'Alex'
     """
     name = row.get("display_name")
     name = name.strip() if isinstance(name, str) else ""
-    if not name or name == row.get("email"):
+    if not name or name.casefold() == str(row.get("email") or "").strip().casefold():
         return None
     if is_claude(row) and name == _profile_name(row):
         return None

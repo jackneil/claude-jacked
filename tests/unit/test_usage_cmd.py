@@ -609,15 +609,18 @@ def test_codex_pro_row_reports_no_5h_window(tmp_path, monkeypatch):
 
 def test_codex_row_carries_its_reset_credits_and_nothing_else_of_them(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    raw = json.loads(_codex_pro_raw(1798977600))
+    now = int(datetime.now(timezone.utc).timestamp())
+    raw = json.loads(_codex_pro_raw(now + 86400))
+    # The cached reading is older than the first expiry: that reset is gone.
     raw["rateLimitResetCredits"] = {"availableCount": 2, "credits": [
-        {"id": "should-not-leak", "status": "available", "expiresAt": 1798977600},
+        {"id": "should-not-leak", "status": "available", "expiresAt": now - 60},
+        {"id": "should-not-leak", "status": "available", "expiresAt": now + 86400},
     ]}
     _seed_db(tmp_path, [{"email": "codex@test.com", "provider": "codex", "cached_usage_7d": 38.0,
                          "cached_usage_raw": json.dumps(raw)}])
     result, payload = _run_json()
     assert payload["accounts"][0]["reset_credits"] == {
-        "available": 2, "next_expires_at": "2027-01-03T12:00:00+00:00"}
+        "available": 1, "next_expires_at": datetime.fromtimestamp(now + 86400, timezone.utc).isoformat()}
     assert "should-not-leak" not in result.output
 
 

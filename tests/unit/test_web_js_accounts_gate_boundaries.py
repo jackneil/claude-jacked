@@ -107,6 +107,21 @@ out({ before, atWarning, warning, between, atExpiry: writes - atWarning - betwee
     assert result["clock"] is True, "the CC token needs auth from cc_expires_at on"
 
 
+def test_the_reset_chip_leaves_an_open_page_when_its_expiry_passes(tmp_path):
+    """No event comes at that time: without a boundary the page offers a
+    usage reset that is gone."""
+    result = _run(tmp_path, r"""
+accountRows = [account({ reset_credits: { available: 2, next_expires_at: iso(now + 10 * 60000) } })];
+await mount();
+const before = html.includes('class="reset-chip');
+await advance(9 * 60000);
+const early = writes;
+await advance(2 * 60000);              // the expiry passes
+out({ before, early, writes, after: html.includes('class="reset-chip') });
+""")
+    assert result == {"before": True, "early": 0, "writes": 1, "after": False}
+
+
 def test_midnight_changes_the_reset_text(tmp_path):
     # 23:50 local time on the start day.
     start = "(() => { const d = new Date(2026, 10, 26, 23, 50, 0, 0); return d.getTime(); })()"

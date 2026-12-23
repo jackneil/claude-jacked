@@ -28,8 +28,9 @@ class UsageBlock(BaseModel):
 class ResetCredits(BaseModel):
     """The usage resets a Codex account can still spend.
 
-    ``available`` is the provider's own count. ``next_expires_at`` is the
-    soonest expiry (ISO), or None when no credit has one. An account with no
+    ``available`` is the provider's own count, less the listed credits that
+    expired since that reading. ``next_expires_at`` is the soonest expiry
+    still to come (ISO), or None when no credit has one. An account with no
     reading has no object at all, never a count of 0
     (:mod:`jacked.codex.reset_credits`).
     """
