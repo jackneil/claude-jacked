@@ -19,9 +19,12 @@ mkdir -p "$(dirname "$DMG_OUT")"
 # The volume holds Jacked.app beside a shortcut to /Applications, so the app
 # can be dragged across. The self-updater reads Jacked.app at the volume root
 # (jacked/native_update/staging.py), so it stays there.
+SCRATCH=$(/usr/bin/mktemp -d)
+trap 'rm -rf "$SCRATCH"' EXIT
 build_dmg() {
-  local root
-  root=$(/usr/bin/mktemp -d)
+  local root="$SCRATCH/volume"
+  rm -rf "$root"
+  mkdir "$root"
   /usr/bin/ditto "$APP" "$root/Jacked.app"
   /bin/ln -s /Applications "$root/Applications"
   rm -f "$DMG_OUT"
@@ -46,9 +49,12 @@ if [ -z "${KIT_SIGN_IDENTITY:-}" ]; then
 fi
 : "${KIT_SIGN_IDENTITY:?KIT_SIGN_IDENTITY could not be resolved from $KIT_KEYCHAIN}"
 
-# Notary sign-in: an App Store Connect API key, or an Apple ID with an
-# app-specific password. Either works; the API key wins when both are set.
-if [ -n "${KIT_NOTARY_KEY:-}" ]; then
+# Notary sign-in, first one set wins: a notarytool keychain profile (a Mac
+# that signs by hand), an App Store Connect API key, or an Apple ID with an
+# app-specific password.
+if [ -n "${KIT_NOTARY_PROFILE:-}" ]; then
+  NOTARY_AUTH=(--keychain-profile "$KIT_NOTARY_PROFILE")
+elif [ -n "${KIT_NOTARY_KEY:-}" ]; then
   : "${KIT_NOTARY_KEY_ID:?KIT_NOTARY_KEY_ID required with KIT_NOTARY_KEY}"
   : "${KIT_NOTARY_ISSUER:?KIT_NOTARY_ISSUER required with KIT_NOTARY_KEY}"
   NOTARY_AUTH=(--key "$KIT_NOTARY_KEY" --key-id "$KIT_NOTARY_KEY_ID" --issuer "$KIT_NOTARY_ISSUER")
@@ -57,7 +63,7 @@ elif [ -n "${KIT_APPLE_ID:-}" ]; then
   : "${KIT_APPLE_TEAM_ID:?KIT_APPLE_TEAM_ID required with KIT_APPLE_ID}"
   NOTARY_AUTH=(--apple-id "$KIT_APPLE_ID" --password "$KIT_APPLE_PASSWORD" --team-id "$KIT_APPLE_TEAM_ID")
 else
-  echo "Notarization needs KIT_NOTARY_KEY (+ _KEY_ID, _ISSUER) or KIT_APPLE_ID (+ KIT_APPLE_PASSWORD, KIT_APPLE_TEAM_ID)." >&2
+  echo "Notarization needs KIT_NOTARY_PROFILE, or KIT_NOTARY_KEY (+ _KEY_ID, _ISSUER), or KIT_APPLE_ID (+ KIT_APPLE_PASSWORD, KIT_APPLE_TEAM_ID)." >&2
   exit 1
 fi
 
@@ -100,11 +106,10 @@ build_dmg
 
 # notarytool can exit 0 on a rejected submission, so read the status, and
 # print Apple's log on anything but Accepted.
-NOTARY_RESULT=$(/usr/bin/mktemp)
+NOTARY_RESULT="$SCRATCH/notary.plist"
 /usr/bin/xcrun notarytool submit "$DMG_OUT" "${NOTARY_AUTH[@]}" --wait --output-format plist > "$NOTARY_RESULT" || true
 NOTARY_ID=$(/usr/libexec/PlistBuddy -c "Print :id" "$NOTARY_RESULT" 2>/dev/null || true)
 NOTARY_STATUS=$(/usr/libexec/PlistBuddy -c "Print :status" "$NOTARY_RESULT" 2>/dev/null || true)
-rm -f "$NOTARY_RESULT"
 if [ "$NOTARY_STATUS" != "Accepted" ]; then
   echo "Notarization did not pass (status: ${NOTARY_STATUS:-no answer})." >&2
   if [ -n "$NOTARY_ID" ]; then

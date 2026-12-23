@@ -1,0 +1,53 @@
+name: Verify a published macOS DMG
+
+# Installs the macOS DMG of a published release on a clean runner that holds
+# no signing material: layout, drag-install, launch, Gatekeeper, the notary
+# ticket and the updater's own acceptance check. Run it after a DMG was signed
+# by hand and uploaded again.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag whose DMG to verify (e.g. v0.123.0)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  verify:
+    name: Install and verify the published DMG
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+          disable-sudo: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the DMG and check it against the release checksums
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9A-Za-z._+-]+$'
+          BASE="https://github.com/jackneil/claude-jacked/releases/download/$RELEASE_TAG"
+          mkdir -p "$RUNNER_TEMP/dmg"
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/dmg/Jacked-macos-arm64.dmg" "$BASE/Jacked-macos-arm64.dmg"
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "$RUNNER_TEMP/dmg/SHA256SUMS.txt" "$BASE/SHA256SUMS.txt"
+          EXPECTED=$(awk '$2 == "Jacked-macos-arm64.dmg" {print $1}' "$RUNNER_TEMP/dmg/SHA256SUMS.txt")
+          ACTUAL=$(shasum -a 256 "$RUNNER_TEMP/dmg/Jacked-macos-arm64.dmg" | awk '{print $1}')
+          [ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ] || { echo "The DMG does not match SHA256SUMS.txt" >&2; exit 1; }
+
+      - name: Mount, drag-install, launch and verify the signed DMG
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="${RELEASE_TAG#v}"
+          bash packaging/macos/check_dmg.sh "$RUNNER_TEMP/dmg/Jacked-macos-arm64.dmg" "$VERSION" --signed

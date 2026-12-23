@@ -2,19 +2,18 @@
 set -euo pipefail
 
 # Run ONCE on the Mac that holds the Developer ID certificate. It stores the
-# signing material as GitHub Actions secrets so every release ships a signed
-# and notarized Jacked DMG. Nothing secret is printed or written to disk.
+# signing material as GitHub Actions secrets of the `release` environment, so
+# every release ships a signed and notarized Jacked DMG. Nothing secret is
+# printed or written to disk.
 #
 #   1. Keychain Access > My Certificates > "Developer ID Application: ..."
 #      > right-click > Export > save as a .p12 with a password.
 #   2. bash packaging/macos/setup_signing_secrets.sh ~/Desktop/DeveloperID.p12
 #   3. Delete the .p12.
 #
-# Add --kids to store the same certificate for the Jacked Kids repository.
+# Until then, a release is signed by hand with sign_release_local.sh.
 P12=${1:?path to the exported Developer ID .p12}
-KIDS=${2:-}
 REPO=jackneil/claude-jacked
-KIDS_REPO=jackneil/claude-jacked-kids
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd -P)
 TEAM_ID=$(/usr/bin/sed -n 's/^MAC_TEAM_ID = "\(.*\)"$/\1/p' "$SCRIPT_DIR/../../jacked/native_update/__init__.py")
 : "${TEAM_ID:?could not read MAC_TEAM_ID}"
@@ -24,8 +23,8 @@ command -v gh >/dev/null || { echo "Install the GitHub CLI first: brew install g
 gh auth status >/dev/null || { echo "Sign in first: gh auth login" >&2; exit 1; }
 
 read -r -s -p "Password of the .p12: " P12_PASS; echo
-export P12_PASS
-SUBJECT=$(/usr/bin/openssl pkcs12 -in "$P12" -nokeys -clcerts -passin env:P12_PASS 2>/dev/null \
+# The password reaches openssl through its environment only, and no later child.
+SUBJECT=$(P12_PASS="$P12_PASS" /usr/bin/openssl pkcs12 -in "$P12" -nokeys -clcerts -passin env:P12_PASS 2>/dev/null \
   | /usr/bin/openssl x509 -noout -subject 2>/dev/null || true)
 case "$SUBJECT" in
   *"Developer ID Application"*"$TEAM_ID"*) ;;
@@ -51,32 +50,23 @@ fi
   echo "Apple refused that notary sign-in. Nothing was stored." >&2; exit 1;
 }
 
-put() { printf '%s' "$3" | gh secret set "$2" -R "$1" ${4:+--env "$4"}; }
-P12_B64=$(/usr/bin/base64 -i "$P12")
+put() { printf '%s' "$2" | gh secret set "$1" -R "$REPO" --env release; }
+# The release prefers an API key when one is stored, so the other sign-in must
+# not stay behind: a revoked key would keep winning.
+drop() { gh secret delete "$1" -R "$REPO" --env release >/dev/null 2>&1 || true; }
 
-put "$REPO" MAC_CERT_P12 "$P12_B64" release
-put "$REPO" MAC_CERT_PASS "$P12_PASS" release
+put MAC_CERT_P12 "$(/usr/bin/base64 -i "$P12")"
+put MAC_CERT_PASS "$P12_PASS"
 if [ -n "$P8" ]; then
-  put "$REPO" APPLE_NOTARY_KEY "$(/bin/cat "$P8")" release
-  put "$REPO" APPLE_NOTARY_KEY_ID "$KEY_ID" release
-  put "$REPO" APPLE_NOTARY_ISSUER "$ISSUER" release
+  put APPLE_NOTARY_KEY "$(/bin/cat "$P8")"
+  put APPLE_NOTARY_KEY_ID "$KEY_ID"
+  put APPLE_NOTARY_ISSUER "$ISSUER"
+  drop APPLE_ID; drop APPLE_APP_SPECIFIC_PASSWORD; drop APPLE_TEAM_ID
 else
-  put "$REPO" APPLE_ID "$APPLE_ID" release
-  put "$REPO" APPLE_APP_SPECIFIC_PASSWORD "$APPLE_PASS" release
-  put "$REPO" APPLE_TEAM_ID "$TEAM_ID" release
+  put APPLE_ID "$APPLE_ID"
+  put APPLE_APP_SPECIFIC_PASSWORD "$APPLE_PASS"
+  put APPLE_TEAM_ID "$TEAM_ID"
+  drop APPLE_NOTARY_KEY; drop APPLE_NOTARY_KEY_ID; drop APPLE_NOTARY_ISSUER
 fi
 gh variable set MAC_SIGNING --body true -R "$REPO"
 echo "Stored for $REPO. The next release ships a signed and notarized DMG."
-
-if [ "$KIDS" = "--kids" ]; then
-  if [ -n "$P8" ]; then
-    echo "Jacked Kids signs with an Apple ID. Run again and leave the API key empty to store it." >&2
-    exit 1
-  fi
-  put "$KIDS_REPO" MAC_CSC_LINK "$P12_B64"
-  put "$KIDS_REPO" MAC_CSC_KEY_PASSWORD "$P12_PASS"
-  put "$KIDS_REPO" APPLE_ID "$APPLE_ID"
-  put "$KIDS_REPO" APPLE_APP_SPECIFIC_PASSWORD "$APPLE_PASS"
-  put "$KIDS_REPO" APPLE_TEAM_ID "$TEAM_ID"
-  echo "Stored for $KIDS_REPO."
-fi

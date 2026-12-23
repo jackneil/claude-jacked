@@ -210,6 +210,7 @@ jobs:
           STAGE_DIR: ${{ runner.temp }}/mac-stage
           OUT_DIR: ${{ runner.temp }}/mac-out
         run: |
+          umask 077
           KEYCHAIN="$RUNNER_TEMP/jacked-sign.keychain-db"
           KC_PASS=$(openssl rand -hex 24)
           P12_FILE="$RUNNER_TEMP/cert.p12"
@@ -258,6 +259,10 @@ jobs:
           STAGE_DIR: ${{ runner.temp }}/mac-stage
           OUT_DIR: ${{ runner.temp }}/mac-out
         run: |
+          # An install of a hand-signed build refuses an unsigned update, so
+          # this DMG must be signed on a Mac (packaging/macos/sign_release_local.sh)
+          # and uploaded again before those installs can update.
+          echo "::warning title=Unsigned macOS DMG::MAC_SIGNING is off. This release ships an ad-hoc signed DMG. Sign it with packaging/macos/sign_release_local.sh and upload it again."
           bash packaging/macos/sign_macos.sh --adhoc "$STAGE_DIR" "$OUT_DIR/Jacked-macos-arm64.dmg"
 
       - name: Upload macOS release DMG
@@ -371,6 +376,11 @@ jobs:
           cp "$RUNNER_TEMP/dl/linux-installer/install.sh" "$OUT/install.sh"
           chmod 755 "$OUT/install.sh"
           python packaging/sums.py "$OUT"
+          # The run's own record of what it built. A person who signs the DMG
+          # by hand checks the download against this log, not against a file
+          # that sits beside the download.
+          echo "SHA256SUMS of this run:"
+          cat "$OUT/SHA256SUMS.txt"
 
       - name: Upload assets to GitHub Release
         if: ${{ !inputs.dry_run }}
@@ -382,4 +392,8 @@ jobs:
             ""|*..*|*/*|*\\*) echo "Invalid release tag: $RELEASE_TAG" >&2; exit 1 ;;
           esac
           printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9A-Za-z._+-]+$'
+          # A manual run builds the ref it was started on. Refuse to put that
+          # build under a tag of another version.
+          BUILT=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' jacked/__init__.py)
+          [ "v$BUILT" = "$RELEASE_TAG" ] || { echo "Built v$BUILT, refusing to upload it to $RELEASE_TAG" >&2; exit 1; }
           gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/release-assets/"* --clobber

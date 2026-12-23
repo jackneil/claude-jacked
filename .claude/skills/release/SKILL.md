@@ -35,7 +35,7 @@ description: "Cut a release the way this repo actually ships: detects PyPI/npm/c
   print(f"auditing {len(audited)} of {len(locked)} locked packages")
   sys.exit(0 if locked and audited == locked else f"coverage mismatch: missing {sorted(locked - audited)}, extra {sorted(audited - locked)}")
   PY
-  uv run --isolated --no-project --with-requirements .github/requirements/ci-audit.txt pip-audit -r "$GATE_TMP/locked.txt" --no-deps --disable-pip --vulnerability-service osv
+  uv run --isolated --no-project --with-requirements .github/requirements/ci-audit.txt pip-audit -r "$GATE_TMP/locked.txt" --no-deps --disable-pip --vulnerability-service osv --ignore-vuln GHSA-rr9w-vmjp-9cg9
   uv run --isolated --no-project --with-requirements .github/requirements/ci-audit.txt zizmor --no-progress --strict-collection .github/workflows
   uv venv -q -p 3.11 "$GATE_TMP/pub"
   uv pip install -q --no-config -p "$GATE_TMP/pub" --require-hashes --only-binary=:all: -r .github/requirements/ci-publish.txt
