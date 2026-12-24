@@ -1,8 +1,9 @@
 """The compact account card: two text rows, then the bars of the windows the plan has.
 
 Row 1 says who the account is (the email, the organization, a typed label) and
-holds its tokens and actions. Row 2 holds the subscription, the Codex usage
-resets, the usage age and "Details". The node harness is
+holds its tokens and actions, with the refresh button beside the menu, so it is in
+the same place on every card. Row 2 holds the subscription, the Codex usage resets,
+the usage age and "Details". The node harness is
 tests/_accounts_gate_harness.py, which loads the real scripts. Skipped when
 node is not on PATH.
 """
@@ -14,6 +15,7 @@ import shutil
 import pytest
 
 from tests._accounts_gate_harness import _run
+from tests.unit.test_web_js_account_menu import WEB
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -70,11 +72,20 @@ def test_the_two_rows_hold_their_parts_in_order(tmp_path):
                  reset_credits={"available": 1, "next_expires_at": None})
     parts = ["btn-priority-up", "account-head", "provider-badge", "status-dot", "account-email", "account-org",
              "account-secondary", "badge badge-", 'pill-label">Usage<', 'pill-label">CC<', "Extra Usage", "account-actions",
-             "btn-account-menu", 'class="account-plan"', "data-plan-label", "reset-chip", "data-cache-age",
-             "btn-refresh-single", "btn-toggle-details", "account-error", "data-auth-for", "data-usage-container",
+             "btn-refresh-single", "btn-account-menu", 'class="account-plan"', "data-plan-label", "reset-chip",
+             "data-cache-age", "btn-toggle-details", "account-error", "data-auth-for", "data-usage-container",
              'class="account-details']
     places = [html.index(part) for part in parts]
     assert places == sorted(places), list(zip(parts, places))
+
+
+def test_the_refresh_status_takes_no_room_in_the_card():
+    """In the flow, it pushed the card and all the cards below it down 27 px at
+    each click, so the refresh buttons moved away from the pointer."""
+    css = (WEB / "css" / "style.css").read_text(encoding="utf-8")
+    rule = re.search(r"^\.usage-status-overlay \{(.*?)\}", css, re.S | re.M).group(1)
+    assert "position: absolute;" in rule
+    assert re.search(r"^\.provider-card \{[^}]*position: relative;", css, re.M), "the card is what it is placed against"
 
 
 def test_a_window_that_the_plan_does_not_have_draws_no_row(tmp_path):

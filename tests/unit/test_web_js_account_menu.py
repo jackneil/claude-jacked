@@ -356,7 +356,7 @@ out([before, numbers()]);
         header = html[:html.index('<div class="account-menu-wrap')]
         assert "btn-edit-label" not in header, "Rename lives in the menu now"
         # Everything else in the header survives untouched
-        assert "btn-refresh-single" in html, "the refresh button is in row 2, after the menu"
+        assert "btn-refresh-single" in header, "the refresh button is beside the menu"
         assert 'data-stub="pills"' in header, "token pills"
         assert 'data-stub="badge">claude' in header, "provider badge"
         assert '<span class="status-dot' in header
