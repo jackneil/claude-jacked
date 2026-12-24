@@ -6,6 +6,9 @@ stdin and prints one ANSI-colored line:
 
   Fable 5 [xhigh] | ctx 63% (633k/1.0M) | 5h 7%->14:00 | 7d 88%↑->Sat 02:37 | Fable 96%->Sat 10:59 | [swap paused] | me@co.com
 
+The second number after "ctx" is the auto-compact window: the size near which
+Claude Code compacts, not the model's full size (jacked.statusline_window).
+
 The "↑" after a window's percent is the pace arrow: that window burns faster
 than its clock runs and will reach 100% before it resets
 (jacked.statusline_hints.pace_arrow). The muted "[swap paused]" tag shows
@@ -27,6 +30,9 @@ mode this design avoids).
 Data sources:
 - stdin (Claude Code): model, effort, context window, and the ONLY two
   rate-limit windows the payload carries -- five_hour and seven_day.
+- CLAUDE_CODE_AUTO_COMPACT_WINDOW and the user, project and local settings
+  files, READ-ONLY: the auto-compact window chosen for this model, shown only
+  when the payload's own percent confirms it (jacked.statusline_window).
 - ${CLAUDE_CONFIG_DIR:-~/.claude}/jacked-resolver-snapshot.json: an atomic,
   secret-free account observation published by jacked's canonical resolver.
 - ~/.claude/jacked.db, READ-ONLY: jacked's cache of the Anthropic usage
@@ -78,10 +84,10 @@ from jacked.statusline_common import (
     SEP,
     YELLOW,
     _fmt_reset,
-    _fmt_tokens,
+    _fmt_tokens as _fmt_tokens,
     _pct_color,
     _round_pct,
-    _sum_usage,
+    _sum_usage as _sum_usage,
 )
 from jacked.statusline_hints import (
     SWAP_PAUSED,
@@ -90,6 +96,7 @@ from jacked.statusline_hints import (
     usage_source_signature,
 )
 from jacked.statusline_transcript import _cost_segment, _served_segment
+from jacked.statusline_window import context_segment
 
 _USAGE_CACHE_VERSION = 2
 _WINDOW_SECONDS = {"five_hour": 5 * 3600, "seven_day": 7 * 86400}
@@ -384,20 +391,9 @@ def render(payload, home: "str | None" = None, now: "float | None" = None) -> st
             seg += f" {MAGENTA}[fast]{RESET}"
         segments.append(seg)
 
-    ctx = payload.get("context_window") or {}
-    if isinstance(ctx, dict):
-        pct = _round_pct(ctx.get("used_percentage"))
-        if pct is not None:
-            seg = f"ctx {_pct_color(pct)}{pct}%{RESET}"
-            used = _sum_usage(ctx.get("current_usage"))
-            size = ctx.get("context_window_size")
-            if (
-                used is not None
-                and isinstance(size, (int, float))
-                and not isinstance(size, bool)
-            ):
-                seg += f" ({_fmt_tokens(used)}/{_fmt_tokens(int(size))})"
-            segments.append(seg)
+    context = context_segment(payload, home)
+    if context:
+        segments.append(context)
 
     limits = payload.get("rate_limits") or {}
     if isinstance(limits, dict):

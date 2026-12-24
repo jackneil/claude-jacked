@@ -109,7 +109,7 @@ def test_the_account_card_checks_provider_support_for_bars_and_refresh():
     src = ACCOUNTS_JS.read_text(encoding="utf-8")
     assert "|| providerHasUsage(acct);" in src
     assert ": renderNoUsageNote(acct);" in src
-    refresh = src.split("${hasUsage ? `", 1)[1].split("` : ''}", 1)[0]
-    assert "${cacheAgeHtml}" in refresh and "btn-refresh-single" in refresh
+    assert "${hasUsage ? renderRefreshButton(acct) : ''}" in src
+    assert "${hasUsage ? renderCacheAge(acct.usage_cached_at, acct.id) : ''}" in src
     patch = CARD_PATCH_JS.read_text(encoding="utf-8")
     assert "if (usageContainer && !noUsage &&" in patch

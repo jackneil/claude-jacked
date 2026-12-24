@@ -264,10 +264,21 @@ function renderCardWindowBar(acct, windowKey) {
 }
 
 /**
- * The right side of row 1: the one action people take often (Use Account), and
- * everything else behind the kebab (renderAccountMenu, account-menu.js).
+ * The refresh button of a card. It stands beside the menu, at the right end of
+ * row 1, because nothing before it there changes its place: people click it on
+ * one card after another.
  */
-function renderActionButtons(acct) {
+function renderRefreshButton(acct) {
+    return `<button class="btn-refresh-single relative p-1.5 rounded text-slate-400 hover:text-slate-200 hover:bg-slate-700 transition-colors" data-id="${acct.id}" title="Refresh usage" aria-label="Refresh usage">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            </button>`;
+}
+
+/**
+ * The right side of row 1: the actions people take often (Use Account and
+ * refresh), and everything else behind the kebab (renderAccountMenu, account-menu.js).
+ */
+function renderActionButtons(acct, hasUsage) {
     const claude = (acct.provider || 'claude') === 'claude';
     const active = claude ? window.jackedState.activeCredentialAccountId === acct.id : acct.is_active_account;
     let setActiveHtml = '';
@@ -291,6 +302,7 @@ function renderActionButtons(acct) {
     return `
         <div class="account-actions flex items-center gap-2 shrink-0">
             ${setActiveHtml}
+            ${hasUsage ? renderRefreshButton(acct) : ''}
             ${renderAccountMenu(acct)}
         </div>
     `;
@@ -313,25 +325,20 @@ function renderPriorityButtons(acct, idx, total) {
     `;
 }
 
-/** Row 2: the subscription, the Codex resets, the usage age with its refresh button, and "Details". */
+/** Row 2: the subscription, the Codex resets, the usage age, and "Details". */
 function renderAccountPlanRow(acct, hasUsage) {
-    const cacheAgeHtml = hasUsage ? renderCacheAge(acct.usage_cached_at, acct.id) : '';
     return `
         <div class="account-plan">
             ${renderPlanLabel(acct)}
             ${renderResetCredits(acct)}
-            ${hasUsage ? `<div class="account-refresh">
-                ${cacheAgeHtml}
-                <button class="btn-refresh-single text-slate-500 hover:text-slate-300 transition-colors p-1.5 -m-1 rounded relative" data-id="${acct.id}" title="Refresh usage" aria-label="Refresh usage">
-                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
-                </button></div>` : ''}
+            ${hasUsage ? renderCacheAge(acct.usage_cached_at, acct.id) : ''}
             ${renderDetailsToggle(acct)}
         </div>`;
 }
 
 /**
- * Render a single account card: row 1 (who it is, its tokens, Use Account and
- * the menu), row 2 (the subscription and the usage age), then the usage bars.
+ * Render a single account card: row 1 (who it is, its tokens, Use Account,
+ * refresh and the menu), row 2 (the subscription and the usage age), then the usage bars.
  */
 function renderAccountCard(acct, idx, total, peers = []) {
     const provider = acct.provider || 'claude';
@@ -350,7 +357,7 @@ function renderAccountCard(acct, idx, total, peers = []) {
                 <div class="account-body flex-1 min-w-0">
                     <div class="account-head">
                         ${renderAccountIdentity(acct, peers)}
-                        ${renderActionButtons(acct)}
+                        ${renderActionButtons(acct, hasUsage)}
                     </div>
                     ${renderAccountPlanRow(acct, hasUsage)}
                     ${showError ? `<div class="account-error text-xs text-red-400">${escapeHtml(acct.last_error)}</div>` : ''}
