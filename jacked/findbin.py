@@ -46,10 +46,13 @@ from pathlib import Path
 
 from jacked._findbin_paths import (
     build_cli_env as _build_cli_env,
+    candidate_dirs,
     candidate_paths,
     cli_exec_argv as cli_exec_argv,
+    target_filenames,
 )
 from jacked.findbin_acl import _acl_or
+from jacked.winlinks import follow_links, is_blocked
 
 logger = logging.getLogger(__name__)
 
@@ -442,6 +445,26 @@ def fallback_candidates(name: str, *, home: str | None = None) -> list[str]:
     )
 
 
+def _behind_a_blocked_link(name: str, home: str | None) -> str | None:
+    """``name`` in a folder that Windows refuses to open for this process (``jacked.winlinks``).
+
+    The last step of :func:`find_bin`, so it never changes what a normal search
+    gives. A CLI's own updater replaces the real folder: run it, never store it.
+    """
+    cleaned_home = _clean_dir(home if home is not None else _home_dir(), "the home directory")
+    fallbacks = candidate_dirs(name, cleaned_home, home_explicit=home is not None, platform=sys.platform)
+    for directory in [*_path_dirs(), *fallbacks]:
+        if not os.path.isabs(directory) or not is_blocked(directory):
+            continue
+        real = follow_links(directory)
+        for target in target_filenames(name, is_win=True) if real else ():
+            path = os.path.join(real, target)
+            if os.path.isfile(path):
+                logger.info("find_bin: reached %s behind a folder link that Windows blocks for this process", name)
+                return path
+    return None
+
+
 def build_cli_env(binary: str, base_env=None, *, is_win: bool | None = None) -> dict[str, str]:
     """Return a copy of ``base_env`` with ``binary``'s directory (and trusted ``node``) on PATH."""
     return _build_cli_env(
@@ -474,4 +497,4 @@ def find_bin(name: str, *, home: str | None = None) -> str | None:
             )
             continue
         return path
-    return None
+    return _behind_a_blocked_link(name, home) if sys.platform == "win32" else None

@@ -8911,7 +8911,7 @@ def codex_list_cmd():
 def codex_use_cmd(account_id):
     """Make ACCOUNT_ID the active Codex account (swaps ~/.codex/auth.json).
 
-    Restart Codex afterwards — it caches auth at startup.
+    Restart Codex afterwards. Do not sign out of Codex: that kills the saved login.
 
     >>> # CLI command: jacked codex use <id>
     """
@@ -8926,7 +8926,7 @@ def codex_use_cmd(account_id):
         db.close()
     console.print(
         f"Active Codex account → [bold]{account_id}[/bold]. "
-        "Restart Codex (CLI/app/IDE) to pick it up. Codex caches auth at startup."
+        "Restart Codex (CLI/app/IDE) to pick it up. Never sign out of Codex to switch: that kills the saved login."
     )
 
 

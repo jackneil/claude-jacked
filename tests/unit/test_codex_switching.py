@@ -710,3 +710,57 @@ def test_launch_codex_on_windows_uses_subprocess_run_not_execvpe(tmp_path, db, m
     assert len(ran) == 1
     assert ran[0][0] == ["C:\\Windows\\System32\\cmd.exe", "/d", "/c", spaced_cmd, "--model", "o3"]
     assert ran[0][1]["CODEX_HOME"] == str(sw.codex_account_home(acct["id"], base))
+
+
+# --------------------------------------------------------------------------
+# A sign-out in Codex kills the saved copy of that login too
+# --------------------------------------------------------------------------
+
+def test_use_account_after_a_codex_sign_out_checks_the_signed_out_login(tmp_path, db, monkeypatch):
+    import asyncio
+
+    from jacked.api import antigravity_accounts, provider_accounts
+
+    base = tmp_path / ".codex"
+    monkeypatch.setenv("CODEX_HOME", str(base))
+    a = _active_codex(db, base)
+    b = db.create_account("b@x.com", "t", 9999999999, provider="codex", organization_uuid="acct-B")
+    _write(sw.codex_slot_auth_path(b["id"], base), _auth("acct-B", "b@x.com"))
+    (base / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
+    checked = []
+    monkeypatch.setattr(antigravity_accounts, "schedule_initial_usage_fetch",
+                        lambda app, _db, account_id: checked.append((app, account_id)))
+
+    def use(account):
+        response = asyncio.run(provider_accounts.switch(db, account, "app"))
+        return json.loads(response.body)["message"]
+
+    # Codex deleted auth.json on sign-out, so the switch has no live login to save.
+    assert "a@x.com" in use(b)
+    assert checked == [("app", a["id"])]
+    # An ordinary switch, with B live: nothing was signed out.
+    assert "a@x.com" not in use(a) and "b@x.com" not in use(b)
+    assert len(checked) == 1
+
+
+def test_swap_refuses_a_revoked_login_until_a_new_sign_in(tmp_path, db):
+    from jacked.codex.usage_rpc import REVOKED
+
+    base = tmp_path / ".codex"
+    _active_codex(db, base)
+    live = _auth("acct-A", "a@x.com")
+    _write(base / "auth.json", live)
+    b = db.create_account("b@x.com", "t", 9999999999, provider="codex", organization_uuid="acct-B")
+    slot = sw.codex_slot_auth_path(b["id"], base)
+    _write(slot, _auth("acct-B", "b@x.com"))
+    db.record_account_error(b["id"], REVOKED)
+    os.utime(slot, (1, 1))
+
+    with pytest.raises(CodexSwapError, match="Re-auth") as refused:
+        sw.swap_codex_account(db, b["id"], base=base)
+    assert refused.value.reason == "slot_revoked"
+    assert json.loads((base / "auth.json").read_text()) == live
+
+    # A new sign-in rewrites the slot. The old error is still on the row.
+    os.utime(slot, (9999999999, 9999999999))
+    assert sw.swap_codex_account(db, b["id"], base=base).ok

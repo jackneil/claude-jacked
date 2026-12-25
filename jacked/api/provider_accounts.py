@@ -275,7 +275,22 @@ def no_browser_reauth(account: dict) -> JSONResponse:
     return _error("NOT_OAUTH", "jacked cannot re-authenticate this account in a browser.")
 
 
-async def switch(db, account: dict) -> JSONResponse:
+def _codex_switch_message(db, signed_out_id: int | None) -> str:
+    """What to do after a Codex switch, and what not to do before the next one."""
+    if signed_out_id is None:
+        return (
+            "Switched the Codex account. Restart Codex (or its app or IDE) to pick it up. "
+            "Do not sign out of Codex to switch: that kills the saved login too."
+        )
+    row = db.get_account(signed_out_id) or {}
+    return (
+        "Switched the Codex account. Restart Codex to pick it up. Codex was signed out "
+        f"first, which can kill the saved login of {row.get('email') or 'the last account'}. "
+        "Checking it now: if its card says Re-auth, sign in again. Next time, only choose Use Account."
+    )
+
+
+async def switch(db, account: dict, app=None) -> JSONResponse:
     """Make a Codex or Grok ``account`` the live login of its CLI.
 
     The swap is SYNC and its file lock sleeps up to seconds. The Codex lock is
@@ -292,6 +307,11 @@ async def switch(db, account: dict) -> JSONResponse:
             result = await asyncio.to_thread(swap_codex_account, db, account_id)
         except CodexSwapError as exc:
             return _error("CODEX_SWAP_FAILED", exc.public_message)
+        if result.signed_out_id is not None:
+            from jacked.api import antigravity_accounts
+
+            # The read marks a revoked login on its card now, not at the next poll.
+            antigravity_accounts.schedule_initial_usage_fetch(app, db, result.signed_out_id)
         return JSONResponse(
             status_code=status.HTTP_200_OK,
             content={
@@ -299,10 +319,7 @@ async def switch(db, account: dict) -> JSONResponse:
                 "provider": CODEX,
                 "account_id": account_id,
                 "restart_required": result.restart_required,
-                "message": (
-                    "Switched the active Codex account. Restart Codex (or the "
-                    "Codex app/IDE) to pick it up. Codex caches auth at startup."
-                ),
+                "message": await asyncio.to_thread(_codex_switch_message, db, result.signed_out_id),
             },
         )
     if provider == GROK:

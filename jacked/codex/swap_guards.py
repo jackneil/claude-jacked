@@ -15,6 +15,7 @@ from typing import Mapping, Optional
 from jacked.public_errors import PublicError
 
 from .credentials import detect_codex_account, extract_identity
+from .usage_rpc import REVOKED
 
 
 class CodexSwapError(PublicError):
@@ -98,6 +99,30 @@ def validate_field_complete(data: Optional[dict]) -> None:
         raise CodexSwapError(
             "stored Codex auth.json has no credential", reason="slot_no_credential"
         )
+
+
+def refuse_revoked_slot(db, account_id: int, slot: Path) -> None:
+    """Refuse to make a login live that Codex already revoked, unless a new
+    sign-in replaced the saved file after the rejection."""
+    row = db.get_account(account_id) or {}
+    if row.get("last_error") != REVOKED:
+        return
+    rejected = parse_refresh(row.get("last_error_at"))
+    if rejected is None or slot.stat().st_mtime <= rejected.timestamp():
+        raise CodexSwapError(
+            "Codex revoked the saved login for this account. Choose Re-auth for it, then switch.",
+            reason="slot_revoked",
+        )
+
+
+def signed_out_account_id(db, live: Optional[Mapping]) -> Optional[int]:
+    """The account whose login a sign-out in Codex probably killed, or None.
+
+    A sign-out deletes the live ``auth.json`` and revokes its refresh token at
+    OpenAI. The saved copy in the slot holds that same token, so it dies too.
+    With no live login, the account that was active last is the one to check.
+    """
+    return None if live else db.get_active_account_id(provider="codex")
 
 
 def parse_refresh(ts: Optional[str]) -> Optional[datetime]:

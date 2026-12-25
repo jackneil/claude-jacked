@@ -21,6 +21,10 @@ AppSupportURL=https://github.com/jackneil/claude-jacked/issues
 DefaultDirName={localappdata}\Jacked
 DefaultGroupName=Jacked
 PrivilegesRequired=lowest
+; Inno 6.7 and later refuse junctions that a normal user made, for Setup and for
+; every process it starts. Jacked would keep that for good and lose Codex, which
+; installs behind such junctions. Setup runs as the same user, without elevation.
+RedirectionGuard=no
 DisableProgramGroupPage=yes
 ChangesEnvironment=yes
 ArchitecturesAllowed=x64compatible
