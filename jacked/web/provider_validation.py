@@ -55,7 +55,7 @@ def _validate_codex_account(account_id: int, db) -> dict:
         account_id,
         validation_status="invalid",
         last_validated_at=int(time.time()),
-        last_error="Codex account signed out. Run `codex login`.",
+        last_error="Codex account signed out. Choose Re-auth for this account.",
         last_error_at=datetime.now(timezone.utc).isoformat(),
     )
     return {"valid": False, "error": "Codex signed out"}

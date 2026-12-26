@@ -62,7 +62,7 @@ def nvm_node_bin_dirs(nvm_root: str, *, is_win: bool) -> list[str]:
     return [path for _, path in versioned]
 
 
-def _target_filenames(name: str, *, is_win: bool) -> list[str]:
+def target_filenames(name: str, *, is_win: bool) -> list[str]:
     if not is_win:
         return [name]
     _, ext = os.path.splitext(name)
@@ -175,17 +175,16 @@ def _common_home_dirs(stem: str, home: str) -> list[str]:
     return dirs
 
 
-def candidate_paths(
+def candidate_dirs(
     name: str,
     home: str | None = None,
     *,
     home_explicit: bool = False,
     platform: str = sys.platform,
 ) -> list[str]:
-    """Return existing candidate binary paths in priority order before trust checks."""
+    """The off-PATH install folders to search for ``name``, in priority order, present or not."""
     is_win = platform == "win32"
     stem = os.path.splitext(name)[0].lower()
-    targets = _target_filenames(name, is_win=is_win)
     dirs: list[str] = []
     for var in ("UV_TOOL_BIN_DIR", "XDG_BIN_HOME"):
         cleaned = _default_clean_dir(os.environ.get(var), var)
@@ -202,7 +201,20 @@ def candidate_paths(
     else:
         dirs.extend(_posix_dirs(stem, home, home_explicit=home_explicit, platform=platform))
 
-    unique_dirs = list(dict.fromkeys(os.path.normpath(d) for d in dirs if d))
+    return list(dict.fromkeys(os.path.normpath(d) for d in dirs if d))
+
+
+def candidate_paths(
+    name: str,
+    home: str | None = None,
+    *,
+    home_explicit: bool = False,
+    platform: str = sys.platform,
+) -> list[str]:
+    """Return existing candidate binary paths in priority order before trust checks."""
+    is_win = platform == "win32"
+    targets = target_filenames(name, is_win=is_win)
+    unique_dirs = candidate_dirs(name, home, home_explicit=home_explicit, platform=platform)
     raw_candidates = [os.path.join(d, target) for d in unique_dirs for target in targets]
     # On Windows, os.access(path, os.X_OK) can report False for valid launchers
     # under UAC or synced folders, so an existing file with an executable extension suffices.

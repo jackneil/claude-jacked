@@ -125,6 +125,7 @@ def test_build_bundle_version_and_split_rumps_requirement(tmp_path):
 def test_installer_iss_and_linux_install_sh_safety_invariants():
     iss = (PACKAGING_DIR / "windows" / "installer.iss").read_text(encoding="utf-8")
     assert "PrivilegesRequired=lowest" in iss
+    assert "RedirectionGuard=no" in iss  # else Jacked cannot follow Codex's own folder links
     assert "ChangesEnvironment=yes" in iss
     assert "{localappdata}\\Jacked" in iss
     assert "\u2014" not in iss

@@ -810,6 +810,15 @@ This outcome and status contract describes Claude accounts. The Codex branch of
 the same `use` route calls the separate guarded Codex swap implementation and
 reports that Codex must restart because it caches authentication at startup.
 
+A sign-out in Codex revokes the refresh token at OpenAI, and `codex login` signs
+out first. The saved copy in the account's slot holds the same token, so it dies
+too. The swap compares the account that was active last with the owner of the
+live login. When they differ, the result names that account, the route reads its
+usage at once, and the message says that its login is probably dead. The swap
+refuses an account whose last error is a revocation, unless the `last_refresh`
+of its saved login is later than that error. The time of the file is no proof,
+because each switch away writes the live login into its slot again.
+
 ## 9. Session truth and existing sessions
 
 Credential switching never bulk-relabels existing session rows.

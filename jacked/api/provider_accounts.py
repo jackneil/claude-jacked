@@ -28,9 +28,9 @@ _GROK_LOGIN_ON_HOST = (
     "Run `grok login` on the computer that runs jacked. Then add the Grok "
     "account again."
 )
-_CODEX_LOGIN_ON_HOST = (
-    "Run `codex login` on the computer that runs jacked. Then add the Codex "
-    "account again."
+_CODEX_SIGN_IN_ON_HOST = (
+    "To sign in to Codex, open the jacked dashboard on the computer that runs jacked. "
+    "Do not run `codex login` for this: it kills the login that Codex has now."
 )
 
 
@@ -97,7 +97,7 @@ async def _start_codex_login(db, account: dict, target_id: Optional[int], notify
     except LoginInProgressError as exc:
         return _error("CODEX_LOGIN_IN_PROGRESS", exc.public_message, status.HTTP_409_CONFLICT)
     except LoginStartError as exc:
-        return codex_login_required(f"{exc.public_message} {_CODEX_LOGIN_ON_HOST}")
+        return _error("CODEX_SIGN_IN_FAILED", exc.public_message)
 
 
 async def add_codex(
@@ -136,7 +136,7 @@ async def add_codex(
         }
 
     if remote:
-        return codex_login_required(_CODEX_LOGIN_ON_HOST)
+        return _error("CODEX_SIGN_IN_ON_HOST", _CODEX_SIGN_IN_ON_HOST)
     started = await _start_codex_login(
         db, pending_login_account(CODEX), None, notify, app=app
     )
@@ -149,7 +149,7 @@ async def add_codex(
 async def reauth_codex(db, account: dict, remote: bool, notify=None, app=None):
     """Open an isolated Codex device-auth sign-in for ``account``."""
     if remote:
-        return codex_login_required(_CODEX_LOGIN_ON_HOST)
+        return _error("CODEX_SIGN_IN_ON_HOST", _CODEX_SIGN_IN_ON_HOST)
     return await _start_codex_login(db, account, account["id"], notify, app=app)
 
 
@@ -275,7 +275,7 @@ def no_browser_reauth(account: dict) -> JSONResponse:
     return _error("NOT_OAUTH", "jacked cannot re-authenticate this account in a browser.")
 
 
-async def switch(db, account: dict) -> JSONResponse:
+async def switch(db, account: dict, app=None) -> JSONResponse:
     """Make a Codex or Grok ``account`` the live login of its CLI.
 
     The swap is SYNC and its file lock sleeps up to seconds. The Codex lock is
@@ -286,12 +286,18 @@ async def switch(db, account: dict) -> JSONResponse:
     account_id = account["id"]
     provider = provider_of(account)
     if provider == CODEX:
+        from jacked.codex.switch_message import switch_message
         from jacked.codex.switching import CodexSwapError, swap_codex_account
 
         try:
             result = await asyncio.to_thread(swap_codex_account, db, account_id)
         except CodexSwapError as exc:
             return _error("CODEX_SWAP_FAILED", exc.public_message)
+        if result.signed_out_id is not None:
+            from jacked.api import antigravity_accounts
+
+            # The read marks a revoked login on its card now, not at the next poll.
+            antigravity_accounts.schedule_initial_usage_fetch(app, db, result.signed_out_id)
         return JSONResponse(
             status_code=status.HTTP_200_OK,
             content={
@@ -299,10 +305,8 @@ async def switch(db, account: dict) -> JSONResponse:
                 "provider": CODEX,
                 "account_id": account_id,
                 "restart_required": result.restart_required,
-                "message": (
-                    "Switched the active Codex account. Restart Codex (or the "
-                    "Codex app/IDE) to pick it up. Codex caches auth at startup."
-                ),
+                "signed_out_account_id": result.signed_out_id,
+                "message": await asyncio.to_thread(switch_message, db, account_id, result.signed_out_id),
             },
         )
     if provider == GROK:

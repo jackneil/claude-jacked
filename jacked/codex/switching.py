@@ -20,9 +20,9 @@ clean clone of jacked's Claude swap. Two mechanisms, both file-based:
        with a different refresh token that is not provably newer
      - REFUSE a keyring store (or "auto" with no credential in auth.json):
        jacked switches only file-stored credentials
-     - every refusal runs before the first write, so a refused swap leaves
-       config.toml and every auth.json unchanged (the rules live in
-       ``swap_guards``)
+     - REFUSE a login that Codex revoked, until a new sign-in replaces it
+     - every refusal runs before the first write, so a refused swap changes
+       no file (the rules live in ``swap_guards``)
      - single-writer lock; a restart is required (stock Codex caches auth at
        startup)
 
@@ -55,8 +55,10 @@ from .credentials import codex_home, ensure_file_storage, extract_identity
 from .swap_guards import (
     UNREADABLE_ROOT_REFUSAL,
     CodexSwapError,
+    refuse_revoked_slot,
     refuse_stale_replay,
     refuse_unswitchable_store,
+    signed_out_account_id,
     slot_copy_allowed,
     slot_is_newer,
     validate_field_complete,
@@ -73,6 +75,7 @@ class CodexSwapResult:
     outgoing_id: Optional[int]
     restart_required: bool
     captured_outgoing: bool
+    signed_out_id: Optional[int] = None  # its saved login is probably dead: check it
 
 
 # ---------------------------------------------------------------------------
@@ -347,45 +350,40 @@ def swap_codex_account(
     """
     base = base or codex_home(env)
     try:
-        outgoing_id, captured = _swap_root(db, target_id, base, env, lock)
+        outgoing_id, captured, signed_out = _swap_root(db, target_id, base, env, lock)
     except CodexSwapError as exc:
         # Values-free: the account id and a reason code, never a token or email.
         logger.warning("Codex swap to account %s refused: %s", target_id, exc.reason)
         raise
 
     logger.info(
-        "Swapped active Codex account -> %s (outgoing=%s, captured=%s)",
-        target_id, outgoing_id, captured,
+        "Swapped active Codex account -> %s (outgoing=%s, captured=%s, signed_out=%s)",
+        target_id, outgoing_id, captured, signed_out,
     )
-    # Active account changed — wake the menu-bar pill's in-process watcher.
     from jacked import usage_events
-
-    usage_events.bump()
+    usage_events.bump()  # wake the menu-bar pill's in-process watcher
     return CodexSwapResult(
         ok=True,
         target_id=target_id,
         outgoing_id=outgoing_id,
         restart_required=True,
         captured_outgoing=captured,
+        signed_out_id=signed_out,
     )
 
 
 def _swap_root(
     db, target_id: int, base: Path, env: Optional[Mapping[str, str]], lock: bool
-) -> tuple[Optional[int], bool]:
+) -> tuple[Optional[int], bool, Optional[int]]:
     """Run every refusal check, then write the shared root.
 
-    Returns ``(outgoing_id, captured)``. The first write (config.toml) comes
-    after the last check: forcing file storage first rewrote the user's
-    config even for a swap that a later guard then refused.
+    Returns ``(outgoing_id, captured, signed_out_id)``. The first write
+    (config.toml) comes after the last check, so a refused swap changes nothing.
 
-    The store check runs twice. Before the lock, it refuses a keyring user
-    at once instead of after a lock wait. Inside the lock, right before the
-    first write, it catches a store that changed while the swap waited (up to
-    ~17 s): a concurrent ``codex login`` or a config.toml edit can switch to
-    "keyring", or remove the only file credential under "auto". Codex itself
-    does not take this lock, so the second check makes that window as small
-    as the check-to-write gap; it cannot close it completely.
+    The store check runs twice: before the lock, so a keyring user does not
+    wait ~17 s for a refusal, and right before the first write, because a
+    ``codex login`` or a config.toml edit can change the store meanwhile.
+    Codex does not take this lock, so the second check cannot close the gap.
     """
     refuse_unswitchable_store(base, env)
     lock_cm = _codex_swap_lock(base) if lock else contextlib.nullcontext(True)
@@ -399,6 +397,7 @@ def _swap_root(
         # A saved-login usage read can rotate the incoming slot while we wait.
         target_data = _read_json(codex_slot_auth_path(target_id, base))
         validate_field_complete(target_data)
+        refuse_revoked_slot(db, target_id, target_data)
         root_path = base / "auth.json"
         # Read the live root INSIDE the lock: a concurrent usage poll boots
         # `codex app-server` against the root and can rotate the refresh token,
@@ -422,6 +421,7 @@ def _swap_root(
             )
 
         verify_slot_owner(db, target_id, target_data, live)
+        signed_out = signed_out_account_id(db, outgoing_id)
         ensure_file_storage(base, env)
         # 1. CAPTURE the live root into the outgoing account's slot FIRST, so
         #    the tokens Codex rotated while it was active are not lost.
@@ -435,7 +435,7 @@ def _swap_root(
         # 2. Write the target field-complete into the shared root.
         _atomic_write_json(root_path, target_data)
         db.set_active_account_id(target_id, provider="codex")
-    return outgoing_id, captured
+    return outgoing_id, captured, signed_out
 
 
 # ---------------------------------------------------------------------------

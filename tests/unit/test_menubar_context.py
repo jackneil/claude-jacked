@@ -99,6 +99,17 @@ def test_menubar_summary_returns_enriched_context(client, db, monkeypatch):
     assert row2["needs_reauth"] is True
 
 
+def test_the_quick_controls_flag_a_codex_login_that_codex_revoked(client, db):
+    """The tray offered Use, with no re-auth badge, where the dashboard said invalid."""
+    from jacked.codex.usage_rpc import REVOKED
+
+    acct = db.create_account("c@x.com", "managed", 9999999999, provider="codex")
+    db.update_account(acct["id"], validation_status="valid")
+    db.record_account_error(acct["id"], REVOKED)
+    (row,) = client.get("/api/menubar-summary").json()["accounts"]
+    assert row["needs_reauth"] is True and row["validation_status"] == "invalid"
+
+
 @pytest.mark.parametrize(
     "headers, locked",
     [({}, False), ({"X-Forwarded-Host": "studio.example.ts.net"}, True)],

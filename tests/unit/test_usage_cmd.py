@@ -95,7 +95,7 @@ def _seed_db(home: Path, accounts: list[dict]) -> list[int]:
                     "cached_usage_5h", "cached_usage_7d",
                     "cached_5h_resets_at", "cached_7d_resets_at",
                     "usage_cached_at", "subscription_type",
-                    "validation_status", "is_active",
+                    "validation_status", "is_active", "last_error",
                     "rate_limit_tier", "cached_usage_raw", "profile_json",
                 }
             }
@@ -248,6 +248,8 @@ def test_usage_json_contract_and_no_secrets(tmp_path, monkeypatch):
 
 
 def test_invalid_account_excluded_from_summary(tmp_path, monkeypatch):
+    from jacked.codex.usage_rpc import REVOKED
+
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     now = datetime.now(timezone.utc)
     future_5h = (now + timedelta(hours=4)).isoformat()
@@ -256,6 +258,9 @@ def test_invalid_account_excluded_from_summary(tmp_path, monkeypatch):
         # Revoked account keeps stale 0% forever; it must not mask exhaustion.
         {"email": "dead@test.com", "validation_status": "invalid",
          "cached_usage_5h": 0.0, "cached_usage_7d": 0.0},
+        # Codex says it in last_error only: its status column stays "valid".
+        {"email": "revoked@test.com", "provider": "codex", "validation_status": "valid",
+         "last_error": REVOKED, "cached_usage_5h": 0.0, "cached_usage_7d": 0.0},
         {"email": "live@test.com", "validation_status": "valid",
          "cached_usage_5h": 97.0, "cached_usage_7d": 98.0,
          "cached_5h_resets_at": future_5h, "cached_7d_resets_at": future_7d},
@@ -267,8 +272,9 @@ def test_invalid_account_excluded_from_summary(tmp_path, monkeypatch):
     # Both live windows are constrained; the account is workable only once
     # the LATER one resets (at future_5h the 7d window is still at 98%).
     assert summary["pause_until"] == future_7d
-    # The invalid row still appears in accounts[] (visibility), just not summary.
-    assert {a["email"] for a in payload["accounts"]} == {"dead@test.com", "live@test.com"}
+    # The invalid rows still appear in accounts[] (visibility), just not summary.
+    assert {a["email"]: a["validation_status"] for a in payload["accounts"]} == {
+        "dead@test.com": "invalid", "revoked@test.com": "invalid", "live@test.com": "valid"}
 
 
 def test_stale_high_percent_is_headroom(tmp_path, monkeypatch):

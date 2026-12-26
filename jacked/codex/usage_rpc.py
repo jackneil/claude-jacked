@@ -90,8 +90,10 @@ async def drive(proc: asyncio.subprocess.Process, client_version: str, renew_sav
         return await request(2, "account/rateLimits/read")
     except _Unauthorized as denied:
         failure = denied.public_message
-        if renew_saved is None or not await asyncio.to_thread(renew_saved):
+        if renew_saved is None:
             raise
+        if not await asyncio.to_thread(renew_saved):
+            raise CodexUsageError(REAUTH) from None
     # Only Codex handles the single-use refresh credential. Keep the same
     # app-server, verified saved home, swap lock and original time budget.
     try:
@@ -99,7 +101,13 @@ async def drive(proc: asyncio.subprocess.Process, client_version: str, renew_sav
     except CodexUsageError as exc:
         if exc.public_message == REVOKED:
             raise
-        raise CodexUsageError(failure) from None
+        raise CodexUsageError(REAUTH) from None
+    # Codex leaves the account out only when OpenAI refused the refresh token for
+    # good. After a renewal that got no answer the account is still there, and the
+    # next read is denied again: that does not prove that the login is dead.
     if not renewed.get("account"):
         raise CodexUsageError(failure)
-    return await request(4, "account/rateLimits/read")
+    try:
+        return await request(4, "account/rateLimits/read")
+    except _Unauthorized:
+        raise CodexUsageError(REAUTH) from None

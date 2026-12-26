@@ -46,10 +46,13 @@ from pathlib import Path
 
 from jacked._findbin_paths import (
     build_cli_env as _build_cli_env,
+    candidate_dirs,
     candidate_paths,
     cli_exec_argv as cli_exec_argv,
+    target_filenames,
 )
 from jacked.findbin_acl import _acl_or
+from jacked.winlinks import find_behind_blocked_link
 
 logger = logging.getLogger(__name__)
 
@@ -442,6 +445,15 @@ def fallback_candidates(name: str, *, home: str | None = None) -> list[str]:
     )
 
 
+def _behind_a_blocked_link(name: str, home: str | None) -> str | None:
+    """The last step of :func:`find_bin`, on Windows only: see ``jacked.winlinks``."""
+    if sys.platform != "win32":
+        return None
+    cleaned_home = _clean_dir(home if home is not None else _home_dir(), "the home directory")
+    fallbacks = candidate_dirs(name, cleaned_home, home_explicit=home is not None, platform=sys.platform)
+    return find_behind_blocked_link(name, [*_path_dirs(), *fallbacks], target_filenames(name, is_win=True))
+
+
 def build_cli_env(binary: str, base_env=None, *, is_win: bool | None = None) -> dict[str, str]:
     """Return a copy of ``base_env`` with ``binary``'s directory (and trusted ``node``) on PATH."""
     return _build_cli_env(
@@ -458,6 +470,9 @@ def find_bin(name: str, *, home: str | None = None) -> str | None:
     ``name`` must be a bare command name; a path-shaped name returns None.
     ``home`` overrides the home directory used for the fallback locations
     (tests use it so they never look at the real user's home).
+
+    Run the answer; do not store it for a CLI that updates itself. Behind a link
+    that Windows blocks, it is the real file, and an update moves the link.
     """
     if not _is_bare_name(name):
         return None
@@ -474,4 +489,4 @@ def find_bin(name: str, *, home: str | None = None) -> str | None:
             )
             continue
         return path
-    return None
+    return _behind_a_blocked_link(name, home)
