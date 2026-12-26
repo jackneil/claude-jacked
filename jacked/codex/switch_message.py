@@ -25,8 +25,9 @@ def switch_message(db, target_id: int, signed_out_id: Optional[int]) -> str:
         )
     if signed_out_id == target_id:
         return (
-            "Switched, but Codex had signed out of this account, so its saved login is probably dead. "
-            "If Codex asks you to sign in, choose Re-auth for this account in the jacked dashboard."
+            "Switched the Codex account. Restart Codex to pick it up. Codex had signed out of this "
+            "account. If you did not use Re-auth after that, its saved login is probably dead: "
+            "choose Re-auth for it in the jacked dashboard."
         )
     row = db.get_account(signed_out_id) or {}
     plan = f" ({row['subscription_type']})" if row.get("subscription_type") else ""

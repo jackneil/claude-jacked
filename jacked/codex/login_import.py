@@ -49,8 +49,8 @@ _OUTCOME_MESSAGES = {
         "Start the sign-in again."
     ),
     "no_browser": (
-        "jacked could not open a browser for the Codex sign-in. Start the sign-in "
-        "again, open its link in any browser and enter the code."
+        "jacked could not open a browser for the Codex sign-in. In Settings, set Re-auth "
+        "browser to System default browser. Then start the sign-in again."
     ),
 }
 _STORE_FAILED = (

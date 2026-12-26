@@ -143,7 +143,7 @@ def _pacing_eligible(acct: dict) -> bool:
     known-dead login. Tests ``is_active`` for truthiness itself — SQLite
     hands back ``0``, not ``False``, and ``_eligible``'s ``is not False``
     lets a disabled row through when ``--include-inactive`` routes one here.
-    ``validation_status == "invalid"`` accounts keep stale cached
+    Accounts with an "invalid" login (``usage_validation_status``) keep stale cached
     percentages forever (revocation does not touch ``is_active``), so
     counting them would report headroom that does not exist.
 
@@ -154,9 +154,11 @@ def _pacing_eligible(acct: dict) -> bool:
     >>> _pacing_eligible({"is_active": 1, "validation_status": "invalid"})
     False
     """
+    from jacked.web.provider_usage import usage_validation_status
+
     if not acct or not acct.get("is_active", 1):
         return False
-    return _eligible(acct) and acct.get("validation_status") != "invalid"
+    return _eligible(acct) and usage_validation_status(acct) != "invalid"
 
 
 def account_windows(

@@ -8644,6 +8644,7 @@ def _usage_row(acct: dict, now, selected_ids: dict, in_use_id=None) -> dict:
     from jacked.service.menubar_summary import parse_per_model, safe_account_view
     from jacked.service.usage_pacing import cache_age_seconds, coerce_pct, worst_window
     from jacked.usage_plans import raw_usage
+    from jacked.web.provider_usage import usage_validation_status
 
     provider = acct.get("provider") or "claude"
     raw = raw_usage(acct)
@@ -8670,7 +8671,7 @@ def _usage_row(acct: dict, now, selected_ids: dict, in_use_id=None) -> dict:
         "email": acct.get("email"),
         "subscription_type": acct.get("subscription_type"),
         "is_active": bool(acct.get("is_active", 1)),
-        "validation_status": acct.get("validation_status"),
+        "validation_status": usage_validation_status(acct),
         "usage_5h_pct": coerce_pct(acct.get("cached_usage_5h")) if has_5h else None,
         "usage_7d_pct": coerce_pct(acct.get("cached_usage_7d")),
         "resets_5h_at": acct.get("cached_5h_resets_at") if has_5h else None,
