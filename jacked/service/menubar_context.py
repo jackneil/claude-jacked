@@ -211,8 +211,8 @@ def _session_counts_by_account(db) -> dict[int, int]:
     return {acct_id: len(sids) for acct_id, sids in counts.items()}
 
 
-def _needs_reauth(row: dict) -> bool:
-    if row.get("validation_status") in ("invalid", "expired"):
+def _needs_reauth(row: dict, status: str) -> bool:
+    if status in ("invalid", "expired"):
         return True
     if row.get("cc_refresh_failure_type") == "invalid_grant":
         return True
@@ -232,8 +232,10 @@ def _needs_reauth(row: dict) -> bool:
 def _compact_account(row: dict, active_ids: dict, session_counts: dict) -> dict[str, Any]:
     """One account as the quick controls show it."""
     from jacked.usage_plans import clean_label
+    from jacked.web.provider_usage import usage_validation_status
 
     acct_id = row.get("id")
+    status = usage_validation_status(row) or "unknown"
     provider = (row.get("provider") or "claude").lower()
     summary = summarize_account(row)
     view = safe_account_view(row)
@@ -251,9 +253,9 @@ def _compact_account(row: dict, active_ids: dict, session_counts: dict) -> dict[
         "resets_at_5h": row.get("cached_5h_resets_at"),
         "resets_at_7d": row.get("cached_7d_resets_at"),
         "color": summary["color"] if summary else None,  # no reading: unknown, not healthy
-        "validation_status": row.get("validation_status") or "unknown",
+        "validation_status": status,
         "is_active_account": acct_id is not None and acct_id == active_ids.get(provider),
-        "needs_reauth": _needs_reauth(row),
+        "needs_reauth": _needs_reauth(row, status),
         "live_session_count": session_counts.get(int(acct_id), 0) if acct_id is not None else 0,
     }
 

@@ -302,12 +302,14 @@ def test_reauth_route_starts_isolated_codex_login(client, db, tmp_path, monkeypa
 
 
 def test_reauth_route_rejects_remote_codex(client, db):
-    """Remote dashboard gets terminal codex login instructions instead of opening host browser."""
+    """A remote dashboard cannot open the host's browser. The answer must not
+    send the user to `codex login`, which kills the login that Codex has now."""
     acct = db.create_account("r@x.com", "codex-managed", 4102444800,
                              provider="codex", organization_uuid="acct-R")
     resp = client.post(f"/api/auth/accounts/{acct['id']}/reauth?remote=true")
     assert resp.status_code == 400
-    assert resp.json()["error"]["code"] == "CODEX_LOGIN_REQUIRED"
+    assert resp.json()["error"]["code"] == "CODEX_SIGN_IN_ON_HOST"
+    assert "Do not run `codex login`" in resp.json()["error"]["message"]
 
 
 def test_cc_auth_route_rejects_codex(client, db):

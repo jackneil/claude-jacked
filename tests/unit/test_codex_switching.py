@@ -741,26 +741,53 @@ def test_use_account_after_a_codex_sign_out_checks_the_signed_out_login(tmp_path
     # An ordinary switch, with B live: nothing was signed out.
     assert "a@x.com" not in use(a) and "b@x.com" not in use(b)
     assert len(checked) == 1
+    # `codex login` for A signs B out first, and leaves A live.
+    _write(base / "auth.json", _auth("acct-A", "a@x.com"))
+    assert "b@x.com" in use(a)
+    assert checked[1:] == [("app", b["id"])]
+    # The way back to the account that was signed out is not a plain success.
+    (base / "auth.json").unlink()
+    assert "had signed out of this account" in use(a)
+
+
+def test_codex_use_in_a_terminal_names_the_signed_out_account(tmp_path, db, monkeypatch):
+    from click.testing import CliRunner
+
+    from jacked import cli
+
+    base = tmp_path / ".codex"
+    monkeypatch.setenv("CODEX_HOME", str(base))
+    monkeypatch.setattr(cli, "_codex_db", lambda: db)
+    monkeypatch.setattr(db, "close", lambda: None)
+    _active_codex(db, base)
+    b = db.create_account("b@x.com", "t", 9999999999, provider="codex", organization_uuid="acct-B")
+    _write(sw.codex_slot_auth_path(b["id"], base), _auth("acct-B", "b@x.com"))
+    (base / "config.toml").write_text('cli_auth_credentials_store = "file"\n')
+
+    shown = CliRunner().invoke(cli.main, ["codex", "use", str(b["id"])])
+    assert shown.exit_code == 0 and "a@x.com" in shown.output
 
 
 def test_swap_refuses_a_revoked_login_until_a_new_sign_in(tmp_path, db):
     from jacked.codex.usage_rpc import REVOKED
 
     base = tmp_path / ".codex"
-    _active_codex(db, base)
+    a = _active_codex(db, base)
     live = _auth("acct-A", "a@x.com")
     _write(base / "auth.json", live)
     b = db.create_account("b@x.com", "t", 9999999999, provider="codex", organization_uuid="acct-B")
     slot = sw.codex_slot_auth_path(b["id"], base)
     _write(slot, _auth("acct-B", "b@x.com"))
+    assert sw.swap_codex_account(db, b["id"], base=base).ok
     db.record_account_error(b["id"], REVOKED)
-    os.utime(slot, (1, 1))
 
+    # The switch away writes B's dead login into its slot again: not a sign-in.
+    assert sw.swap_codex_account(db, a["id"], base=base).captured_outgoing
     with pytest.raises(CodexSwapError, match="Re-auth") as refused:
         sw.swap_codex_account(db, b["id"], base=base)
     assert refused.value.reason == "slot_revoked"
     assert json.loads((base / "auth.json").read_text()) == live
 
-    # A new sign-in rewrites the slot. The old error is still on the row.
-    os.utime(slot, (9999999999, 9999999999))
+    # The old error is still on the row after a new sign-in.
+    _write(slot, {**_auth("acct-B", "b@x.com"), "last_refresh": "2999-01-01T00:00:00Z"})
     assert sw.swap_codex_account(db, b["id"], base=base).ok

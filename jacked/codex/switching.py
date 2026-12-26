@@ -20,9 +20,9 @@ clean clone of jacked's Claude swap. Two mechanisms, both file-based:
        with a different refresh token that is not provably newer
      - REFUSE a keyring store (or "auto" with no credential in auth.json):
        jacked switches only file-stored credentials
-     - every refusal runs before the first write, so a refused swap leaves
-       config.toml and every auth.json unchanged (the rules live in
-       ``swap_guards``)
+     - REFUSE a login that Codex revoked, until a new sign-in replaces it
+     - every refusal runs before the first write, so a refused swap changes
+       no file (the rules live in ``swap_guards``)
      - single-writer lock; a restart is required (stock Codex caches auth at
        startup)
 
@@ -361,7 +361,6 @@ def swap_codex_account(
         target_id, outgoing_id, captured, signed_out,
     )
     from jacked import usage_events
-
     usage_events.bump()  # wake the menu-bar pill's in-process watcher
     return CodexSwapResult(
         ok=True,
@@ -384,6 +383,7 @@ def _swap_root(
     The store check runs twice: before the lock, so a keyring user does not
     wait ~17 s for a refusal, and right before the first write, because a
     ``codex login`` or a config.toml edit can change the store meanwhile.
+    Codex does not take this lock, so the second check cannot close the gap.
     """
     refuse_unswitchable_store(base, env)
     lock_cm = _codex_swap_lock(base) if lock else contextlib.nullcontext(True)
@@ -397,7 +397,7 @@ def _swap_root(
         # A saved-login usage read can rotate the incoming slot while we wait.
         target_data = _read_json(codex_slot_auth_path(target_id, base))
         validate_field_complete(target_data)
-        refuse_revoked_slot(db, target_id, codex_slot_auth_path(target_id, base))
+        refuse_revoked_slot(db, target_id, target_data)
         root_path = base / "auth.json"
         # Read the live root INSIDE the lock: a concurrent usage poll boots
         # `codex app-server` against the root and can rotate the refresh token,
@@ -421,6 +421,7 @@ def _swap_root(
             )
 
         verify_slot_owner(db, target_id, target_data, live)
+        signed_out = signed_out_account_id(db, outgoing_id)
         ensure_file_storage(base, env)
         # 1. CAPTURE the live root into the outgoing account's slot FIRST, so
         #    the tokens Codex rotated while it was active are not lost.
@@ -433,7 +434,6 @@ def _swap_root(
                 captured = True
         # 2. Write the target field-complete into the shared root.
         _atomic_write_json(root_path, target_data)
-        signed_out = signed_out_account_id(db, live)
         db.set_active_account_id(target_id, provider="codex")
     return outgoing_id, captured, signed_out
 

@@ -28,9 +28,9 @@ _GROK_LOGIN_ON_HOST = (
     "Run `grok login` on the computer that runs jacked. Then add the Grok "
     "account again."
 )
-_CODEX_LOGIN_ON_HOST = (
-    "Run `codex login` on the computer that runs jacked. Then add the Codex "
-    "account again."
+_CODEX_SIGN_IN_ON_HOST = (
+    "To sign in to Codex, open the jacked dashboard on the computer that runs jacked. "
+    "Do not run `codex login` for this: it kills the login that Codex has now."
 )
 
 
@@ -97,7 +97,7 @@ async def _start_codex_login(db, account: dict, target_id: Optional[int], notify
     except LoginInProgressError as exc:
         return _error("CODEX_LOGIN_IN_PROGRESS", exc.public_message, status.HTTP_409_CONFLICT)
     except LoginStartError as exc:
-        return codex_login_required(f"{exc.public_message} {_CODEX_LOGIN_ON_HOST}")
+        return _error("CODEX_SIGN_IN_FAILED", exc.public_message)
 
 
 async def add_codex(
@@ -136,7 +136,7 @@ async def add_codex(
         }
 
     if remote:
-        return codex_login_required(_CODEX_LOGIN_ON_HOST)
+        return _error("CODEX_SIGN_IN_ON_HOST", _CODEX_SIGN_IN_ON_HOST)
     started = await _start_codex_login(
         db, pending_login_account(CODEX), None, notify, app=app
     )
@@ -149,7 +149,7 @@ async def add_codex(
 async def reauth_codex(db, account: dict, remote: bool, notify=None, app=None):
     """Open an isolated Codex device-auth sign-in for ``account``."""
     if remote:
-        return codex_login_required(_CODEX_LOGIN_ON_HOST)
+        return _error("CODEX_SIGN_IN_ON_HOST", _CODEX_SIGN_IN_ON_HOST)
     return await _start_codex_login(db, account, account["id"], notify, app=app)
 
 
@@ -275,21 +275,6 @@ def no_browser_reauth(account: dict) -> JSONResponse:
     return _error("NOT_OAUTH", "jacked cannot re-authenticate this account in a browser.")
 
 
-def _codex_switch_message(db, signed_out_id: int | None) -> str:
-    """What to do after a Codex switch, and what not to do before the next one."""
-    if signed_out_id is None:
-        return (
-            "Switched the Codex account. Restart Codex (or its app or IDE) to pick it up. "
-            "Do not sign out of Codex to switch: that kills the saved login too."
-        )
-    row = db.get_account(signed_out_id) or {}
-    return (
-        "Switched the Codex account. Restart Codex to pick it up. Codex was signed out "
-        f"first, which can kill the saved login of {row.get('email') or 'the last account'}. "
-        "Checking it now: if its card says Re-auth, sign in again. Next time, only choose Use Account."
-    )
-
-
 async def switch(db, account: dict, app=None) -> JSONResponse:
     """Make a Codex or Grok ``account`` the live login of its CLI.
 
@@ -301,6 +286,7 @@ async def switch(db, account: dict, app=None) -> JSONResponse:
     account_id = account["id"]
     provider = provider_of(account)
     if provider == CODEX:
+        from jacked.codex.switch_message import switch_message
         from jacked.codex.switching import CodexSwapError, swap_codex_account
 
         try:
@@ -319,7 +305,8 @@ async def switch(db, account: dict, app=None) -> JSONResponse:
                 "provider": CODEX,
                 "account_id": account_id,
                 "restart_required": result.restart_required,
-                "message": await asyncio.to_thread(_codex_switch_message, db, result.signed_out_id),
+                "signed_out_account_id": result.signed_out_id,
+                "message": await asyncio.to_thread(switch_message, db, account_id, result.signed_out_id),
             },
         )
     if provider == GROK:

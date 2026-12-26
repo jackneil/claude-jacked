@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from jacked import findbin, winlinks
 from jacked.winlinks import follow_links
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="junctions are a Windows thing")
@@ -74,6 +75,27 @@ def test_a_guarded_process_finds_codex_behind_its_junctions(tmp_path, on_path):
         pytest.skip("this account's junctions are trusted (an administrator made them)")
     assert os.path.samefile(got["found"], exe)
     assert got["absent"] is None
+
+
+@windows_only
+@pytest.mark.parametrize("elevated", [False, True])
+def test_find_bin_follows_a_blocked_folder_only_without_elevation(tmp_path, monkeypatch, caplog, elevated):
+    """Runs on a hosted runner too, where the guard trusts the runner's own junctions."""
+    link, exe = _codex_install(tmp_path)
+    monkeypatch.setenv("PATH", str(link))
+    monkeypatch.setattr(findbin, "find_on_path", lambda name: None)
+    monkeypatch.setattr(findbin, "fallback_candidates", lambda name, home=None: [])
+    monkeypatch.setattr(winlinks, "is_blocked", lambda path: os.path.normcase(path) == os.path.normcase(link))
+    monkeypatch.setattr(winlinks, "_is_elevated", lambda: elevated)
+    monkeypatch.setattr(winlinks, "_logged", set())
+    with caplog.at_level("INFO", logger="jacked.winlinks"):
+        found = [findbin.find_bin("codex", home=str(tmp_path)) for _ in range(2)]
+        if elevated:
+            assert found == [None, None]
+        else:
+            assert os.path.samefile(found[0], exe) and found[0] == found[1]
+    assert len(caplog.records) == 1  # each usage read looks Codex up
+    assert str(tmp_path) not in caplog.text
 
 
 @windows_only

@@ -8911,23 +8911,22 @@ def codex_list_cmd():
 def codex_use_cmd(account_id):
     """Make ACCOUNT_ID the active Codex account (swaps ~/.codex/auth.json).
 
-    Restart Codex afterwards. Do not sign out of Codex: that kills the saved login.
+    Restart Codex afterwards. To switch, do not sign out of Codex or run
+    `codex login`: both kill the saved login.
 
     >>> # CLI command: jacked codex use <id>
     """
+    from jacked.codex.switch_message import switch_message
     from jacked.codex.switching import CodexSwapError, swap_codex_account
 
     db = _codex_db()
     try:
-        swap_codex_account(db, account_id)
+        message = switch_message(db, account_id, swap_codex_account(db, account_id).signed_out_id)
     except CodexSwapError as exc:
         raise click.ClickException(str(exc))
     finally:
         db.close()
-    console.print(
-        f"Active Codex account → [bold]{account_id}[/bold]. "
-        "Restart Codex (CLI/app/IDE) to pick it up. Never sign out of Codex to switch: that kills the saved login."
-    )
+    console.print(f"Codex account [bold]{account_id}[/bold]: {message}")
 
 
 @codex_group.command(

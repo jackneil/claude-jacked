@@ -170,7 +170,7 @@ function showCredentialActivationResult(result, email) {
     if (result && result.code === 'CC_REAUTH_REQUIRED') {
         showToast(CC_REAUTH_REQUIRED_NOTICE, 'warning', 10000);
     } else if (result && result.restart_required) {
-        showToast(result.message || 'Restart Codex to use the new account.', 'info', 10000);
+        showToast(result.message || 'Restart Codex to use the new account.', result.signed_out_account_id ? 'warning' : 'info', 10000);
     } else if (result && result.provider && result.provider !== 'claude' && result.success) {
         showToast(result.message || 'Switched accounts.', 'success', 7000);
     } else if (result.status === 'committed') {

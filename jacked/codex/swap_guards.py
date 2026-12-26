@@ -101,28 +101,35 @@ def validate_field_complete(data: Optional[dict]) -> None:
         )
 
 
-def refuse_revoked_slot(db, account_id: int, slot: Path) -> None:
+def refuse_revoked_slot(db, account_id: int, slot: Mapping) -> None:
     """Refuse to make a login live that Codex already revoked, unless a new
-    sign-in replaced the saved file after the rejection."""
+    sign-in replaced it after the rejection.
+
+    Only a sign-in or a renewal moves ``last_refresh``. The time of the file
+    proves nothing: each switch away writes the live login into its slot again.
+    """
     row = db.get_account(account_id) or {}
     if row.get("last_error") != REVOKED:
         return
-    rejected = parse_refresh(row.get("last_error_at"))
-    if rejected is None or slot.stat().st_mtime <= rejected.timestamp():
+    rejected, refreshed = parse_refresh(row.get("last_error_at")), parse_refresh(slot.get("last_refresh"))
+    if rejected is None or refreshed is None or refreshed <= rejected:
         raise CodexSwapError(
-            "Codex revoked the saved login for this account. Choose Re-auth for it, then switch.",
+            "Codex revoked the saved login for this account. In the jacked dashboard, "
+            "choose Re-auth for it, then switch.",
             reason="slot_revoked",
         )
 
 
-def signed_out_account_id(db, live: Optional[Mapping]) -> Optional[int]:
-    """The account whose login a sign-out in Codex probably killed, or None.
+def signed_out_account_id(db, live_id: Optional[int]) -> Optional[int]:
+    """The account whose saved login Codex probably killed, or None.
 
-    A sign-out deletes the live ``auth.json`` and revokes its refresh token at
-    OpenAI. The saved copy in the slot holds that same token, so it dies too.
-    With no live login, the account that was active last is the one to check.
+    A sign-out in Codex revokes the refresh token at OpenAI, and the saved copy
+    in the slot holds that same token. ``codex login`` signs out first, so a
+    sign-in to a different account does it too. In both cases the account that
+    was active last does not own the live login (``live_id``) any more.
     """
-    return None if live else db.get_active_account_id(provider="codex")
+    last = db.get_active_account_id(provider="codex")
+    return last if last != live_id else None
 
 
 def parse_refresh(ts: Optional[str]) -> Optional[datetime]:

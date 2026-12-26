@@ -1230,6 +1230,38 @@ def test_saved_401_renews_once_in_place_or_explains_reauth(db, saved_logins, mon
     assert (root / "auth.json").read_bytes() == before
 
 
+@pytest.mark.parametrize("renewal, dead", [
+    ({"result": {"account": None}}, True),
+    ({"result": {"account": {"type": "chatgpt"}}}, False),
+    ({"error": {"code": -32603, "message": "connection reset"}}, False),
+], ids=["refused-for-good", "no-answer-from-openai", "app-server-error"])
+def test_only_a_refused_renewal_calls_a_saved_login_revoked(db, saved_logins, monkeypatch, renewal, dead):
+    """REVOKED blocks a switch and stops the reads. The access token's 401 says
+    "revoked" too, but a login whose renewal lost its connection can be good.
+    The replies have the shape of codex 0.180.0 (account_processor, provider.rs)."""
+    from types import SimpleNamespace
+
+    from jacked.codex import usage_rpc
+
+    _, saved, _, _ = saved_logins
+    denied = {"error": {"code": -32603, "message": "401 Unauthorized: token_revoked, revoked"}}
+    replies = {1: {"result": {}}, 2: denied, 3: renewal, 4: denied}
+
+    async def fake_send(proc, msg):
+        if "id" in msg:
+            proc.stdout.feed_data((json.dumps({"id": msg["id"], **replies[msg["id"]]}) + "\n").encode())
+
+    async def read(*, renew_saved, **kwargs):
+        return await usage_rpc.drive(SimpleNamespace(stdout=asyncio.StreamReader()), "1", renew_saved)
+
+    monkeypatch.setattr(usage_rpc, "_send", fake_send)
+    monkeypatch.setattr(cu, "read_codex_rate_limits", read)
+    state = {}
+    for _ in range(2):  # the second read may not renew again
+        assert asyncio.run(cu.fetch_codex_usage(saved, db, state=state)) is None
+        assert db.get_account(saved)["last_error"] == (usage_rpc.REVOKED if dead else usage_rpc.REAUTH)
+
+
 def test_revocation_during_a_new_sign_in_does_not_invalidate_the_replacement(
     db, saved_logins, monkeypatch
 ):

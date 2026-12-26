@@ -938,7 +938,7 @@ jacked switches a Codex account only when Codex keeps the credential in the `aut
 
 In **Add Account > Codex**, choose **Import current CLI login** to connect the account already signed in on the computer running jacked. Repeating the import updates the same email and workspace without opening a browser. Choose **Sign in to a new account** to open a separate sign-in with a device code.
 
-**Switch accounts without signing out.** In jacked, choose **Use Account** on the Codex account you want, then restart Codex to pick up the change. You can also run `jacked codex use <id>`. Signing out in Codex can revoke the session that jacked uses for that account. If that happens, choose **Re-auth** on the affected card. You can leave the current account signed in.
+**Switch accounts without signing out.** In jacked, choose **Use Account** on the Codex account you want, then restart Codex to pick up the change. You can also run `jacked codex use <id>`. Do not sign out in Codex, and do not run `codex login` to sign in to a different account: both revoke the login that jacked saved for the current account. If that happens, choose **Re-auth** on the affected card. You can leave the current account signed in.
 
 If you sign in outside jacked, the next successful live usage check recognizes a saved account by email and workspace and updates its saved login when the live copy is newer. Other accounts keep their own logins and last usage readings.
 
