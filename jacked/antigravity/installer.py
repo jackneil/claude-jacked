@@ -35,7 +35,7 @@ from jacked.codex._fsutil import (
     manifest_path as codex_manifest_path,
 )
 from jacked.codex._generate import _is_jacked_owned
-from jacked.codex._policy_files import command_skill_parts
+from jacked.codex._policy_files import command_skill_parts, dir_skill_parts
 from jacked.codex.installer import (
     _CLAUDE_ONLY_COMMANDS,
     _CLAUDE_ONLY_SKILLS,
@@ -137,7 +137,7 @@ def install_for_antigravity(
                 or not (src / "SKILL.md").is_file()
             ):
                 continue
-            expected = _sha_dir(src)
+            expected, copy = dir_skill_parts(src, data, lambda *a: _copy_tree(*a))
             target = skills_root / src.name
             if dry_run:
                 new_skills[src.name] = expected
@@ -145,7 +145,7 @@ def install_for_antigravity(
                 continue
             outcome = _install_codex_skill_dir(
                 src, target, src.name, prior, preserved,
-                expected=expected, copy=_copy_tree,
+                expected=expected, copy=copy,
             )
             if outcome.error is not None:
                 logger.warning("Skipping Antigravity skill %s: %s", src.name, outcome.error)

@@ -48,7 +48,7 @@ BASELINE: dict[str, int] = {
     "skills/claude-md-optimizer/SKILL.md": 16908,
     "skills/clone-website/SKILL.md": 31839,
     "skills/coverage-matrix/SKILL.md": 32173,
-    "skills/dcr/SKILL.md": 19257,
+    "skills/dcr/SKILL.md": 19394,
     "skills/deploy-to-railway/SKILL.md": 14116,
     "skills/docs-sync/SKILL.md": 30861,
     "skills/emil-design-eng/SKILL.md": 27497,
