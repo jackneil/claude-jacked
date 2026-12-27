@@ -8,7 +8,7 @@ For `grill` (MODES), skip this check: an old repo copy has no grill mode.
 First, check if a repo-scoped version exists in the current project:
 1. If `.claude/skills/dcr/SKILL.md` exists (Glob) → read and follow it instead of this file.
 2. If `.claude/commands/dcr.md` exists (Glob) → read and follow it instead (legacy `/jacked-setup` output).
-A repo copy with no MODES heading is older than `inline`. For `inline`, do not follow that copy's engine: take only the sections above its `<!-- ENGINE` line (its Repo Config) and follow the engine below with them.
+For `inline`, a repo copy with no MODES heading is too old: take only what is above its `<!-- ENGINE` line, and follow the engine below.
 Otherwise follow the engine below.
 
 <!-- ENGINE -->
