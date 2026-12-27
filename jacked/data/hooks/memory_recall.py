@@ -43,8 +43,11 @@ def render(data: dict | None = None) -> str:
             cwd = str(data["cwd"])
 
         from jacked.memory.recall import build_brief
+        from jacked.memory.sanitize import fence_safe
 
-        return build_brief(cwd)
+        # A note can hold a fence of its own. One odd fence here would turn the
+        # fences of the blocks after the brief inside out, so no backtick stays.
+        return fence_safe(build_brief(cwd))
     except BaseException:  # noqa: BLE001 -- a hook must never crash the session
         return ""
 

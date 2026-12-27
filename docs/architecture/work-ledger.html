@@ -371,10 +371,22 @@ The block comes after the memory brief and before the git reality block:</p>
     gives no block.</li>
   <li>The full block has a limit of 8 KiB, because each byte goes into the context of each
     session. Lines that do not fit go, and the marker counts them.</li>
-  <li>The hook reads a cache file only. It starts no process and makes no network call.</li>
-  <li>The hook prints nothing when the cwd is not in a git repo, when the cache file is missing,
-    or when the cache is 24 hours old or older. A subagent session gets no block.</li>
+  <li>The full output of the hook has one budget of 9,500 characters. Claude Code shows the model
+    only a 2,000-character preview of a hook output over 10,000 characters. When the blocks do not
+    fit, the open work block is the last to get room: it shows fewer issues, or it goes. But a block
+    of one line, such as the line about a stopped refresher below, gets its room first. The last
+    line of the output then names each block that is shorter or gone, for example
+    <code>[trimmed: open work]</code>.</li>
+  <li>The hook reads the cache file and <a href="#heartbeat">the heartbeat file</a> only. It starts no
+    process and makes no network call.</li>
+  <li>The hook prints nothing when the cwd is not in a git repo or when the cache file is missing.
+    A subagent session gets no block.</li>
+  <li>When the cache is 24 hours old or older, the hook shows no issue. The refresher skips a project
+    with no activity for 24 hours, so an old cache can be an idle project, and then the hook prints
+    nothing. When the refresher itself had no healthy pass in the last 24 hours, the hook prints one line.
+    It reads <a href="#heartbeat">the heartbeat file</a> to tell the two apart:</li>
 </ul>
+<pre><code>Open work (GitHub): the issue queue was not refreshed since 2026-11-03.</code></pre>
 
 <h2 id="cache">The cache file</h2>
 <p>There is one cache file for each repo:</p>
@@ -406,25 +418,54 @@ The block comes after the memory brief and before the git reality block:</p>
   <li>The file is written through the shared atomic writer with mode 0600.</li>
 </ul>
 
+<h3 id="heartbeat">The heartbeat file</h3>
+<p>The same folder holds one more file, <code>last-pass.json</code>:</p>
+<pre><code>{"passed_at": "2026-11-05T09:50:00+00:00"}</code></pre>
+<ul>
+  <li><strong>passed_at</strong> is the time of the last healthy pass. The refresher sets it at the end of
+    each pass that wrote one cache file or more.</li>
+  <li>A pass that wrote no cache file and had a failure keeps the old <code>passed_at</code> and adds
+    <code>"failing": true</code>. So does a pass that found no gh. The 24 hours of the hook thus count
+    from the last healthy pass, also after a restart of the service. That fault gives the line at
+    session start, and a WARNING in the service log.</li>
+  <li>A pass that wrote no cache file and had no failure (no active project, or no repo that needs a
+    refresh) sets <code>passed_at</code>, but not while the file says <code>"failing": true</code>: such a
+    pass does not show that gh works again.</li>
+  <li>The hook reads <code>passed_at</code> only. A heartbeat that is missing, that the hook cannot use, or
+    that is 24 hours old means that the refresher stopped.</li>
+  <li>The name of a cache file always ends with a hyphen and 16 hex digits, so no repo can have
+    <code>last-pass.json</code> as its cache file.</li>
+</ul>
+
 <h2 id="refresh">The service refresher</h2>
 <p>The jacked service refreshes the cache files every 10 minutes. The first pass starts 10 minutes
 after the service starts. A cache file from before a restart stays good for 24 hours.</p>
 <ol>
-  <li>The service reads the repos that jacked knows: the 100 projects with the most recent activity.
-    It keeps one path for each slug.</li>
+  <li>The service reads the folders of the sessions that jacked recorded: the 500 folders with the most
+    recent activity. It drops a folder with no activity in the last 24 hours, and keeps one path for
+    each slug.</li>
   <li>For each repo, git reads the <code>origin</code> remote. A remote that is not GitHub stops the refresh for that repo.</li>
   <li>gh reads the open issues, the author association of each issue, and the total count in one GraphQL call.</li>
   <li>The service removes each issue from a stranger that has no queue label.</li>
   <li>The service writes the cache file.</li>
+  <li>After the last repo, the service keeps the result of the pass in
+    <a href="#heartbeat">the heartbeat file</a>.</li>
 </ol>
 <ul>
   <li>Each git or gh call has a timeout of 10 seconds.</li>
   <li>4 repos or fewer refresh at the same time. The work runs in worker threads, not on the event loop.</li>
   <li>gh and git are found through the shared lookup (<code>jacked.findbin</code>).</li>
-  <li>When gh is not installed or not signed in, a call times out, or the remote is not GitHub,
-    the service writes nothing and logs one DEBUG line with the reason. The log line never holds the remote URL.</li>
+  <li>A repo needs no refresh when it has no <code>origin</code> remote, when the remote is not GitHub, or
+    when gh answers that it cannot see a repo that has no cache file (not yours, renamed, deleted). That is
+    a DEBUG line, not a failure. When the repo has a cache file, gh saw it before, so the same answer is a
+    failure: gh is on another account, or its token lost access.</li>
+  <li>Everything else that stops a refresh is a failure: git or gh is not found, gh is not signed in, a
+    call times out, or the answer is not usable. The service writes no cache file and logs one line with
+    the reason. Each different reason is a WARNING once, and a DEBUG line after that. After a pass that
+    writes a cache file and has no failure, the next failure is a WARNING again. A log line never holds
+    the remote URL or the text that git or gh printed.</li>
   <li>A failed refresh keeps the last good cache file. So when gh goes away, the hook shows the
-    last cache until it is 24 hours old, and then prints nothing.</li>
+    last cache until it is 24 hours old, and then the one line with the date of the last refresh.</li>
 </ul>
 
 <h2 id="files">Files</h2>
@@ -434,9 +475,12 @@ after the service starts. A cache file from before a restart stays good for 24 h
   </thead>
   <tbody>
     <tr><td><code>jacked/data/rules/jacked_behaviors.md</code></td><td>The discovered-work rule.</td></tr>
-    <tr><td><code>jacked/data/hooks/issue_queue.py</code></td><td>The slug, the cache path, and the open work block.</td></tr>
-    <tr><td><code>jacked/data/hooks/session_start.py</code></td><td>Runs the open work step after the memory brief.</td></tr>
+    <tr><td><code>jacked/data/hooks/issue_queue.py</code></td><td>The slug, the cache path, the heartbeat path, and the open work block.</td></tr>
+    <tr><td><code>jacked/issue_queue_stale.py</code></td><td>The two age checks of that step: is the cache too old, and did the refresher stop. It holds the rule of the heartbeat.</td></tr>
+    <tr><td><code>jacked/data/hooks/session_start.py</code></td><td>Runs the open work step after the memory brief, and keeps the full output inside one budget.</td></tr>
     <tr><td><code>jacked/service/issue_queue_refresh.py</code></td><td>The refresher loop and <code>ensure_label</code>.</td></tr>
+    <tr><td><code>jacked/service/issue_queue_health.py</code></td><td>The warnings of the refresher, and its heartbeat file.</td></tr>
+    <tr><td><code>jacked/web/project_activity.py</code></td><td>The list of session folders that the refresher reads.</td></tr>
     <tr><td><code>jacked/api/main.py</code></td><td>Starts the refresher loop with the other service loops.</td></tr>
     <tr><td><code>jacked/issues_cli.py</code></td><td>The <code>jacked issues ensure-label</code> command. <code>jacked/cli.py</code> adds the group.</td></tr>
   </tbody>
