@@ -812,13 +812,9 @@ function _renderPacksSection(packsData, skillListingPanel = '') {
         const displayName = p.display_name || p.name;
         // 'enable' | 'disable' | undefined — a PUT for this pack is running.
         const inflight = _packsInFlight.get(p.name);
-        // left_out: skills that an automatic step leaves alone (the user deleted
-        // them, or never asked for them). They are not a failed install.
-        const leftOut = p.left_out || 0;
+        const leftOut = p.left_out || 0;  // skills left out on purpose: not a failed install
         const partial = !inflight && p.enabled && p.installed_count + leftOut < p.total;
-        const packLink = text => npxAvailable
-            ? `<a href="#" class="pack-retry text-xs text-blue-400 hover:text-blue-300 ml-2 transition-colors" data-pack-retry="${escapeHtml(p.name)}">${text}</a>`
-            : '';
+        const packLink = text => npxAvailable ? `<a href="#" class="pack-retry text-xs text-blue-400 hover:text-blue-300 ml-2 transition-colors" data-pack-retry="${escapeHtml(p.name)}">${text}</a>` : '';
         const countText = `${p.installed_count} of ${p.total} skills installed`;
 
         let statusLine;
