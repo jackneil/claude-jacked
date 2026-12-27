@@ -807,6 +807,21 @@ def test_agent_that_is_turned_off_is_pruned_unless_the_user_edited_it(data_root,
     assert set(_manifest(homes)["agents"]) == {"writer"}
 
 
+def test_a_damaged_choices_file_removes_no_agent(data_root, homes):
+    """The default set in its place deleted the agents that the user had turned
+    on. The manifest still lists them, so an install after the repair can."""
+    _add_agent(data_root, "planner", "Plans things.", "Body.\n")
+    _install(data_root, homes)
+    state = agent_catalog.jacked_home() / ".claude" / agent_catalog.STATE_PATH_NAME
+    state.write_text("[damaged", encoding="utf-8")
+
+    assert _install(data_root, homes).removed == []
+    assert (ins.codex_agents_dir(homes["home"]) / "planner.toml").is_file()
+
+    state.unlink()
+    assert _install(data_root, homes).removed == ["agents/planner"]
+
+
 def test_uninstall_removes_agent_tomls(data_root, homes):
     """Uninstall (manifest-driven) removes the agent TOMLs it installed."""
     _add_agent(data_root, "reviewer", "reviews code", "Review.\n")

@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, Optional
 
-from jacked.agent_catalog import wanted_files as wanted_agent_files
+from jacked.agent_catalog import keep_recorded_if_damaged, wanted_files as wanted_agent_files
 from jacked.atomic_install import atomic_copy_file
 from jacked.install_manifest import skill_content_hash as _skill_content_hash
 
@@ -399,9 +399,8 @@ def install_codex(
     #    prompt) are converted to Codex's native TOML custom-agent format via
     #    _agent_toml (name/description/developer_instructions, NO model pin - Codex
     #    picks its own). Only the agents that are wanted (jacked.agent_catalog); the
-    #    prune below drops the others. Recorded in the `agents` manifest dict keyed
-    #    by stem -> sha of the GENERATED TOML content, so a changed source OR a
-    #    changed conversion re-hashes and re-writes.
+    #    prune below drops the others. The `agents` manifest dict maps stem -> sha of
+    #    the GENERATED TOML, so a changed source OR conversion re-hashes and re-writes.
     agents: dict = {}
     for agent_md in wanted_agent_files(data_root):
         content = _agent_toml(agent_md)
@@ -419,6 +418,7 @@ def install_codex(
             continue
         _atomic_write_text(agents_dst / f"{agent_md.stem}.toml", content)
         agents[agent_md.stem] = _sha_text(content)
+    keep_recorded_if_damaged(agents, prior.get("agents") or {})
 
     # 5. chrome-devtools MCP -> a marker-wrapped [mcp_servers.chrome-devtools] table
     #    in config.toml, mirroring the Claude side's npx server so Codex skills that

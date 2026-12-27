@@ -12,7 +12,6 @@ from rich.console import Console
 from rich.markup import escape
 
 from jacked import agent_catalog
-from jacked.public_errors import os_error_reason
 
 console = Console()
 
@@ -60,11 +59,14 @@ def _switch(name: str, enabled: bool) -> None:
     try:
         backup = agent_catalog.switch(agent_catalog.jacked_home(), agent_catalog.DATA_ROOT, name, enabled)
     except OSError as exc:
-        console.print(f"[red][FAIL][/red] Could not change the {name} agent: {os_error_reason(exc)}. "
-                      "Run the command again.")
+        console.print(f"[red][FAIL][/red] Could not change the {name} agent: "
+                      f"{escape(agent_catalog.failure_reason(exc))}. Run the command again.", soft_wrap=True)
         raise SystemExit(1)
     console.print(f"[green][OK][/green] Agent {name} is {'on' if enabled else 'off'}. "
                   "Restart Claude Code to load the change.")
+    warning = agent_catalog.core_warning(name, enabled)
+    if warning:
+        console.print(f"[yellow][!][/yellow] {warning}", soft_wrap=True)
     if backup is not None:
         console.print(f"[yellow][!][/yellow] Your own copy is now at {escape(str(backup))}", soft_wrap=True)
     from jacked.provider_install import detect_agents_skills_runtime

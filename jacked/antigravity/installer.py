@@ -8,6 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from jacked.agent_catalog import keep_recorded_if_damaged
 from jacked.agent_catalog import wanted_files as wanted_agent_files
 from jacked.antigravity._generate import (
     antigravity_agent_md,
@@ -208,7 +209,9 @@ def install_for_antigravity(
     # An agent that left the set. The new manifest forgets it, so a file left
     # here now would stay forever. Reads the manifest again: `force` blanks `prior`.
     agents_removed: list[str] = []
-    for filename, recorded_sha in ((_read_manifest(manifest_file) or {}).get("agents") or {}).items():
+    recorded_agents = (_read_manifest(manifest_file) or {}).get("agents") or {}
+    keep_recorded_if_damaged(new_agents, recorded_agents, home)
+    for filename, recorded_sha in recorded_agents.items():
         dest = agents_dir / filename
         if filename in new_agents or not _is_safe_name(filename) or not dest.is_file():
             continue

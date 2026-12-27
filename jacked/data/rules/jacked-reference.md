@@ -638,7 +638,7 @@ For instructions that apply to every compaction, add a "Compact Instructions" se
 - `jacked agents enable NAME` installs one now, and later installs keep it.
 - `jacked agents disable NAME` removes one, a core agent too, and later installs do not bring it back.
 
-The toggles in the dashboard (Settings > Agents) do the same. Codex and Antigravity get the same set on the next `jacked install`. A copy that the user edited is never deleted: an install leaves it in place, and `enable` or `disable` moves it to `~/.claude/jacked-backups/agents/`. If a task needs an agent that is off, tell the user the `enable` command.
+The toggles in the dashboard (Settings > Agents) do the same. Codex and Antigravity get the same set on the next `jacked install`. An agent that is on is rewritten by every install, like any other jacked file. An install never touches an edited copy of an agent that is off. `enable` and `disable` move an edited copy to `~/.claude/jacked-backups/agents/`. If a task needs an agent that is off, tell the user the `enable` command.
 
 | Agent | Kind | Focus |
 |-------|------|-------|

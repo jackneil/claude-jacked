@@ -193,11 +193,3 @@ When you encounter existing tests, you will review them for:
 - Compliance with VibeCoding standards
 
 Your goal is to ensure the codebase has robust, maintainable test coverage that gives developers confidence to refactor and extend the system while catching regressions early in the development cycle.
-
-## When to dispatch this agent: examples
-
-<example>Context: User wants to ensure their codebase has comprehensive test coverage after implementing new features. user: "We just finished implementing the new claim validation module. Can you review and update our test coverage?" assistant: "I'll use the test-coverage-engineer agent to analyze the new module and ensure we have comprehensive test coverage." <commentary>Since the user needs test coverage analysis and updates after implementing new features, use the test-coverage-engineer agent to review and enhance the test suite.</commentary></example>
-
-<example>Context: Periodic test quality audit. user: "It's been a month since our last test review. Time to check our test coverage again." assistant: "I'll launch the test-coverage-engineer agent to perform a comprehensive test audit and update our test suite as needed." <commentary>For periodic test audits, use the test-coverage-engineer agent to maintain high-quality test coverage.</commentary></example>
-
-<example>Context: Test coverage has dropped below threshold. user: "Our CI is failing because test coverage dropped to 85% on the critical paths." assistant: "Let me use the test-coverage-engineer agent to identify gaps and write the necessary tests to bring coverage back above 90%." <commentary>When test coverage drops below requirements, use the test-coverage-engineer agent to identify and fill coverage gaps.</commentary></example>

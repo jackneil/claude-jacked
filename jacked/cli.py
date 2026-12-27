@@ -4614,7 +4614,7 @@ def install(
     _pruned += _swept + [f"agents/{_nm}.md" for _nm in _retired.removed]
     _now = datetime.now(timezone.utc).isoformat()
     _mani.write(_manifest_path, _ver, _current_hashes, _now)
-    _record = _isum.build_record(_d, _prior_version, _ver, _now)
+    _record = {**_isum.build_record(_d, _prior_version, _ver, _now), "retired_agents": _retired.record()}
     # Outcome, not intent: the diff says what SHOULD go; record what actually
     # did, and keep the rendered "removed" lines honest for preserved files.
     _record["pruned"] = _pruned

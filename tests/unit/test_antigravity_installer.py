@@ -67,7 +67,7 @@ def test_an_agent_that_is_turned_off_leaves_unless_the_user_edited_it(tmp_path):
         agent_catalog.set_enabled(tmp_path, name, True)
     installer.install_for_antigravity(home=tmp_path)
     agents = tmp_path / ".gemini" / "config" / "agents"
-    assert {f.stem for f in agents.glob("*.md")} == agent_catalog.CORE_AGENTS | set(names)
+    assert {f.stem for f in agents.glob("*.md")} == set(agent_catalog.CORE_AGENTS) | set(names)
 
     (agents / "test-coverage-engineer.md").write_text("my edit\n", encoding="utf-8")
     for name in names:
@@ -75,8 +75,23 @@ def test_an_agent_that_is_turned_off_leaves_unless_the_user_edited_it(tmp_path):
     summary = installer.install_for_antigravity(home=tmp_path, force=True)
 
     assert summary["agents_removed"] == ["readme-maintainer"]
-    assert {f.stem for f in agents.glob("*.md")} == agent_catalog.CORE_AGENTS | {"test-coverage-engineer"}
+    assert {f.stem for f in agents.glob("*.md")} == set(agent_catalog.CORE_AGENTS) | {"test-coverage-engineer"}
     assert (agents / "test-coverage-engineer.md").read_text(encoding="utf-8") == "my edit\n"
+
+
+def test_a_damaged_choices_file_removes_no_agent(tmp_path):
+    """The default set in its place deleted the agents that the user had turned
+    on. The manifest still lists them, so an install after the repair can."""
+    agent_catalog.set_enabled(tmp_path, "readme-maintainer", True)
+    installer.install_for_antigravity(home=tmp_path)
+    state = tmp_path / ".claude" / agent_catalog.STATE_PATH_NAME
+    state.write_text("[damaged", encoding="utf-8")
+
+    assert installer.install_for_antigravity(home=tmp_path, force=True)["agents_removed"] == []
+    assert (tmp_path / ".gemini" / "config" / "agents" / "readme-maintainer.md").is_file()
+
+    state.unlink()
+    assert installer.install_for_antigravity(home=tmp_path)["agents_removed"] == ["readme-maintainer"]
 
 
 def test_uninstall_preserves_codex_skills_user_edits_and_passerjack(tmp_path):

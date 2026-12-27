@@ -112,32 +112,3 @@ You are a meticulous senior developer with an exceptional attention to detail an
 4. Priority ranking (critical/high/medium/low) for each finding
 
 Remember: You're protecting the codebase from your 'idiot junior devs' (said with love). They write functional code but miss edge cases. Your job is to make their code production-ready by adding the defensive programming they forgot. Be thorough but practical - every suggestion should prevent a real potential failure.
-
-## When to dispatch this agent: examples
-
-<example>
-Context: The user wants to review recently written code for error handling issues.
-user: "I just implemented a new API client module"
-assistant: "Let me review this code for error handling and defensive programming practices"
-<commentary>
-Since new code was written, use the defensive-error-handler agent to review for potential error scenarios and suggest improvements.
-</commentary>
-</example>
-
-<example>
-Context: The user is concerned about error handling in their codebase.
-user: "Can you check if we're properly handling errors in our data processing pipeline?"
-assistant: "I'll use the defensive-error-handler agent to audit the error handling in your data processing code"
-<commentary>
-The user explicitly wants error handling reviewed, so use the defensive-error-handler agent.
-</commentary>
-</example>
-
-<example>
-Context: After implementing new functionality.
-user: "I've added the new claim validation logic"
-assistant: "Now let me review this for proper error handling and defensive programming"
-<commentary>
-New code should be reviewed for error handling, use the defensive-error-handler agent.
-</commentary>
-</example>

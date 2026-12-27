@@ -586,13 +586,12 @@ def installations_overview(request: Request):
     """Global install state + per-project activity summary."""
     from pathlib import Path
 
-    from jacked import __version__
-    from jacked.agent_catalog import CORE_AGENTS
+    from jacked import __version__, agent_catalog
     from jacked.api.routes.features import (
         CLAUDE_DIR,
+        DATA_ROOT,
         _detect_hook_installed,
         _detect_rules_status,
-        _get_valid_agent_names,
         _get_valid_command_names,
         _get_valid_skill_names,
         _name_to_display,
@@ -607,15 +606,14 @@ def installations_overview(request: Request):
     except SettingsUnreadableError:
         settings = {}
 
-    # Agents
-    agents = []
-    for name in _get_valid_agent_names():
-        agents.append(
-            InstalledComponent(
-                name=name, display_name=_name_to_display(name), optional=name not in CORE_AGENTS,
-                installed=(CLAUDE_DIR / "agents" / f"{name}.md").exists(),
-            )
+    # Agents: installed means on (as in `jacked agents list`) and with a file
+    agents = [
+        InstalledComponent(
+            name=row["name"], display_name=_name_to_display(row["name"]),
+            optional=not row["core"], installed=row["on"] and row["copy"] != "",
         )
+        for row in agent_catalog.rows(CLAUDE_DIR.parent, DATA_ROOT)
+    ]
 
     # Commands
     command_names = _get_valid_command_names()

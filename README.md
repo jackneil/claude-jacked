@@ -1306,18 +1306,20 @@ All data stays on your machine. The dashboard reads Claude Code's configuration 
 <details>
 <summary><strong>All Agents</strong></summary>
 
-| Agent | Description |
-|-------|-------------|
-| `double-check-reviewer` | CTO/CSO-level review for security, auth gaps, data leaks |
-| `code-simplicity-reviewer` | Reviews for over-engineering and unnecessary complexity |
-| `defensive-error-handler` | Audits error handling and adds defensive patterns |
-| `git-pr-workflow-manager` | Manages branches, commits, and PR organization |
-| `pr-workflow-checker` | Checks PR status and handles PR lifecycle |
-| `issue-pr-coordinator` | Scans issues, groups related ones, manages PR workflows |
-| `test-coverage-engineer` | Analyzes and improves test coverage |
-| `test-coverage-improver` | Adds doctests and test files systematically |
-| `readme-maintainer` | Keeps README in sync with code changes |
-| `wiki-documentation-architect` | Creates/maintains GitHub Wiki documentation |
+`jacked install` installs the two core agents. The other eight are optional: `jacked agents enable NAME` turns one on.
+
+| Agent | Kind | Description |
+|-------|------|-------------|
+| `double-check-reviewer` | core | CTO/CSO-level review for security, auth gaps, data leaks |
+| `code-simplicity-reviewer` | optional | Reviews for over-engineering and unnecessary complexity |
+| `defensive-error-handler` | optional | Audits error handling and adds defensive patterns |
+| `git-pr-workflow-manager` | optional | Manages branches, commits, and PR organization |
+| `pr-workflow-checker` | core | Checks PR status and handles PR lifecycle |
+| `issue-pr-coordinator` | optional | Scans issues, groups related ones, manages PR workflows |
+| `test-coverage-engineer` | optional | Analyzes and improves test coverage |
+| `test-coverage-improver` | optional | Adds doctests and test files systematically |
+| `readme-maintainer` | optional | Keeps README in sync with code changes |
+| `wiki-documentation-architect` | optional | Creates/maintains GitHub Wiki documentation |
 
 </details>
 

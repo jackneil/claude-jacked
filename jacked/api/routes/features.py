@@ -454,20 +454,20 @@ def list_features():
         settings = {}
         settings_unreadable = True
 
-    # Agents
+    # Agents: the toggle shows the decision, as `jacked agents list` does
     agents = []
-    agents_src = DATA_ROOT / "agents"
-    for name in _get_valid_agent_names():
-        src = agents_src / f"{name}.md"
-        installed_path = CLAUDE_DIR / "agents" / f"{name}.md"
+    for row in agent_catalog.rows(CLAUDE_DIR.parent, DATA_ROOT):
+        src = DATA_ROOT / "agents" / f"{row['name']}.md"
         fm = _parse_frontmatter(src)
         agents.append({
-            "name": name,
-            "display_name": fm.get("name", _name_to_display(name)),
+            "name": row["name"],
+            "display_name": fm.get("name", _name_to_display(row["name"])),
             "description": fm.get("description", ""),
-            "installed": installed_path.exists(),
+            "installed": row["on"],
             "source_available": src.exists(),
             "model": fm.get("model"),
+            "core": row["core"],
+            "own_copy": row["copy"] == "yours",
         })
 
     # Commands
@@ -617,9 +617,9 @@ async def _toggle_agent(name: str, enabled: bool):
             backup = await asyncio.to_thread(agent_catalog.switch, CLAUDE_DIR.parent, DATA_ROOT, name, enabled)
         except OSError as e:
             return _error(status.HTTP_500_INTERNAL_SERVER_ERROR,
-                          f"Could not change the {name} agent: {os_error_reason(e)}.", "AGENT_TOGGLE_FAILED")
-    moved = {"preserved_backup": str(backup)} if backup is not None else {}
-    return {"name": name, "category": "agents", "enabled": enabled, **moved}
+                          f"Could not change the {name} agent: {agent_catalog.failure_reason(e)}.", "AGENT_TOGGLE_FAILED")
+    notes = {"preserved_backup": backup and str(backup), "warning": agent_catalog.core_warning(name, enabled)}
+    return {"name": name, "category": "agents", "enabled": enabled, **{k: v for k, v in notes.items() if v}}
 
 
 async def _toggle_file_feature(src: Path, dst: Path, enabled: bool, name: str, category: str):
