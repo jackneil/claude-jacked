@@ -590,6 +590,13 @@ def test_install_preserves_user_skill_then_uninstall_keeps_it(tmp_path, monkeypa
     )
     assert m.skill_dir_hash(skills / "dcr") == manifest["artifacts"]["skills"]["dcr"]
 
+    # Three globs select the templates (install, manifest, uninstall). A file
+    # that one of them misses is a brief template no forger can read (#367).
+    templates = tmp_path / ".claude" / "jacked-templates"
+    shipped = {p.name for p in (Path(m.__file__).parent / "data" / "templates").glob("[!.]*")}
+    assert {"goal-brief.md", "plan-template.html"} <= shipped
+    assert {p.name for p in templates.iterdir()} == shipped == set(manifest["artifacts"]["templates"])
+
     # A skill the user edits after install must survive uninstall. Replace the
     # file rather than writing into it: an editable install symlinks it back to
     # the repo source, and writing through the link would edit the repo.
@@ -602,6 +609,7 @@ def test_install_preserves_user_skill_then_uninstall_keeps_it(tmp_path, monkeypa
     assert "Kept skill qa" in res.output
     assert not (skills / "dcr").exists()          # untouched jacked copy: removed
     assert backups[0].exists()                    # the user's dir survives both
+    assert not templates.exists()
 
 
 def test_uninstall_without_manifest_deletes_pristine_keeps_modified(tmp_path, monkeypatch):

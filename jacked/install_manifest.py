@@ -42,7 +42,7 @@ CATEGORIES = [
     Category("commands", "commands/*.md", "commands"),
     Category("agents", "agents/*.md", "agents"),
     Category("lenses", "lenses/*.md", "lenses"),
-    Category("templates", "templates/*.html", "jacked-templates"),
+    Category("templates", "templates/*.[hm]*", "jacked-templates"),
 ]
 
 

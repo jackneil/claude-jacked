@@ -19,6 +19,7 @@ import pytest
 
 DATA = Path(__file__).resolve().parents[2] / "jacked" / "data"
 WHATS_NEXT = DATA / "skills" / "whats-next" / "SKILL.md"
+TEMPLATE = DATA / "templates" / "goal-brief.md"
 REPO_WRAPPER = DATA.parents[1] / ".claude" / "skills" / "whats-next" / "SKILL.md"
 
 ENGINE_MARKER = "<!-- ENGINE -->"
@@ -40,11 +41,13 @@ def _section(engine: str, header: str) -> str:
 
     Bounds on the real step delimiters (not any `## `), because some sections
     embed `## ...` headings inside fenced presentation templates that must not
-    be mistaken for a section boundary.
+    be mistaken for a section boundary. Step 8 reads and fills the shared
+    brief template, so its section is the step plus that file.
     """
     start = engine.index(header)
     after = engine.find("\n## Step ", start + 1)
-    return engine[start:after if after != -1 else None]
+    section = engine[start:after if after != -1 else None]
+    return section + TEMPLATE.read_text(encoding="utf-8") if header == "## Step 8" else section
 
 
 # --- Intro: decisive + coverage-driven + ends in a goal brief ---------------

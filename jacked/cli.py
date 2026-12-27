@@ -4872,22 +4872,22 @@ def _run_install(
     else:
         console.print("[dim][-][/dim] No lenses found to install")
 
-    # Install HTML artifact templates (scaffolds for plans, specs, research,
-    # checkpoints). The format preference rule in jacked_behaviors.md points
-    # Claude here as the starting point for any human-consumed artifact.
+    # Install the templates: the HTML scaffold that the format rule in
+    # jacked_behaviors.md names, and the /goal brief that the forgers fill.
+    # This glob, the one in uninstall and install_manifest.CATEGORIES agree.
     templates_src = pkg_root / "templates"
     templates_dst = home / ".claude" / "jacked-templates"
     tpl_count, tpl_skipped, tpl_method = _install_asset_dir(
-        templates_src, templates_dst, "template", glob_pattern="*.html", force=force
+        templates_src, templates_dst, "template", glob_pattern="*.[hm]*", force=force
     )
     if templates_src.exists():
         method_label = f" ({tpl_method})" if tpl_method and editable else ""
-        msg = f"[green][OK][/green] Installed {tpl_count} HTML templates{method_label}"
+        msg = f"[green][OK][/green] Installed {tpl_count} templates{method_label}"
         if tpl_skipped:
             msg += f" ({tpl_skipped} unchanged)"
         console.print(msg)
     else:
-        console.print("[dim][-][/dim] No HTML templates found to install")
+        console.print("[dim][-][/dim] No templates found to install")
 
     # Install sound hooks if requested
     if sounds:
@@ -6007,13 +6007,13 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     else:
         console.print("[yellow][-][/yellow] Lenses directory not found")
 
-    # Remove only jacked-installed HTML templates (preserve any user-added files)
+    # Remove only jacked-installed templates (preserve any user-added files)
     templates_src = pkg_root / "templates"
     templates_dst = home / ".claude" / "jacked-templates"
     if templates_src.exists() and templates_dst.exists():
         tpl_count = 0
         _tpls_kept: list[str] = []
-        for tpl_file in templates_src.glob("*.html"):
+        for tpl_file in templates_src.glob("*.[hm]*"):
             _act = _mani.remove_or_preserve_flat(
                 templates_dst / tpl_file.name, "templates", tpl_file.name,
                 _uninstall_manifest, src=tpl_file,
@@ -6023,7 +6023,7 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
             elif _act == "preserved":
                 _tpls_kept.append(tpl_file.name)
         if tpl_count > 0:
-            console.print(f"[green][OK][/green] Removed {tpl_count} HTML templates")
+            console.print(f"[green][OK][/green] Removed {tpl_count} templates")
         for _n in _tpls_kept:
             console.print(
                 f"[yellow][!][/yellow] Preserved your modified templates/{_n} under "

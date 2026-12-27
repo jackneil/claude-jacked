@@ -15,12 +15,15 @@ from pathlib import Path
 
 import pytest
 
-CMD = Path(__file__).resolve().parents[2] / "jacked" / "data" / "commands" / "goal-maker.md"
+DATA = Path(__file__).resolve().parents[2] / "jacked" / "data"
+CMD = DATA / "commands" / "goal-maker.md"
+TEMPLATE = DATA / "templates" / "goal-brief.md"
 
 
 @pytest.fixture(scope="module")
 def gm() -> str:
-    return CMD.read_text(encoding="utf-8")
+    """The command plus the brief template that it reads and fills."""
+    return CMD.read_text(encoding="utf-8") + TEMPLATE.read_text(encoding="utf-8")
 
 
 def test_goal_maker_command_exists():
@@ -59,7 +62,7 @@ def test_inherits_whatsnext_brief_engine(gm: str):
     assert "4,000" in gm
     assert ".claude/goals/" in gm
     assert "pointer-goal" in gm
-    assert "never squeeze it into" in gm     # no trim-to-fit, ever
+    assert "never squeeze" in gm             # no trim-to-fit, ever
     assert "NO size budget" in gm            # the file itself is uncapped
     assert "never the file's contents" in gm  # only the pointer is pasted
     assert "If 4,000+:" not in gm            # the old trim loop stays gone

@@ -11,7 +11,9 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 DATA = REPO / "jacked" / "data"
 
-FORGERS = ("commands/goal-maker.md", "skills/whats-next/SKILL.md", "commands/bhag.md")
+FORGERS = (
+    "commands/goal-maker.md", "skills/whats-next/SKILL.md", "commands/bhag.md", "templates/goal-brief.md",
+)
 
 TESTING_LENS_COST = (
     "test cost (a new test that repeats an existing proof, pins the implementation, "
@@ -95,9 +97,6 @@ def test_the_gate_cadence_rule_runs_the_full_suite_through_the_recorder_and_asks
     assert "jacked tests run --kind full" in rule and "{junit}" in rule and "jacked tests seen" in rule
 
 
-def test_the_repository_wrappers_have_the_new_wording():
-    whats_next = (REPO / ".claude" / "skills" / "whats-next" / "SKILL.md").read_text(encoding="utf-8")
+def test_the_repository_dcr_wrapper_has_the_new_wording():
     dcr = (REPO / ".claude" / "skills" / "dcr" / "SKILL.md").read_text(encoding="utf-8")
-    assert "with a test at the owning boundary for each contract of a done milestone" in whats_next
-    assert "NEW tests" not in whats_next
     assert TESTING_LENS_COST in dcr
