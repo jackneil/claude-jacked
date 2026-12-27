@@ -19,6 +19,7 @@ import pytest
 
 DATA = Path(__file__).resolve().parents[2] / "jacked" / "data"
 WHATS_NEXT = DATA / "skills" / "whats-next" / "SKILL.md"
+TEMPLATE = DATA / "templates" / "goal-brief.md"
 REPO_WRAPPER = DATA.parents[1] / ".claude" / "skills" / "whats-next" / "SKILL.md"
 
 ENGINE_MARKER = "<!-- ENGINE -->"
@@ -40,11 +41,13 @@ def _section(engine: str, header: str) -> str:
 
     Bounds on the real step delimiters (not any `## `), because some sections
     embed `## ...` headings inside fenced presentation templates that must not
-    be mistaken for a section boundary.
+    be mistaken for a section boundary. Step 8 reads and fills the shared
+    brief template, so its section is the step plus that file.
     """
     start = engine.index(header)
     after = engine.find("\n## Step ", start + 1)
-    return engine[start:after if after != -1 else None]
+    section = engine[start:after if after != -1 else None]
+    return section + TEMPLATE.read_text(encoding="utf-8") if header == "## Step 8" else section
 
 
 # --- Intro: decisive + coverage-driven + ends in a goal brief ---------------
@@ -174,16 +177,18 @@ def test_step_8_big_but_convergent(engine: str) -> None:
 
 
 def test_step_8_char_limit(engine: str) -> None:
-    """The brief is a verbose FILE with NO size budget; only the short
-    pointer-goal pasted into /goal is measured against the hard 4,000-char cap
-    (Jack's standing preference, 2026-07-28: never trim a brief to fit inline).
+    """The brief is a FILE and the text a forger adds has an 8 KB target, because every
+    session re-reads it; the detail of a milestone goes into its own file, never
+    away (#416). Only the short pointer-goal pasted into /goal is measured
+    against the hard 4,000-char cap.
     The old trim-to-fit HARD SIZE GATE must stay gone."""
     s = _section(engine, "## Step 8")
     assert "3600" not in s and "3,600" not in s  # conservative proxy stays gone
     assert "4,000" in s or "4000" in s          # references the real hard cap
-    assert "NO size budget" in s                 # the file itself is uncapped
-    assert "never trim substance" in s           # detail is never cut to fit
-    assert "verbose BY DESIGN" in s              # file-backed is the default posture
+    assert "Keep the text that you add to the template" in s and "to about 8 KB" in s
+    assert "never trimmed, and neither is a milestone's deliverables or acceptance signal" in s  # moved, not cut
+    assert "the path of its `M<n>.md`" in s      # each entry names its notes file
+    assert "read that file when its entry starts" in s
     assert "wc -c" in s                          # the POINTER is still measured
     assert "never present unmeasured text" in s  # measurement discipline retained
     assert "HARD SIZE GATE" not in s             # trim-to-fit doctrine removed
@@ -371,9 +376,15 @@ def test_step_8_pointer_is_the_only_pasted_thing(engine: str) -> None:
 def test_repo_wrapper_embeds_engine_body_verbatim(engine: str) -> None:
     """The repo wrapper is `repo-config overlay + the shipped engine body
     verbatim`, the same contract the dcr wrapper test guards; containment makes
-    a drift between the two impossible to miss."""
+    a drift between the two impossible to miss. The engine reads the brief
+    template beside it, so the wrapper carries that file too."""
     assert engine in REPO_WRAPPER.read_text(encoding="utf-8"), (
         "repo .claude/skills/whats-next/SKILL.md no longer embeds the shipped engine "
         "body verbatim; rebuild the wrapper (or re-run /jacked-setup whats-next)"
+    )
+    copy = REPO_WRAPPER.parent / TEMPLATE.name
+    assert copy.is_file(), f"{copy} is missing; copy {TEMPLATE} there"
+    assert copy.read_text(encoding="utf-8") == TEMPLATE.read_text(encoding="utf-8"), (
+        f"{copy} is stale; copy {TEMPLATE} over it"
     )
 

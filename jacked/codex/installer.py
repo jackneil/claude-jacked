@@ -88,7 +88,7 @@ from ._generate import (
     _skill_engine_prompt as _skill_engine_prompt,
     _split_command_frontmatter as _split_command_frontmatter,
 )
-from ._policy_files import command_skill_parts as _command_skill_parts
+from ._policy_files import command_skill_parts as _command_skill_parts, dir_skill_parts as _dir_skill_parts
 from ._managed import (
     _AGENTS_BEGIN as _AGENTS_BEGIN,
     _AGENTS_END as _AGENTS_END,
@@ -273,11 +273,11 @@ def install_codex(
         name = skill_md.parent.name
         if name in _CLAUDE_ONLY_SKILLS:
             continue
-        expected = _sha_dir(skill_md.parent)
+        expected, copy = _dir_skill_parts(skill_md.parent, data_root, lambda *a: _copy_tree(*a))
         # One unwritable path must not abort the whole Codex pass.
         outcome = _install_codex_skill_dir(
             skill_md.parent, skills_base / name, name, prior, preserved,
-            expected=expected, copy=_copy_tree,
+            expected=expected, copy=copy,
         )
         if outcome.error is not None:
             logger.warning(

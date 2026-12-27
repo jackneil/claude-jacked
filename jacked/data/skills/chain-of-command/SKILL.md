@@ -46,7 +46,7 @@ The tier decides how many agents run, on every fan-out mechanism: the Agent tool
 5. **Verify before trusting.** Agent output (code, findings, "tests green") is draft until the main loop reads the diff or runs the gate itself.
 6. **Escalate design mid-flight.** Coding-agent prompts say: if the task needs a design decision the plan does not cover, STOP and report back. The main loop decides, then re-dispatches.
 7. **Usage-aware fan-out.** Before a fan-out of more than 4 agents, run `jacked usage --json --provider claude` and read the `"in_use": true` row (this session's account), else the `"selected": true` row, else `summary.best_account_*`. Its `worst_window_pct` is its tightest window (5-hour when the plan has one, else weekly; verified Ultra has none) and `worst_window_resets_at` its reset; a Fable fan-out also checks the row's Fable `model_limits` entry. Above 60 percent, or if the fan-out cannot finish before that reset, do read-only work now and dispatch the build after the reset.
-8. **One reviewer per artifact, and continue it.** For N similar artifacts, one reviewer per artifact carries every lens in one prompt. The fixer is the SAME agent continued via SendMessage with the findings, never a fresh one. One party runs the browser gate per round (the builder); reviewers read its screenshots and the main loop spot-checks.
+8. **One reviewer per artifact, and continue it.** For N similar artifacts, one reviewer per artifact carries every lens in one prompt. For the fix, continue the same Agent-tool subagent with SendMessage, never a fresh one. Never SendMessage a Workflow agent: it resumes a second copy. Put the findings into a new lane's brief instead. One party runs the browser gate per round (the builder); reviewers read its screenshots and the main loop spot-checks.
 9. **Research fan-out.** Default 4 lanes by 5 searches; expand only when the first pass shows a gap. The completeness critic is main-loop inline unless a claim is load-bearing.
 10. **Scope and provenance on every review dispatch.** The prompt states the branch's scope in one sentence and requires `introduced_by_branch: true|false` on every finding. Branch-introduced defects are fixed in the PR, always. Pre-existing ones: only at CRITICAL/MEDIUM and only inside the diff's reach (changed or directly called code); fixed here if security-, data-integrity- or billing-critical or one line, else filed with evidence. One finding per bug class, every instance listed. A user's CLAUDE.md that says otherwise wins.
 11. **Reviewer engine.** When `jacked dcr engine --json` reports the Codex engine usable, review stages run on it by default; the main loop keeps lens selection, finding validation, fixes, and the verdict. Security and UI-design lenses stay on Fable.
@@ -54,8 +54,8 @@ The tier decides how many agents run, on every fan-out mechanism: the Agent tool
 
 ## Scope and revocation
 
-Applies from invocation until the session ends; the user can revoke or amend it live ("back to normal models", "all fable") and their instruction wins. The global CLAUDE.md model-selection rule encodes the same lanes; this skill makes them and the budget binding even where that rule is absent or stale.
+Applies from invocation until the session ends; the user can revoke or amend it live ("back to normal models", "all fable") and their instruction wins. This skill binds even where the CLAUDE.md model rule is absent or stale.
 
 ## Acknowledgement
 
-On invocation, confirm in one or two sentences that the split and the tiered budget are active, then get on with the work. Do not re-announce it on every dispatch.
+On invocation, confirm in one or two sentences that the split and the tiered budget are active. Do not re-announce it on every dispatch.

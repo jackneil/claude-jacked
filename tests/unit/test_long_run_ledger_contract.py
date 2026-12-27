@@ -1,19 +1,20 @@
 """One long-run ledger contract for /goal-maker, /bhag and /whats-next (#97i).
 
-/goal-maker defines the contract once, in its "Ledger contract" section.
-/bhag and the /whats-next skill name that contract and carry its rules into
-the briefs they forge, because every forged brief must hold the rules (the
-run reads the brief, not the forger). The exact phrases live here as
-constants, so the three files cannot drift apart: change a rule in one file
-and the test for that file fails.
+/goal-maker defines the files of the ledger in its "Ledger contract" section.
+The rules and the boot drill stand once, in templates/goal-brief.md, and each
+forger copies them into the briefs it forges, because the run reads the
+brief, not the forger. The exact phrases live here as constants.
 
 These are string-presence checks on LLM instruction documents, like the
-other command tests. They do not assert runtime behavior.
+other command tests. One test runs the jq filter of the boot drill.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -22,9 +23,10 @@ DATA = Path(__file__).resolve().parents[2] / "jacked" / "data"
 GOAL_MAKER = DATA / "commands" / "goal-maker.md"
 BHAG = DATA / "commands" / "bhag.md"
 WHATS_NEXT = DATA / "skills" / "whats-next" / "SKILL.md"
+TEMPLATE = DATA / "templates" / "goal-brief.md"
 
-ALL = {"goal-maker": GOAL_MAKER, "bhag": BHAG, "whats-next": WHATS_NEXT}
-REFERENCERS = {"bhag": BHAG, "whats-next": WHATS_NEXT}
+ALL = {"goal-maker": GOAL_MAKER, "bhag": BHAG, "template": TEMPLATE}
+REFERENCERS = {"bhag": BHAG, "template": TEMPLATE}
 
 # --- The contract, written once --------------------------------------------
 
@@ -57,9 +59,13 @@ SHIPPED_LEDGER = (
     "`<new id> supersedes <old id>`."
 )
 BOOT_DRILL = (
-    "read progress.md, then worklist.json, then run `git log -20 --oneline`, "
+    "read the last 40 lines of progress.md (`tail -n 40 <run-dir>/progress.md`; `grep` it for "
+    "anything older), then the first open entry of worklist.json (`jq 'first(.[] | "
+    "select(.status == \"in-progress\" or .status == \"todo\"))' <run-dir>/worklist.json`), "
+    "then run `git log -20 --oneline`, "
     "then the env init and a test smoke from the brief, then take the first "
-    "entry whose status is in-progress or todo and name its id"
+    "entry whose status is in-progress or todo and name its id; an empty result means that no "
+    "entry is open, so the next step is the gate, unless it already passed on this tree, and then DONE"
 )
 
 RULES = (SCHEMA, STATUSES, VERIFY_REQUIRED, IMMUTABLE, VERIFY_BEFORE_FLIP,
@@ -86,12 +92,46 @@ def _contract_section(text: str) -> str:
     return text[start:after if after != -1 else None]
 
 
-# --- Every file carries the same rules --------------------------------------
+# --- The template carries the rules, the forgers fill it ---------------------
 
-@pytest.mark.parametrize("name", sorted(ALL))
 @pytest.mark.parametrize("rule", RULES, ids=lambda r: r[:32])
-def test_every_file_carries_each_contract_rule(name: str, rule: str) -> None:
-    assert rule in _text(ALL[name]), f"{name} is missing ledger rule: {rule!r}"
+def test_the_template_carries_each_contract_rule(rule: str) -> None:
+    assert rule in _text(TEMPLATE), f"the template is missing ledger rule: {rule!r}"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_the_boot_drill_finds_the_open_entry_behind_a_blocked_one() -> None:
+    """A filter for "not done" stops at the first blocked entry in every
+    session, so the run never sees the open work behind it (#416)."""
+    program = re.search(r"`jq '([^']+)' <run-dir>/worklist\.json`", _text(TEMPLATE)).group(1)
+    entries = [{"id": f"M{n}", "status": s} for n, s in enumerate(("done", "blocked", "in-progress", "todo"), 1)]
+    out = subprocess.run(["jq", "-c", program], input=json.dumps(entries), capture_output=True, text=True, check=True)
+    assert json.loads(out.stdout) == entries[2]
+
+
+def test_bhag_takes_the_rules_and_the_drill_from_the_template() -> None:
+    """/bhag names its two slots by the words around the text in the template.
+    The words must still select exactly the drill and the eight rules."""
+    bhag, template = _text(BHAG), _text(TEMPLATE)
+    assert "\n<Ledger rules>\n" in bhag and "do the boot drill in `.bhag/`: <boot drill>." in bhag
+    for anchor in ("after every compaction or crash:", "Rules:"):
+        assert f'"{anchor}"' in bhag and template.count(anchor) == 1, anchor
+    drill, rules = template.split("after every compaction or crash:")[1].split("Rules:")
+    assert drill.strip() == f"{BOOT_DRILL}."
+    rule_list = rules.strip().split("\n\n", 1)[0].splitlines()
+    assert len(rule_list) == 8 and all(row.startswith("- ") for row in rule_list)
+
+
+def test_every_slot_of_the_template_is_filled_by_a_forger() -> None:
+    """A renamed slot would drop a forger's line from its briefs without a
+    sound: the slot is deleted when the forger gives nothing under its name."""
+    slots = set(re.findall(r"<forger: ([a-z ]+)>", _text(TEMPLATE))) - {"name"}
+    given = {
+        path: set(re.findall(r"^- ([a-z ]+): ", _text(path).split("slots of the template", 1)[1].split("\n\n", 1)[0], re.M))
+        for path in (GOAL_MAKER, WHATS_NEXT)
+    }
+    assert given[GOAL_MAKER] == slots
+    assert given[WHATS_NEXT] == {"context", "approach", "done", "next"}
 
 
 @pytest.mark.parametrize("name", sorted(ALL))
@@ -108,9 +148,8 @@ def test_goal_maker_defines_the_contract_once() -> None:
     text = _text(GOAL_MAKER)
     assert text.count(CONTRACT_HEADING) == 1
     section = _contract_section(text)
-    for rule in (SCHEMA, STATUSES, VERIFY_REQUIRED, IMMUTABLE, VERIFY_BEFORE_FLIP,
-                 BLOCKED_REASON, DONE_RULE, APPEND_ONLY, SHIPPED_LEDGER, BOOT_DRILL):
-        assert rule in section, f"Ledger contract section is missing: {rule!r}"
+    for part in (SCHEMA, STATUSES, "~/.claude/jacked-templates/goal-brief.md"):
+        assert part in section, f"Ledger contract section is missing: {part!r}"
     assert "<run-dir>/worklist.json" in section
     assert "<run-dir>/progress.md" in section
 
@@ -126,18 +165,17 @@ def test_referencers_name_the_contract_and_do_not_redefine_it(name: str) -> None
     assert CONTRACT_HEADING not in text
 
 
-# --- /goal-maker emits the ledger and puts the drill in the pointer ---------
+# --- The template emits the ledger and puts the drill in the pointer --------
 
-def test_goal_maker_emits_one_entry_per_milestone() -> None:
-    text = _text(GOAL_MAKER)
+def test_the_template_emits_one_entry_per_milestone() -> None:
+    text = _text(TEMPLATE)
     assert ".claude/goals/<YYYYMMDD>-<slug>/worklist.json" in text
     assert ".claude/goals/<YYYYMMDD>-<slug>/progress.md" in text
     assert "one entry per milestone" in text
 
 
-@pytest.mark.parametrize("name", ["goal-maker", "whats-next"])
-def test_pointer_carries_the_boot_drill(name: str) -> None:
-    pointer = _pointer(_text(ALL[name]))
+def test_pointer_carries_the_boot_drill() -> None:
+    pointer = _pointer(_text(TEMPLATE))
     assert BOOT_DRILL in pointer
     assert ".claude/goals/<YYYYMMDD>-<slug>/" in pointer
     assert "—" not in pointer
@@ -146,10 +184,9 @@ def test_pointer_carries_the_boot_drill(name: str) -> None:
 
 def test_bhag_pointer_carries_the_boot_drill() -> None:
     pointer = _pointer(_text(BHAG))
-    assert BOOT_DRILL in pointer
-    assert ".bhag/" in pointer
+    assert "run the boot drill in .bhag/: <boot drill>." in pointer
     assert "—" not in pointer
-    assert len(pointer.encode("utf-8")) < POINTER_CAP
+    assert len(pointer.replace("<boot drill>", BOOT_DRILL).encode("utf-8")) < POINTER_CAP
 
 
 # --- /bhag keeps one format: the contract's -----------------------------------
@@ -175,11 +212,19 @@ _ALL_PASS = (
 )
 
 
+def _done_slots() -> list[str]:
+    """The text that each forger puts at the end of the template's DONE line."""
+    return [re.search(r"^- done: (.+)$", _text(path), re.M).group(1) for path in (GOAL_MAKER, WHATS_NEXT)]
+
+
 @pytest.mark.parametrize("name", sorted(ALL))
 def test_every_done_condition_allows_a_blocked_entry_with_a_reason(name: str) -> None:
     done_lines = [line for line in _text(ALL[name]).splitlines()
                   if "DONE when" in line or "DONE line becomes" in line]
     assert done_lines, f"{name} has no DONE condition"
+    if name == "template":
+        assert sum("<forger: done>" in line for line in done_lines) == 1
+        done_lines = [line.replace("<forger: done>", slot) for line in done_lines for slot in _done_slots()]
     for line in done_lines:
         lowered = line.lower()
         for phrase in _ALL_PASS:
@@ -189,8 +234,6 @@ def test_every_done_condition_allows_a_blocked_entry_with_a_reason(name: str) ->
 
 # --- The Verify checklist agrees with the blocked terminal state (K10) -----
 
-#: The two files that forge a /goal brief with a Verify checklist.
-FORGERS = {"goal-maker": GOAL_MAKER, "whats-next": WHATS_NEXT}
 VERIFY_GLOBAL = (
     "The global gates (the test command and each applicable review gate) must ALL pass "
     "before you stop."
@@ -214,24 +257,14 @@ def _verify_section(text: str) -> str:
     return text[start:end]
 
 
-@pytest.mark.parametrize("name", sorted(FORGERS))
-def test_the_verify_checklist_scopes_milestone_proofs_to_done_entries(name: str) -> None:
-    section = _verify_section(_text(FORGERS[name]))
-    assert VERIFY_GLOBAL in section, f"{name} Verify has no global-gate rule"
-    assert VERIFY_SCOPED in section, f"{name} Verify does not scope milestone proofs to done entries"
+def test_the_verify_checklist_scopes_milestone_proofs_to_done_entries() -> None:
+    section = _verify_section(_text(TEMPLATE))
+    assert VERIFY_GLOBAL in section
+    assert VERIFY_SCOPED in section
     lowered = section.lower()
     for phrase in _VERIFY_ALL_MILESTONES:
-        assert phrase not in lowered, f"{name} Verify demands {phrase!r} of every milestone"
+        assert phrase not in lowered, f"Verify demands {phrase!r} of every milestone"
     assert "—" not in section
-
-
-@pytest.mark.parametrize("name", sorted(ALL))
-def test_rule_six_never_blocks_the_entries_this_run_discovered(name: str) -> None:
-    """M14 L5: a new session of one run must not block its own discovered entries."""
-    text = _text(ALL[name])
-    assert "A ledger you did not forge in this run" not in text
-    assert "every session that works from the ledger folder that this brief names is the same run" in text
-    assert "except one that rule 2 appended" in text
 
 
 def test_a_superseding_entry_can_reach_done() -> None:
@@ -239,8 +272,7 @@ def test_a_superseding_entry_can_reach_done() -> None:
     in the brief, so rule 6 must exempt it (named in progress.md), or a
     milestone with a wrong verify could never reach done (the final-head
     review of #276pr)."""
-    for path in (GOAL_MAKER, BHAG, WHATS_NEXT):
-        text = _text(path)
-        assert "supersedes a wrong verify and that progress.md names as `<new id> supersedes <old id>`" in text, path
-        assert "supersedes <old id>: <why" in text, path
+    text = _text(TEMPLATE)
+    assert "supersedes a wrong verify and that progress.md names as `<new id> supersedes <old id>`" in text
+    assert "supersedes <old id>: <why" in text
 

@@ -4,7 +4,7 @@ default-PR / opt-in-merge toggle.
 
 These guard the contract: default is PR-only (merge is opt-in via the `merge`
 arg), auto-merge is always CI-gated and uses a true merge commit, the brief
-is a verbose FILE (no size cap) handed to /goal as a short measured pointer +
+is a FILE handed to /goal as a short measured pointer +
 stuck-detection backstop (drives to completion, never caps successful work) +
 DATA-only rule, and the UI/UX/TDD quality bars are baked in.
 Like the other command tests, these are string-presence checks on the LLM
@@ -15,12 +15,15 @@ from pathlib import Path
 
 import pytest
 
-CMD = Path(__file__).resolve().parents[2] / "jacked" / "data" / "commands" / "goal-maker.md"
+DATA = Path(__file__).resolve().parents[2] / "jacked" / "data"
+CMD = DATA / "commands" / "goal-maker.md"
+TEMPLATE = DATA / "templates" / "goal-brief.md"
 
 
 @pytest.fixture(scope="module")
 def gm() -> str:
-    return CMD.read_text(encoding="utf-8")
+    """The command plus the brief template that it reads and fills."""
+    return CMD.read_text(encoding="utf-8") + TEMPLATE.read_text(encoding="utf-8")
 
 
 def test_goal_maker_command_exists():
@@ -54,13 +57,12 @@ def test_merge_mode_is_ci_gated_and_uses_true_merge_commit(gm: str):
 
 
 def test_inherits_whatsnext_brief_engine(gm: str):
-    # verbose brief FILE by default; the measured pointer is what /goal gets
+    # brief FILE by default; the measured pointer is what /goal gets
     assert "wc -c" in gm
     assert "4,000" in gm
     assert ".claude/goals/" in gm
     assert "pointer-goal" in gm
-    assert "never squeeze it into" in gm     # no trim-to-fit, ever
-    assert "NO size budget" in gm            # the file itself is uncapped
+    assert "never squeeze" in gm             # no trim-to-fit, ever
     assert "never the file's contents" in gm  # only the pointer is pasted
     assert "If 4,000+:" not in gm            # the old trim loop stays gone
     # bounded unattended run

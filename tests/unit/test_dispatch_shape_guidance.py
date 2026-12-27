@@ -9,6 +9,7 @@ These tests pin the installed guidance, not model behaviour.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from tests._skill_text import skill_text
@@ -55,7 +56,10 @@ def test_chain_of_command_carries_the_dispatch_shape_budget():
     assert "Reviewer engine" in text and "Codex" in text
     assert "Usage-aware fan-out" in text and "jacked usage --json" in text
     assert "One reviewer per artifact, and continue it" in text
-    assert "SendMessage" in text
+    # #419: SendMessage to a Workflow agent starts a second writer, so each
+    # sentence that names the tool names the kind of agent it is about.
+    sends = [part for part in re.split(r"(?<=[.:;]) ", text) if "SendMessage" in part]
+    assert len(sends) == 2 and "Agent-tool subagent" in sends[0] and "Never SendMessage a Workflow agent" in sends[1]
     assert "Research fan-out" in text and "4 lanes by 5 searches" in text
 
 
@@ -117,6 +121,7 @@ def test_brief_templates_review_via_dcr_tiers_and_never_carry_ultracode():
         "skills/whats-next/SKILL.md",
         "commands/goal-maker.md",
         "commands/bhag.md",
+        "templates/goal-brief.md",
     ):
         text = _read(relative)
         assert "/dcr" in text, relative
@@ -176,26 +181,58 @@ def test_dc_is_the_inline_mode_of_dcr_and_spawns_no_agent():
     assert "Do NOT spawn a subagent." in _read("skills/dcr/references/grill.md")
 
 
-def _cadence(text: str) -> str:
-    """The Gate cadence paragraph a forged brief carries, from its label to its last sentence."""
-    start = text.index("Gate cadence:")
-    tail = "Run nothing else heavy while the full suite runs."
-    return text[start : text.index(tail, start) + len(tail)]
+def _rule_cadence() -> list[str]:
+    """The sentences of the Gate cadence rule, read from the rules file so no test restates them."""
+    rules = _read("rules/jacked_behaviors.md").splitlines()
+    line = next(row for row in rules if row.startswith("- **Gate cadence:"))
+    return re.split(r"(?<=\.) (?=[A-Z])", line.removeprefix("- ").replace("**", ""))
+
+
+def test_the_goal_brief_template_carries_the_cadence_of_the_rule():
+    """#367: the rule gained the `jacked tests affected` command and the
+    subagent sentence, and the forged briefs never got them, because the test
+    compared the forgers with each other. A sentence about /bhag or about
+    writing a brief is not for the run that reads one, so it stays out."""
+    sentences = _rule_cadence()
+    not_for_a_run = [s for s in sentences if "/bhag" in s or s.startswith("A brief ")]
+    assert len(not_for_a_run) == 2 and len(sentences) > 8, sentences
+    brief = _read("templates/goal-brief.md")
+    cadence = next(row for row in brief.splitlines() if "Gate cadence:" in row)
+    for sentence in sentences:
+        assert (sentence in cadence) == (sentence not in not_for_a_run), sentence
+
+
+def test_each_forger_reads_the_one_brief_template():
+    """Install writes the template to one place, and a repo copy carries its own.
+    A copy for another harness that names a different path, or a forger that goes
+    on without the file, forges a brief with no ledger rules and no gate cadence."""
+    from jacked.antigravity._generate import command_to_antigravity_skill
+    from jacked.codex._generate import _command_skill_md
+    from jacked.codex.installer import _skill_engine_prompt
+
+    bhag = DATA / "commands" / "bhag.md"
+    copies = {
+        "goal-maker": _read("commands/goal-maker.md"),
+        "whats-next": _read("skills/whats-next/SKILL.md"),
+        "bhag": _read("commands/bhag.md"),
+        "bhag on Codex": _command_skill_md(bhag),
+        "bhag on Antigravity": command_to_antigravity_skill(bhag),
+        "whats-next as a Codex prompt": _skill_engine_prompt(DATA / "skills" / "whats-next" / "SKILL.md"),
+    }
+    for name, text in copies.items():
+        assert (
+            "Read `goal-brief.md` beside this file or, if it is not there, "
+            "`~/.claude/jacked-templates/goal-brief.md` ("
+        ) in text, name
+        assert "If neither is there, stop and tell the user to run `jacked install`." in text, name
 
 
 def test_full_suite_runs_once_per_goal_never_per_milestone():
     """Jack, 2026-11-03: a 16-milestone goal ran a full local gate plus a hosted
     CI round per milestone. The full suite and hosted CI run ONCE per goal, at
-    the very end; milestones get targeted tests only. Every brief forger, the
-    behaviors block and both engines say so, and the two forgers carry the same
-    paragraph byte for byte, so no forged brief can bring the per-milestone gate
-    back and the copies cannot drift apart."""
-    for relative in (
-        "rules/jacked_behaviors.md",
-        "commands/goal-maker.md",
-        "skills/whats-next/SKILL.md",
-        "skills/chain-of-command/SKILL.md",
-    ):
+    the very end; milestones get targeted tests only. The behaviors block and
+    both engines say so, and the brief template carries the block's sentences."""
+    for relative in ("rules/jacked_behaviors.md", "skills/chain-of-command/SKILL.md"):
         text = _read(relative)
         assert "ONCE per goal, at the very end" in text, relative
         assert "never per milestone" in text, relative
@@ -203,16 +240,6 @@ def test_full_suite_runs_once_per_goal_never_per_milestone():
     for name in ("dcr", "chain-of-command"):
         assert "per PUSH" not in skill_text(name), name
     assert skill_text("dcr").count("never per milestone") == 2  # the pre-gate line and the fix-phase line
-    goal = _read("commands/goal-maker.md")
-    cadence = _cadence(goal)
-    assert cadence == _cadence(_read("skills/whats-next/SKILL.md"))
-    wrapper = DATA.parents[1] / ".claude" / "skills" / "whats-next" / "SKILL.md"
-    assert cadence in wrapper.read_text(encoding="utf-8")
-    assert "every test file that imports or reads a changed file" in cadence
-    assert (
-        "If it fails: fix with targeted tests, re-run the failing tests, "
-        "then run the full test command once more." in cadence
-    )
     behaviors = _read("rules/jacked_behaviors.md")
     assert "every test file that imports or reads a changed file" in behaviors
     assert "In `/bhag` a cell is the merge unit" in behaviors
@@ -256,11 +283,7 @@ def test_the_second_full_run_is_conditional_on_a_failure():
     """A green first run is the one gate. The old wording ("Fix what it finds
     ... Then run the full test command once more") ran a second full suite on a
     green tree, which contradicts ONCE."""
-    for relative in (
-        "rules/jacked_behaviors.md",
-        "commands/goal-maker.md",
-        "skills/whats-next/SKILL.md",
-    ):
+    for relative in ("rules/jacked_behaviors.md", "templates/goal-brief.md"):
         text = _read(relative)
         assert "If it fails: fix with targeted tests" in text, relative
         assert "Fix what it finds" not in text, relative
@@ -274,11 +297,7 @@ REVIEW_COST = "a review fix that changes code costs one re-gate"
 def test_reviews_run_beside_the_one_gate_never_before_it():
     """Gate cadence duty 2: an audit that runs before the first gate cost an
     hour on 2026-10-12, and the gate then failed on checks no review can see."""
-    for relative in (
-        "rules/jacked_behaviors.md",
-        "commands/goal-maker.md",
-        "skills/whats-next/SKILL.md",
-    ):
+    for relative in ("rules/jacked_behaviors.md", "templates/goal-brief.md"):
         text = _read(relative)
         assert "Run any /dcr and /cso review of the combined tree beside that one gate" in text, relative
         assert "as read-only reviews, not before it" in text, relative
@@ -296,9 +315,8 @@ def test_reviews_run_beside_the_one_gate_never_before_it():
 def test_verify_item_says_the_test_command_runs_once_at_the_very_end():
     """Nothing pinned the Verify checklist; a brief could keep the Approach
     wording and still ask the judge for a full run per milestone."""
-    for relative in ("commands/goal-maker.md", "skills/whats-next/SKILL.md"):
-        text = _read(relative)
-        assert "run ONCE at the very end of the goal over the combined tree (never per milestone)" in text, relative
+    text = _read("templates/goal-brief.md")
+    assert "run ONCE at the very end of the goal over the combined tree (never per milestone)" in text
 
 
 def test_merge_mode_records_the_full_gate_so_a_resume_can_see_it():

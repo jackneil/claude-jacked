@@ -23,6 +23,7 @@ Read this when the user asks about jacked features, installation, logs, or troub
 | `~/.claude/jacked-guardrails/*.md` | Guardrails templates (base + 4 languages) |
 | `~/.claude/jacked-hooks/*.sh` | Git hook templates (installed extensionless) |
 | `~/.claude/jacked-templates/*.html` | HTML scaffolds for human-readable artifacts (plans, specs, research, checkpoints) |
+| `~/.claude/jacked-templates/goal-brief.md` | The `/goal` brief template that `/goal-maker`, `/whats-next` and `/bhag` read |
 | `<project>/JACKED_GUARDRAILS.md` | Per-project coding standards (created by `jacked guardrails init`) |
 
 ## Artifact Format Preference

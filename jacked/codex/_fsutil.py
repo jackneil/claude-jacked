@@ -118,11 +118,29 @@ def _sha_text(s: str) -> str:
     return "sha256:" + hashlib.sha256(s.encode()).hexdigest()
 
 
-def _sha_dir(d: Path) -> str:
+def _sha_dir(d: Path, extras: Optional[Mapping[str, str]] = None) -> str:
+    """Hash every file of `d`: its relative path, then its bytes.
+
+    `extras` (file name to text) are files that the install adds beside the
+    copied ones, as `_copy_tree_with` writes them. The value is then the hash
+    of the folder once it is written. A file of `d` with the same name wins.
+    With no extras the value is the one that old manifests recorded.
+
+    >>> import tempfile
+    >>> root = Path(tempfile.mkdtemp())
+    >>> _ = (root / "src").mkdir(), (root / "src" / "SKILL.md").write_bytes(b"body")
+    >>> _copy_tree_with(root / "src", root / "dst", {"a.md": "one"})
+    >>> _sha_dir(root / "src", {"a.md": "one"}) == _sha_dir(root / "dst")
+    True
+    >>> _sha_dir(root / "src", {}) == _sha_dir(root / "src") != _sha_dir(root / "dst")
+    True
+    """
+    own = {p.relative_to(d) for p in d.rglob("*") if p.is_file()}
+    added = {Path(name): text.encode("utf-8") for name, text in (extras or {}).items()}
     h = hashlib.sha256()
-    for f in sorted(p for p in d.rglob("*") if p.is_file()):
-        h.update(f.relative_to(d).as_posix().encode())
-        h.update(f.read_bytes())
+    for rel in sorted(own | set(added)):
+        h.update(rel.as_posix().encode())
+        h.update((d / rel).read_bytes() if rel in own else added[rel])
     return "sha256:" + h.hexdigest()
 
 
@@ -175,6 +193,22 @@ def _copy_tree(src: Path, dst: Path) -> None:
     transaction replaces the old skill dir as a whole, so no stale sidecar is
     left. A dst that exists raises FileExistsError and stays as it is."""
     shutil.copytree(src, dst)
+
+
+def _copy_tree_with(src: Path, dst: Path, extras: Mapping[str, str], copy=_copy_tree) -> None:
+    """`copy(src, dst)`, then each file of `extras` (file name to text) that
+    `src` does not have. Written as bytes, so the folder hashes as
+    `_sha_dir(src, extras)` on every platform. A name that is not a plain
+    file name raises ValueError before anything is copied."""
+    for name in extras:
+        if not _is_safe_name(name):
+            raise ValueError(f"unsafe extra file beside a skill: {name!r}")
+    copy(src, dst)
+    for name, text in extras.items():
+        # Only a FILE of `src` wins, as in `_sha_dir`. A folder with that name
+        # makes this write raise, so the hash and the folder never disagree.
+        if not (dst / name).is_file():
+            (dst / name).write_bytes(text.encode("utf-8"))
 
 
 def _write_solo_skill(
