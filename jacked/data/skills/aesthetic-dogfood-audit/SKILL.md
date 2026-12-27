@@ -23,6 +23,8 @@ emails/webhooks/charges, and disrupts real users. So three ordered steps — and
 
 Read `references/setup.md` now: options 1 to 3 (a per-PR preview, the full stack on this machine, a
 disposable sandbox), the browser tool, the app URL, and the personas with their logins.
+If a `references/` file is not there, say which one, tell the user to run `jacked install`, and
+stop. Do not improvise the flow.
 
 4. **Production — last resort, READ-ONLY only:** no action that changes server state OR fires a
    side-effect — judged by **effect, not button label**. This includes "view/open" interactions
@@ -97,7 +99,8 @@ Read `references/walk.md` before the first screen, on a read-only run too, and a
 compaction: the crawl list, Bar A (F1 to F3), Bar B (lenses 1 to 9), what fools the tools, and the
 common mistakes. The Step B gate covers every step in that file.
 
-1. **Pick a persona** and log in AS them (not admin-only — see Crawl).
+1. **Pick a persona** and log in AS them (not admin-only — see Crawl). Never fake a login: audit a
+   persona with no credentials as far as its wall. Name credential variables, never their values.
 2. **Enumerate that persona's jobs-to-be-done** — the real tasks they use the product for
    (from nav, the persona's permissions, and the product's purpose). Order by frequency.
 3. For each job, **drive it end to end** at a deliberate pace: navigate → act → wait for

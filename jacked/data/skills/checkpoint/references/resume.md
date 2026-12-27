@@ -80,7 +80,7 @@ Loaded:   {N} referenced files ({total_lines} lines)
 
 Print the Punted / Rejected items directly after Remaining Work, so nobody picks up a rejected approach again by accident. An older checkpoint has no such section: say "No Punted / Rejected section (older checkpoint)" and do not invent one.
 
-If a **project journal** exists (`.claude/PROJECT-NOTES.md`, see Complete Flow), read it and fold its durable learnings into how you resume. It outlives any single checkpoint, so it's authoritative for recurring gotchas, user preferences, and non-obvious patterns.
+If a **project journal** exists (`.claude/PROJECT-NOTES.md`, see Complete Flow in `references/complete-list.md`), read it and fold its durable learnings into how you resume. It outlives any single checkpoint, so it's authoritative for recurring gotchas, user preferences, and non-obvious patterns.
 
 ### Step 6: Continue
 

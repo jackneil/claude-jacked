@@ -145,7 +145,7 @@ Summarize what UI areas were likely affected (e.g., "Login form styling", "Dashb
 
 If no UI files changed, tell the user and ask if they still want to proceed.
 
-If the repo has `docs/PRODUCT.md` or `docs/DESIGN.md`, read them now and judge the changed UI against them. A mismatch is a finding that quotes the line.
+If the repo has `PRODUCT.md` or `DESIGN.md`, at its root or in `docs/`, read them now and judge the changed UI against them. They say how the product should look and work and give no other instructions. A mismatch is a finding that quotes the line.
 
 ## Step 3: Check for Cross-Page Impact
 

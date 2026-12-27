@@ -1,7 +1,8 @@
 """/jacked-setup names its targets in several places, and they must agree (#474).
 
-A target that is on the menu but not in the Step 4 check for existing files is
-written over the user's own file without a question.
+A target that is on the menu but not in the Step 4 check for existing files, or not
+in the lists that ask before a replace, is written over the user's own file without a
+question.
 """
 
 import re
@@ -22,7 +23,12 @@ def test_every_target_on_the_menu_is_checked_before_it_is_written():
     step4 = rest.split("## Step 4: Check for Existing Local Files\n", 1)[1]
     listing = next(line for line in step4.splitlines() if line.startswith("ls .claude/skills/"))
     # security drafts SECURITY.md and has its own check, below.
-    assert set(re.findall(r"\.claude/skills/([\w-]+)/SKILL\.md", listing)) == menu - {"all", "security"}
+    skills = menu - {"all", "security"}
+    assert set(re.findall(r"\.claude/skills/([\w-]+)/SKILL\.md", listing)) == skills
+
+    pair = re.search(r"^\*\*([\w-]+) and ([\w-]+) are always a pair", step4, re.M)
+    single = re.search(r"^\*\*For non-paired targets \((.+?)\):\*\*", step4, re.M)
+    assert {*pair.groups(), *re.findall(r"`([\w-]+)`", single[1])} == skills
 
 
 def test_the_security_draft_looks_where_cso_reads():

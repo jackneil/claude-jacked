@@ -17,7 +17,7 @@ Update the checkpoint file's status. For HTML: change `<meta name="jacked:status
 
 > "Promote N durable learning(s) to the project journal so they survive this checkpoint? (Y/n)"
 
-If yes, append them as terse bullets to `.claude/PROJECT-NOTES.md` (create from a plain `# Project Notes` heading if absent). Keep it **small and curated**, merge into or sharpen an existing bullet rather than duplicating, and skip anything already captured in `CLAUDE.md`. This journal is read on every resume (Resume Step 5). The same secrets-hygiene scan as Save Step 3 applies, never write a credential into it.
+If yes, append them as terse bullets to `.claude/PROJECT-NOTES.md` (create from a plain `# Project Notes` heading if absent). Keep it **small and curated**, merge into or sharpen an existing bullet rather than duplicating, and skip anything already captured in `CLAUDE.md`. This journal is read on every resume (Resume Step 5 in `references/resume.md`). The same secrets-hygiene scan as Save Step 3 in `references/save.md` applies, never write a credential into it.
 
 ```
 CHECKPOINT COMPLETED

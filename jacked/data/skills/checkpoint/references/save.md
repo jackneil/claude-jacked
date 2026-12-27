@@ -54,6 +54,8 @@ If the user provided a title, use it. Otherwise infer one from the work.
 
 ### Step 4: Write research files (if needed)
 
+Choose and name these files now. Write them after the Step 5 checkpoint, which names them.
+
 For research topics with substantial findings (multiple sources, detailed analysis), create separate files. **Use HTML** so they open cleanly in a browser, render diagrams, and look like documentation instead of raw text:
 
 ```bash
