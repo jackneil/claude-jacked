@@ -1,6 +1,6 @@
 ---
 name: dcr
-description: Use after implementing a feature, fixing a bug, or completing any non-trivial code change. Risk-tiered multi-lens review where the tier sets reviewer count and budget, findings are validated before fixing, and it stops after two waves by default.
+description: Use after implementing a feature, fixing a bug, or completing any non-trivial code change. Also reviews a plan, or grills you. Multi-lens review sized by risk tier that validates findings before it fixes them and stops after two waves by default.
 ---
 
 First, check if a repo-scoped version exists in the current project:
@@ -52,7 +52,7 @@ Announce the tier with a one-line justification. An explicit "full dcr" / "max r
 The first argument picks the mode.
 
 - **No mode word:** the engine below.
-- **`inline`:** for a SMALL change only. Work the selected lenses yourself as a checklist against the resolved diff and spawn no agent of any kind: no reviewer, no validator, no re-check. Setup, the diagnostic pre-gate, validation, the fix phase and the verdict rules apply unchanged. If the tier comes out MEDIUM or LARGE, say so in one line and run the normal engine.
+- **`inline`:** for a SMALL change only. Work the selected lenses yourself as a checklist against the resolved diff and spawn no agent of any kind: no reviewer, no validator, no re-check. Read `references/reviewer-prompt.md` too and hold your own pass to its items 11 to 15 (evidence, DO NOT FLAG, scope and provenance, one finding per bug class, review scope); skip its persona, wild-card, pre-mortem and re-check items. Setup, the diagnostic pre-gate, validation, the fix phase and the verdict rules apply unchanged. If the tier comes out MEDIUM or LARGE, say so in one line and run the normal engine.
 - **`grill`:** Read `references/grill.md` and follow it. No tier, no agents, no report.
 
 ## CONCURRENCY MODEL

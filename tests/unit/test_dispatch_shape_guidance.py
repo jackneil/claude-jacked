@@ -152,7 +152,8 @@ def test_dc_is_the_inline_mode_of_dcr_and_spawns_no_agent():
     assert "for a SMALL change only" in modes
     assert "spawn no agent of any kind" in modes
     assert "If the tier comes out MEDIUM or LARGE, say so in one line and run the normal engine" in modes
-    # The inline review keeps the gates the agent path has.
+    # The inline review keeps the finding rules and the gates the agent path has.
+    assert "Read `references/reviewer-prompt.md` too and hold your own pass to its items 11 to 15" in modes
     assert "Setup, the diagnostic pre-gate, validation, the fix phase and the verdict rules apply unchanged" in modes
     setup = _read("skills/dcr/references/setup.md")
     assert "Guardrails and Intent & Requirements are always included." in setup

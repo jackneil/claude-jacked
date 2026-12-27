@@ -333,6 +333,8 @@ def test_description_no_longer_promises_recursion():
     assert shipped.startswith(
         "Use after implementing a feature, fixing a bug, or completing any non-trivial code change."
     )
+    # /dc is user-only, so this is how the model finds a plan review.
+    assert "Also reviews a plan" in shipped
 
 
 def test_large_tier_pools_stay_out_of_the_always_read_body(dcr: str):
