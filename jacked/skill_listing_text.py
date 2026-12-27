@@ -43,8 +43,8 @@ def recommendation_text(
 
     >>> recommendation_text(250, 0.01, 0, fits=False, unused_bare=118, same_budget=True)
     'Cap descriptions at 250 characters and keep the 1% budget. Every skill you have used \
-then shows its description. 118 you have not used show as names only: turn off the skills, \
-packs or plugins you do not use.'
+then shows its description, cut to that length if it is longer. 118 you have not used show \
+as names only: turn off the skills, packs or plugins you do not use.'
     >>> recommendation_text(250, 0.02, 6300)
     'Cap descriptions at 250 characters and use a 2% budget (about 6.3k more tokens per session).'
     """
@@ -59,7 +59,8 @@ packs or plugins you do not use.'
         text += f" (about {_format_tokens(extra_tokens)} more tokens per session)"
     text += "."
     if unused_bare:
-        text += (f" Every skill you have used then shows its description. "
+        text += (" Every skill you have used then shows its description, cut to that "
+                 "length if it is longer. "
                  f"{_names_only(unused_bare)}: turn off the skills, packs or plugins "
                  "you do not use.")
     elif not fits:

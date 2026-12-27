@@ -440,8 +440,9 @@ class TestRecommendForUsedSkills:
         assert any(e.usage for e in sl.simulate(entries, 750, 30_000).dropped)
         assert rec["summary"] == (
             "Cap descriptions at 700 characters and keep the 1% budget. Every skill you have "
-            "used then shows its description. 200 you have not used show as names only: turn "
-            "off the skills, packs or plugins you do not use.")
+            "used then shows its description, cut to that length if it is longer. 200 you "
+            "have not used show as names only: turn off the skills, packs or plugins you do "
+            "not use.")
 
     def test_the_budget_grows_only_as_far_as_the_used_skills_need(self):
         # Used skills need more than 1% at cap 150 and fit 2% at cap 250.
