@@ -13,7 +13,7 @@ This skill is the quick, focused QA pass (single agent) — the engine below. It
 - Changed layout, interactions, AND multiple pages? → switch to `/ux`
 - Want faster repeat QA runs? → `/jacked-setup qa` pre-configures browser tool and framework checks
 
-Both `/qa` and `/ux` are **read-only detection tools** — they return a detailed issue list but do NOT fix code (the one exception is an explicit opt-in follow-on `/qa` can offer at the end: turning a verified journey into a regression test, only with your approval). After receiving findings, use `superpowers:writing-plans` to build a fix plan from the issues. **Write the plan as HTML, not Markdown** (jacked's preferred format for human-consumption artifacts — see `~/.claude/jacked-reference.md` § Artifact Format Preference). Copy `~/.claude/jacked-templates/plan-template.html` and save to `docs/superpowers/plans/{YYYY-MM-DD}-qa-fixes.html`. Tell the sub-skill explicitly: "Output as HTML using the jacked template — not Markdown." Let the user iterate, then execute with `/dcr` verification.
+Both `/qa` and `/ux` are **read-only detection tools** — they return a detailed issue list but do NOT fix code (the one exception is an explicit opt-in follow-on `/qa` can offer at the end: turning a verified journey into a regression test, only with your approval). After receiving findings, build a fix plan from the issues (with `superpowers:writing-plans` when that skill is listed). **Write the plan as HTML, not Markdown** (jacked's preferred format for human-consumption artifacts — see `~/.claude/jacked-reference.md` § Artifact Format Preference). Copy `~/.claude/jacked-templates/plan-template.html` and save to `docs/superpowers/plans/{YYYY-MM-DD}-qa-fixes.html`. If you use the sub-skill, tell it explicitly: "Output as HTML using the jacked template — not Markdown." Let the user iterate, then execute with `/dcr` verification.
 
 <!-- ENGINE -->
 
@@ -317,6 +317,6 @@ Remove the screenshot directory after presenting the report:
 rm -rf "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/tmp/qa_screenshots"
 ```
 
-This command is **read-only** — the QA pass detects and reports issues but does NOT fix them. The single exception is Step 8, which writes a regression test only on explicit user approval (an opt-in follow-on, never part of the detection pass). The detailed issue list is returned to the parent caller (Claude Code), which should then use `superpowers:writing-plans` to build a fix plan from the findings, let the user iterate on it, and execute with `/dcr` verification.
+This command is **read-only** — the QA pass detects and reports issues but does NOT fix them. The single exception is Step 8, which writes a regression test only on explicit user approval (an opt-in follow-on, never part of the detection pass). The detailed issue list is returned to the parent caller (Claude Code), which should then build a fix plan from the findings as HTML, starting from `~/.claude/jacked-templates/plan-template.html` (with `superpowers:writing-plans` when that skill is listed), let the user iterate on it, and execute with `/dcr` verification.
 
 > **Tip:** Run `/jacked-setup qa` to generate a repo-specific config that skips browser detection, bakes in your tech stack, and adds framework-specific QA checks.
