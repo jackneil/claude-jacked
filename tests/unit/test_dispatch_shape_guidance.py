@@ -9,6 +9,7 @@ These tests pin the installed guidance, not model behaviour.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parents[2] / "jacked" / "data"
@@ -53,7 +54,10 @@ def test_chain_of_command_carries_the_dispatch_shape_budget():
     assert "Reviewer engine" in text and "Codex" in text
     assert "Usage-aware fan-out" in text and "jacked usage --json" in text
     assert "One reviewer per artifact, and continue it" in text
-    assert "SendMessage" in text
+    # #419: SendMessage to a Workflow agent starts a second writer, so each
+    # sentence that names the tool names the kind of agent it is about.
+    sends = [part for part in re.split(r"(?<=[.:;]) ", text) if "SendMessage" in part]
+    assert len(sends) == 2 and "Agent-tool subagent" in sends[0] and "Never SendMessage a Workflow agent" in sends[1]
     assert "Research fan-out" in text and "4 lanes by 5 searches" in text
 
 
