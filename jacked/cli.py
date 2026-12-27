@@ -5736,6 +5736,7 @@ def doctor():
     from jacked import __version__
     from jacked.install_method import detect_install_method
     from jacked.service import DEFAULT_HOST, DEFAULT_PORT, PID_FILE
+    from jacked.service.cpu_meter import cpu_line
     from jacked.service.platform import (
         drift_consequence,
         launchd_job_never_ran,
@@ -5778,10 +5779,7 @@ def doctor():
     # Service health — real probes, not just port availability
     port_free = is_port_available(DEFAULT_HOST, DEFAULT_PORT)
     pid_info = read_pid(PID_FILE)
-    pid_alive = (
-        pid_info is not None
-        and is_process_alive(pid_info.get("pid", 0))
-    )
+    pid_alive = pid_info is not None and is_process_alive(pid_info.get("pid", 0))
     # An owned definition is not proof that it supervises the running
     # service (#128i). The same probe as `jacked service status`, and one
     # `launchctl print` serves both launchd checks.
@@ -5856,6 +5854,8 @@ def doctor():
                     f"(HTTP {resp.status_code})"
                 )
                 console.print("  Recovery: [cyan]jacked service restart[/cyan]")
+            if (cpu := cpu_line(resp)) is not None:
+                console.print(cpu)
         except Exception as exc:
             console.print(
                 f"[bold]Service:[/bold] [red]PORT HELD BUT UNREACHABLE[/red] "
