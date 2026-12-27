@@ -173,6 +173,7 @@ def test_a_hook_launch_does_not_import_the_cli(entry, tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     imported = set(json.loads(proc.stderr.splitlines()[-1]))
-    assert "the policy text" in proc.stdout
+    # The step prints the skill file, or the fixed summary that #403 puts in its place.
+    assert "the policy text" in proc.stdout or "CHAIN OF COMMAND (jacked, summary)" in proc.stdout
     assert "jacked.data.hooks.session_start" in imported
     assert not {"jacked.cli", "rich", "click"} & imported
