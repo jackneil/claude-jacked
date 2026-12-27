@@ -389,11 +389,14 @@ def test_one_pre_existing_rule_in_every_prompt(dcr: str):
     assert "A pre-existing suspicion you cannot pin is dropped, not downgraded" in dcr
 
 
-def test_review_md_loads_with_or_without_a_repo_config(dcr: str):
-    """A repo's REVIEW.md tells the reviewer what failure looks like there. A
-    /jacked-setup repo config skips step 3a, so the config path names it too."""
+def test_review_and_security_policy_load_with_or_without_a_repo_config(dcr: str):
+    """A repo's REVIEW.md tells the reviewer what failure looks like there, and
+    its SECURITY.md what counts as a vulnerability. A /jacked-setup repo config
+    skips step 3a, so the config path names both too."""
     assert "**Review instructions:** `REVIEW.md`, `.claude/REVIEW.md`" in dcr
     assert "Also read `REVIEW.md` and `.claude/REVIEW.md` when present" in dcr
+    assert "**Security policy:** `SECURITY.md`, `.github/SECURITY.md`, `docs/SECURITY.md`" in dcr
+    assert "Do the same for the **Security policy** files of step 3a, and apply the rule given there" in dcr
 
 
 def test_diagnostics_run_as_pre_gate_before_wave_one(dcr: str):
