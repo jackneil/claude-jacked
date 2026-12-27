@@ -1,14 +1,18 @@
 """Does this hook run inside a subagent? The shared check of the jacked hooks (#404).
 
 ``agent_id`` in the hook payload is the signal. Measured live on 2026-12-27 with
-a logging hook and a subagent that compacted three times:
+a logging hook, in one session whose subagent compacted and one that compacted
+by itself:
 
-- ``SessionStart`` (source ``compact``) fires INSIDE the subagent, and its
-  payload has ``agent_id`` and ``agent_type``. The payload of the main session
-  has no ``agent_id``.
+- ``PreCompact`` and ``SessionStart`` (source ``compact``) fire INSIDE the
+  subagent, and their payloads have ``agent_id`` and ``agent_type``.
+- The main session's ``SessionStart`` (``startup`` and ``compact``),
+  ``PreCompact``, ``Stop`` and ``SessionEnd`` have no ``agent_id``.
+- ``Stop`` and ``SessionEnd`` fire for the main session only. A subagent ends
+  with ``SubagentStop``.
 - Claude Code sets ``CLAUDE_CODE_PARENT_SESSION_ID`` and
-  ``CLAUDE_CODE_AGENT_TYPE`` in neither hook. They stay here only as a fallback
-  for older versions.
+  ``CLAUDE_CODE_AGENT_TYPE`` in no hook. They stay here only as a fallback,
+  because #404 asked to keep them; no version is known to set them.
 - Inside the subagent, ``session_id`` and ``transcript_path`` are the PARENT
   session's. Never use them to find a subagent.
 

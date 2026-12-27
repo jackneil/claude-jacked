@@ -111,13 +111,13 @@ def main():
     True
     """
     try:
-        payload = json.loads(sys.stdin.read())
-    except Exception:
-        payload = None
-    from jacked.subagent import is_subagent
+        raw = sys.stdin.read()
+        from jacked.subagent import is_subagent
 
-    if is_subagent(payload):
-        return
+        if is_subagent(json.loads(raw)):
+            return
+    except Exception:  # noqa: BLE001 -- unreadable input or a half-upgraded install: print the digest
+        pass
 
     block = render()
     if block:

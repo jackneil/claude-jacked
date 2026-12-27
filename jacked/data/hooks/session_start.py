@@ -129,15 +129,7 @@ def _start_session_tracker(data: dict) -> threading.Thread | None:
 
 
 def _emit_chain_of_command(data: dict) -> str:
-    """Step 2: the digest of the chain-of-command dispatch policy, or "".
-
-    The policy is for the main loop, so a subagent (``jacked.subagent``) gets
-    nothing.
-    """
-    from jacked.subagent import is_subagent
-
-    if is_subagent(data):
-        return ""
+    """Step 2: the digest of the chain-of-command dispatch policy, or ""."""
     from jacked.data.hooks import chain_of_command_context
 
     return chain_of_command_context.render()
@@ -155,14 +147,9 @@ def _emit_issue_queue(data: dict, **caps) -> str:
 
     The block comes from the cache that the jacked service refreshes every 10
     minutes, so this step starts no subprocess (see
-    ``jacked.data.hooks.issue_queue``). The cwd rule is the recall rule. A
-    subagent (``jacked.subagent``) gets nothing, the same as the recall brief.
+    ``jacked.data.hooks.issue_queue``). The cwd rule is the recall rule.
     ``caps`` goes to ``emit_issue_queue`` (see ``_smaller_issue_queue``).
     """
-    from jacked.subagent import is_subagent
-
-    if is_subagent(data):
-        return ""
     from jacked.data.hooks import git_reality, issue_queue
 
     return issue_queue.emit_issue_queue(git_reality.payload_cwd(data), **caps)
@@ -186,13 +173,8 @@ def _emit_load_budget(data: dict) -> str:
     that is over 90% of its load cap, or "".
 
     The cwd is the payload's ``cwd``, else the process cwd (the recall rule).
-    A subagent (``jacked.subagent``) gets nothing, the same as the recall brief.
     The step only measures; it never edits a file (see ``jacked.memory.load_budget``).
     """
-    from jacked.subagent import is_subagent
-
-    if is_subagent(data):
-        return ""
     from jacked.memory import load_budget, vault
 
     cwd = str(data.get("cwd") or os.getcwd())
@@ -209,6 +191,16 @@ STEPS = (
     ("git reality", _emit_git_reality),
     ("load budget", _emit_load_budget),
 )
+
+#: The only steps that run inside a subagent (#404). A step is for the main
+#: session unless it is named here, so a new step cannot leak by default.
+SUBAGENT_STEPS = frozenset({"git reality"})
+
+
+def _inside_subagent(data: dict) -> bool:
+    from jacked.subagent import is_subagent
+
+    return is_subagent(data)
 
 
 def _guarded(label, fn, *args):
@@ -372,8 +364,12 @@ def main():
         return
 
     tracker_thread = _guarded("session tracker", _start_session_tracker, data)
+    # A failed check reads as the main session: it must never lose its blocks.
+    inside = _guarded("subagent check", _inside_subagent, data)
     blocks = {}
     for label, step in STEPS:
+        if inside and label not in SUBAGENT_STEPS:
+            continue
         text = _guarded(label, step, data)
         if text and isinstance(text, str):
             blocks[label] = text

@@ -916,8 +916,7 @@ class TestLoadBudgetStep:
 
         _run(_budget_payload(cwd))
 
-        # The recall step is stubbed here, so its sentinel still prints; the digest step is real and skips.
-        assert capsys.readouterr().out == f"{RECALL_SENTINEL}\n"
+        assert capsys.readouterr().out == ""
 
     def test_a_failing_budget_step_leaves_the_other_steps_alone(
         self, steps, budget, capsys, monkeypatch
@@ -1379,6 +1378,8 @@ class TestSubagentCompaction:
         environment variable, and ``session_id`` and ``transcript_path`` are the
         parent's. The steps are the real ones, and the same payload without
         ``agent_id`` prints every block."""
+        from jacked.data.hooks import session_start
+
         inside = {
             **full_size(4_300), "source": "compact", "model": "claude-opus-5-6", "prompt_id": "p1",
             "transcript_path": "/parent/session.jsonl", "agent_id": "a1", "agent_type": "general-purpose",
@@ -1391,9 +1392,7 @@ class TestSubagentCompaction:
         assert [text for text in (*main_only, GIT_HEADING) if text not in out] == []
 
         _run(json.dumps(inside))
-        out = capsys.readouterr().out
-        assert [text for text in main_only if text in out] == []
-        assert out.startswith(f"{GIT_HEADING}\n")
+        assert capsys.readouterr().out == session_start._emit_git_reality(inside) + "\n"
 
 
 @pytest.mark.parametrize(
