@@ -594,7 +594,7 @@ Type these directly in Claude Code:
 | `/techdebt` | **Tech Debt** - Scans for TODOs, oversized files, missing tests, dead code |
 | `/audit-rules` | **Audit Rules** - Checks CLAUDE.md for duplicates, contradictions, stale rules |
 | `/cleanup` | **Cleanup** - Verifies git hygiene and safely cleans branches, stashes, stale worktrees, and untracked state. Report-first, confirm-each, never loses work |
-| `/jacked-setup` | **Repo Setup** - Generates repo-specific configs for `/whats-next`, `/qa`, `/ux`, `/dcr`, `/docs-sync` - faster repeat runs |
+| `/jacked-setup` | **Repo Setup** - Generates repo-specific configs for `/whats-next`, `/qa`, `/ux`, `/dcr`, `/docs-sync`, `/release` and `/human-factors` - faster repeat runs. `/jacked-setup verify` writes a skill that says how to prove each kind of change in your repo end to end |
 | `/cso` | **Security Audit** - Systematic OWASP Top 10 + STRIDE threat model analysis with confidence-gated findings |
 | `/retro` | **Retrospective** - Git history analysis for contributor metrics, test health, velocity trends |
 | `/canary` | **Canary** - Post-deploy monitoring with baselines, console errors, performance checks |
