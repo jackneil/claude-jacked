@@ -279,9 +279,11 @@ def test_error_panel(tmp_path):
 
 
 @pytest.mark.parametrize("before,after,expected", [
-    ({"fits": True, "dropped_count": 0}, {"fits": False, "dropped_count": 28, "context_window": 1000000},
+    ({"fits": True, "dropped_count": 0},
+     {"fits": False, "dropped_count": 28, "context_window": 1000000, "recommendation": {"max_desc_chars": 450}},
      "Marketing Skills pushed the skill listing over budget for a 1M-token context window. 28 skills now show without a description."),
-    ({"fits": False, "dropped_count": 10}, {"fits": False, "dropped_count": 38, "context_window": 200000},
+    ({"fits": False, "dropped_count": 10},
+     {"fits": False, "dropped_count": 38, "context_window": 200000, "recommendation": {"max_desc_chars": 250}},
      "Marketing Skills pushed the skill listing over budget for a 200k-token context window. 38 skills now show without a description."),
     ({"fits": True, "dropped_count": 0}, {"fits": True, "dropped_count": 0}, None),
     ({"fits": False, "dropped_count": 38}, {"fits": False, "dropped_count": 10}, None),
@@ -295,7 +297,8 @@ def test_pack_warning_message(tmp_path, before, after, expected):
         assert out in ("null", "")
     else:
         assert out.startswith(expected)
-        assert "Apply recommended" in out
+        # With no recommendation the panel has no Apply button to send the user to.
+        assert ("Apply recommended" in out) == bool(after.get("recommendation"))
 
 
 def test_failed_older_refresh_never_replaces_a_newer_panel(tmp_path):
