@@ -113,6 +113,7 @@ Before spawning Wave 1, discover project context that ALL reviewers need.
 
     - **Agent instructions:** `CLAUDE.md`, `.claude/CLAUDE.md`, `**/CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `.github/copilot-instructions.md`, `.windsurfrules`
     - **Review instructions:** `REVIEW.md`, `.claude/REVIEW.md` (the code owners' notes on what a reviewer must care about in this repo: what failure looks like, paths to skip, limits on nits)
+    - **Security policy:** `SECURITY.md`, `.github/SECURITY.md`, `docs/SECURITY.md`. When the file exists, tell the Security and Access Control reviewers to judge each finding against it as in scope, out of scope or not covered, instead of guessing the threat model.
     - **Guardrails and conventions:** `*GUARDRAILS*`, `*guardrails*`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, `CODING_STANDARDS.md`, `.editorconfig`, `biome.json`, `.eslintrc*`, `.prettierrc*`, `ruff.toml`
     - **Design docs and decisions:** `docs/`, `design/`, `doc/`, `architecture/` (both `*.md` and `*.html`; jacked plans are HTML), `adr/`, `adrs/`, `decisions/`, `architecture-decisions/`, `docs/plans/`, `docs/superpowers/plans/`, and root-level `RFC*`, `DESIGN*`, `ARCHITECTURE*` (`.md` or `.html`)
 
