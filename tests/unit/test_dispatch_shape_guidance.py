@@ -26,8 +26,8 @@ def _budget_section(text: str) -> str:
 
 
 def test_chain_of_command_opens_with_the_budget_before_the_lanes():
-    """The budget is the most important part and the skill is injected into
-    every session, so it leads: title, one-line purpose, then the budget."""
+    """The budget is the most important part, so it leads the policy that
+    /chain-of-command loads: title, one-line purpose, then the budget."""
     text = _read("skills/chain-of-command/SKILL.md")
     body = text.split("---", 2)[2]
     headings = [line for line in body.splitlines() if line.startswith("## ")]
@@ -77,19 +77,28 @@ def test_chain_of_command_makes_ultracode_subordinate_to_the_budget():
 
 
 def test_chain_of_command_stays_compact():
-    """Injected into every session by the SessionStart hook: every char costs."""
+    """/chain-of-command loads the whole body into the session: every char costs."""
     from jacked.data.hooks.chain_of_command_context import _strip_frontmatter
 
     body = _strip_frontmatter(_read("skills/chain-of-command/SKILL.md")).strip()
     assert len(body) < 9500, len(body)
 
 
-def test_chain_of_command_dispatch_shape_is_injected_by_the_session_hook():
-    """The hook strips frontmatter and injects the whole skill body; the budget
-    must sit inside the body, before the Acknowledgement the hook tells the
-    model to skip."""
-    text = _read("skills/chain-of-command/SKILL.md")
-    assert text.index("## Budget first") < text.index("## Acknowledgement")
+def test_the_session_hook_digest_carries_the_dispatch_shape():
+    """The hook injects a digest, not the skill body (#403). The digest must
+    hold the rules that bound a fan-out, and say where the full text is."""
+    from jacked.data.hooks.chain_of_command_context import DIGEST
+
+    for rule in (
+        "SMALL at most 4, MEDIUM at most 8, LARGE at most 16",
+        "counting every agent",
+        "Set a model on every dispatch",
+        "Set an effort on every Workflow agent",
+        "Two review waves at most",
+        "incomplete, not clean",
+        "run /chain-of-command",
+    ):
+        assert rule in DIGEST, rule
 
 
 def test_dcr_validates_findings_in_the_main_loop_by_default():

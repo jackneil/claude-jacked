@@ -16,7 +16,8 @@ Read this when the user asks about jacked features, installation, logs, or troub
 | `~/.claude/settings.json` | Hook configuration (PreToolUse, Stop) |
 | `~/.claude/CLAUDE.md` | Behavioral rules (between `# jacked-behaviors-v2` markers) |
 | `~/.claude/jacked-reference.md` | This reference doc |
-| `~/.claude/agents/*.md` | 10 specialized review/workflow agents |
+| `~/.claude/agents/*.md` | The review/workflow agents that are on (see Smart Reviewers below) |
+| `~/.claude/jacked-agents.json` | Your choices from `jacked agents enable` / `disable` |
 | `~/.claude/commands/*.md` | Slash commands (20 total; the 7 quick ones detailed under Quick Commands below: /dc, /pr, /learn, /blindspot, /redo, /techdebt, /audit-rules) |
 | `~/.claude/skills/*/SKILL.md` | Skills (34 total; every skill is slash-invocable as /name). Ten used to ship as commands: /dcr, /qa, /ux, /qa-video, /demo-video, /docs-sync, /swarm-research, /whats-next, /release, /lockdown. Their engine is in SKILL.md, plus the `references/` folder beside it for a skill that ships one (/dcr does), so there is no command file for them. /test-diet, /review-animations and /reimagine are skills that only the user starts |
 | `~/.claude/jacked-guardrails/*.md` | Guardrails templates (base + 4 languages) |
@@ -70,11 +71,13 @@ You may keep Markdown for an internal artifact **only** when a downstream tool *
 ## CLI Commands
 
 ```
-jacked install [--sounds] [--force] [--no-packs] [--packs NAME]  # Install suite (+ default skill packs; --no-packs to skip)
+jacked install [--sounds] [--force] [--no-packs] [--packs NAME]  # Install suite (refreshes the skill packs you have; --no-packs to skip)
 jacked uninstall [--sounds]                         # Remove from Claude Code (also removes enabled skill packs)
-jacked packs list                                   # List skill packs + on/off/default status + install counts
+jacked agents list                                  # List the shipped agents: core or optional, on or off, installed or not
+jacked agents enable NAME / disable NAME            # Turn an agent on or off; later installs keep the choice
+jacked packs list                                   # List the optional skill packs + on/off status + install counts
 jacked packs enable NAME / disable NAME             # Install / durably remove a pack via the npx skills CLI
-jacked packs update [NAME]                          # Refresh enabled packs from their upstream repos
+jacked packs update [NAME]                          # Refresh the packs you have from their upstream repos
 jacked skills listing [--apply|--reset] [--window 200k|1m] [--json]  # Skills Claude sees without a description + fix
 jacked permissions audit [--fix] [--yes]            # Audit permission rules for dangerous wildcards
 jacked check-version                                # Check for newer PyPI version
@@ -152,29 +155,37 @@ reports the reason and reviews on `gpt-5.6-sol` until you run `codex update`.
 A stored `gpt-5.6-luna` (the default through 0.103.0) migrates to `gpt-6-astra`.
 
 Chain-of-command auto-load (0.76.0+): `jacked install` registers a synchronous
-SessionStart hook (`jacked _hook chain_of_command_context`) that injects the
-chain-of-command dispatch policy (from ~/.claude/skills/chain-of-command/SKILL.md)
-into every new Claude Code session, making the model-dispatch lanes binding from
-the first turn with no /chain-of-command invocation. Disable: toggle the
-chain-of-command skill off in the dashboard (hook goes silent when the skill
+SessionStart hook (`jacked _hook session_start`) that injects a short digest of
+the chain-of-command dispatch policy into every new Claude Code session, making
+the model-dispatch lanes binding from the first turn with no /chain-of-command
+invocation. The digest is fixed text that ships with jacked; it is never the
+text of ~/.claude/skills/chain-of-command/SKILL.md. Run /chain-of-command for the
+full policy. The hook keeps its whole output (digest, memory brief, open work,
+git reality, load budget) under 9,500 characters, because Claude Code shows the
+model only a 2,000-character preview of a hook output over 10,000. When a block
+does not fit, the last line names it: `[trimmed: open work]`. Disable: toggle the
+chain-of-command skill off in the dashboard (the digest goes when the skill
 file is absent). `jacked uninstall` removes the hook entry.
 
 Skill packs (0.82.0+): curated collections of third-party skills installed LIVE
 from their upstream GitHub repos via the vercel-labs skills CLI (`npx skills`,
 Node 18+ required); nothing is vendored. Registry ships in jacked/data/packs.json
 (currently `marketing` = 28 curated skills from coreyhaines31/marketingskills,
-`design-extras` = improve-animations from emilkowalski/skills). Packs marked
-`default: true` install by DEFAULT on a plain `jacked install`; opt out with
-`jacked install --no-packs` (per-run) or `jacked packs disable NAME` (durable).
+`design-extras` = improve-animations from emilkowalski/skills, `ui-skills` = 4
+skills from ibelick/ui-skills). Packs are OPTIONAL: a new install adds none; add
+one with `jacked packs enable NAME`, remove it with `jacked packs disable NAME`.
 State in ~/.claude/jacked-packs.json is a v2 three-state model
 (`{"version":2,"packs":{name:{"state":"enabled"|"disabled","at":iso}}}`): an
-explicit decision wins, and a pack with no entry follows the registry `default`.
-Disable writes a durable "disabled" (never drops the entry) so a default-on pack
-the user removed is not silently reinstalled next install. v1 files migrate on
+explicit decision wins, and a pack with no entry is on when a skill from it is
+already installed (or when the registry marks it `default: true`; none is now).
+Disable writes a durable "disabled" (never drops the entry). v1 files migrate on
 load. Skills land canonical in ~/.agents/skills/ with symlinks in ~/.claude/skills/
 tracked by the skills CLI lockfile (~/.agents/.skill-lock.json). Every
-`jacked install` refreshes the effectively-enabled packs (defaults minus
-disabled, plus explicit-enabled). Dashboard toggles: Settings > Features > Skill
+`jacked install` and upgrade refreshes the packs that are on. A pack skill that
+the user removed (gone from ~/.claude/skills, lock entry still there) stays
+removed, and a pack that is on only because some of its skills are installed
+never gains the others: the output says how many were left out, and
+`jacked packs enable NAME` adds them. Dashboard toggles: Settings > Features > Skill
 Packs (GET/PUT /api/packs; GET exposes enabled/default/explicit per pack). Exit
 codes from the skills CLI are untrusted (rc=0 even when nothing installs); jacked
 verifies every operation on disk. Removal is lockfile-source-checked and install
@@ -501,7 +512,7 @@ What ships to Codex:
 | Skills | `~/.agents/skills/<name>/` | Full directory copy (sidecar files included), the agentskills.io format Codex discovers. |
 | Commands | `~/.codex/prompts/<name>.md` AND `~/.agents/skills/<stem>/SKILL.md` | OpenAI deprecated `~/.codex/prompts` on 2026-01-22 in favor of skills, so each non-excluded command also ships as a command-derived skill; the prompts copy stays for back-compat during the deprecation window. This applies to the command files only. The ten migrated names (`dcr`, `qa`, `ux`, `qa-video`, `demo-video`, `docs-sync`, `swarm-research`, `whats-next`, `release`, `lockdown`) are skills now and ship their full content straight across, with their `$name` prompts generated from the skill. |
 | Rules | managed block in `~/.codex/AGENTS.md` | The Claude-authored behaviors, adapted for Codex: `CLAUDE.md` references rewritten to `AGENTS.md`, plus a "Codex runtime adapter" section that maps Claude vocabulary to Codex equivalents (slash commands to `$skill` invocations, the Task/Agent tool to native subagents, Claude model lanes ignored, `mcp__chrome-devtools__*` names, plan mode). |
-| Review agents | `~/.codex/agents/<name>.toml` | The 10 review agents converted to Codex custom-agent TOML (`name`, `description`, `developer_instructions`), with no model pin so Codex picks its own. |
+| Review agents | `~/.codex/agents/<name>.toml` | The agents that are on (see Smart Reviewers below), converted to Codex custom-agent TOML (`name`, `description`, `developer_instructions`), with no model pin so Codex picks its own. |
 | chrome-devtools MCP | jacked-managed marker block in `~/.codex/config.toml` | Registers the same npx server the Claude side uses, so Codex skills referencing `mcp__chrome-devtools__*` resolve. A user's own chrome-devtools entry is never touched, and a write that would break the TOML is rolled back. |
 | QA-suggest hook | `~/.codex/hooks.json` (Stop event) | The runtime-portable `qa_suggest` hook with `--runtime codex`, so the suggestion reads `$qa` (the Codex skill invocation) instead of `/qa`. Codex requires a one-time trust for this hook: run `/hooks` inside Codex to approve it (the installer prints this reminder when the entry is newly added). |
 
@@ -530,7 +541,7 @@ When Google Antigravity is present (`agy` binary on PATH or `~/.gemini` exists),
 | jacked artifact | Antigravity target | Notes |
 |------|------|------|
 | Skills & command skills | `~/.agents/skills/<name>/SKILL.md` | Shared canonical skills directory with Codex (Claude-only helpers excluded). |
-| Custom agents | `~/.gemini/config/agents/<name>.md` | Claude-specific `model:` and `tools:` frontmatter keys stripped cleanly. |
+| Custom agents | `~/.gemini/config/agents/<name>.md` | The agents that are on. Claude-specific `model:` and `tools:` frontmatter keys stripped cleanly. |
 | Behavioral rules | Managed block in `~/.gemini/GEMINI.md` | `JACKED_BEHAVIORS_START..END` block with Antigravity runtime adapter (`CLAUDE.md` -> `GEMINI.md`). |
 | chrome-devtools MCP | `mcpServers["chrome-devtools"]` in `~/.gemini/config/mcp_config.json` | Key-safe merge (treats empty 0-byte file as `{}`). Preserves all other servers. |
 | QA-suggest hook | `"jacked-qa-suggest"` in `~/.gemini/config/hooks.json` | Flat `PostInvocation` protojson hook (`--runtime antigravity`). Preserves `"passerjack"` and all user keys. |
@@ -572,6 +583,7 @@ Language-specific coding standards enforced through templates and git hooks.
 | Dangerous permission wildcards | Run `jacked permissions audit --fix` to find and prune them |
 | Service will not start | Run `jacked service status`. It prints the last start failure with its reason. When a start stopped before the CLI could import, it also prints the last line and the time of the newest entry in `~/.claude/jacked-boot-failure.log`, which holds the full traceback. The statusline shows `jacked service down` while the service is not running. Correct the cause, then run `jacked service restart` |
 | Upgrade left the service down | Read `~/.claude/jacked-update-failed.txt`. `jacked upgrade` is a transaction: it runs `jacked service preflight` before it replaces the old install, and it reinstalls the previous version if the new one cannot start. The file names both versions and the manual recovery commands |
+| A session starts with `Open work (GitHub): the issue queue was not refreshed since <date>.` | The jacked service had no healthy refresh pass in the last 24 hours. The service is not running, it cannot find `gh`, or `gh` is not signed in. Run `jacked service status` and `gh auth status`, then read the WARNING lines of the service log: each different reason has one. The line goes after the next healthy pass (one pass every 10 minutes) |
 | Is this build able to start? | Run `jacked service preflight`. Exit code 0 means the build can provision its service contract and boot its runtime. The boot check is one short probe process through the real launcher. Exit code 1 prints `[FAIL] <error type>: <reason>`. A probe failure names the failed step first, and gives the path of a private file with the probe stderr. The command starts no service and changes no supervisor. Add `--json` for one machine-readable object. Its `probe_step` field names a failed probe step |
 
 ## Load Budget
@@ -625,17 +637,25 @@ For instructions that apply to every compaction, add a "Compact Instructions" se
 | `/techdebt` | Scans for TODOs, oversized files, missing tests, dead code |
 | `/audit-rules` | Audits CLAUDE.md for duplicates, contradictions, stale rules |
 
-## Smart Reviewers (10 Agents)
+## Smart Reviewers (10 agents: 2 core, 8 optional)
 
-| Agent | Focus |
-|-------|-------|
-| double-check-reviewer | Security, auth, RBAC, org isolation, architecture |
-| code-simplicity-reviewer | Over-engineering, unnecessary abstractions |
-| defensive-error-handler | Missing error handling, potential crashes |
-| test-coverage-engineer | Test gaps, coverage analysis |
-| test-coverage-improver | Adds doctests and test files |
-| git-pr-workflow-manager | Branch management, PR organization |
-| pr-workflow-checker | PR status and lifecycle |
-| issue-pr-coordinator | Issue grouping, PR-issue linking |
-| readme-maintainer | README sync with code changes |
-| wiki-documentation-architect | GitHub Wiki maintenance |
+`jacked install` installs the core agents, the ones that a jacked command or skill dispatches. Claude Code sends the description of each installed agent with every request, so the optional agents are off until the user turns one on:
+
+- `jacked agents list` shows each agent and its state.
+- `jacked agents enable NAME` installs one now, and later installs keep it.
+- `jacked agents disable NAME` removes one, a core agent too, and later installs do not bring it back.
+
+The toggles in the dashboard (Settings > Agents) do the same. Codex and Antigravity get the same set on the next `jacked install`. An agent that is on is rewritten by every install, like any other jacked file. An install never touches an edited copy of an agent that is off. `enable` and `disable` move an edited copy to `~/.claude/jacked-backups/agents/`. If a task needs an agent that is off, tell the user the `enable` command.
+
+| Agent | Kind | Focus |
+|-------|------|-------|
+| double-check-reviewer | core (`/dcr`, `/dc`) | Security, auth, RBAC, org isolation, architecture |
+| pr-workflow-checker | core (`/pr`, `/jack-it-up`) | PR status and lifecycle |
+| code-simplicity-reviewer | optional | Over-engineering, unnecessary abstractions |
+| defensive-error-handler | optional | Missing error handling, potential crashes |
+| test-coverage-engineer | optional | Test gaps, coverage analysis |
+| test-coverage-improver | optional | Adds doctests and test files |
+| git-pr-workflow-manager | optional | Branch management, PR organization |
+| issue-pr-coordinator | optional | Issue grouping, PR-issue linking |
+| readme-maintainer | optional | README sync with code changes |
+| wiki-documentation-architect | optional | GitHub Wiki maintenance |

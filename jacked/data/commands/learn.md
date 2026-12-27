@@ -51,7 +51,7 @@ Write a concise rule following these principles:
 - **Lead with WHY** - the reason makes the rule stick
 - **Be concrete** - "use pydantic v2 for model definitions (v1 validators are deprecated)" not "use modern libraries"
 - **Be actionable** - Claude should know exactly what to do differently
-- **Match firmness to proven confidence** - a lesson that has recurred 2-3x (graduating from lessons.md or auto-memory) has earned a hard `ALWAYS`/`NEVER`. A first-time, single-observation lesson is a *hypothesis*, not a law: write it as a softer note (e.g. "prefer X over Y" / "this repo seems to use pnpm") or leave it in lessons.md/auto-memory to mature — do NOT promote a one-off into an enforced rule. One light inline marker is enough; don't invent a confidence schema.
+- **Match firmness to proven confidence** - a lesson that has recurred 2-3x (graduating from lessons.md or auto-memory) is proven: write it as a firm directive and name the failure it prevents. A first-time, single-observation lesson is a *hypothesis*, not a law: write it as a softer note (e.g. "prefer X over Y" / "this repo seems to use pnpm") or leave it in lessons.md/auto-memory to mature — do NOT promote a one-off into an enforced rule. One light inline marker is enough; don't invent a confidence schema.
 - **NEVER hardcode machine-specific paths** (e.g. `/Users/alex/...`, `/home/user/...`, `~/.local/share/uv/tools/...`). Use generic references like "the project root", "the Claude config directory", or `~/.claude/` when referring to well-known locations. These files get synced to the repo and must work for any contributor.
 
 Good examples:
@@ -92,9 +92,8 @@ paths:
 ```
 The `paths:` globs decide which open files trigger the rule. Use one file per topic (`api.md`, `tests.md`, `migrations.md`); append to it if it already exists.
 
-- **APPEND-ONLY**: Add the rule to the end of the chosen file. Never edit or remove existing rules.
+- Add the rule at the end of the chosen file, and leave the other rules as they are. The one exception: a rule that the new one conflicts with (Step 2) is rewritten in place to hold both, and a rule that the new one replaces is deleted, so the file never holds a duplicate or a contradiction.
 - If the destination file doesn't exist, create it — CLAUDE.md with a header comment; a `.claude/rules/*.md` with its `paths:` frontmatter block first.
-- If you spotted conflicting rules in Step 2, rewrite the conflicting rule to incorporate both (in-place edit, not duplicate).
 - If the file has 50+ rules, suggest running `/audit-rules` to consolidate.
 - If the lesson is graduating from `lessons.md` or auto-memory, remove or update the source entry after writing the permanent rule.
 

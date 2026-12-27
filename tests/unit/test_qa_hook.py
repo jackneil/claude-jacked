@@ -194,6 +194,22 @@ class TestShouldSuggest:
         ):
             assert _should_suggest("test-session", cwd, tmp_path / "dedup") is False
 
+    def test_a_subagent_payload_gets_no_suggestion(self, tmp_path, monkeypatch, capsys):
+        """``agent_id`` in the hook input suppresses it with no env var set (#404).
+        Through main(), so the payload must reach the check."""
+        from jacked.data.hooks import qa_suggest
+
+        (tmp_path / ".git").mkdir()
+        monkeypatch.setattr(qa_suggest, "DEDUP_DIR", str(tmp_path))
+        monkeypatch.setattr(qa_suggest, "_get_changed_files", lambda cwd: ["src/app.js"])
+        payload = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(tmp_path), "agent_id": "a1"}
+
+        with patch("sys.stdin") as stdin:
+            stdin.read.return_value = json.dumps(payload)
+            qa_suggest.main([])
+
+        assert capsys.readouterr().out == ""
+
     def test_returns_false_when_no_ui_changes(self, tmp_path):
         """No suggestion when only non-UI files changed."""
         from jacked.data.hooks.qa_suggest import _should_suggest

@@ -50,6 +50,7 @@ def _match_token_to_account(
 
 
 def _detect_subagent() -> tuple[bool, str | None, str | None]:
+    # Not jacked/subagent.py: a subagent's payload has the PARENT's session_id, so agent_id would tag the main row.
     parent = os.environ.get("CLAUDE_CODE_PARENT_SESSION_ID")
     agent_type = os.environ.get("CLAUDE_CODE_AGENT_TYPE") or os.environ.get(
         "CLAUDE_CODE_AGENT_NAME"

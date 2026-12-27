@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""SessionStart hook: auto-load the chain-of-command dispatch policy.
+"""SessionStart hook: put a digest of the chain-of-command policy in the context.
 
-Reads ~/.claude/skills/chain-of-command/SKILL.md, strips its YAML frontmatter,
-and prints a short framing preamble followed by the skill body to stdout. A
-SYNCHRONOUS SessionStart hook's stdout is injected into the session context, so
-this makes the dispatch policy active from the very first turn of every new
-Claude Code session.
+The installed ~/.claude/skills/chain-of-command/SKILL.md is the on/off switch.
+When it exists and has a body, this hook prints ``DIGEST``: a fixed summary of
+the dispatch policy that jacked ships. A SYNCHRONOUS SessionStart hook's stdout
+is injected into the session context, so the policy is active from the very
+first turn of every new Claude Code session.
+
+The skill body never goes to stdout, also when the installed file is old or
+edited by hand. The body is about 10 KB, and Claude Code shows the model only a
+2,000-character preview of a hook output over 10,000 characters (#403). The
+model loads the full text with /chain-of-command.
 
 Absence of the skill file means the user disabled the feature via the
 dashboard's skill toggle: exit 0 printing NOTHING. Every failure path (missing
@@ -13,21 +18,29 @@ file, permission error, bad encoding) is silent for the same reason: this hook
 must NEVER break a session start.
 """
 
+import json
 import sys
 from pathlib import Path
 
-# Framing wrapped around the injected policy. Kept plain (no em-dashes): a
-# session-start injection is an automatic load, so the model must NOT treat it
-# as a user invocation to acknowledge.
+# The header of the digest. Kept plain (no em-dashes): a session-start
+# injection is an automatic load, so the model must NOT announce it.
 PREAMBLE = (
-    "=== CHAIN OF COMMAND (auto-loaded by jacked) ===\n"
-    "The dispatch policy below is ACTIVE for this session from the start. "
-    "This is an automatic load, not a user invocation: do NOT announce or "
-    "acknowledge the policy (skip the Acknowledgement section), just apply it "
-    "on every dispatch. The user can disable this auto-load by toggling off "
-    "the chain-of-command skill in the jacked dashboard (Settings > Features), "
-    "and can revoke or amend the policy live at any time; their instruction wins."
+    "=== CHAIN OF COMMAND (jacked, summary) ===\n"
+    "This dispatch policy is active for the session. Apply it without announcing it; "
+    "the user's instruction wins. Full text: run /chain-of-command."
 )
+
+# The injected text. Each figure in it is also in the shipped SKILL.md, and
+# tests/unit/test_chain_of_command_hook.py ties the two, so change both.
+DIGEST = PREAMBLE + """
+- The main loop keeps understanding, plans, dispatch prompts, and judging and verifying what comes back. It never delegates those.
+- Before any fan-out, name the /dcr tier and stay inside its agent budget, counting every agent: SMALL at most 4, MEDIUM at most 8, LARGE at most 16.
+- Set a model on every dispatch: opus for code, tests and review from a plan; haiku or sonnet for pure locate and sweep; fable only for security audits of our own code and for UI design judgment.
+- Set an effort on every Workflow agent: medium to build or review, low to locate.
+- Two review waves at most. A wave with a dead agent is incomplete, not clean.
+- Agent output is a draft until the main loop reads the diff or runs the gate.
+- Before a fan-out of more than 4 agents, run `jacked usage --json --provider claude`; above 60 percent on the tightest window, wait for its reset.
+- Targeted tests per milestone; the full suite once per goal, at the end."""
 
 
 def _skill_path() -> Path:
@@ -61,15 +74,16 @@ def _strip_frontmatter(text: str) -> str:
 
 
 def render() -> str:
-    """Build the block to inject: the framing preamble plus the policy body.
+    """The block to inject: ``DIGEST``, or "" when the feature is off.
 
     Returns "" when the skill file is absent (the dashboard toggle removed it),
-    unreadable, or empty. The hook input is irrelevant here, so this takes no
+    unreadable, or has no body. The file is only that switch: its text never
+    goes into the block. The hook input is irrelevant here, so this takes no
     payload. Split out of main() so the combined SessionStart hook
     (``jacked.data.hooks.session_start``) can run this step in-process, in a
     fixed order, without a second stdin read.
 
-    >>> isinstance(render(), str)
+    >>> render() in ("", DIGEST)
     True
     """
     try:
@@ -82,26 +96,27 @@ def render() -> str:
         # Permission, encoding, or any other read failure: never break startup.
         return ""
 
-    body = _strip_frontmatter(raw).strip()
-    if not body:
-        return ""
-
-    return f"{PREAMBLE}\n\n{body}"
+    return DIGEST if _strip_frontmatter(raw).strip() else ""
 
 
 def main():
-    """Inject the chain-of-command policy into session context via stdout.
+    """Inject the chain-of-command digest into session context via stdout.
 
-    Reads and discards stdin (never blocks; tolerates empty/invalid input).
-    If the skill file is absent or unreadable, prints nothing and exits 0.
+    Reads stdin whole (never blocks; tolerates empty/invalid input). Inside a
+    subagent (``jacked.subagent``) it prints nothing: the policy is for the
+    main loop. If the skill file is absent or unreadable, prints nothing and
+    exits 0.
 
     >>> callable(main)
     True
     """
-    # Drain stdin so the hook never blocks; its contents are irrelevant here.
     try:
-        sys.stdin.read()
-    except Exception:
+        raw = sys.stdin.read()
+        from jacked.subagent import is_subagent
+
+        if is_subagent(json.loads(raw)):
+            return
+    except Exception:  # noqa: BLE001 -- unreadable input or a half-upgraded install: print the digest
         pass
 
     block = render()

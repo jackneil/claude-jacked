@@ -65,9 +65,9 @@ Before the caps apply, each commit subject and body is cut to
 ``[clipped: N more characters]``, so a cut is never silent: the line shows,
 or the trim marker counts it.
 
-Subagent sessions get the block too (there is no ``CLAUDE_CODE_AGENT_TYPE``
-check). That is intended: a subagent in the same repository needs the same
-real state, and the block is small.
+A subagent gets the block too: it is the one step in ``SUBAGENT_STEPS`` of
+``jacked.data.hooks.session_start``. That is intended: a subagent in the same
+repository needs the same real state, and the block is small.
 
 
 Failure: the result is "" when git is not found, when the cwd is not inside a

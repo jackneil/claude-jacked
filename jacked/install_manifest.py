@@ -509,33 +509,33 @@ def prune_removed(
     return pruned, preserved
 
 
+def is_jacked_flat(target, key, name, prior: Optional[dict], src=None) -> bool:
+    """True iff the bytes at `target` match the recorded manifest hash, or the
+    packaged source `src` (for an install that left no record). Reads through a
+    link, and raises OSError when `target` cannot be read."""
+    current = _sha256_file(Path(target))
+    if _recorded(prior, key, name) == current:
+        return True
+    try:
+        return src is not None and current == _sha256_file(Path(src))
+    except OSError:
+        return False
+
+
 def remove_or_preserve_flat(target, key, name, prior: Optional[dict], src=None) -> Optional[str]:
     """Uninstall's gate for one flat artifact: ``"removed"``, ``"preserved"``,
     or None when nothing exists at the path (or it could not be removed).
 
-    Mirrors `skill_removal_decision` for files: a symlink (jacked's own
-    editable-install mechanism) is unlinked; a real file is unlinked only when
-    its bytes match the recorded manifest hash OR the packaged source `src`
-    (the pre-manifest-install fallback). Anything else was edited by the user
+    A symlink (jacked's own editable-install mechanism) is unlinked, and so is
+    a file that `is_jacked_flat` proves. Anything else was edited by the user
     and is moved into ``~/.claude/jacked-backups/<category>/`` instead."""
     target = Path(target)
     if not (target.exists() or target.is_symlink()):
         return None
     try:
-        if target.is_symlink():
+        if target.is_symlink() or is_jacked_flat(target, key, name, prior, src):
             target.unlink()
             return "removed"
-        current = _sha256_file(target)
-        if _recorded(prior, key, name) == current:
-            target.unlink()
-            return "removed"
-        if src is not None:
-            try:
-                if current == _sha256_file(Path(src)):
-                    target.unlink()
-                    return "removed"
-            except OSError:
-                pass
         backup = _move_aside_flat(target, key)
         logger.warning("preserved your modified %s as %s", target, backup)
         return "preserved"
