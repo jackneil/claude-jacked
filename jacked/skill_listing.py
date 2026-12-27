@@ -1321,12 +1321,21 @@ def _drops_used(sim: Simulation) -> bool:
     return any(e.usage > 0 for e in sim.dropped)
 
 
-def recommend(
+def recommend(entries: list[ListingEntry], **settings) -> dict | None:
+    """The recommendation of ``recommend_with_reason``, without the reason."""
+    return recommend_with_reason(entries, **settings)[0]
+
+
+def recommend_with_reason(
     entries: list[ListingEntry], *, fraction: float, max_desc: int,
     context_window: int, env_budget: int | None = None,
     chars_per_token: int = CHARS_PER_TOKEN,
-) -> dict | None:
-    """Settings that show the description of every used entry, or ``None``.
+) -> tuple[dict | None, str]:
+    """Settings that show the description of every used entry, and why.
+
+    The second value says what the first means: ``recommended``, or for
+    ``None`` one of ``all_shown`` (every description fits), ``used_shown``
+    (only never-used entries are bare) and ``nothing_helps``.
 
     Claude Code drops the least-used descriptions first, so a bigger budget
     mostly pays for skills nobody uses. The goal is a description for each
@@ -1354,20 +1363,21 @@ def recommend(
     budget = budget_chars(fraction, context_window, env_budget, cpt)
     current = simulate(entries, max_desc, budget)
     if meets_goal(current):
-        return None
+        return None, "all_shown" if current.fits else "used_shown"
+    done = "recommended"
     caps = sorted(RECOMMEND_MAX_DESC_CANDIDATES, reverse=True)
     for cand in caps:
         if listing_chars(entries, cand) <= budget:
-            return _rec(entries, cand, fraction, current, budget, env_budget, cpt)
+            return _rec(entries, cand, fraction, current, budget, env_budget, cpt), done
     for cand in caps:
         if meets_goal(simulate(entries, cand, budget)):
-            return _rec(entries, cand, fraction, current, budget, env_budget, cpt)
+            return _rec(entries, cand, fraction, current, budget, env_budget, cpt), done
     higher = [] if env_budget else [f for f in RECOMMEND_FALLBACK_FRACTIONS if f > fraction]
     for frac in higher:
         new_budget = budget_chars(frac, context_window, None, cpt)
         if meets_goal(simulate(entries, RECOMMEND_FALLBACK_MAX_DESC, new_budget)):
             return _rec(entries, RECOMMEND_FALLBACK_MAX_DESC, frac, current, new_budget,
-                        None, cpt)
+                        None, cpt), done
     best = None
     for frac in [fraction] + higher:
         new_budget = budget_chars(frac, context_window, env_budget, cpt)
@@ -1377,18 +1387,18 @@ def recommend(
             if best is None or key < best[0]:
                 best = (key, cap, frac, new_budget)
     if best is None or best[0][0] >= len(current.dropped):
-        return None
+        return None, "nothing_helps"
     _, cap, frac, new_budget = best
-    return _rec(entries, cap, frac, current, new_budget, env_budget, cpt)
+    return _rec(entries, cap, frac, current, new_budget, env_budget, cpt), done
 
 
 def _rec(entries, max_desc, fraction, current: Simulation, budget, env_budget, cpt) -> dict:
     after = simulate(entries, max_desc, budget)
     used_kept = any(e.usage > 0 for e in entries) and not _drops_used(after)
     unused_bare = len(after.dropped) if used_kept else 0
+    same_budget = budget == current.budget
     # Both listings fill a kept budget to its last gap, so the difference is not a cost.
-    same_budget = bool(unused_bare) and budget == current.budget
-    extra = 0 if same_budget else max(
+    extra = 0 if same_budget and unused_bare else max(
         0, tokens(after.emitted_chars, cpt) - tokens(current.emitted_chars, cpt))
     return {
         "max_desc_chars": int(max_desc),
@@ -1478,9 +1488,9 @@ def build_report(
     max_desc = settings["max_desc_chars"]
     budget = budget_chars(settings["budget_fraction"], window, settings["env_budget"], cpt)
     sim = simulate(entries, max_desc, budget)
-    rec = recommend(entries, fraction=settings["budget_fraction"], max_desc=max_desc,
-                    context_window=window, env_budget=settings["env_budget"],
-                    chars_per_token=cpt)
+    rec, reason = recommend_with_reason(
+        entries, fraction=settings["budget_fraction"], max_desc=max_desc,
+        context_window=window, env_budget=settings["env_budget"], chars_per_token=cpt)
 
     counts: dict[str, int] = {}
     for e in entries:
@@ -1517,6 +1527,7 @@ def build_report(
         "dropped_groups": _group_dropped(sim.dropped),
         "windows": {str(w): _window_summary(entries, settings, w, cpt) for w in windows},
         "recommendation": rec,
+        "recommendation_reason": reason,
         "strict_yaml_warnings": [asdict(w) for w in inv.yaml_warnings],
         "excluded": inv.excluded,
         "not_counted": inv.not_counted,
@@ -1660,7 +1671,8 @@ def apply_action(
         rec = before["recommendation"]
         if rec is None:
             before["applied"] = None
-            before["message"] = nothing_to_apply_text(before["dropped"])
+            before["message"] = nothing_to_apply_text(
+                before["recommendation_reason"], before["context_window"])
             return before
         max_desc_chars, budget_fraction = rec["max_desc_chars"], rec["budget_fraction"]
     elif action == "explicit":
@@ -1676,5 +1688,6 @@ def apply_action(
         applied["skillListingMaxDescChars"], applied["skillListingBudgetFraction"],
         report["dropped_count"], report["context_window"],
         report["settings"].get("listing_keys_overridden_by") or None,
+        used_shown=report["recommendation_reason"] == "used_shown",
     )
     return report

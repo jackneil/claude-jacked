@@ -43,8 +43,8 @@ def recommendation_text(
 
     >>> recommendation_text(250, 0.01, 0, fits=False, unused_bare=118, same_budget=True)
     'Cap descriptions at 250 characters and keep the 1% budget. Every skill you have used \
-then shows its description. 118 you have not used stay as names only: turn off the packs or \
-plugins you do not use.'
+then shows its description. 118 you have not used show as names only: turn off the skills, \
+packs or plugins you do not use.'
     >>> recommendation_text(250, 0.02, 6300)
     'Cap descriptions at 250 characters and use a 2% budget (about 6.3k more tokens per session).'
     """
@@ -59,17 +59,31 @@ plugins you do not use.'
         text += f" (about {_format_tokens(extra_tokens)} more tokens per session)"
     text += "."
     if unused_bare:
-        stay = "stays as a name only" if unused_bare == 1 else "stay as names only"
-        text += (f" Every skill you have used then shows its description. {unused_bare} you "
-                 f"have not used {stay}: turn off the packs or plugins you do not use.")
+        text += (f" Every skill you have used then shows its description. "
+                 f"{_names_only(unused_bare)}: turn off the skills, packs or plugins "
+                 "you do not use.")
     elif not fits:
         text += " Some skills still show without a description. Turn off skills you do not use."
     return text
 
 
+def _names_only(count: int) -> str:
+    show = "shows as a name only" if count == 1 else "show as names only"
+    return f"{count} you have not used {show}"
+
+
 def applied_text(max_desc: int, fraction: float, dropped_after: int,
-                 window: int | None = None, overridden_by: list[str] | None = None) -> str:
+                 window: int | None = None, overridden_by: list[str] | None = None,
+                 *, used_shown: bool = False) -> str:
     """Confirmation after a write, in the same plain style, naming the window.
+
+    ``used_shown``: the skills still without a description are all never-used
+    ones, which is what the recommendation promised, so it reads as done.
+
+    >>> applied_text(450, 0.01, 116, 1_000_000, used_shown=True)
+    'Saved. Descriptions are capped at 450 characters and the budget is 1%. Every skill \
+you have used shows its description with a 1M-token context window. 116 you have not used \
+show as names only. New Claude Code sessions use the change.'
 
     When another settings file also sets a listing value, it wins over the
     user settings, so the message says the saved values are NOT in effect.
@@ -82,30 +96,39 @@ def applied_text(max_desc: int, fraction: float, dropped_after: int,
     where = f" with a {window_label(window)} context window" if window else ""
     text = (f"Saved. Descriptions are capped at {max_desc} characters and the budget is "
             f"{_format_percent(fraction)}.")
-    if dropped_after:
-        noun = "skill still shows" if dropped_after == 1 else "skills still show"
+    if dropped_after and used_shown:
+        text += (f" Every skill you have used shows its description{where}. "
+                 f"{_names_only(dropped_after)}.")
+    elif dropped_after:
+        noun = "skill shows" if dropped_after == 1 else "skills show"
         text += f" {dropped_after} {noun} without a description{where}."
     else:
         text += f" Every skill shows its description{where}."
     return text + " New Claude Code sessions use the change."
 
 
-def nothing_to_apply_text(dropped: list[dict]) -> str:
-    """Why Apply wrote nothing. ``dropped`` is the ``dropped`` list of the report.
+def nothing_to_apply_text(reason: str, window: int) -> str:
+    """Why Apply wrote nothing. ``reason`` is the report's ``recommendation_reason``.
 
-    >>> nothing_to_apply_text([])
-    'Every skill already shows its description. Nothing changed.'
-    >>> nothing_to_apply_text([{"name": "a", "usage": 0.0}])
-    'Only skills you have not used show without a description. Nothing changed.'
-    >>> nothing_to_apply_text([{"name": "a", "usage": 0.1}])
-    'No setting that jacked recommends shows more descriptions. Nothing changed.'
+    >>> nothing_to_apply_text("all_shown", 200_000)
+    'Every skill already shows its description with a 200k-token context window. \
+Nothing changed.'
+    >>> nothing_to_apply_text("used_shown", 1_000_000)
+    'Every skill you have used already shows its description with a 1M-token context \
+window. Only skills you have not used show as names. Nothing changed.'
+    >>> nothing_to_apply_text("nothing_helps", 1_000_000)
+    'No setting that jacked recommends shows more descriptions with a 1M-token context \
+window. Turn off skills, packs or plugins you do not use. Nothing changed.'
     """
-    if not dropped:
-        why = "Every skill already shows its description."
-    elif not any(e["usage"] > 0 for e in dropped):
-        why = "Only skills you have not used show without a description."
+    where = f" with a {window_label(window)} context window"
+    if reason == "all_shown":
+        why = f"Every skill already shows its description{where}."
+    elif reason == "used_shown":
+        why = (f"Every skill you have used already shows its description{where}. "
+               "Only skills you have not used show as names.")
     else:
-        why = "No setting that jacked recommends shows more descriptions."
+        why = (f"No setting that jacked recommends shows more descriptions{where}. "
+               "Turn off skills, packs or plugins you do not use.")
     return why + " Nothing changed."
 
 
@@ -114,8 +137,13 @@ def summary_short(report: dict) -> str:
     label = window_label(report["context_window"])
     size = f"({_format_chars(report['full_chars'])} of {_format_chars(report['budget_chars'])} characters)"
     n = report["dropped_count"]
+    reason = report.get("recommendation_reason")
     if n == 0:
         text = f"With a {label} context window, every skill shows its description {size}."
+    elif reason == "used_shown":
+        # The goal state: say it as done, not as a fault to fix.
+        text = (f"With a {label} context window, every skill you have used shows its "
+                f"description. {_names_only(n)} {size}.")
     else:
         noun = "skill shows" if n == 1 else "skills show"
         text = (f"With a {label} context window, {n} {noun} without a description, "
@@ -126,6 +154,9 @@ def summary_short(report: dict) -> str:
         m = other["dropped_count"]
         noun = "skill shows" if m == 1 else "skills show"
         text += f" With a {window_label(int(key))} window, {m} {noun} without a description."
+    if reason == "nothing_helps":
+        text += (" No setting that jacked recommends shows more: turn off skills, packs "
+                 "or plugins you do not use.")
     if not report.get("window_known", True):
         text = (f"Your model's context window is unknown, so this uses a {label} window. "
                 + text)

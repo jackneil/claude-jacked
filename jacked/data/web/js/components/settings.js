@@ -1219,10 +1219,8 @@ function _skillListingPackWarning(before, after, displayName) {
     if (!wasFitting && after.dropped_count <= prevDropped) return null;
     const count = _skillListingPlural(after.dropped_count, 'skill now shows', 'skills now show');
     const label = _skillListingWindowLabel(Number(after.context_window));
-    const where = label ? ` for a ${label} context window` : '';
-    // No recommendation means only unused skills are bare: there is no Apply button to point at.
-    const next = after.recommendation ? ' Go to Skill listing below the packs and select Apply recommended.' : '';
-    return `${displayName} pushed the skill listing over budget${where}. ${count} without a description.${next}`;
+    const next = after.recommendation ? ' Go to Skill listing below the packs and select Apply recommended.' : (after.recommendation_reason === 'used_shown' ? ' Every skill you have used still shows its description.' : '');
+    return `${displayName} pushed the skill listing over budget${label ? ` for a ${label} context window` : ''}. ${count} without a description.${next}`;
 }
 
 function _swapSkillListingPanel(html) {

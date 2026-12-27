@@ -287,7 +287,8 @@ def test_error_panel(tmp_path):
      "Marketing Skills pushed the skill listing over budget for a 200k-token context window. 38 skills now show without a description."),
     ({"fits": True, "dropped_count": 0}, {"fits": True, "dropped_count": 0}, None),
     ({"fits": False, "dropped_count": 38}, {"fits": False, "dropped_count": 10}, None),
-    (None, {"fits": False, "dropped_count": 1, "context_window": 1000000},
+    (None, {"fits": False, "dropped_count": 1, "context_window": 1000000,
+            "recommendation_reason": "used_shown"},
      "Marketing Skills pushed the skill listing over budget for a 1M-token context window. 1 skill now shows without a description."),
 ])
 def test_pack_warning_message(tmp_path, before, after, expected):
@@ -299,6 +300,8 @@ def test_pack_warning_message(tmp_path, before, after, expected):
         assert out.startswith(expected)
         # With no recommendation the panel has no Apply button to send the user to.
         assert ("Apply recommended" in out) == bool(after.get("recommendation"))
+        assert ("Every skill you have used still shows" in out) == (
+            after.get("recommendation_reason") == "used_shown")
 
 
 def test_failed_older_refresh_never_replaces_a_newer_panel(tmp_path):

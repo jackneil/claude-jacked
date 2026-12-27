@@ -440,8 +440,8 @@ class TestRecommendForUsedSkills:
         assert any(e.usage for e in sl.simulate(entries, 750, 30_000).dropped)
         assert rec["summary"] == (
             "Cap descriptions at 700 characters and keep the 1% budget. Every skill you have "
-            "used then shows its description. 200 you have not used stay as names only: turn "
-            "off the packs or plugins you do not use.")
+            "used then shows its description. 200 you have not used show as names only: turn "
+            "off the skills, packs or plugins you do not use.")
 
     def test_the_budget_grows_only_as_far_as_the_used_skills_need(self):
         # Used skills need more than 1% at cap 150 and fit 2% at cap 250.
@@ -450,7 +450,22 @@ class TestRecommendForUsedSkills:
         assert (rec["max_desc_chars"], rec["budget_fraction"]) == (250, 0.02)
         assert rec["extra_tokens"] > 0
         assert "use a 2% budget (about " in rec["summary"]
-        assert f"{rec['dropped_after']} you have not used stay as names only" in rec["summary"]
+        assert f"{rec['dropped_after']} you have not used show as names only" in rec["summary"]
+
+    def test_a_cap_that_fits_everything_wins_over_one_that_only_fits_the_used(self):
+        # Without the everything-fits step this answers cap 700 and leaves 57 bare.
+        rec = self._recommend(self._mix(used=40, used_desc=1000, unused=60))
+        assert (rec["max_desc_chars"], rec["budget_fraction"], rec["fits"]) == (250, 0.01, True)
+
+    def test_the_last_resort_does_not_claim_that_every_used_skill_shows(self):
+        # The budget is fixed by the variable and too small for the 200 used skills.
+        entries = self._mix(used=200, used_desc=400, unused=100)
+        rec = sl.recommend(entries, fraction=0.01, max_desc=1536, context_window=1_000_000,
+                           env_budget=20_000)
+        after = sl.simulate(entries, rec["max_desc_chars"], 20_000)
+        assert any(e.usage for e in after.dropped)
+        assert "Some skills still show" in rec["summary"]
+        assert "Every skill you have used" not in rec["summary"]
 
     def test_no_recommendation_when_only_unused_skills_are_bare(self, tmp_path):
         # A cap of 250 would fit all 80, so this also fails if that step runs first.
@@ -461,8 +476,20 @@ class TestRecommendForUsedSkills:
         rep = sl.apply_action(tmp_path, "recommended", environ={})
         assert rep["dropped_count"] > 0 and rep["recommendation"] is None
         assert rep["applied"] is None and not (tmp_path / ".claude" / "settings.json").exists()
+        assert rep["recommendation_reason"] == "used_shown"
         assert rep["message"] == (
-            "Only skills you have not used show without a description. Nothing changed.")
+            "Every skill you have used already shows its description with a 1M-token "
+            "context window. Only skills you have not used show as names. Nothing changed.")
+        assert "every skill you have used shows its description" in rep["summary"]
+
+    def test_with_no_usage_data_the_reason_is_never_unused_skills(self, tmp_path):
+        # No skill was ever used, and the variable's budget is too small for any cap.
+        for i in range(80):
+            _skill(tmp_path / ".claude" / "skills", f"skill-{i:03d}", "d" * 600)
+        rep = sl.apply_action(
+            tmp_path, "recommended", environ={sl.ENV_BUDGET_VAR: "1000"})
+        assert rep["recommendation"] is None and rep["recommendation_reason"] == "nothing_helps"
+        assert rep["message"].startswith("No setting that jacked recommends shows more")
 
 
 class TestReport:
