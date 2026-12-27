@@ -411,7 +411,7 @@ EDITED_MD = [
     DATA / "commands" / "learn.md",
     DATA / "commands" / "goal-maker.md",
     DATA / "commands" / "bhag.md",
-    DATA / "skills" / "dcr" / "SKILL.md",
+    DATA / "skills" / "dcr" / "references" / "report.md",
     DATA / "skills" / "release" / "SKILL.md",
     DATA / "skills" / "checkpoint" / "SKILL.md",
 ]
@@ -426,16 +426,22 @@ def _mid(p):
     return p.parent.name if p.name == "SKILL.md" else p.name
 
 
+def _whole(p):
+    """A command file, or a skill read as a whole: SKILL.md, then its references."""
+    files = [p, *sorted(p.parent.glob("references/*.md"))] if p.name == "SKILL.md" else [p]
+    return "\n".join(f.read_text(encoding="utf-8") for f in files)
+
+
 @pytest.mark.parametrize("path", EDITED_MD, ids=_mid)
 def test_command_file_has_guarded_memory_block(path):
-    text = path.read_text(encoding="utf-8")
+    text = _whole(path)
     assert "jacked memory status --quiet" in text
     assert "jacked memory add" in text
 
 
 @pytest.mark.parametrize("path", EDITED_MD, ids=_mid)
 def test_memory_block_lines_have_no_em_dash(path):
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in _whole(path).splitlines():
         if any(tok in line.lower() for tok in _VAULT_TOKENS):
             assert "—" not in line, f"em-dash in memory-vault line of {path.name}: {line!r}"
 

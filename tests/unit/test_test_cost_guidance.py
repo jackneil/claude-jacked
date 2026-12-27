@@ -69,8 +69,9 @@ def test_goal_maker_tests_line_has_the_approved_text():
     ) in line
 
 
-def test_dc_testing_lens_row_has_the_test_cost_item():
-    assert "| 8 | **Testing** | Unit test coverage, edge case tests, regression detection, test quality, " + TESTING_LENS_COST + " |" in _read("commands/dc.md")
+def test_dcr_testing_lens_row_has_the_test_cost_item():
+    row = "| 7 | **Testing** | Unit test coverage, edge case tests, regression detection, test quality, "
+    assert row + TESTING_LENS_COST + " |" in _read("skills/dcr/references/setup.md")
 
 
 def test_test_coverage_engineer_has_the_test_cost_paragraph():
@@ -95,8 +96,3 @@ def test_test_coverage_improver_lists_the_two_new_refusals():
 def test_the_gate_cadence_rule_runs_the_full_suite_through_the_recorder_and_asks_seen_first():
     rule = next(line for line in _read("rules/jacked_behaviors.md").splitlines() if "Gate cadence" in line)
     assert "jacked tests run --kind full" in rule and "{junit}" in rule and "jacked tests seen" in rule
-
-
-def test_the_repository_dcr_wrapper_has_the_new_wording():
-    dcr = (REPO / ".claude" / "skills" / "dcr" / "SKILL.md").read_text(encoding="utf-8")
-    assert TESTING_LENS_COST in dcr

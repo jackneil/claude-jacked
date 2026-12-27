@@ -12,11 +12,17 @@ runtime-behavior assertions.
 /dcr ships as a SKILL (`jacked/data/skills/dcr/SKILL.md`), not a command file,
 so every content assertion here is scoped to the engine body below the
 `<!-- ENGINE -->` marker rather than the repo-dispatch preamble above it.
+
+SKILL.md holds only what binds in the middle of a run. The rest lives in
+`references/`. The `dcr` fixture is the text that every run reads, and `core`
+is SKILL.md alone.
 """
 
 from pathlib import Path
 
 import pytest
+
+from tests._skill_text import skill_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CMD = REPO_ROOT / "jacked" / "data" / "skills" / "dcr" / "SKILL.md"
@@ -25,6 +31,8 @@ REFS = CMD.parent / "references"
 LARGE_TIER = REFS / "large-tier.md"
 CODEX_ENGINE = REFS / "codex-engine.md"
 CONDITIONAL = REFS / "conditional.md"
+#: The references that every run reads, in the order a run reads them.
+EVERY_RUN = ("setup.md", "reviewer-prompt.md", "report.md")
 
 ENGINE_MARKER = "<!-- ENGINE -->"
 
@@ -41,8 +49,15 @@ def _engine_body(text: str) -> str:
 
 
 @pytest.fixture(scope="module")
+def core() -> str:
+    """SKILL.md below the marker: the part Claude Code carries on every turn."""
+    return _engine_body(skill_text("dcr", ()))
+
+
+@pytest.fixture(scope="module")
 def dcr() -> str:
-    return _engine_body(CMD.read_text(encoding="utf-8"))
+    """The text that every run reads, whatever its tier or engine."""
+    return _engine_body(skill_text("dcr", EVERY_RUN))
 
 
 @pytest.fixture(scope="module")
@@ -116,14 +131,14 @@ def test_engine_check_scoped_to_claude_code(dcr: str):
     assert "Skip this entire section when NOT running inside Claude Code" in dcr
 
 
-def test_judgment_never_moves_engines(dcr: str, codex_engine: str):
+def test_judgment_never_moves_engines(core: str, codex_engine: str):
     assert (
         "lens selection, finding validation, fixes, and the verdict always run "
-        "in the parent session regardless of engine" in dcr
+        "in the parent session regardless of engine" in core
     )
     # codex findings still gate through validation before fixes: the rule sits
     # in the always-read validation step, and the codex reference restates it
-    assert "Validation is MANDATORY for every Codex CRITICAL/MEDIUM" in dcr
+    assert "Validation is MANDATORY for every Codex CRITICAL/MEDIUM" in core
     assert "Codex findings enter FINDING VALIDATION (step 8b)" in codex_engine
 
 
@@ -161,17 +176,15 @@ def test_report_names_the_engine(dcr: str):
     assert "**Engine:** Codex ([model], effort [effort]" in dcr
 
 
-def test_repo_wrapper_carries_engine_section():
-    """The repo's generated .claude/skills/dcr/SKILL.md wrapper must stay in sync
-    on the engine contract (it embeds the full engine body)."""
-    wrapper = REPO_WRAPPER.read_text(encoding="utf-8")
-    for anchor in (
-        "## REVIEW ENGINE",
-        "### CODEX DISPATCH",
-        "jacked dcr engine --json",
-        "references/codex-engine.md",
-    ):
-        assert anchor in wrapper, f"repo dcr wrapper missing engine anchor: {anchor}"
+def test_repo_copy_carries_the_references_its_engine_reads():
+    """A cloud session gets the repo's .claude/ and no ~/.claude/skills/. The
+    engine reads the folder beside it first, so a repo copy without the
+    references stops there, and a stale one wins over the installed files."""
+    shipped = {p.name: p.read_bytes() for p in REFS.glob("*.md")}
+    copied = {p.name: p.read_bytes() for p in (REPO_WRAPPER.parent / "references").glob("*.md")}
+    assert copied == shipped, "copy jacked/data/skills/dcr/references/*.md to .claude/skills/dcr/references/"
+    setup = (REPO_ROOT / "jacked" / "data" / "commands" / "jacked-setup.md").read_text(encoding="utf-8")
+    assert "cp ~/.claude/skills/dcr/references/*.md .claude/skills/dcr/references/" in setup
 
 
 # ---------------------------------------------------------------------------
@@ -225,35 +238,35 @@ def test_pre_mortem_is_large_tier_only(large_tier: str):
     assert "the one-finding-per-bug-class instruction (item 14)" in large_tier
 
 
-def test_recheck_waves_verify_fixes_not_fresh_review(dcr: str):
-    assert "### SUBSEQUENT WAVES — Fix Verification" in dcr
+def test_recheck_waves_verify_fixes_not_fresh_review(core: str, dcr: str):
+    assert "### SUBSEQUENT WAVES — Fix Verification" in core
     assert "Do NOT re-review the rest of the code from scratch" in dcr
     # the old doctrine must be gone
     assert "Do NOT limit your review to verifying prior fixes" not in dcr
     # no repeats: every later wave gets what this run already ruled on
-    assert "`ruled_on = []`" in dcr
+    assert "`ruled_on = []`" in core
     assert "ALREADY RULED ON" in dcr
-    assert "append each of its instances to `ruled_on` with that reason" in dcr
-    assert "append every fixed and every filed instance to `ruled_on`, each with its own ruling" in dcr
-    assert "append each instance to `ruled_on` (ruling: reported, not actioned)" in dcr
-    assert "match each location against `ruled_on` by file, enclosing function or section, and defect" in dcr
-    assert "they still get the already-ruled-on check" in dcr
+    assert "append each of its instances to `ruled_on` with that reason" in core
+    assert "append every fixed and every filed instance to `ruled_on`, each with its own ruling" in core
+    assert "append each instance to `ruled_on` (ruling: reported, not actioned)" in core
+    assert "match each location against `ruled_on` by file, enclosing function or section, and defect" in core
+    assert "they still get the already-ruled-on check" in core
     # ...but a half-fix and a returning class are still reported (they feed /redo)
     assert "a listed instance the fix did not actually close (half-fix)" in dcr
     assert "the class is coming back" in dcr
 
 
-def test_default_wave_cap_is_two_and_the_loop_converges(dcr: str):
-    assert "Default wave cap is **2**" in dcr
+def test_default_wave_cap_is_two_and_the_loop_converges(core: str, dcr: str):
+    assert "Default wave cap is **2**" in core
     assert "Default wave cap is **3**" not in dcr
-    assert "a review loop CONVERGES" in dcr
-    assert "no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one" in dcr
-    assert "split the PR, not to review again" in dcr
+    assert "a review loop CONVERGES" in core
+    assert "no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one" in core
+    assert "split the PR, not to review again" in core
     assert "the answer is always yes" not in dcr
-    assert "never a fourth wave" in dcr
+    assert "never a fourth wave" in core
     # the same class coming back means the approach is wrong (Anthropic: step back at the cap)
     assert "Rethink the approach: run /redo" in dcr
-    assert "A fixed bug class that comes back at a new location means /redo, at any cap" in dcr
+    assert "A fixed bug class that comes back at a new location means /redo, at any cap" in core
     assert "(not a half-fix of a listed instance)" in dcr
 
 
@@ -272,10 +285,9 @@ def _frontmatter(text: str) -> dict:
     return yaml.safe_load(text.split("---\n", 2)[1])
 
 
-def test_budget_first_section_precedes_the_lenses(dcr: str):
-    assert dcr.startswith("## BUDGET FIRST"), "the budget must be the first thing the engine says"
-    assert dcr.index("## BUDGET FIRST") < dcr.index("## REVIEW LENSES")
-    budget = dcr[: dcr.index("## REVIEW LENSES")]
+def test_budget_is_the_first_thing_the_engine_says(core: str):
+    assert core.startswith("## BUDGET FIRST"), "the budget must be the first thing the engine says"
+    budget = core[: core.index("## MODES")]
     assert "| **Agent budget (whole run)** | at most 4 | at most 8 | at most 16 |" in budget
     assert "validators, re-check reviewers" in budget
     assert "**Two waves by default:**" in budget
@@ -287,15 +299,16 @@ def test_budget_first_section_precedes_the_lenses(dcr: str):
     )
 
 
-def test_skill_points_to_both_reference_files_and_they_exist(dcr: str):
+def test_skill_says_when_and_where_to_read_its_references(dcr: str):
     assert "Read `references/large-tier.md` (relative to this skill's directory)" in dcr
     assert "SMALL/MEDIUM never read it" in dcr
     assert "Read `references/codex-engine.md`" in dcr
-    assert LARGE_TIER.is_file(), "references/large-tier.md must ship beside SKILL.md"
-    assert CODEX_ENGINE.is_file(), "references/codex-engine.md must ship beside SKILL.md"
-    # a /jacked-setup repo copy or a Codex prompt has no references/ beside it
-    assert "~/.claude/skills/dcr/references/" in dcr
-    assert "~/.agents/skills/dcr/references/" in dcr
+    # A Codex prompt has no references/ beside it, so the rule names the installed folders too.
+    assert "look beside this SKILL.md first, then in `~/.claude/skills/dcr/references/` (Claude Code)" in dcr
+    assert "`~/.agents/skills/dcr/references/` (Codex)" in dcr
+    # Three files hold required steps. A run without one stops before it spawns a reviewer.
+    assert "`setup.md`, `reviewer-prompt.md` and `report.md` hold required steps: check all three before step 0" in dcr
+    assert "if one is missing, stop and say to run `jacked install`" in dcr
 
 
 def test_description_no_longer_promises_recursion():
@@ -310,6 +323,8 @@ def test_description_no_longer_promises_recursion():
     assert shipped.startswith(
         "Use after implementing a feature, fixing a bug, or completing any non-trivial code change."
     )
+    # /dc is user-only, so this is how the model finds a plan review.
+    assert "Also reviews a plan" in shipped
 
 
 def test_large_tier_pools_stay_out_of_the_always_read_body(dcr: str):
@@ -337,22 +352,22 @@ def test_every_finding_carries_scope_provenance(dcr: str, codex_engine: str):
     assert "14. **One finding per bug class (always)**" in dcr
     assert "Never split one defect pattern across two findings" in dcr
     assert "On a fix-verification wave, sweep only the fix diff" in dcr
-    assert "SPAWNING INSTRUCTIONS items 1-14" in codex_engine
+    assert "SPAWNING INSTRUCTIONS items 1-15" in codex_engine
     assert "List every other instance of the same defect in `other_locations`" in codex_engine
 
 
-def test_fix_phase_buckets_findings_by_provenance(dcr: str):
-    assert "**Introduced by this branch** → fixed in this PR, always." in dcr
-    assert "**Pre-existing, discovered adjacent to the branch**" in dcr
-    assert "`gh issue create`" in dcr
-    assert "Filing with evidence is not punting" in dcr
-    assert "A project or global CLAUDE.md that says otherwise wins over this default." in dcr
-    assert "the full-suite gate is per GOAL, at the very end" in dcr
+def test_fix_phase_buckets_findings_by_provenance(core: str, dcr: str):
+    assert "**Introduced by this branch** → fixed in this PR, always." in core
+    assert "**Pre-existing, discovered adjacent to the branch**" in core
+    assert "`gh issue create`" in core
+    assert "Filing with evidence is not punting" in core
+    assert "A project or global CLAUDE.md that says otherwise wins over this default." in core
+    assert "the full-suite gate is per GOAL, at the very end" in core
     assert "**Pre-existing findings filed, not fixed here:**" in dcr
     # a class finding is validated and bucketed instance by instance
-    assert "**Every instance of a class**" in dcr
-    assert "location by location for a class finding" in dcr
-    assert "Fix a class in one pass" in dcr
+    assert "**Every instance of a class**" in core
+    assert "location by location for a class finding" in core
+    assert "Fix a class in one pass" in core
 
 
 def test_one_pre_existing_rule_in_every_prompt(dcr: str):
@@ -366,15 +381,18 @@ def test_one_pre_existing_rule_in_every_prompt(dcr: str):
     assert "A pre-existing suspicion you cannot pin is dropped, not downgraded" in dcr
 
 
-def test_review_md_loads_with_or_without_a_repo_config(dcr: str):
-    """A repo's REVIEW.md tells the reviewer what failure looks like there. A
-    /jacked-setup repo config skips step 3a, so the config path names it too."""
+def test_review_and_security_policy_load_with_or_without_a_repo_config(dcr: str):
+    """A repo's REVIEW.md tells the reviewer what failure looks like there, and
+    its SECURITY.md what counts as a vulnerability. A /jacked-setup repo config
+    skips step 3a, so the config path names both too."""
     assert "**Review instructions:** `REVIEW.md`, `.claude/REVIEW.md`" in dcr
     assert "Also read `REVIEW.md` and `.claude/REVIEW.md` when present" in dcr
+    assert "**Security policy:** `SECURITY.md`, `.github/SECURITY.md`, `docs/SECURITY.md`" in dcr
+    assert "Do the same for the **Security policy** files of step 3a, and apply the rule given there" in dcr
 
 
 def test_diagnostics_run_as_pre_gate_before_wave_one(dcr: str):
-    assert "### DIAGNOSTIC PRE-GATE (POST-IMPLEMENTATION only — runs BEFORE Wave 1)" in dcr
+    assert "### DIAGNOSTIC PRE-GATE (IMPLEMENTATION and POST-IMPLEMENTATION — runs BEFORE Wave 1)" in dcr
     assert "do not spawn reviewers onto a tree that lint or tests already condemn" in dcr
     assert "Do NOT fabricate diagnostics" in dcr
 
@@ -405,8 +423,7 @@ SECURITY_FRAMING = (
 )
 
 
-def test_conditional_reference_exists_and_skill_points_to_each_section(dcr: str):
-    assert CONDITIONAL.is_file(), "references/conditional.md must ship beside SKILL.md"
+def test_skill_points_to_each_conditional_section(dcr: str):
     for pointer in (
         "**Plan mode active** → Read `references/conditional.md` § PLAN MODE",
         "**Either directory exists** → Read `references/conditional.md` § SPECIALIST LENS DISCOVERY",
@@ -436,7 +453,7 @@ def test_conditional_sections_carry_their_contracts(conditional: str):
     # frontend reviewer: fable lane, skill invocation, animation review, one-shot
     assert 'pass `model: "fable"` explicitly' in conditional
     assert "Invoke the frontend-design skill for design context." in conditional
-    assert "Invoke the review-animations skill" in conditional
+    assert "`STANDARDS.md` of the review-animations skill" in conditional
     assert "does NOT enter the re-check loop" in conditional
     assert "do not fake a design review" in conditional
     # UX checklist and Security framing stay verbatim
@@ -451,7 +468,7 @@ def test_conditional_bodies_stay_out_of_the_always_read_body(dcr: str):
     assert "This is a defensive security review of our own authorized codebase" not in dcr
     assert "Discoverability & Workflow Correctness" not in dcr
     assert "3+ for a primary action = flag MEDIUM" not in dcr
-    assert "Invoke the review-animations skill" not in dcr
+    assert "of the review-animations skill" not in dcr
 
 
 def test_repo_wrapper_carries_tier_contract():
@@ -459,7 +476,7 @@ def test_repo_wrapper_carries_tier_contract():
     for anchor in (
         "## BUDGET FIRST",
         "### RISK TIER",
-        "ONE consolidated reviewer carries every selected lens",
+        "1 consolidated — all selected lenses in one prompt",
         "### SUBSEQUENT WAVES — Fix Verification",
         "Default wave cap is **2**",
     ):
