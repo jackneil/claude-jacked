@@ -8,8 +8,10 @@ No external dependencies — uses only pathlib, os, sys, time.
 
 from __future__ import annotations
 
+import os
 import sys
 import time
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 # Segments that are stripped when building a short display name.
@@ -195,12 +197,18 @@ def decode_project_hash(hash_name: str) -> dict:
 
 def find_active_jsonl_files(
     data_dirs: list[Path],
-    max_age_seconds: int = 600,
+    max_age_seconds: float = 600,
+    now: float | None = None,
 ) -> list[Path]:
     """Find JSONL files modified within *max_age_seconds*.
 
     Walks each project directory under *data_dirs*, checking ``.jsonl`` files
-    at the project level and inside ``subagents/`` subdirectories.
+    at the project level and inside ``subagents/`` subdirectories. The walk
+    lists every project directory, so the live monitor does not call it on
+    each tick (see :class:`ActiveTranscripts`). It reads the mtime that the
+    directory listing carries, which costs no call per file on Windows. On
+    NTFS that mtime can lag for a file that a writer holds open. Claude Code
+    does not hold its transcripts open, so its writes show in the listing.
 
     Parameters
     ----------
@@ -208,44 +216,136 @@ def find_active_jsonl_files(
         List of base directories (each containing project subdirectories).
     max_age_seconds:
         Maximum file age in seconds.  Defaults to 600 (10 minutes).
+    now:
+        The present time as an epoch.  Defaults to ``time.time()``.
 
     Returns
     -------
     List of Paths to recently-modified ``.jsonl`` files.
     """
-    cutoff = time.time() - max_age_seconds
+    cutoff = (time.time() if now is None else now) - max_age_seconds
     results: list[Path] = []
 
     for base in data_dirs:
-        try:
-            if not base.is_dir():
-                continue
-            for project_dir in base.iterdir():
-                if not project_dir.is_dir():
-                    continue
-                _collect_jsonl(project_dir, cutoff, results)
-                # Also check subagents/ inside each project dir
-                subagents = project_dir / "subagents"
-                if subagents.is_dir():
-                    _collect_jsonl(subagents, cutoff, results)
-        except (PermissionError, OSError):
-            continue
+        for project in filter(_is_dir, _list_dir(base)):
+            entries = _list_dir(project.path)
+            results += _recent_transcripts(entries, cutoff)
+            for entry in entries:
+                if entry.name == "subagents" and _is_dir(entry):
+                    results += _recent_transcripts(_list_dir(entry.path), cutoff)
 
     return results
 
 
-def _collect_jsonl(directory: Path, cutoff: float, out: list[Path]) -> None:
-    """Append recent ``.jsonl`` files from *directory* to *out*."""
+def _list_dir(directory: str | Path) -> list[os.DirEntry]:
+    """The entries of *directory*: those read before an error, if one occurs.
+
+    A directory can vanish during the walk, or refuse access. That is normal
+    here, and the walk continues with the next one.
+
+    >>> _list_dir("/nonexistent/jacked/projects")
+    []
+    """
+    entries: list[os.DirEntry] = []
     try:
-        for entry in directory.iterdir():
-            if not entry.is_file():
-                continue
-            if entry.suffix != ".jsonl":
-                continue
-            try:
-                if entry.stat().st_mtime >= cutoff:
-                    out.append(entry)
-            except (PermissionError, OSError):
-                continue
-    except (PermissionError, OSError):
+        with os.scandir(directory) as found:
+            for entry in found:
+                entries.append(entry)
+    except OSError:
         pass
+    return entries
+
+
+def _is_dir(entry: os.DirEntry) -> bool:
+    """Whether *entry* is a directory. An entry that cannot be read is not."""
+    try:
+        return entry.is_dir()
+    except OSError:
+        return False
+
+
+def _recent_transcripts(entries: Iterable[os.DirEntry], cutoff: float) -> list[Path]:
+    """The ``.jsonl`` files of *entries* with an mtime at or after *cutoff*."""
+    recent: list[Path] = []
+    for entry in entries:
+        if os.path.splitext(entry.name)[1] != ".jsonl":
+            continue
+        try:
+            if entry.is_file() and entry.stat().st_mtime >= cutoff:
+                recent.append(Path(entry.path))
+        except OSError:
+            continue
+    return recent
+
+
+#: Minimum time in seconds between two walks of the project directories.
+WALK_SECONDS = 60.0
+
+
+class ActiveTranscripts:
+    """The transcripts that Claude Code writes to now, found without a walk per tick.
+
+    Only a walk finds a new transcript: the mtime of a project directory does
+    not change when a file in it grows, so it cannot tell which directories to
+    skip. A walk lists every project directory (over a thousand on a busy
+    machine), so :meth:`poll` walks at most once every :data:`WALK_SECONDS`
+    and reads only the known files between two walks. A new session thus
+    shows up within 60 seconds, not at once.
+
+    A file leaves the set when it is gone, or when its last write is older
+    than *max_age_seconds*, so the set stays as small as the work in progress.
+    :meth:`poll` returns a file that became too old one last time, because it
+    can have grown since the poll before: a laptop can sleep between the two.
+
+    *clock* gives the epoch time. A test replaces it. A walk is due when the
+    clock is WALK_SECONDS or more away from the last walk, before or after it.
+    So a clock that is set back by hours does not stop the walks. A step back
+    that ends nearer to the last walk delays the next one, by less than two
+    minutes.
+    """
+
+    def __init__(
+        self,
+        data_dirs: list[Path],
+        max_age_seconds: float = 600,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._data_dirs = data_dirs
+        self._max_age = max_age_seconds
+        self._clock = clock
+        self._walked_at: float | None = None
+        self._known: dict[Path, None] = {}
+
+    def walk(self) -> None:
+        """List every project directory, and add each recent transcript to the set.
+
+        After a gap longer than *max_age_seconds*, such as a laptop that slept,
+        the walk goes back to the walk before it. A transcript that was written
+        between the two is in no set yet, and it would stay unread.
+        """
+        now = self._clock()
+        gap = 0.0 if self._walked_at is None else now - self._walked_at
+        self._walked_at = now
+        found = find_active_jsonl_files(self._data_dirs, max(self._max_age, gap), now=now)
+        self._known.update(dict.fromkeys(found))
+
+    def poll(self) -> list[tuple[Path, int]]:
+        """Return the path and size of each known transcript.
+
+        This reads the disk: call it through ``asyncio.to_thread`` from a loop.
+        """
+        now = self._clock()
+        if self._walked_at is None or abs(now - self._walked_at) >= WALK_SECONDS:
+            self.walk()
+        sizes: list[tuple[Path, int]] = []
+        recent: dict[Path, None] = {}
+        for path in self._known:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            sizes.append((path, stat.st_size))
+            if stat.st_mtime >= now - self._max_age:
+                recent[path] = None
+        self._known = recent
+        return sizes
