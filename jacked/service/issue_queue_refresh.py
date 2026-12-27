@@ -32,13 +32,24 @@ total from GitHub.
 Each git or gh call has a hard timeout of ``CALL_TIMEOUT_S`` (10 seconds).
 gh and git are found through the shared lookup (``jacked.findbin``).
 
-Quiet failure: gh not found, gh not signed in (a non-zero exit), a timeout,
-a remote that is not GitHub, no ``origin`` remote, or an answer that is not
-usable gives a DEBUG line with the reason class, and the pass writes
-nothing. The last good cache file stays, and the hook stops showing it after
-24 hours. A log line never holds the remote URL, because a URL can hold a
-credential. The cache holds a remote URL that the refresher builds from the
-owner and the repository name only.
+Heartbeat: a pass refreshes only the projects with activity in the last 24
+hours, so an old cache file can be an idle project. At the end of each pass
+that found gh, also a pass that never needed gh (no project to refresh, or
+none on GitHub), ``refresh_pass`` writes ``last-pass.json``
+(``heartbeat_path``) with the time. The hook reads it and tells the user about
+a stale cache only when this file is old or missing too (#403). Two passes do
+not write it: a pass that found no gh, and a pass where gh was asked and
+answered for no repository (gh not signed in).
+
+Failure: gh not found, gh not signed in (a non-zero exit), a timeout, a
+remote that is not GitHub, no ``origin`` remote, or an answer that is not
+usable gives a log line with the reason class, and the pass writes nothing.
+Each distinct reason is a WARNING once per process, so a refresher that cannot
+work shows in the log (#403), and a DEBUG line after that. The last good cache
+file stays, and after 24 hours the hook shows no issue from it.
+A log line never holds the remote URL, because a URL can hold a credential.
+The cache holds a remote URL that the refresher builds from the owner and the
+repository name only.
 
 Labels: ``ensure_label`` creates one of the queue labels (``in-flight``,
 ``next``, ``punted``) when the repository does not have it. A skill calls it
@@ -55,12 +66,13 @@ import logging
 import os
 import re
 import subprocess
+import threading
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 from jacked.api.loop_switches import next_tick
 from jacked.atomic_io import atomic_write_text
-from jacked.data.hooks.issue_queue import STALE_AFTER, cache_path, kept_issue, repo_slug
+from jacked.data.hooks.issue_queue import STALE_AFTER, cache_path, heartbeat_path, kept_issue, repo_slug
 from jacked.findbin import find_bin
 from jacked.git_env import clean_git_env
 from jacked.git_guard import GIT_CONFIG_OVERRIDE_ARGS
@@ -102,6 +114,10 @@ _GITHUB_HOSTS = frozenset({"github.com", "www.github.com", "ssh.github.com"})
 _NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 _SCP_RE = re.compile(r"^(?:[^@/\s]+@)?([^:/\s]+):(?!//)(.+)$")
 
+#: The skip reasons that this process logged at WARNING. The refreshes run in
+#: worker threads, so the check and the add are under one lock.
+_warned_skips: set[str] = set()
+_warned_skips_lock = threading.Lock()
 
 
 def _label_alias(label: str) -> str:
@@ -128,7 +144,7 @@ _QUERY = (
 
 
 class _Skip(Exception):
-    """One repository is skipped. The message is the DEBUG reason class."""
+    """One repository is skipped. The message is the reason class for the log."""
 
 
 class LabelError(Exception):
@@ -179,6 +195,26 @@ def github_repo(url: str) -> tuple[str, str] | None:
         if not _NAME_RE.match(part) or part in (".", ".."):
             return None
     return owner, name
+
+
+def _log_skip(what: str, reason: object) -> None:
+    """Log one skip: the first one for each reason at WARNING, a repeat at DEBUG.
+
+    The reason alone is the key, not the repository: gh that is not found
+    stops every repository, and one line says so.
+
+    >>> _log_skip("a repo", "a doctest reason")
+    >>> "a doctest reason" in _warned_skips
+    True
+    """
+    text = str(reason)
+    with _warned_skips_lock:
+        first = text not in _warned_skips
+        _warned_skips.add(text)
+    logger.log(
+        logging.WARNING if first else logging.DEBUG,
+        "issue queue refresh: skip %s (%s)", what, text,
+    )
 
 
 def _run(argv: list[str], cwd: str | None = None, env: dict | None = None):
@@ -285,11 +321,15 @@ def _fetch(gh: str, owner: str, name: str) -> tuple[list[dict], int, int]:
 # One repository, one pass, the loop
 # --------------------------------------------------------------------------- #
 
-def refresh_repo(path: str, *, now: datetime | None = None) -> bool:
+def refresh_repo(
+    path: str, *, now: datetime | None = None, gh_failed: list | None = None
+) -> bool:
     """Refresh the cache of the repository at ``path``. True when it wrote it.
 
-    Never raises: an expected skip is a DEBUG line, and any other error is a
-    WARNING with the error class.
+    Never raises: an expected skip goes to ``_log_skip``, and any other error
+    is a WARNING with the error class. When gh was asked and gave no usable
+    answer, the slug is added to ``gh_failed``: ``refresh_pass`` reads that
+    list to decide on the heartbeat.
     """
     slug = None
     try:
@@ -305,7 +345,12 @@ def refresh_repo(path: str, *, now: datetime | None = None) -> bool:
         gh = find_bin("gh")
         if not gh:
             raise _Skip("gh not found")
-        items, open_count, github_open_count = _fetch(gh, *repo)
+        try:
+            items, open_count, github_open_count = _fetch(gh, *repo)
+        except _Skip:
+            if gh_failed is not None:
+                gh_failed.append(slug)
+            raise
         stamp = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
         payload = {
             "remote": f"https://github.com/{repo[0]}/{repo[1]}",
@@ -317,7 +362,7 @@ def refresh_repo(path: str, *, now: datetime | None = None) -> bool:
         atomic_write_text(cache_path(slug), json.dumps(payload, indent=1) + "\n", mode=0o600)
         return True
     except _Skip as reason:
-        logger.debug("issue queue refresh: skip %s (%s)", slug or "a project", reason)
+        _log_skip(slug or "a project", reason)
         return False
     except Exception as exc:  # noqa: BLE001 -- one repository must not stop the pass
         logger.warning("issue queue refresh: %s failed (%s)", slug or "a project", type(exc).__name__)
@@ -365,23 +410,42 @@ def _known_repos(db, now: datetime | None = None) -> list[str]:
     return list(chosen.values())
 
 
+def _write_heartbeat() -> None:
+    """Tell the hook that a pass ran to its end. A failed write never fails the pass."""
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    try:
+        atomic_write_text(heartbeat_path(), json.dumps({"passed_at": stamp}) + "\n", mode=0o600)
+    except Exception as exc:  # noqa: BLE001 -- the caches of this pass are already good
+        _log_skip("the heartbeat", f"the write failed: {type(exc).__name__}")
+
+
 async def refresh_pass(app) -> int:
-    """Refresh every known repository once. Returns how many caches it wrote."""
+    """Refresh every known repository once. Returns how many caches it wrote.
+
+    The last step writes the heartbeat, so a pass that skips (no gh) or raises
+    leaves the old one. So does a pass where gh was asked and answered for no
+    repository (gh signed out): the hook must not read that as a refresher
+    that works. A pass that never needed gh (no active project, or none on
+    GitHub) writes it.
+    """
     db = getattr(app.state, "db", None)
     if db is None:
         return 0
     if not await asyncio.to_thread(find_bin, "gh"):
-        logger.debug("issue queue refresh: skip the pass (gh not found)")
+        _log_skip("the pass", "gh not found")
         return 0
     paths = await asyncio.to_thread(_known_repos, db)
     gate = asyncio.Semaphore(MAX_CONCURRENT)  # local to this pass, so no reset_locks
+    gh_failed: list[str] = []  # list.append is atomic, so the worker threads share it
 
     async def _one(path: str) -> bool:
         async with gate:
-            return await asyncio.to_thread(refresh_repo, path)
+            return await asyncio.to_thread(refresh_repo, path, gh_failed=gh_failed)
 
-    results = await asyncio.gather(*(_one(p) for p in paths))
-    return sum(1 for written in results if written)
+    written = sum(1 for done in await asyncio.gather(*(_one(p) for p in paths)) if done)
+    if written or not gh_failed:
+        await asyncio.to_thread(_write_heartbeat)
+    return written
 
 
 async def issue_queue_refresh_loop(app) -> None:

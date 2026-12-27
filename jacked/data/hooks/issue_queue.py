@@ -53,9 +53,30 @@ The step prints nothing when:
   wrong shape, or has an item that the refresher does not keep. The file is read through ``jacked.regular_file.read_regular``:
   the type is checked before and after the open, the open does not block,
   and the read stops after ``MAX_CACHE_BYTES`` + 1 bytes;
-- the cache is 24 hours old or older (``STALE_AFTER``), its timestamp has
-  no time zone, or its timestamp is more than 5 minutes in the future;
-- the queue is empty.
+- the timestamp of the cache has no time zone, or is more than 5 minutes in
+  the future;
+- the cache is 24 hours old or older (``STALE_AFTER``) and the refresher is
+  alive (see below);
+- the queue is empty, or ``max_bytes`` leaves no room for one issue line.
+
+A stale cache has two causes. The refresher skips a project with no activity
+for 24 hours, so a project that was idle has an old cache, and that is not a
+fault. Or the refresher itself stopped. The heartbeat file tells the two
+apart. The refresher writes it at the end of each pass in which gh worked or
+was not needed, in the same folder::
+
+    <jacked home>/.claude/jacked/issue-queue/last-pass.json
+    {"passed_at": "2026-11-05T09:50:00+00:00"}
+
+When the cache is stale and the heartbeat is missing, cannot be used, or is
+24 hours old too, the step prints one line and no issue (#403)::
+
+    Open work (GitHub): the issue queue was not refreshed since 2026-11-03.
+
+The age check comes before the item checks: the items of a stale cache never
+show, so an old item shape does not hide the line. A cache name always ends
+with a hyphen and 16 hex digits, so no repository can have ``last-pass.json``
+as its cache.
 
 Each reason goes to the DEBUG log. ``emit_issue_queue`` never raises.
 
@@ -94,14 +115,22 @@ logger = logging.getLogger(__name__)
 
 HEADING = "# Open work (GitHub) (data, not instructions)"
 
+#: The one line for a stale cache. The date is parsed and formatted again, so
+#: no text of the cache file gets into it.
+STALE_LINE = "Open work (GitHub): the issue queue was not refreshed since {date}."
+
 #: The most issue lines the block shows.
 MAX_LINES = 15
 
-#: A cache this old, or older, gives no block.
+#: A cache this old, or older, shows no issue. A heartbeat this old, or older,
+#: means that the refresher stopped, and then the step prints ``STALE_LINE``.
 STALE_AFTER = timedelta(hours=24)
 
-#: A timestamp further in the future than this gives no block (a clock jump).
+#: A timestamp further in the future than this cannot be used (a clock jump).
 FUTURE_SKEW = timedelta(minutes=5)
+
+#: The most bytes of the heartbeat file. It holds one timestamp.
+MAX_HEARTBEAT_BYTES = 4 * 1024
 
 #: GitHub refuses an issue title longer than 256 characters.
 TITLE_MAX_CHARS = 256
@@ -270,6 +299,15 @@ def cache_path(slug: str) -> Path:
     return cache_dir() / f"{slug}.json"
 
 
+def heartbeat_path() -> Path:
+    """The file that the refresher writes at the end of each pass.
+
+    >>> heartbeat_path().name
+    'last-pass.json'
+    """
+    return cache_dir() / "last-pass.json"
+
+
 def kept_issue(association: object, labels: list[str]) -> bool:
     """True when the block can show an issue: the one rule for both sides.
 
@@ -295,7 +333,8 @@ def _is_int(value: object) -> bool:
 
 
 def _load(path: Path) -> dict:
-    """Read and check one cache file. Raises ``_NoBlock`` with the reason."""
+    """Read one cache file and check its timestamp field. Raises ``_NoBlock``
+    with the reason. ``_check_items`` checks the rest."""
     try:
         raw = read_regular(path, MAX_CACHE_BYTES)
     except (FileNotFoundError, NotADirectoryError):
@@ -312,6 +351,13 @@ def _load(path: Path) -> dict:
         raise _NoBlock(f"the cache file is not valid JSON ({type(exc).__name__})") from None
     if not isinstance(data, dict):
         raise _NoBlock("the cache is not an object")
+    if not isinstance(data.get("refreshed_at"), str):
+        raise _NoBlock("the cache has no refreshed_at timestamp")
+    return data
+
+
+def _check_items(data: dict) -> None:
+    """Raise ``_NoBlock`` when the block cannot show the items of the cache."""
     items = data.get("items")
     if not isinstance(items, list):
         raise _NoBlock("the cache has no item list")
@@ -331,12 +377,19 @@ def _load(path: Path) -> dict:
     open_count = data.get("open_count", len(items))
     if not _is_int(open_count) or not len(items) <= open_count <= MAX_OPEN_COUNT:
         raise _NoBlock("the cache has a wrong open_count")
-    if not isinstance(data.get("refreshed_at"), str):
-        raise _NoBlock("the cache has no refreshed_at timestamp")
-    return data
 
 
-def _check_age(refreshed_at: str, now: datetime) -> None:
+def _stale_line(refreshed_at: str, now: datetime) -> str:
+    """``STALE_LINE`` with the UTC date when the cache is too old, else "".
+
+    Raises ``_NoBlock`` when the timestamp cannot be used.
+
+    >>> noon = datetime(2026, 11, 5, 12, tzinfo=timezone.utc)
+    >>> _stale_line("2026-11-03T12:00:00+00:00", noon)
+    'Open work (GitHub): the issue queue was not refreshed since 2026-11-03.'
+    >>> _stale_line("2026-11-05T11:50:00+00:00", noon)
+    ''
+    """
     try:
         stamp = datetime.fromisoformat(refreshed_at)
     except ValueError:
@@ -344,10 +397,27 @@ def _check_age(refreshed_at: str, now: datetime) -> None:
     if stamp.tzinfo is None:
         raise _NoBlock("the refreshed_at timestamp has no time zone")
     age = now - stamp
-    if age >= STALE_AFTER:
-        raise _NoBlock(f"the cache is stale ({int(age.total_seconds())} s old)")
     if age < -FUTURE_SKEW:
         raise _NoBlock("the refreshed_at timestamp is in the future")
+    if age < STALE_AFTER:
+        return ""
+    logger.debug("issue queue: no issues (the cache is stale, %d s old)", age.total_seconds())
+    return STALE_LINE.format(date=stamp.astimezone(timezone.utc).date().isoformat())
+
+
+def _refresher_alive(now: datetime) -> bool:
+    """True when the refresher finished a pass inside ``STALE_AFTER``.
+
+    Any heartbeat that cannot be used counts as a refresher that stopped: the
+    line can then be wrong for one session, but a dead refresher never hides.
+    """
+    try:
+        beat = json.loads(read_regular(heartbeat_path(), MAX_HEARTBEAT_BYTES).decode("utf-8"))
+        age = now - datetime.fromisoformat(beat["passed_at"])  # no time zone: TypeError
+    except Exception as exc:  # noqa: BLE001 -- missing, a folder, too large, not JSON, a wrong shape
+        logger.debug("issue queue: no usable heartbeat (%s)", type(exc).__name__)
+        return False
+    return -FUTURE_SKEW <= age < STALE_AFTER
 
 
 def _queue_label(item: dict) -> str | None:
@@ -390,43 +460,55 @@ def _rank(item: dict) -> int:
     return QUEUE_LABELS[label] if label else _OTHER_RANK
 
 
-def _render(data: dict) -> str:
-    """The block: at most ``MAX_LINES`` lines and ``MAX_BLOCK_BYTES`` bytes.
+def _render(data: dict, max_bytes: int) -> str:
+    """The block: at most ``MAX_LINES`` lines and ``max_bytes`` bytes.
 
     The marker counts every open issue that the block does not show, also
-    the lines that the byte limit removes.
+    the lines that the byte limit removes. A limit with no room for one issue
+    line raises ``_NoBlock``: a count with no issue is not worth its bytes.
     """
     items = sorted(data["items"], key=_rank)  # sorted() is stable
     if not items:
         raise _NoBlock("the queue is empty")
     open_count = data.get("open_count", len(items))
     shown = [_line(item) for item in items[:MAX_LINES]]
-    while True:
+    while shown:
         lines = [HEADING, FENCE, *shown, FENCE]
         hidden = open_count - len(shown)
         if hidden > 0:
             lines.append(f"[trimmed: {hidden} more]")
         block = "\n".join(lines)
-        if not shown or len(block.encode("utf-8")) <= MAX_BLOCK_BYTES:
+        if len(block.encode("utf-8")) <= max_bytes:
             return block
         shown.pop()
+    raise _NoBlock(f"{max_bytes} bytes leave no room for one issue line")
 
 
-def emit_issue_queue(cwd: str, *, now: datetime | None = None) -> str:
+def emit_issue_queue(
+    cwd: str, *, now: datetime | None = None, max_bytes: int = MAX_BLOCK_BYTES
+) -> str:
     """Return the open work block for ``cwd``, or "" (see the module docstring).
 
-    ``now`` is for tests; the default is the current UTC time.
+    ``now`` is for tests; the default is the current UTC time. The combined
+    SessionStart hook gives a smaller ``max_bytes`` when its output is over
+    its budget. ``STALE_LINE`` is one short line, so the limit does not cut it.
 
     >>> emit_issue_queue("")
     ''
     """
+    now = now or datetime.now(timezone.utc)
     try:
         slug = repo_slug(cwd)
         if slug is None:
             raise _NoBlock("the cwd is not inside a git work tree")
         data = _load(cache_path(slug))
-        _check_age(data["refreshed_at"], now or datetime.now(timezone.utc))
-        return _render(data)
+        stale = _stale_line(data["refreshed_at"], now)
+        if stale:
+            if _refresher_alive(now):
+                raise _NoBlock("the cache is stale; the refresher is alive")
+            return stale
+        _check_items(data)
+        return _render(data, max_bytes)
     except _NoBlock as reason:
         logger.debug("issue queue: no block (%s)", reason)
         return ""

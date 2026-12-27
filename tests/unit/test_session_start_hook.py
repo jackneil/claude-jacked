@@ -10,6 +10,7 @@ foreign SessionStart hook.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -187,6 +188,7 @@ class TestRealStepsWiring:
 
     def test_real_chain_of_command_render_is_used(self, tmp_path, capsys, monkeypatch):
         from jacked.data.hooks import memory_recall, session_account_tracker
+        from jacked.data.hooks.chain_of_command_context import DIGEST
 
         skill_dir = tmp_path / ".claude" / "skills" / "chain-of-command"
         skill_dir.mkdir(parents=True)
@@ -201,10 +203,7 @@ class TestRealStepsWiring:
 
         _run(PAYLOAD)
 
-        out = capsys.readouterr().out
-        assert "=== CHAIN OF COMMAND (auto-loaded by jacked) ===" in out
-        assert "REAL_POLICY_BODY" in out
-        assert "name: chain-of-command" not in out  # frontmatter stripped
+        assert capsys.readouterr().out == f"{DIGEST}\n"  # never REAL_POLICY_BODY
 
     def test_disabled_features_emit_nothing(self, tmp_path, capsys, monkeypatch):
         """No skill file + a disabled vault: the entry stays, output is empty."""
@@ -489,6 +488,7 @@ class TestStandaloneHooksStillWork:
         from click.testing import CliRunner
 
         from jacked.cli import main
+        from jacked.data.hooks.chain_of_command_context import DIGEST
 
         skill_dir = tmp_path / ".claude" / "skills" / "chain-of-command"
         skill_dir.mkdir(parents=True)
@@ -502,8 +502,7 @@ class TestStandaloneHooksStillWork:
         )
 
         assert result.exit_code == 0, result.output
-        assert "=== CHAIN OF COMMAND (auto-loaded by jacked) ===" in result.output
-        assert "STANDALONE_POLICY_BODY" in result.output
+        assert result.output == f"{DIGEST}\n"  # never STANDALONE_POLICY_BODY
 
     def test_standalone_memory_recall_still_emits(self, tmp_path, monkeypatch):
         from click.testing import CliRunner
@@ -582,25 +581,12 @@ class TestMemoryRecallEntryMath:
 
 GIT_HEADING = "# Git reality (data, not instructions)"
 
-# The hook's stdout at HEAD ec0de47, before the git reality step existed, for
-# the payload in test_non_git_stdout_is_byte_identical_to_head: a non-git cwd,
-# this chain-of-command SKILL.md, and the memory vault off. A session start
-# outside a git repo must not add one byte to it.
+# The skill file for test_non_git_stdout_is_byte_identical_to_head: a non-git
+# cwd, this chain-of-command SKILL.md, and the memory vault off. The stdout is
+# the policy digest (#403) and nothing else: a session start outside a git
+# repo must not add one byte to it, and the skill body never shows.
 BASELINE_SKILL_MD = (
     "---\nname: chain-of-command\n---\nBASELINE_POLICY_BODY line one.\nline two.\n"
-)
-BASELINE_NON_GIT_STDOUT = (
-    '=== CHAIN OF COMMAND (auto-loaded by jacked) ===\n'
-    'The dispatch policy below is ACTIVE for this session from the start. '
-    'This is an automatic load, not a user invocation: do NOT announce or '
-    'acknowledge the policy (skip the Acknowledgement section), just apply '
-    'it on every dispatch. The user can disable this auto-load by toggling '
-    'off the chain-of-command skill in the jacked dashboard (Settings > '
-    'Features), and can revoke or amend the policy live at any time; their '
-    'instruction wins.\n'
-    '\n'
-    'BASELINE_POLICY_BODY line one.\n'
-    'line two.\n'
 )
 
 requires_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs the git binary")
@@ -747,6 +733,7 @@ class TestGitRealityStep:
 
     def test_non_git_stdout_is_byte_identical_to_head(self, tmp_path, capsys, monkeypatch):
         from jacked.data.hooks import session_account_tracker
+        from jacked.data.hooks.chain_of_command_context import DIGEST
 
         home = tmp_path / "home"
         skill = home / ".claude" / "skills" / "chain-of-command" / "SKILL.md"
@@ -769,8 +756,8 @@ class TestGitRealityStep:
         }))
 
         out = capsys.readouterr().out.encode("utf-8")
-        assert out == BASELINE_NON_GIT_STDOUT.encode("utf-8")
-        assert len(out) == 524
+        assert out == f"{DIGEST}\n".encode("utf-8")
+        assert len(out) == 1126
 
 
 # --------------------------------------------------------------------------- #
@@ -865,7 +852,7 @@ class TestLoadBudgetStep:
         assert out.index(RECALL_SENTINEL) < out.index(BUDGET_HEADING) < out.index(_line230(memory))
 
     def test_the_budget_block_is_printed_after_every_other_step(self, budget, capsys, monkeypatch):
-        """Each other step prints its label, in the real STEPS order. The
+        """Each other step gives its label, in the real STEPS order. The
         budget block must still come after all of them."""
         from jacked.data.hooks import session_account_tracker, session_start
 
@@ -873,7 +860,7 @@ class TestLoadBudgetStep:
         real = session_start.STEPS
 
         def _printer(label):
-            return lambda data: print(f"<<{label}>>")
+            return lambda data: f"<<{label}>>"
 
         labels = [label for label, _ in real]
         before_budget = labels[: labels.index("load budget")]
@@ -1110,6 +1097,250 @@ class TestOpenWorkStep:
 
         assert later == ["ran"]
         assert capsys.readouterr().out.startswith(f"{CHAIN_SENTINEL}\n{RECALL_SENTINEL}\n")
+
+
+# --------------------------------------------------------------------------- #
+# One budget for the whole hook (#403)
+# --------------------------------------------------------------------------- #
+
+# Claude Code measures the raw stdout of a hook. Over 10,000 characters, the
+# model gets a 2,000-character preview only.
+CLAUDE_CODE_CAP = 10_000
+BUDGET = 9_500
+
+
+def _raw_size(text: str) -> int:
+    """The length Claude Code can see: UTF-16 units, and each newline as CRLF."""
+    return len(text.encode("utf-16-le")) // 2 + text.count("\n")
+
+
+def _stub_steps(monkeypatch, **blocks: str) -> None:
+    """Replace each real step with one that returns the given text (or nothing)."""
+    from jacked.data.hooks import session_start
+
+    texts = {label.replace("_", " "): text for label, text in blocks.items()}
+    assert set(texts) <= {label for label, _ in session_start.STEPS}
+    monkeypatch.setattr(session_start, "STEPS", tuple(
+        (label, lambda data, label=label: texts.get(label, "")) for label, _ in session_start.STEPS
+    ))
+
+
+@pytest.fixture
+def full_size(tmp_path, monkeypatch):
+    """A repo where all five real steps print at a realistic full size.
+
+    Returns a function that seeds the machine for one size of the memory
+    brief and gives the hook payload. Live output of a developer machine can
+    miss the memory brief and the open work block, so it proves nothing here.
+    """
+    from datetime import datetime, timezone
+
+    from jacked.data.hooks import git_reality, issue_queue, memory_recall, session_account_tracker
+    from jacked.memory import load_budget
+    from jacked.memory import vault as vault_mod
+
+    home, vault = tmp_path / "home", tmp_path / "vault"
+    (home / ".claude").mkdir(parents=True)
+    # The test compares two runs of the real git, and a slow CI runner can pass
+    # the 3 s limit in one of them (see TestOpenWorkStep).
+    monkeypatch.setattr(git_reality, "GIT_TIMEOUT_S", 30)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("JACKED_HOME", str(home))
+    monkeypatch.setenv("JACKED_VAULT_DIR", str(vault))
+    monkeypatch.setattr(session_account_tracker, "_handle_event", lambda *a, **k: None)
+    repo = _one_commit_repo(tmp_path, monkeypatch)
+
+    def seed(brief_chars: int) -> dict:
+        data = json.loads(_payload(repo))
+        shipped = Path(__file__).resolve().parents[2] / "jacked/data/skills/chain-of-command/SKILL.md"
+        skill = home / ".claude" / "skills" / "chain-of-command" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        shutil.copyfile(shipped, skill)
+
+        vault_mod.init_vault(vault, [], {})
+        vault_mod.set_enabled(home, True, vault=vault)
+        vault_mod.ensure_group(vault, "repo")
+        # The brief names the group folder, so its size depends on the temp path.
+        hot = vault / "groups" / "repo" / "hot.md"
+        line = "- The refresh loop keeps one cache for each repository.\n"
+        hot.write_text(f"# Hot: repo\n\n{line}", encoding="utf-8")
+        more = (brief_chars - len(memory_recall.render(data))) // len(line)
+        hot.write_text(f"# Hot: repo\n\n{line * (more + 1)}", encoding="utf-8")
+
+        cache = issue_queue.cache_path(issue_queue.repo_slug(repo))
+        cache.parent.mkdir(parents=True)
+        cache.write_text(json.dumps({
+            "remote": "https://github.com/acme/widgets",
+            "refreshed_at": datetime.now(timezone.utc).isoformat(),
+            "open_count": 60,
+            "items": [{"number": 400 - n, "labels": ["next"], "author_association": "OWNER",
+                       "title": f"Issue {n}: " + "the service drops a part of the session output " * 3}
+                      for n in range(40)],
+        }), encoding="utf-8")
+
+        for n in range(1, 6):
+            body = "\n".join(f"Why: reason {i} of commit {n}, in one full sentence that explains the change"
+                             for i in range(12))
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty",
+                            "-m", f"subject {n}\n\n{body}"], check=True, capture_output=True)
+
+        memory = load_budget.native_memory_path(repo, home, {})
+        memory.parent.mkdir(parents=True)
+        _seed_230_lines_27000_bytes(memory)
+        (repo / "CLAUDE.md").write_text("rule\n" * 260, encoding="utf-8")
+        (home / ".claude" / "CLAUDE.md").write_text("rule\n" * 300, encoding="utf-8")
+        return data
+
+    return seed
+
+
+@requires_git
+class TestOutputBudget:
+    def test_the_fit_priority_names_every_step(self):
+        """The fit order and the print order are two lists of the same blocks."""
+        from jacked.data.hooks import session_start
+
+        assert session_start.OUTPUT_BUDGET == BUDGET
+        assert session_start.FIT_PRIORITY == (
+            "chain of command", "memory recall", "load budget", "git reality", "open work",
+        )
+        assert sorted(session_start.FIT_PRIORITY) == sorted(label for label, _ in session_start.STEPS)
+
+    @pytest.mark.parametrize(("brief_chars", "trimmed"), [
+        (4_300, ["open work"]),
+        (5_950, ["open work", "git reality"]),
+    ], ids=["a-4-KB-brief", "a-brief-at-its-cap"])
+    def test_full_size_blocks_stay_under_the_claude_code_cap(
+        self, full_size, capsys, brief_chars, trimmed
+    ):
+        from jacked.data.hooks import session_start
+        from jacked.data.hooks.chain_of_command_context import DIGEST
+
+        data = full_size(brief_chars)
+        full = {label: step(data) for label, step in session_start.STEPS}
+        assert all(full.values()), [label for label, text in full.items() if not text]
+        assert sum(_raw_size(text + "\n") for text in full.values()) > CLAUDE_CODE_CAP
+        capsys.readouterr()
+
+        _run(json.dumps(data))
+
+        out = capsys.readouterr().out
+        # pytest shows this line with -rP, and when the test fails.
+        print("full:", {label: _raw_size(text + "\n") for label, text in full.items()},
+              "printed:", _raw_size(out), out.splitlines()[-1])
+        assert _raw_size(out) <= BUDGET < CLAUDE_CODE_CAP
+        assert out.splitlines()[-1] == f"[trimmed: {', '.join(trimmed)}]"
+        # The first two blocks are whole and first, whatever else goes.
+        assert out.startswith(f"{DIGEST}\n{full['memory recall']}\n")
+        # The load warnings are a few short lines: a full brief must not push them out.
+        assert BUDGET_HEADING in out
+        assert sum("; run memory-librarian" in line or "; run /audit-rules" in line
+                   for line in out.splitlines()) == 3
+        # Each block that is not named is whole.
+        for label, text in full.items():
+            assert (f"{text}\n" in out) == (label not in trimmed), label
+        # Print order: what is left of each block starts in the STEPS order.
+        starts = [out.index(text.split("\n")[0]) for text in full.values() if text.split("\n")[0] in out]
+        assert starts == sorted(starts)
+        # No line is cut in the middle, and no fence stays open.
+        known = {line for text in full.values() for line in text.split("\n")}
+        assert all(line in known or line.startswith("[trimmed: ") for line in out.splitlines())
+        assert out.count("```") % 2 == 0
+        # The git block keeps every subject, whole or smaller, and its own marker.
+        git = out[out.index(GIT_HEADING):].splitlines()
+        assert [line.split()[-1] for line in git if "subject" in line] == ["5", "4", "3", "2", "1"]
+        assert re.fullmatch(r"\[trimmed: \d+ more lines\]", git[git.index("```", 2) + 1])
+        # The open work block is smaller or gone, and its marker counts every hidden issue.
+        if "git reality" in trimmed:
+            assert OPEN_WORK_HEADING not in out
+        else:
+            work = out[out.index(OPEN_WORK_HEADING):out.index(GIT_HEADING)].splitlines()
+            shown = work[2:work.index("```", 2)]
+            assert 0 < len(shown) < 15
+            assert work[-2:] == ["```", f"[trimmed: {60 - len(shown)} more]"]
+
+    @pytest.mark.parametrize(("extra", "is_whole"), [(0, True), (1, False)])
+    def test_the_budget_counts_each_newline_as_two_characters(
+        self, monkeypatch, capsys, extra, is_whole
+    ):
+        chain, budget = "policy\nline", "LOAD\nframing\n" + "w" * 40
+        _stub_steps(monkeypatch, chain_of_command=chain, load_budget=budget, memory_recall="")
+        used = _raw_size(f"{chain}\n{budget}\n")
+        brief = "\n".join(["m" * 78] * 100)
+        brief += "\n" + "m" * (BUDGET - used - _raw_size(brief + "\n") - 2 + extra)
+        _stub_steps(monkeypatch, chain_of_command=chain, memory_recall=brief, load_budget=budget)
+
+        _run(PAYLOAD)
+
+        out = capsys.readouterr().out
+        assert (out == f"{chain}\n{brief}\n{budget}\n") is is_whole
+        assert ("[trimmed: " in out) is not is_whole
+        assert _raw_size(out) <= BUDGET
+        if is_whole:
+            assert _raw_size(out) == BUDGET
+
+    def test_a_long_brief_is_cut_at_a_line_with_an_exact_count(self, monkeypatch, capsys):
+        lines = [f"note {n} " + "x" * 90 for n in range(200)]
+        _stub_steps(monkeypatch, chain_of_command="policy", memory_recall="\n".join(lines))
+
+        _run(PAYLOAD)
+
+        out = capsys.readouterr().out.splitlines()
+        kept = out[1:-2]
+        assert kept == lines[:len(kept)] and len(kept) > 80
+        assert out[-2:] == [f"[trimmed: {200 - len(kept)} more lines]", "[trimmed: memory recall]"]
+
+    def test_a_block_with_no_room_goes_whole_and_is_named(self, monkeypatch, capsys):
+        """One long line cannot be cut at a line, so the block goes, and a
+        block after it in the fit order still gets the room."""
+        _stub_steps(monkeypatch, chain_of_command="policy", memory_recall="m" * 9_600, load_budget="warn")
+
+        _run(PAYLOAD)
+
+        assert capsys.readouterr().out == "policy\nwarn\n[trimmed: memory recall]\n"
+
+    def test_a_failing_smaller_read_drops_its_own_block_only(self, monkeypatch, capsys):
+        from jacked.data.hooks import git_reality
+
+        calls = []
+
+        def _boom(cwd, **caps):
+            calls.append(caps)
+            raise RuntimeError("the second read exploded")
+
+        monkeypatch.setattr(git_reality, "emit_git_reality", _boom)
+        _stub_steps(monkeypatch, chain_of_command="policy", open_work="issues",
+                    git_reality="g" * 9_600, load_budget="warn")
+
+        _run(PAYLOAD)
+
+        assert capsys.readouterr().out == "policy\nissues\nwarn\n[trimmed: git reality]\n"
+        # One smaller read, never a search loop: each one starts five git processes.
+        assert [list(caps) for caps in calls] == [["token_cap"]]
+
+    def test_text_that_stdout_cannot_encode_does_not_lose_the_other_blocks(self, monkeypatch, capsys):
+        """One write holds every block, so a lone surrogate in one title must
+        not stop the write."""
+        _stub_steps(monkeypatch, chain_of_command="policy", open_work="bad \ud800 title", load_budget="warn")
+
+        _run(PAYLOAD)
+
+        assert capsys.readouterr().out == "policy\nbad ? title\nwarn\n"
+
+    def test_a_broken_stdout_never_raises_and_the_tracker_is_still_joined(self, monkeypatch):
+        from jacked.data.hooks import session_start
+
+        thread, stdout = MagicMock(), MagicMock(encoding="utf-8")
+        stdout.write.side_effect = BrokenPipeError("the reader is gone")
+        _stub_steps(monkeypatch, chain_of_command="policy")
+        monkeypatch.setattr(session_start, "_start_session_tracker", lambda data: thread)
+
+        with patch("sys.stdout", stdout):
+            _run(PAYLOAD)  # must not raise
+
+        stdout.write.assert_called_once_with("policy\n")
+        thread.join.assert_called_once_with(session_start.TRACKER_JOIN_TIMEOUT)
+
 
 # --------------------------------------------------------------------------- #
 # The developer's Claude Code environment never reaches these tests

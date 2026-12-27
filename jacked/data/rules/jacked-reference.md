@@ -151,11 +151,16 @@ reports the reason and reviews on `gpt-5.6-sol` until you run `codex update`.
 A stored `gpt-5.6-luna` (the default through 0.103.0) migrates to `gpt-6-astra`.
 
 Chain-of-command auto-load (0.76.0+): `jacked install` registers a synchronous
-SessionStart hook (`jacked _hook chain_of_command_context`) that injects the
-chain-of-command dispatch policy (from ~/.claude/skills/chain-of-command/SKILL.md)
-into every new Claude Code session, making the model-dispatch lanes binding from
-the first turn with no /chain-of-command invocation. Disable: toggle the
-chain-of-command skill off in the dashboard (hook goes silent when the skill
+SessionStart hook (`jacked _hook session_start`) that injects a short digest of
+the chain-of-command dispatch policy into every new Claude Code session, making
+the model-dispatch lanes binding from the first turn with no /chain-of-command
+invocation. The digest is fixed text that ships with jacked; it is never the
+text of ~/.claude/skills/chain-of-command/SKILL.md. Run /chain-of-command for the
+full policy. The hook keeps its whole output (digest, memory brief, open work,
+git reality, load budget) under 9,500 characters, because Claude Code shows the
+model only a 2,000-character preview of a hook output over 10,000. When a block
+does not fit, the last line names it: `[trimmed: open work]`. Disable: toggle the
+chain-of-command skill off in the dashboard (the digest goes when the skill
 file is absent). `jacked uninstall` removes the hook entry.
 
 Skill packs (0.82.0+): curated collections of third-party skills installed LIVE

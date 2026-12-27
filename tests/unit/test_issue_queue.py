@@ -34,6 +34,7 @@ from jacked.service import issue_queue_refresh as refresh
 from tests._platform import requires_fifo
 
 HEADING = "# Open work (GitHub) (data, not instructions)"
+STALE_LINE = "Open work (GitHub): the issue queue was not refreshed since {}."
 HOOK_LOGGER = "jacked.data.hooks.issue_queue"
 REFRESH_LOGGER = "jacked.service.issue_queue_refresh"
 NOW = datetime(2026, 11, 3, 12, 0, tzinfo=timezone.utc)
@@ -58,6 +59,18 @@ def _repo(parent: Path, name: str = "repo") -> Path:
     (repo / ".git").mkdir(parents=True)
     (repo / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
     return repo
+
+
+def _beat(home: Path, content: str | bytes) -> Path:
+    """Write the heartbeat file of the refresher with this raw content."""
+    path = home / ".claude" / "jacked" / "issue-queue" / "last-pass.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+    return path
+
+
+def _passed_at(when: datetime) -> str:
+    return json.dumps({"passed_at": when.isoformat()})
 
 
 def _worktree(main: Path, parent: Path, name: str = "wt") -> Path:
@@ -453,13 +466,48 @@ class TestEmitIssueQueue:
 
         assert issue_queue.emit_issue_queue(str(repo), now=NOW) == ""
 
-    def test_a_cache_older_than_24_hours_prints_nothing(self, home, tmp_path, caplog):
+    def test_a_cache_older_than_24_hours_prints_one_line_with_the_date(self, home, tmp_path, caplog):
+        """A silent stale cache hides a dead refresher (#403)."""
         repo = _repo(tmp_path)
         _seed(repo, _items(2), refreshed_at=NOW - timedelta(hours=24, seconds=1))
         caplog.set_level(logging.DEBUG, logger=HOOK_LOGGER)
 
-        assert issue_queue.emit_issue_queue(str(repo), now=NOW) == ""
+        assert issue_queue.emit_issue_queue(str(repo), now=NOW) == STALE_LINE.format("2026-11-02")
         assert any("stale" in r.getMessage() for r in caplog.records)
+
+    def test_a_stale_cache_in_an_old_format_still_prints_the_line(self, home, tmp_path):
+        """The items of a stale cache never show, so their shape cannot hide
+        the line: a refresher that died before an upgrade left the old shape."""
+        repo = _repo(tmp_path)
+        _seed(repo, _items(2), refreshed_at=NOW - timedelta(days=30), fill_association=False)
+
+        assert issue_queue.emit_issue_queue(str(repo), now=NOW) == STALE_LINE.format("2026-10-04")
+
+    def test_the_stale_date_is_the_utc_date_and_never_the_raw_text(self, home, tmp_path):
+        repo = _repo(tmp_path)
+        late = datetime(2026, 10, 31, 23, 30, tzinfo=timezone(timedelta(hours=-5)))
+        _seed(repo, _items(1), refreshed_at=late)
+
+        assert issue_queue.emit_issue_queue(str(repo), now=NOW) == STALE_LINE.format("2026-11-01")
+
+    def test_a_smaller_byte_cap_removes_lines_and_the_marker_counts_them(self, home, tmp_path):
+        repo = _repo(tmp_path)
+        _seed(repo, _items(20), open_count=140)
+
+        block = issue_queue.emit_issue_queue(str(repo), now=NOW, max_bytes=200)
+
+        lines = _lines(block)
+        shown = lines[2:lines.index("```", 2)]
+        assert len(block.encode("utf-8")) <= 200
+        assert 0 < len(shown) < 15
+        assert shown == [f"#{n}i Issue number {n}" for n in range(1, len(shown) + 1)]
+        assert lines[-1] == f"[trimmed: {140 - len(shown)} more]"
+
+    def test_a_byte_cap_with_no_room_for_one_issue_prints_nothing(self, home, tmp_path):
+        repo = _repo(tmp_path)
+        _seed(repo, _items(20))
+
+        assert issue_queue.emit_issue_queue(str(repo), now=NOW, max_bytes=60) == ""
 
     def test_a_cache_just_under_24_hours_still_prints(self, home, tmp_path):
         repo = _repo(tmp_path)
@@ -692,6 +740,68 @@ class TestEmitIssueQueue:
         assert capsys.readouterr().out.startswith(HEADING)
 
 
+class TestRefresherHeartbeat:
+    """The refresher skips a project with no activity for 24 hours, so an old
+    cache alone can be an idle project. The stale line is a signal only when
+    the refresher itself stopped (#403)."""
+
+    def test_a_stale_cache_with_a_fresh_heartbeat_prints_nothing(self, home, tmp_path, caplog):
+        repo = _repo(tmp_path)
+        _seed(repo, _items(2), refreshed_at=NOW - timedelta(days=9))
+        _beat(home, _passed_at(NOW - timedelta(hours=23, minutes=59)))
+        caplog.set_level(logging.DEBUG, logger=HOOK_LOGGER)
+
+        assert issue_queue.emit_issue_queue(str(repo), now=NOW) == ""
+        assert any("the cache is stale; the refresher is alive" in r.getMessage() for r in caplog.records)
+
+    @pytest.mark.parametrize("content", [
+        None,
+        _passed_at(NOW - timedelta(hours=24)),
+        _passed_at(NOW + timedelta(hours=1)),
+        json.dumps({"passed_at": "2026-11-03T11:00:00"}),
+        json.dumps({"passed_at": 12}),
+        json.dumps({}),
+        json.dumps([NOW.isoformat()]),
+        "not json",
+        "",
+        b"\xff\xfe",
+        "[" * 4_000,
+        json.dumps({"passed_at": NOW.isoformat(), "padding": "x" * 10_000}),
+        "a folder",
+    ], ids=["missing", "24-hours-old", "future", "no-zone", "not-text", "no-field", "not-an-object",
+            "not-json", "empty", "not-utf-8", "deep-json", "too-large", "a-folder"])
+    def test_a_stale_cache_with_no_usable_heartbeat_prints_the_line(self, home, tmp_path, content):
+        repo = _repo(tmp_path)
+        _seed(repo, _items(2), refreshed_at=NOW - timedelta(days=9))
+        if content == "a folder":
+            path = _beat(home, "")
+            path.unlink()
+            path.mkdir()
+        elif content is not None:
+            _beat(home, content)
+
+        assert issue_queue.emit_issue_queue(str(repo), now=NOW) == STALE_LINE.format("2026-10-25")
+
+    @pytest.mark.parametrize("age", [timedelta(minutes=5), timedelta(days=9)], ids=["fresh", "old"])
+    def test_a_fresh_cache_prints_the_block_whatever_the_heartbeat_says(self, home, tmp_path, age):
+        repo = _repo(tmp_path)
+        _seed(repo, _items(1))
+        _beat(home, _passed_at(NOW - age))
+
+        assert _lines(issue_queue.emit_issue_queue(str(repo), now=NOW)) == [
+            HEADING, "```", "#1i Issue number 1", "```",
+        ]
+
+    @pytest.mark.parametrize("name", ["last-pass", "last-pass.json", "last-pass.git"])
+    def test_no_repo_can_have_the_heartbeat_file_as_its_cache(self, home, tmp_path, name):
+        """Each cache name ends with a hyphen and 16 hex digits."""
+        cache = issue_queue.cache_path(issue_queue.repo_slug(_repo(tmp_path, name)))
+
+        assert cache.parent == issue_queue.heartbeat_path().parent
+        assert re.search(r"-[0-9a-f]{16}\.json$", cache.name)
+        assert not re.search(r"-[0-9a-f]{16}\.json$", issue_queue.heartbeat_path().name)
+
+
 # --------------------------------------------------------------------------- #
 # The service side: git and gh are stubs
 # --------------------------------------------------------------------------- #
@@ -763,6 +873,9 @@ def fakes(monkeypatch):
     monkeypatch.setattr(refresh, "find_bin", lambda name: found.get(name))
     run = FakeRun()
     monkeypatch.setattr(refresh.subprocess, "run", run)
+    # The set lives as long as the process, so a reason that an earlier test
+    # logged would make this test's first line a DEBUG line.
+    monkeypatch.setattr(refresh, "_warned_skips", set())
     return SimpleNamespace(found=found, run=run)
 
 
@@ -1023,9 +1136,27 @@ class TestRefreshRepo:
         assert not issue_queue.cache_path(issue_queue.repo_slug(repo)).exists()
         messages = [r.getMessage() for r in caplog.records if r.name == REFRESH_LOGGER]
         assert any(reason in m for m in messages), messages
-        assert all(r.levelno == logging.DEBUG for r in caplog.records if r.name == REFRESH_LOGGER)
+        # The first skip for a reason is a WARNING, so a dead refresher shows.
+        assert [r.levelno for r in caplog.records if r.name == REFRESH_LOGGER] == [logging.WARNING]
 
-    def test_gh_absent_writes_nothing_and_logs_at_debug(self, home, tmp_path, fakes, caplog):
+    def test_each_distinct_skip_reason_warns_once_per_process(self, home, tmp_path, fakes, caplog):
+        """A pass runs every 10 minutes for each repo, so a repeat stays at DEBUG."""
+        a, b = _repo(tmp_path, "a"), _repo(tmp_path, "b")
+        caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
+
+        fakes.run.gh = (4, "", "")
+        for repo in (a, b, a):
+            assert refresh.refresh_repo(str(repo), now=NOW) is False
+        fakes.run.gh = (1, "", "")
+        assert refresh.refresh_repo(str(a), now=NOW) is False
+
+        logged = [(r.levelno, r.getMessage().rsplit("(", 1)[1]) for r in caplog.records]
+        assert logged == [
+            (logging.WARNING, "gh exited 4)"), (logging.DEBUG, "gh exited 4)"),
+            (logging.DEBUG, "gh exited 4)"), (logging.WARNING, "gh exited 1)"),
+        ]
+
+    def test_gh_absent_writes_nothing_and_warns(self, home, tmp_path, fakes, caplog):
         fakes.found.pop("gh")
         repo = _repo(tmp_path)
         caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
@@ -1035,7 +1166,7 @@ class TestRefreshRepo:
         self._assert_nothing_written(repo, caplog, "gh not found")
         assert fakes.run.gh_calls() == []
 
-    def test_git_absent_writes_nothing_and_logs_at_debug(self, home, tmp_path, fakes, caplog):
+    def test_git_absent_writes_nothing_and_warns(self, home, tmp_path, fakes, caplog):
         fakes.found.pop("git")
         repo = _repo(tmp_path)
         caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
@@ -1044,7 +1175,7 @@ class TestRefreshRepo:
 
         self._assert_nothing_written(repo, caplog, "git not found")
 
-    def test_gh_non_zero_exit_writes_nothing_and_logs_at_debug(self, home, tmp_path, fakes, caplog):
+    def test_gh_non_zero_exit_writes_nothing_and_warns(self, home, tmp_path, fakes, caplog):
         fakes.run.gh = (4, "", "To get started with GitHub CLI, please run:  gh auth login\n")
         repo = _repo(tmp_path)
         caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
@@ -1053,7 +1184,7 @@ class TestRefreshRepo:
 
         self._assert_nothing_written(repo, caplog, "gh exited 4")
 
-    def test_gh_timeout_writes_nothing_and_logs_at_debug(self, home, tmp_path, fakes, caplog):
+    def test_gh_timeout_writes_nothing_and_warns(self, home, tmp_path, fakes, caplog):
         fakes.run.gh = subprocess.TimeoutExpired(["gh"], refresh.CALL_TIMEOUT_S)
         repo = _repo(tmp_path)
         caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
@@ -1062,7 +1193,7 @@ class TestRefreshRepo:
 
         self._assert_nothing_written(repo, caplog, "timed out")
 
-    def test_a_non_github_remote_writes_nothing_and_logs_at_debug(
+    def test_a_non_github_remote_writes_nothing_and_warns(
         self, home, tmp_path, fakes, caplog
     ):
         fakes.run.remote = "https://user:hunter2@gitlab.com/acme/widgets.git\n"
@@ -1276,18 +1407,90 @@ class TestRefreshPass:
         assert written == 0
         assert fakes.run.calls == []
 
-    def test_gh_absent_skips_the_whole_pass_with_one_debug_line(
+    def test_gh_absent_skips_each_whole_pass_and_warns_once(
         self, home, tmp_path, fakes, caplog
     ):
+        """A service with no gh on its PATH never refreshes. The first pass
+        says so at WARNING, and each later pass adds one DEBUG line (#403)."""
         fakes.found.pop("gh")
         db = FakeDb([str(_repo(tmp_path, "a")), str(_repo(tmp_path, "b"))])
+        app = SimpleNamespace(state=SimpleNamespace(db=db))
         caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
 
-        written = asyncio.run(refresh.refresh_pass(SimpleNamespace(state=SimpleNamespace(db=db))))
+        assert asyncio.run(refresh.refresh_pass(app)) == 0
+        assert asyncio.run(refresh.refresh_pass(app)) == 0
 
-        assert written == 0
         assert fakes.run.calls == []
-        assert sum("gh not found" in r.getMessage() for r in caplog.records) == 1
+        levels = [r.levelno for r in caplog.records if "gh not found" in r.getMessage()]
+        assert levels == [logging.WARNING, logging.DEBUG]
+        assert not (home / ".claude" / "jacked" / "issue-queue" / "last-pass.json").exists()
+
+    def test_a_pass_with_no_active_project_still_tells_the_hook_that_it_ran(
+        self, home, tmp_path, fakes
+    ):
+        """The two sides together: the pass refreshes nothing, because the
+        project is idle, and the hook then reads the heartbeat it wrote."""
+        repo = _repo(tmp_path)
+        _seed(repo, _items(2), refreshed_at=datetime.now(timezone.utc) - timedelta(days=9))
+        assert "was not refreshed since" in issue_queue.emit_issue_queue(str(repo))
+        app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(repo)], idle={str(repo)})))
+
+        assert asyncio.run(refresh.refresh_pass(app)) == 0
+
+        beat = json.loads(
+            (home / ".claude" / "jacked" / "issue-queue" / "last-pass.json").read_text(encoding="utf-8")
+        )
+        assert list(beat) == ["passed_at"]
+        stamp = datetime.fromisoformat(beat["passed_at"])
+        assert stamp.utcoffset() == timedelta(0)
+        assert abs(datetime.now(timezone.utc) - stamp) < timedelta(minutes=1)
+        assert issue_queue.emit_issue_queue(str(repo)) == ""
+
+    def test_a_pass_where_gh_answers_for_no_repo_leaves_no_heartbeat(self, home, tmp_path, fakes):
+        """gh is installed but signed out: every call fails. The pass must not
+        say that the refresher works, so the stale line of the hook stays."""
+        repo = _repo(tmp_path)
+        _seed(repo, _items(2), refreshed_at=datetime.now(timezone.utc) - timedelta(days=9))
+        fakes.run.gh = (1, "", "gh: not logged in")
+        app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(repo)])))
+
+        assert asyncio.run(refresh.refresh_pass(app)) == 0
+
+        assert not issue_queue.heartbeat_path().exists()
+        assert "was not refreshed since" in issue_queue.emit_issue_queue(str(repo))
+
+    def test_a_pass_that_never_needed_gh_still_writes_the_heartbeat(self, home, tmp_path, fakes):
+        """The only active project is not on GitHub: gh was never asked, so
+        nothing says that the refresher is broken."""
+        fakes.run.remote = "https://gitlab.com/acme/widgets.git\n"
+        app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(_repo(tmp_path))])))
+
+        assert asyncio.run(refresh.refresh_pass(app)) == 0
+
+        assert fakes.run.gh_calls() == []
+        assert issue_queue.heartbeat_path().exists()
+
+    def test_a_failed_heartbeat_write_warns_once_and_never_fails_the_pass(
+        self, home, tmp_path, fakes, monkeypatch, caplog
+    ):
+        real, modes = refresh.atomic_write_text, []
+
+        def _refuse_the_heartbeat(path, text, **kwargs):
+            if Path(path).name == "last-pass.json":
+                modes.append(kwargs.get("mode"))
+                raise PermissionError("denied")
+            return real(path, text, **kwargs)
+
+        monkeypatch.setattr(refresh, "atomic_write_text", _refuse_the_heartbeat)
+        app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(_repo(tmp_path))])))
+        caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
+
+        assert asyncio.run(refresh.refresh_pass(app)) == 1
+        assert asyncio.run(refresh.refresh_pass(app)) == 1
+
+        assert modes == [0o600, 0o600]
+        levels = [r.levelno for r in caplog.records if "heartbeat" in r.getMessage()]
+        assert levels == [logging.WARNING, logging.DEBUG]
 
     @pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
     @pytest.mark.skipif(
