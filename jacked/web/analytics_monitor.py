@@ -210,33 +210,33 @@ async def initial_scan_loop(app) -> None:
         # the open must not run on the event loop either.
         db = await asyncio.to_thread(_open_analytics_db)
         app.state.analytics_scan_done = False
-        app.state.analytics_db = db
-
-        data_dirs = await asyncio.to_thread(get_claude_data_dirs)
-        if not data_dirs:
-            logger.info("No Claude Code data directories found — analytics disabled")
-            return
-
-        ws = getattr(app.state, "ws_registry", None)
-
-        async def on_progress(info: dict) -> None:
-            if ws:
-                try:
-                    await ws.broadcast("analytics_scan_progress", {
-                        "status": "scanning",
-                        **info,
-                    })
-                except Exception:
-                    pass
-
-        logger.info(
-            "Analytics: starting initial scan of %d data directories",
-            len(data_dirs),
-        )
         try:
+            app.state.analytics_db = db
+
+            data_dirs = await asyncio.to_thread(get_claude_data_dirs)
+            if not data_dirs:
+                logger.info("No Claude Code data directories found — analytics disabled")
+                return
+
+            ws = getattr(app.state, "ws_registry", None)
+
+            async def on_progress(info: dict) -> None:
+                if ws:
+                    try:
+                        await ws.broadcast("analytics_scan_progress", {
+                            "status": "scanning",
+                            **info,
+                        })
+                    except Exception:
+                        pass
+
+            logger.info(
+                "Analytics: starting initial scan of %d data directories",
+                len(data_dirs),
+            )
             result = await scan_all_projects(data_dirs, db, progress_callback=on_progress)
         finally:
-            # A scan that failed is done too: no more history comes from it.
+            # A scan that failed, or that had nothing to read, is done too.
             app.state.analytics_scan_done = True
         logger.info(
             "Analytics: initial scan complete — %d projects, %d messages",
@@ -390,15 +390,13 @@ async def live_monitor_loop(app, clock: Callable[[], float] = time.time) -> None
                         if sid:
                             affected_sessions.add(sid)
 
-            # Run anomaly detection on affected sessions
-            if affected_sessions:
+            # Run anomaly detection on affected sessions. Until the initial scan is
+            # done the history is incomplete, and an average of it is wrong. The
+            # pass at the end of that scan covers every live session.
+            if affected_sessions and getattr(app.state, "analytics_scan_done", False):
                 try:
-                    # During the initial scan the history is incomplete. A pass then
-                    # reads the baselines itself, so no partial average is kept.
-                    scan_done = getattr(app.state, "analytics_scan_done", False)
                     new_flags = await asyncio.to_thread(
-                        _run_anomaly_pass, db, list(affected_sessions),
-                        baselines if scan_done else None,
+                        _run_anomaly_pass, db, list(affected_sessions), baselines,
                     )
 
                     # Broadcast flag events

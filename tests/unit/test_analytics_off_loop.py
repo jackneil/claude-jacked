@@ -70,7 +70,7 @@ def test_live_monitor_runs_anomaly_detection_off_the_loop_thread(monkeypatch, tm
             return []
 
         monkeypatch.setattr(analytics_anomalies, "detect_anomalies", fake_detect)
-        app = SimpleNamespace(state=SimpleNamespace(analytics_db=_FakeDB()))
+        app = SimpleNamespace(state=SimpleNamespace(analytics_db=_FakeDB(), analytics_scan_done=True))
         task = asyncio.create_task(analytics_monitor.live_monitor_loop(app))
         try:
             await asyncio.wait_for(called.wait(), timeout=5)
@@ -103,7 +103,7 @@ def test_live_monitor_blocking_detection_does_not_starve_the_loop(monkeypatch, t
     monkeypatch.setattr(analytics_anomalies, "detect_anomalies", blocking_detect)
 
     async def scenario():
-        app = SimpleNamespace(state=SimpleNamespace(analytics_db=_FakeDB()))
+        app = SimpleNamespace(state=SimpleNamespace(analytics_db=_FakeDB(), analytics_scan_done=True))
         task = asyncio.create_task(analytics_monitor.live_monitor_loop(app))
         try:
             while not entered.is_set():
@@ -162,7 +162,7 @@ def test_live_monitor_detection_failure_warns_once_then_rate_limits(monkeypatch,
     caplog.set_level("DEBUG", logger="jacked.web.analytics_monitor")
 
     async def scenario():
-        app = SimpleNamespace(state=SimpleNamespace(analytics_db=_FakeDB()))
+        app = SimpleNamespace(state=SimpleNamespace(analytics_db=_FakeDB(), analytics_scan_done=True))
         task = asyncio.create_task(analytics_monitor.live_monitor_loop(app))
         while cycles["n"] < 6:
             await real_sleep(0.01)

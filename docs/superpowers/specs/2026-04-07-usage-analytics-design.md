@@ -239,7 +239,7 @@ async def _analytics_live_monitor(app):
         await asyncio.sleep(interval)
 ```
 
-`ActiveTranscripts.poll()` reads the size of each known active file. At most once every 60 seconds it also calls `find_active_jsonl_files()`, which lists every project directory with `os.scandir` to find files modified in the last 10 minutes. The 7-day averages that the detectors compare against are computed at most once every 10 minutes and kept in memory. While the initial scan runs, the history is incomplete, so each pass reads the averages again and keeps none.
+`ActiveTranscripts.poll()` reads the size of each known active file. At most once every 60 seconds it also calls `find_active_jsonl_files()`, which lists every project directory with `os.scandir` to find files modified in the last 10 minutes. The 7-day averages that the detectors compare against are computed at most once every 10 minutes and kept in memory. While the initial scan runs, the history is incomplete, so the monitor stores new messages and raises no flag. One pass at the end of the scan covers every live session.
 
 **WebSocket events:**
 

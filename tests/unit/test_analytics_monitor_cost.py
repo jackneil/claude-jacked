@@ -137,7 +137,8 @@ def test_the_monitor_ticks_once_a_minute_until_a_dashboard_opens(monkeypatch, tm
 
 def test_the_known_set_reads_growth_between_walks_and_drops_quiet_files(tmp_path):
     """A file that grew and then became too old between two polls was dropped
-    before its new size was read, and its last messages stayed missing. A clock
+    before its new size was read, and its last messages stayed missing. So did
+    those of a file that appeared after the last walk before the gap. A clock
     set back by an hour must not stop the walks for that hour."""
     clock = _Clock()
     transcripts = ActiveTranscripts([tmp_path], max_age_seconds=600, clock=clock)
@@ -152,11 +153,13 @@ def test_the_known_set_reads_growth_between_walks_and_drops_quiet_files(tmp_path
     clock.now += 30
     assert sorted(transcripts.poll()) == [(first, 50), (second, 1)]
 
+    clock.now += 5
     _write(first, clock, "v" * 50)
+    unseen = _write(tmp_path / "p" / "unseen.jsonl", clock, "n")
     clock.now += 700
     third = _write(tmp_path / "p" / "third.jsonl", clock, "w")
     second.unlink()
-    assert sorted(transcripts.poll()) == [(first, 100), (third, 1)]
+    assert sorted(transcripts.poll()) == [(first, 100), (third, 1), (unseen, 1)]
     assert transcripts.poll() == [(third, 1)]
 
     clock.now -= 3600
@@ -200,62 +203,62 @@ def _finished_session(db, session_id, cost):
     } for number in range(5)])
 
 
-def test_no_average_from_a_half_finished_scan_outlives_the_scan(monkeypatch, tmp_path):
-    """The first live pass kept the average of the few projects scanned so far for
-    ten minutes, and an ordinary session got a cost flag against it. The app state
-    is the one after a restart in the same process, where the DB is None: the
-    monitor used that None for its whole life."""
+def test_no_flag_comes_from_a_half_read_history(monkeypatch, tmp_path):
+    """A live pass during the initial scan compared an ordinary session with the
+    few projects scanned so far, and raised a cost flag. The app state is the one
+    after a restart in the same process, where the DB is None: the monitor used
+    that None for its whole life."""
     clock = _Clock()
     db = AnalyticsDB(str(tmp_path / "analytics.db"))
-    live = _write(tmp_path / "p" / "s1.jsonl", clock, _message(0, minutes_ago=10))
-    passes: list[list[str]] = []
-    reads: list[int] = []
-    real_detect, real_compute = analytics_anomalies.detect_anomalies, analytics_anomalies.compute_baselines
+    lines = [_message(number, minutes_ago=10 - number) for number in range(6)]
+    live = _write(tmp_path / "p" / "s1.jsonl", clock, "".join(lines))
+    polls: list[int] = []
+    live_passes: list[list[str]] = []
+    real_poll, real_detect = ActiveTranscripts.poll, analytics_anomalies.detect_anomalies
     real_sleep = asyncio.sleep
 
+    def poll(self):
+        polls.append(1)
+        return real_poll(self)
+
     def detect(db, session_ids=None, baselines=None):
-        flags = real_detect(db, session_ids=session_ids, baselines=baselines)
         if session_ids is not None:
-            passes.append(session_ids)
-        return flags
+            live_passes.append(session_ids)
+        return real_detect(db, session_ids=session_ids, baselines=baselines)
 
-    def compute(db):
-        reads.append(1)
-        return real_compute(db)
-
-    async def live_passes(count):
-        while len(passes) < count:
-            await real_sleep(0.001)
+    async def until(condition):
+        async def wait():
+            while not condition():
+                await real_sleep(0.001)
+        await asyncio.wait_for(wait(), timeout=10)
 
     async def scan(_data_dirs, db, progress_callback=None):
         _finished_session(db, "cheap", 0.000001)
-        await asyncio.wait_for(live_passes(1), timeout=10)
+        await until(lambda: len(db.get_messages_for_session("s1")) == 6)
+        ticks = len(polls)
+        await until(lambda: len(polls) > ticks)  # the tick that stored them is over
         _finished_session(db, "usual", 1000.0)
         return {"projects": 2, "messages": 10}
 
     monkeypatch.setattr(asyncio, "sleep", lambda _delay: real_sleep(0))
+    monkeypatch.setattr(ActiveTranscripts, "poll", poll)
     monkeypatch.setattr(analytics_paths, "get_claude_data_dirs", lambda: [tmp_path])
     monkeypatch.setattr(analytics_monitor, "_open_analytics_db", lambda: db)
     monkeypatch.setattr(analytics_scanner, "scan_all_projects", scan)
     monkeypatch.setattr(analytics_anomalies, "detect_anomalies", detect)
-    monkeypatch.setattr(analytics_anomalies, "compute_baselines", compute)
 
     async def scenario():
         app = SimpleNamespace(state=SimpleNamespace(analytics_db=None, analytics_scan_done=True))
         monitor = asyncio.create_task(analytics_monitor.live_monitor_loop(app, clock))
         await analytics_monitor.initial_scan_loop(app)
-        _write(live, clock, "".join(_message(number) for number in range(1, 6)))
-        await asyncio.wait_for(live_passes(2), timeout=10)
-        reads_after_the_scan = len(reads)
+        passes_during_the_scan = list(live_passes)
         _write(live, clock, _message(6))
-        await asyncio.wait_for(live_passes(3), timeout=10)
+        await until(lambda: live_passes)  # live passes start when the scan is done
         monitor.cancel()
         with pytest.raises(asyncio.CancelledError):
             await monitor
-        return reads_after_the_scan
+        return passes_during_the_scan
 
-    reads_after_the_scan = asyncio.run(scenario())
-
+    assert asyncio.run(scenario()) == []
     assert db.get_active_flags() == []
-    assert len(reads) == reads_after_the_scan  # the cache is in use again
     db.close()

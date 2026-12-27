@@ -317,9 +317,16 @@ class ActiveTranscripts:
         self._known: dict[Path, None] = {}
 
     def walk(self) -> None:
-        """List every project directory, and add each recent transcript to the set."""
-        self._walked_at = self._clock()
-        found = find_active_jsonl_files(self._data_dirs, self._max_age, now=self._walked_at)
+        """List every project directory, and add each recent transcript to the set.
+
+        After a gap longer than *max_age_seconds*, such as a laptop that slept,
+        the walk goes back to the walk before it. A transcript that was written
+        between the two is in no set yet, and it would stay unread.
+        """
+        now = self._clock()
+        gap = 0.0 if self._walked_at is None else now - self._walked_at
+        self._walked_at = now
+        found = find_active_jsonl_files(self._data_dirs, max(self._max_age, gap), now=now)
         self._known.update(dict.fromkeys(found))
 
     def poll(self) -> list[tuple[Path, int]]:
