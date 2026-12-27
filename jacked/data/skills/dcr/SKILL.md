@@ -3,12 +3,11 @@ name: dcr
 description: Use after implementing a feature, fixing a bug, or completing any non-trivial code change. Also reviews a plan, or grills you. Multi-lens review sized by risk tier that validates findings before it fixes them and stops after two waves by default.
 ---
 
-For `grill` (MODES), skip this check: an old repo copy has no grill mode.
+For `grill` (MODES), skip this check: an old repo copy has no grill mode. For `inline`, a repo copy with no MODES heading is too old to follow: take only what is above its `<!-- ENGINE` line, and follow the engine below.
 
 First, check if a repo-scoped version exists in the current project:
 1. If `.claude/skills/dcr/SKILL.md` exists (Glob) → read and follow it instead of this file.
 2. If `.claude/commands/dcr.md` exists (Glob) → read and follow it instead (legacy `/jacked-setup` output).
-For `inline`, a repo copy with no MODES heading is too old: take only what is above its `<!-- ENGINE` line, and follow the engine below.
 Otherwise follow the engine below.
 
 <!-- ENGINE -->
