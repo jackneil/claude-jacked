@@ -8,7 +8,6 @@ the lines about a copy that stayed.
 """
 
 import json
-import re
 import shutil
 import subprocess
 
@@ -45,8 +44,9 @@ global.setInterval = () => 1;
 
 
 def _page_script() -> str:
-    page = re.search(r"<script>(.*?)</script>", (WEB_JS.parent / "update.html").read_text(encoding="utf-8"), re.DOTALL)
-    return page.group(1).replace("    tick();\n    pollHandle", "    pollHandle")  # no poll in this test
+    page = (WEB_JS.parent / "update.html").read_text(encoding="utf-8")
+    script = page.split("<script>", 1)[1].split("</script>", 1)[0]  # our own page: one inline script
+    return script.replace("    tick();\n    pollHandle", "    pollHandle")  # no poll in this test
 
 
 PANELS = {
