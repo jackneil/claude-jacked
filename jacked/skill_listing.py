@@ -1341,8 +1341,10 @@ def recommend_with_reason(
     mostly pays for skills nobody uses. The goal is a description for each
     entry with usage above 0. With no usage data the goal is all entries.
 
-    ``None`` when the current settings meet the goal, or when no option drops
-    fewer descriptions than they do. The recommended fraction is never below
+    ``None`` when the current settings meet the goal, or when the goal is out
+    of reach and no option drops fewer descriptions than they do. A setting
+    that meets the goal can leave more never-used entries bare than today, and
+    a lower cap shortens long descriptions. The recommended fraction is never below
     the current one, so Apply never shrinks the budget.
 
     1. Keep the current budget: the largest ``maxDescChars`` in 150..1536

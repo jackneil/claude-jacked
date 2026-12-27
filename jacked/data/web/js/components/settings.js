@@ -1219,7 +1219,7 @@ function _skillListingPackWarning(before, after, displayName) {
     if (!wasFitting && after.dropped_count <= prevDropped) return null;
     const count = _skillListingPlural(after.dropped_count, 'skill now shows', 'skills now show');
     const label = _skillListingWindowLabel(Number(after.context_window));
-    const next = after.recommendation ? ' Go to Skill listing below the packs and select Apply recommended.' : (after.recommendation_reason === 'used_shown' ? ' Every skill you have used still shows its description.' : '');
+    const next = after.recommendation ? ' Go to Skill listing below the packs and select Apply recommended.' : (after.recommendation_reason === 'used_shown' ? ' Every skill you have used still shows its description.' : ' Turn off packs you do not use.');
     return `${displayName} pushed the skill listing over budget${label ? ` for a ${label} context window` : ''}. ${count} without a description.${next}`;
 }
 
