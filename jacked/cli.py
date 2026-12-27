@@ -4468,7 +4468,7 @@ def _write_project_env(repo_path: str, env_path: str) -> bool:
     "--packs",
     "packs_csv",
     default=None,
-    help="Comma-separated skill packs to explicitly enable and install (e.g. --packs marketing). Default packs install anyway; use this to add a non-default pack or re-enable one you disabled. See `jacked packs list`.",
+    help="Comma-separated skill packs to explicitly enable and install (e.g. --packs marketing). Packs are optional: this is `jacked packs enable NAME` as part of an install. See `jacked packs list`.",
 )
 @click.option(
     "--no-packs",
@@ -4494,9 +4494,9 @@ def install(
     artifacts from retired features (the security gatekeeper hook and the
     session-indexing Stop hook) left behind by older versions.
 
-    Default skill packs install too (opt out with --no-packs, or durably
-    remove one with `jacked packs disable NAME`). Only the core agents
-    install; add an optional one with `jacked agents enable NAME`.
+    Skill packs are optional: add one with `jacked packs enable NAME`. An
+    install refreshes the packs you already have (--no-packs skips that).
+    Only the core agents install; add one with `jacked agents enable NAME`.
     """
     import json
 
@@ -5096,14 +5096,16 @@ def _pack_trust_line(pack) -> str:
     )
 
 
-def _emit_pack_result(name: str, res, total: int, as_json: bool, results: dict) -> None:
+def _emit_pack_result(plan, res, as_json: bool, results: dict) -> None:
     """Record and print the outcome for ONE pack.
 
     ``res`` is a PackOpResult-like carrying ``.ok``, ``.installed`` (list),
     ``.missing`` (list), ``.message``, and optional ``.skipped`` (list). Builds
     ``results[name]`` (installed as a count) and prints the [OK]/[FAIL] line plus
-    a loud [!] line for any skipped (pre-existing user-owned) skill dirs.
+    a loud [!] line for any skipped (pre-existing user-owned) skill dirs, and
+    one line for the skills that ``plan`` (a PackPlan) left out.
     """
+    name = plan.pack.name
     installed = list(getattr(res, "installed", []) or [])
     missing = list(getattr(res, "missing", []) or [])
     skipped = list(getattr(res, "skipped", []) or [])
@@ -5112,6 +5114,7 @@ def _emit_pack_result(name: str, res, total: int, as_json: bool, results: dict) 
         "installed": len(installed),
         "missing": missing,
         "skipped": skipped,
+        "left_out": list(plan.left_out),
         "message": getattr(res, "message", ""),
     }
     if as_json:
@@ -5119,7 +5122,7 @@ def _emit_pack_result(name: str, res, total: int, as_json: bool, results: dict) 
     if res.ok:
         console.print(
             f"[green][OK][/green] Pack '{name}': "
-            f"{len(installed)}/{total} skills installed"
+            f"{len(installed)}/{plan.total} skills installed"
         )
     else:
         console.print(f"[red][FAIL][/red] {_rich_escape(getattr(res, 'message', ''))}")
@@ -5128,6 +5131,8 @@ def _emit_pack_result(name: str, res, total: int, as_json: bool, results: dict) 
             f"[yellow][!][/yellow] Pack '{name}': left "
             f"{_rich_escape(', '.join(skipped))} untouched (a skill dir you already own)"
         )
+    if plan.left_out:
+        console.print(f"[dim][-] {plan.left_out_note()}[/dim]")
 
 
 def _run_packs_phase(
@@ -5139,23 +5144,24 @@ def _run_packs_phase(
     no_packs: bool = False,
     only: list[str] | None = None,
 ) -> dict:
-    """Install/refresh the effectively-enabled skill packs as part of `jacked install`.
+    """Install/refresh the skill packs that are on, as part of `jacked install`.
 
     `jacked packs update` runs this same phase (``only`` narrows it to one
-    pack), so a refresh after an upgrade also installs a pack the new version
-    turns on and still reports a shadowed skill (#178i).
+    pack), so a refresh after an upgrade also repairs a pack with a skill that
+    never landed and still reports a shadowed skill (#178i).
 
-    Effectively-enabled = every registry pack marked ``default: true`` that the
-    user has not explicitly disabled, plus any pack explicitly enabled (via a
-    prior toggle or ``--packs`` this run). Returns
-    ``{name: {"ok", "installed", "missing", "skipped", "message"}}`` for the JSON
-    record (empty when nothing is enabled, ``--no-packs`` was passed, or npx is
-    missing). Never fails the overall install: a pack error prints loud but the
-    caller's exit code stays 0.
+    ``packs.is_effectively_enabled`` decides which packs are on. A skill that
+    the user removed from one stays removed, and the output says so once per
+    pack (#409). Only a pack named in ``--packs`` this run gets those skills
+    back: the user asked for that pack, as with `jacked packs enable`.
+
+    Returns ``{name: {"ok", "installed", "missing", "skipped", "left_out",
+    "message"}}`` for the JSON record (empty when no pack is on, ``--no-packs``
+    was passed, or npx is missing). Never fails the overall install: a pack
+    error prints loud but the caller's exit code stays 0.
     """
-    from types import SimpleNamespace
-
     from jacked import packs as _packs
+    from jacked.pack_plan import plan_pack
 
     registry = _packs.load_registry(pkg_root)
 
@@ -5165,7 +5171,7 @@ def _run_packs_phase(
         return {}
 
     # --packs explicitly enables (durably) + installs the named packs. This is
-    # additive to the default-on set; install() already rejected unknown names,
+    # additive to the packs already on; install() already rejected unknown names,
     # so the registry re-check here is a backstop.
     if requested_packs:
         unknown = [p for p in requested_packs if p not in registry]
@@ -5198,58 +5204,37 @@ def _run_packs_phase(
             )
         return results
 
-    # Discriminate install vs refresh, not by "was it enabled this run" but by
-    # whether every skill is already on disk AND tracked as OURS (own-source in
-    # the lockfile). A pack that's fully present and ours is refreshed via one
-    # batched update; anything else -- missing skills, or skills shadowed by a
-    # same-named dir from another source or a user's own hand-made skill -- goes
-    # to install, where the collision guard surfaces the shadow loudly instead
-    # of the refresh path silently reporting "up to date" (it can only update
-    # own-source skills, so a foreign shadow would be a silent no-op).
-    to_install: list[str] = []
-    to_update: list[str] = []
-    for name in targets:
-        st = _packs.pack_status(registry[name], home)
-        skills = st.get("skills", [])
-        fully_ours = bool(skills) and all(
-            s.get("installed") and s.get("source_ok") is True for s in skills
-        )
-        if fully_ours:
-            to_update.append(name)
-        else:
-            to_install.append(name)
-
-    for name in to_install:
-        pack = registry[name]
+    # Install vs refresh depends on what is on disk, not on "was it enabled this
+    # run" (see plan_pack). The packs that are present and ours are refreshed via
+    # one batched update; a pack with a skill that never landed, or one shadowed
+    # by a same-named skill of another owner, goes to install. There the
+    # collision guard surfaces the shadow loudly. An update touches own-source
+    # skills only, so it would skip a shadow in silence and report the pack as
+    # up to date.
+    plans = [
+        plan_pack(registry[name], home, restore=name in requested_packs)
+        for name in targets
+    ]
+    for plan in plans:
+        if plan.refresh:
+            continue
         if not as_json:
-            console.print(_pack_trust_line(pack))
-        res = _packs.install_pack(pack, home, include_codex=include_codex)
-        _emit_pack_result(name, res, len(pack.skills), as_json, results)
+            console.print(_pack_trust_line(plan.pack))
+        res = _packs.install_pack(plan.pack, home, include_codex=include_codex)
+        _emit_pack_result(plan, res, as_json, results)
 
+    to_update = [plan for plan in plans if plan.refresh]
     if to_update:
-        update_targets = [registry[n] for n in to_update]
-        upd = _packs.update_packs(update_targets, home, include_codex=include_codex)
-        # Per-pack attribution comes from upd.per_pack[name] — the aggregate
+        upd = _packs.update_packs(
+            [plan.pack for plan in to_update], home, include_codex=include_codex
+        )
+        # Per-pack attribution comes from upd.per_pack[name]: the aggregate
         # upd.ok is False whenever ANY pack in the batch failed, so keying the
-        # per-pack line off it would print [FAIL] on a healthy sibling.
-        per_pack = getattr(upd, "per_pack", None) or {}
-        for name in to_update:
-            pack = registry[name]
-            res = per_pack.get(name)
-            if res is None:
-                # Fallback for a packs.py without per_pack: derive this pack's
-                # truth from on-disk status, never from the batch aggregate, so
-                # a sibling's failure still can't mark this one FAIL.
-                st = _packs.pack_status(pack, home)
-                skills = st.get("skills", [])
-                res = SimpleNamespace(
-                    installed=[s["name"] for s in skills if s.get("installed")],
-                    missing=[s["name"] for s in skills if not s.get("installed")],
-                    skipped=[],
-                    message=getattr(upd, "message", ""),
-                )
-                res.ok = not res.missing
-            _emit_pack_result(name, res, len(pack.skills), as_json, results)
+        # per-pack line off it would print [FAIL] on a healthy sibling. Only a
+        # batch that never ran (npx went away) has no per_pack entry.
+        for plan in to_update:
+            res = upd.per_pack.get(plan.pack.name, upd)
+            _emit_pack_result(plan, res, as_json, results)
 
     return results
 
@@ -6206,11 +6191,11 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     # drive the skills CLI to remove anything, so warn and still clear state.
     try:
         from jacked import packs as _packs
+        from jacked.pack_plan import packs_to_remove
 
         _registry = _packs.load_registry(pkg_root)
-        # Remove every pack that was effectively installed (registry defaults the
-        # user didn't disable, plus explicit-enabled), not just explicit ones.
-        _effective = _packs.effective_enabled_pack_names(home, _registry)
+        # Every pack with skills the lockfile traces to it, on or not.
+        _effective = packs_to_remove(_registry, home)
         _deregistered = [
             n for n in _packs.enabled_pack_names(home) if n not in _registry
         ]
@@ -6253,12 +6238,21 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
 
 @main.group(name="packs")
 def packs_group():
-    """Manage optional third-party skill packs."""
+    """Manage optional third-party skill packs.
+
+    No pack is installed until you run `jacked packs enable NAME`. An upgrade
+    refreshes the packs you have, and never adds a skill you deleted from one.
+    """
 
 
 @packs_group.command(name="list")
 def packs_list():
-    """List available skill packs and their install status."""
+    """List available skill packs and their install status.
+
+    `on` and `off` are your own decision. With no decision, `on (installed)` is
+    a pack that has a skill on this machine, `on (default)` is one that this
+    version turns on, and `off (opt-in)` is one that you never turned on.
+    """
     from rich.table import Table
 
     from jacked import packs as _packs
@@ -6282,7 +6276,9 @@ def packs_list():
         st = _packs.pack_status(pack, home)
         state = _packs.pack_state(home, name)  # explicit decision or None
         if _packs.is_effectively_enabled(pack, home):
-            status = "[green]on[/green]" + (" [dim](default)[/dim]" if state is None else "")
+            # With no decision, say why it is on: the registry, or skills on disk.
+            why = "default" if pack.default else "installed"
+            status = "[green]on[/green]" + (f" [dim]({why})[/dim]" if state is None else "")
         else:
             # Off: distinguish a user's explicit disable from an opt-in pack the
             # user simply never turned on.
@@ -6307,7 +6303,10 @@ def packs_list():
 @packs_group.command(name="enable")
 @click.argument("name")
 def packs_enable(name: str):
-    """Enable a skill pack and install its skills."""
+    """Enable a skill pack and install its skills.
+
+    Installs the whole pack, also a skill that you removed from it before.
+    """
     from jacked import packs as _packs
 
     home = _jacked_home()
@@ -6320,7 +6319,8 @@ def packs_enable(name: str):
     console.print(_pack_trust_line(pack))
 
     # Persist intent first so a failed install still leaves the pack enabled
-    # (a later `jacked packs update` can then repair it).
+    # (a later `jacked packs update` can then repair it, except for a skill
+    # the user had removed: that one needs this command again).
     _packs.set_enabled(home, name, True)
     include_codex = _detect_codex_for_packs()
     res = _packs.install_pack(pack, home, include_codex=include_codex)
@@ -6374,12 +6374,12 @@ def packs_disable(name: str):
 def packs_update(name: str | None):
     """Install or refresh the skills of enabled packs from their upstream repos.
 
-    Scoped to packs that are effectively enabled (default-on packs you didn't
-    disable, plus any you explicitly enabled) -- all of them, or a single NAME.
-    Disabled packs are left alone; enable a pack first to install its skills.
-    Runs the same step as `jacked install`: a pack with a missing or shadowed
-    skill is installed (the collision guard names the shadow), a pack that is
-    fully present is refreshed. Exits 1 when a pack fails or npx is missing.
+    Packs are optional. This covers the ones you enabled and the ones that
+    already have a skill installed: all of them, or a single NAME. To add a
+    pack, run `jacked packs enable NAME`. A skill you removed stays removed;
+    the same command brings it back. Runs the same step as `jacked install`,
+    which also installs a skill that never landed and names a skill of yours
+    that shadows one. Exits 1 when a pack fails or npx is missing.
     """
     from jacked import packs as _packs
 
