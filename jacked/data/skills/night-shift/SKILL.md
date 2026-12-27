@@ -1,6 +1,6 @@
 ---
 name: night-shift
-description: Use when the user wants a product continuously driven forward without them steering each step — an autonomous session (overnight or daytime) that discovers, builds, verifies, and lands improvements across every lens (user types, UX, security, compliance, reliability, DX, product strategy). Triggers on "night shift", "run the night shift", "drive this product forward", "keep improving this while I'm away", "work the queue overnight", "make this best-in-class across the board", "put the army on it". Accepts a steer argument ("night-shift focus security", "night-shift billing UX") which prioritizes that lens or area. Accepts an auto-merge argument ("night-shift auto-merge") which lands each verified improvement to main behind green checks on pre-production repos. NOT for a single decided feature (/goal-maker), a one-off QA pass (/qa), read-only scoring (coverage-matrix), or driving the coverage matrix cell-by-cell (/bhag).
+description: Run an unattended or overnight session that finds, builds, verifies and lands improvements to make a product best-in-class. Takes a focus or auto-merge argument. For one decided feature use /goal-maker; for the whole coverage matrix use /bhag.
 ---
 
 # Night Shift

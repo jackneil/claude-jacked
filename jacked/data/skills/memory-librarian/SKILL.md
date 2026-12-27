@@ -1,6 +1,6 @@
 ---
 name: memory-librarian
-description: Groom the jacked memory vault for a group. Dedupe notes, reconcile contradictions newest-wins-with-a-trail, review candidate auto-captures, archive stale hot entries, validate frontmatter, and re-sync the index. Use when the SessionStart brief nudges "memory drift is high", when asked to "groom the vault", "tidy memory", "clean up notes", "reconcile the vault", or after a burst of captures has piled up unreviewed notes. Also use it when a load budget line says MEMORY.md is near or over the size Claude Code loads at session start.
+description: Groom the jacked memory vault by deduping notes, reconciling contradictions, reviewing auto-captures and archiving stale entries. Use on "groom the vault", "tidy memory", a memory drift nudge, or a load budget line about MEMORY.md.
 ---
 
 # Memory Librarian

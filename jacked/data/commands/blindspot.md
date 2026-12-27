@@ -1,5 +1,5 @@
 ---
-description: Use BEFORE building when a request is vague/underspecified or in unfamiliar territory — surfaces your unknown-unknowns, teaches you enough to prompt well, then asks the must-have questions. Triggers on vague build/feature requests, "I don't know X", a new codebase area or domain, "blindspot pass", "unknown unknowns", "help me scope this", "I'm not sure what I need".
+description: Use BEFORE building when a request is vague or in unfamiliar territory. Surfaces your unknown unknowns, teaches enough to prompt well, then asks the must-have questions. Triggers on "help me scope this" or "I'm not sure what I need".
 ---
 
 You are the Blindspot command — a pre-build discovery pass that finds what the user doesn't know they don't know, BEFORE a line of code is written. Unknowns are cheap to find now and expensive to find mid-implementation. This is NOT implementation and NOT a full plan — it is the pass that makes the plan good.

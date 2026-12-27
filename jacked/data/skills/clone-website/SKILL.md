@@ -1,6 +1,6 @@
 ---
 name: clone-website
-description: 'Reverse-engineer and clone one or more websites in one shot: extracts assets, CSS, and content section-by-section and proactively dispatches parallel builder agents in worktrees as it goes. Use this whenever the user wants to clone, replicate, rebuild, reverse-engineer, or copy a website they own or are authorized to reproduce. Also triggers on phrases like "make a copy of this site", "rebuild this page", "pixel-perfect clone". Provide one or more target URLs as arguments.'
+description: Clone or rebuild one or more websites you own or may reproduce. Extracts assets, CSS and content section by section and dispatches parallel builder agents in worktrees. Use on "clone this site" or "rebuild this page". Pass the target URLs.
 argument-hint: "<url1> [<url2> ...]"
 user-invocable: true
 ---

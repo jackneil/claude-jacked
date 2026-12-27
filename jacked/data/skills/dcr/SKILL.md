@@ -1,6 +1,6 @@
 ---
 name: dcr
-description: Use after implementing a feature, fixing a bug, or completing any non-trivial code change. Risk-tiered multi-lens review - the SMALL/MEDIUM/LARGE tier sets reviewer count and agent budget (4/8/16), findings are validated before fixing, and the run stops after two waves by default.
+description: Use after implementing a feature, fixing a bug, or completing any non-trivial code change. Risk-tiered multi-lens review where the tier sets reviewer count and budget, findings are validated before fixing, and it stops after two waves by default.
 ---
 
 First, check if a repo-scoped version exists in the current project:

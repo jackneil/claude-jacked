@@ -1,6 +1,6 @@
 ---
 name: whats-next
-description: Use when the user wants help choosing or prioritizing what to work on next, or asks where to start. Weighs a coverage-matrix read plus plans, issues, commits, and lifecycle to decide the single highest-leverage initiative and forge a ready-to-run /goal brief.
+description: Use when the user wants help choosing or prioritizing what to work on next, or asks where to start. Weighs the coverage matrix, plans, issues and commits, picks the single highest-leverage initiative and forges a ready-to-run /goal brief.
 ---
 
 First, check if a repo-scoped version exists in the current project:

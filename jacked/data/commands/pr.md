@@ -1,5 +1,5 @@
 ---
-description: Use when checking PR status, creating a PR, or managing the pull request workflow for the current branch. Conforms to the repo's own PR template, derives a Conventional-Commits title when the repo uses one, flags breaking changes, writes a release-note line, and can open a draft PR with post-create CI checks.
+description: Use to check PR status, create a PR or manage the pull request workflow for the current branch. Follows the repo's PR template and title convention, flags breaking changes, writes a release-note line and can open a draft PR.
 ---
 
 Use the **pr-workflow-checker** agent to analyze the current branch state and handle PR creation or updates. It owns pre-flight verification (stashes, worktrees, untracked files, `[gone]` branches, MEMORY.md freshness — verify before cleaning, never auto-delete), the four branch-state decision logic, the lint / `/dc` / `/docs-sync` / guardrail gates, and aggressive issue linking. Let it drive — these requirements layer ON TOP of what it produces and take precedence over its built-in description structure and tone.
