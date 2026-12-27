@@ -58,6 +58,17 @@ def load_state(home: Path) -> dict:
 
     An agent with no entry has no decision, so the default applies. Unknown
     keys stay, so a file that a newer jacked wrote survives a load and save.
+
+    >>> import tempfile
+    >>> with tempfile.TemporaryDirectory() as folder:
+    ...     (Path(folder) / ".claude").mkdir()
+    ...     for text in ("[damaged", "[]", '{"agents": 3}', '{"agents": {"x": "on"}, "later": 1}'):
+    ...         size = _state_path(folder).write_text(text, encoding="utf-8")
+    ...         load_state(folder)
+    {'version': 1, 'agents': {}}
+    {'version': 1, 'agents': {}}
+    {'agents': {}, 'version': 1}
+    {'agents': {}, 'later': 1, 'version': 1}
     """
     path = _state_path(home)
     raw: object = None
@@ -177,7 +188,7 @@ class Retired:
     """What `retire_unwanted` did, as agent names."""
 
     removed: list[str] = field(default_factory=list)
-    kept: list[str] = field(default_factory=list)    # modified: the user's own now
+    kept: list[str] = field(default_factory=list)    # not proven jacked's: the user's own now
     failed: list[str] = field(default_factory=list)  # locked: the next install tries again
 
 
@@ -234,7 +245,7 @@ def report_retired(result: Retired, console) -> None:
 
     say("[green][OK][/green]", result.removed, "Removed {n} optional {noun} that nothing dispatches",
         "Turn one back on: jacked agents enable <name>")
-    say("[yellow][!][/yellow]", result.kept, "Kept {n} optional {noun} with your own changes",
+    say("[yellow][!][/yellow]", result.kept, "Kept {n} optional {noun} that jacked cannot confirm as its own copy",
         "The copy in ~/.claude/agents is yours now, and jacked leaves it alone.")
     say("[yellow][!][/yellow]", result.failed, "Could not remove {n} optional {noun}",
         "The next jacked install tries again.")

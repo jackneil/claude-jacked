@@ -93,7 +93,7 @@ def test_an_edited_optional_agent_is_the_users_from_then_on(home):
 
     first, second = _install(), _install()
 
-    (line,) = [row for row in first.splitlines() if "with your own changes" in row]
+    (line,) = [row for row in first.splitlines() if "cannot confirm as its own copy" in row]
     assert "readme-maintainer" in line
     assert "readme-maintainer" not in second  # said once, not on each install
     _run("uninstall", "--yes")
