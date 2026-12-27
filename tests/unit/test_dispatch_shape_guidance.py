@@ -157,8 +157,12 @@ def test_dc_is_the_inline_mode_of_dcr_and_spawns_no_agent():
     assert "Setup, the diagnostic pre-gate, validation, the fix phase and the verdict rules apply unchanged" in modes
     setup = _read("skills/dcr/references/setup.md")
     assert "Guardrails and Intent & Requirements are always included." in setup
+    assert "plus Guardrails and Intent & Requirements when the list omits them" in setup  # a config's planning lenses
     assert "**NEGATIVE-REQUIREMENTS sub-check (every time):**" in setup
-    # Grill mode stays interactive and agent-free.
+    # Grill mode stays interactive and agent-free. /dc reads it past a repo copy
+    # of an older engine, which has no grill mode and would run a review instead.
+    assert "Read `~/.claude/skills/dcr/references/grill.md` (Claude Code)" in _read("commands/dc.md")
+    assert "follow it directly, never through a repo copy of `/dcr`" in _read("commands/dc.md")
     assert "No tier, no agents, no report." in modes
     assert "Do NOT spawn a subagent." in _read("skills/dcr/references/grill.md")
 

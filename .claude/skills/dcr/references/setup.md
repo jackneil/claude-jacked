@@ -7,7 +7,7 @@ Read this file once per run, before the first reviewer spawns. Do the steps unde
 If this command was invoked via a local config wrapper (you see a `## Repo Config` section earlier in the prompt), use that config to accelerate review:
 - **PROJECT_CONTEXT Paths** listed? → Skip step 3a context discovery scan, read those paths directly (validate with `ls` first, skip missing). Also read `REVIEW.md` and `.claude/REVIEW.md` when present, even if the list omits them. Do the same for the **Security policy** files of step 3a, and apply the rule given there.
 - **Default Lens Selection** specified? → For IMPLEMENTATION/POST-IMPLEMENTATION phases: use as starting point in step 3d instead of full heuristic analysis. Still override if the actual changes clearly need an "off" lens. **For PLANNING phase: ignore this field entirely** — apply planning-appropriate lenses instead (see `## Planning Phase Lenses` if present in config, otherwise default to: Guardrails + Intent & Requirements + Logic & Edge Cases + Maintainability + Simplicity & Reuse).
-- **Planning Phase Lenses** specified? → When phase is PLANNING, use these lenses instead of the defaults above.
+- **Planning Phase Lenses** specified? → When phase is PLANNING, use these lenses instead of the defaults above, plus Guardrails and Intent & Requirements when the list omits them: every run includes those two.
 - **Domain Wild Cards** listed? → Add to the standard wild card shuffle pool (LARGE tier, references/large-tier.md)
 - **Domain Pre-Mortem Scenarios** listed? → Add to the standard pre-mortem scenario pool (LARGE tier, references/large-tier.md)
 - **Sensitive Areas** listed? → Add those paths/domains to the RISK TIER sensitivity list (touching one forces LARGE)
