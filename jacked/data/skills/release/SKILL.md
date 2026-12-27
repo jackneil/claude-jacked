@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use when ready to cut a release. Detects how THIS repo actually ships (PyPI, npm, changesets, CalVer, Cargo, Go tag, or PR-to-main deploy), suggests the semver bump, gates on the repo's OWN build+test before anything irreversible, then publishes/deploys the way that repo really ships and verifies it landed.
+description: Use when ready to cut a release. Detects how THIS repo ships (PyPI, npm, changesets, CalVer, Cargo, Go tag or PR-to-main deploy), suggests the bump, gates on the repo's own build and tests, then publishes and verifies it landed.
 ---
 
 First, check if a repo-scoped version exists in the current project:

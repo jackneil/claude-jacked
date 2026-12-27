@@ -1,17 +1,6 @@
 ---
 name: deploy-to-railway
-description: >-
-  Use when deploying a project to Railway from scratch — provisioning a Postgres
-  database, one or more app services (a full-stack monolith OR separate
-  frontend/backend), an S3-compatible bucket, sharing credentials + env vars
-  between services, wiring GitHub auto-deploy on merge to main, and adding auth
-  (Google SSO or Cloudflare Zero Trust in front). Triggers on "deploy this to
-  Railway", "get it live on Railway", "set up Railway with a database + auto
-  deploy", "split front/back end services on Railway", "add an S3 bucket on
-  Railway", "share env vars between Railway services". Carries the hard-won
-  gotchas (NIXPACKS Node version, npm-version lockfile skew, RLS-safe DATABASE_URL,
-  DB-role password rotation, GitHub App authorization) that turn a 6-hour debug
-  into a 20-minute deploy.
+description: Deploy a project to Railway with Postgres, app services, an S3-compatible bucket, shared env vars, GitHub auto-deploy and auth. Use for a first deploy or to add one of these to a Railway project. Carries the known Node, npm and RLS gotchas.
 ---
 
 # Deploy a project to Railway (live, auto-deploying, secure)

@@ -1,6 +1,6 @@
 ---
 name: qa-video
-description: Use when you want a playable video recording of a QA/test session plus a synced narrated journey — not just screenshots. For regression evidence, "it worked" proof, bug reproduction with motion, or a recorded walkthrough. Pass a URL as argument, or let it auto-detect the running app.
+description: Record a playable video of a QA or test session with a synced narrated journey, for regression evidence, proof it worked or a bug reproduction. Pass a URL or let it find the running app. To teach a feature to users use /demo-video.
 ---
 
 First, check if a repo-scoped version exists in the current project:

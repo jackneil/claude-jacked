@@ -1,6 +1,6 @@
 ---
 name: aesthetic-dogfood-audit
-description: Use to dogfood and evaluate the SHIT out of a running web app end-to-end — drive it in a browser as EACH real user persona through EVERY workflow (login → core jobs → the nitty-gritty), catching both how it WORKS and how it LOOKS. Finds misalignment, dark-mode dark-text / low contrast, a modal that doesn't open, a close button that doesn't close, an action that doesn't update the view (stale data), inaccurate numbers, and common tasks buried too deep to discover. Triggers include "audit the whole app", "dogfood it", "evaluate every persona and workflow", "go through the entire product", "find what's broken or looks bad", "is this actually usable", "click-count / discoverability pass".
+description: Dogfood a running web app in a browser as each persona through every workflow, and report what is broken, ugly, wrong or hard to find. Use on "dogfood it" or "is this actually usable". For one changed screen use /qa; for a changed flow use /ux.
 ---
 
 # Aesthetic & Dogfood Audit — evaluate the whole product as real users

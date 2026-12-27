@@ -1,6 +1,6 @@
 ---
 name: recursive-10-10-product-hardening
-description: Use to harden a product to verified 10/10. Derives each feature's expected behavior from the code into a behavior-spec workbook, dogfoods it, fixes defects at the source, and retests until every row is evidence-verified. Triggers on "harden to 10/10", "behavior spec from the code". Arg auto-merge lands verified batches. Not for read-only scoring (coverage-matrix) or whole-matrix auto-merge (/bhag).
+description: Harden a product to verified 10/10. Derives expected behavior from the code into a behavior-spec workbook, dogfoods it, fixes defects and retests. Arg auto-merge lands batches. For scoring use coverage-matrix; whole-matrix auto-merge is /bhag.
 ---
 
 # Recursive 10/10 Product Hardening
