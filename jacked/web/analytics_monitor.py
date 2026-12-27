@@ -19,6 +19,7 @@ import asyncio
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -91,7 +92,7 @@ def _rollup_pending_days(db) -> None:
 _ANOMALY_PASS_LOCK = threading.Lock()
 
 
-def _run_anomaly_pass(db, session_ids: list[str] | None = None) -> list[dict]:
+def _run_anomaly_pass(db, session_ids: list[str] | None = None, baselines=None) -> list[dict]:
     """Resolve stale flags, then detect anomalies. Return the new flags.
 
     The resolve step comes first, so a pass never closes a flag that it raised.
@@ -105,36 +106,11 @@ def _run_anomaly_pass(db, session_ids: list[str] | None = None) -> list[dict]:
 
     with _ANOMALY_PASS_LOCK:
         auto_resolve_flags(db)
-        return detect_anomalies(db, session_ids=session_ids)
-
-
-def _stat_sizes(paths: list[Path]) -> list[tuple[Path, int]]:
-    """Return (path, size) for each path that can be read.
-
-    The live monitor calls this through ``asyncio.to_thread``, so the stat
-    calls do not block the event loop. A path that fails ``stat`` is skipped.
-
-    >>> _stat_sizes([Path("/nonexistent/jacked/file.jsonl")])
-    []
-    """
-    out: list[tuple[Path, int]] = []
-    for path in paths:
-        try:
-            out.append((path, path.stat().st_size))
-        except OSError:
-            continue
-    return out
-
-
-def _find_active_with_sizes(data_dirs: list[Path], max_age_seconds: int) -> list[tuple[Path, int]]:
-    """Find recently modified JSONL files and return them with their sizes."""
-    from jacked.web.analytics_paths import find_active_jsonl_files
-
-    return _stat_sizes(find_active_jsonl_files(data_dirs, max_age_seconds))
+        return detect_anomalies(db, session_ids=session_ids, baselines=baselines)
 
 
 #: Minimum time in seconds between two "Live anomaly detection failed"
-#: warnings. The live loop runs each 1 to 5 s, so a persistent failure
+#: warnings. The live loop can run each second, so a persistent failure
 #: without this limit writes a traceback to the log each cycle.
 LIVE_FAILURE_WARN_INTERVAL = 300.0
 
@@ -306,10 +282,39 @@ async def initial_scan_loop(app) -> None:
 # Live monitor loop
 # ---------------------------------------------------------------------------
 
-async def live_monitor_loop(app) -> None:
-    """Poll active JSONL files and push updates via WebSocket."""
+#: Seconds between two ticks of the live monitor while no dashboard is open.
+IDLE_TICK_SECONDS = 60
+
+
+def _has_viewers(app) -> bool:
+    """Whether an open dashboard listens to the analytics events."""
+    ws = getattr(app.state, "ws_registry", None)
+    return bool(ws and ws.has_subscribers("analytics"))
+
+
+async def _wait_for_next_tick(app) -> None:
+    """Wait 1 s while a dashboard is open, or IDLE_TICK_SECONDS while none is.
+
+    The long wait looks for a viewer each second, so a dashboard that opens
+    gets its first update within a second and not at the end of the minute.
+    """
+    for _ in range(IDLE_TICK_SECONDS):
+        await asyncio.sleep(1.0)
+        if _has_viewers(app):
+            return
+
+
+async def live_monitor_loop(app, clock: Callable[[], float] = time.time) -> None:
+    """Poll active JSONL files and push updates via WebSocket.
+
+    A tick reads only the transcripts that are known to be active. The walk
+    that finds a new one runs at most once every 60 s, with or without a
+    viewer, so a new session shows up within 60 s (see ``ActiveTranscripts``).
+    *clock* gives the epoch time to the walk and to the baselines.
+    """
     from jacked.api.loop_switches import next_tick
-    from jacked.web.analytics_paths import get_claude_data_dirs
+    from jacked.web.analytics_anomalies import BaselineCache
+    from jacked.web.analytics_paths import ActiveTranscripts, get_claude_data_dirs
     from jacked.web.analytics_scanner import parse_jsonl_from_offset
 
     # Wait for initial scan to complete (it sets app.state.analytics_db)
@@ -317,21 +322,18 @@ async def live_monitor_loop(app) -> None:
         await asyncio.sleep(5)
 
     db = app.state.analytics_db
-    data_dirs = await asyncio.to_thread(get_claude_data_dirs)
+    transcripts = ActiveTranscripts(await asyncio.to_thread(get_claude_data_dirs), clock=clock)
+    baselines = BaselineCache(clock)
     active_files: dict[str, int] = {}  # path -> last_byte_offset
     detect_failures = _WarnLimiter(LIVE_FAILURE_WARN_INTERVAL)
 
     while await next_tick("live_monitor"):
         try:
             ws = getattr(app.state, "ws_registry", None)
-            has_viewers = ws.has_subscribers("analytics") if ws else False
-            interval = 1.0 if has_viewers else 5.0
 
             # One worker-thread call finds the active files AND reads their
             # sizes, so no stat() runs on the event loop.
-            active = await asyncio.to_thread(
-                _find_active_with_sizes, data_dirs, 600,
-            )
+            active = await asyncio.to_thread(transcripts.poll)
             current_paths = {str(p) for p, _ in active}
             if active_files:
                 active_files = {k: v for k, v in active_files.items() if k in current_paths}
@@ -386,7 +388,7 @@ async def live_monitor_loop(app) -> None:
             if affected_sessions:
                 try:
                     new_flags = await asyncio.to_thread(
-                        _run_anomaly_pass, db, list(affected_sessions),
+                        _run_anomaly_pass, db, list(affected_sessions), baselines,
                     )
 
                     # Broadcast flag events
@@ -415,7 +417,7 @@ async def live_monitor_loop(app) -> None:
                         logger.debug("Live anomaly detection failed", exc_info=True)
 
             # Broadcast live update if new data and viewers connected
-            if new_messages_total and ws and has_viewers:
+            if new_messages_total and _has_viewers(app):
                 try:
                     await ws.broadcast("analytics_live_update", {
                         "new_messages": len(new_messages_total),
@@ -424,7 +426,7 @@ async def live_monitor_loop(app) -> None:
                 except Exception:
                     pass
 
-            await asyncio.sleep(interval)
+            await _wait_for_next_tick(app)
 
         except asyncio.CancelledError:
             raise

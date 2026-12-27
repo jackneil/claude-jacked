@@ -41,7 +41,7 @@ def _patch_live_inputs(monkeypatch, tmp_path: Path) -> None:
     jsonl = tmp_path / "projects" / "proj-hash" / "sess-1.jsonl"
     monkeypatch.setattr(analytics_paths, "get_claude_data_dirs", lambda: [tmp_path / "projects"])
     monkeypatch.setattr(
-        analytics_monitor, "_find_active_with_sizes", lambda dirs, age: [(jsonl, 100)],
+        analytics_paths.ActiveTranscripts, "poll", lambda self: [(jsonl, 100)],
     )
     monkeypatch.setattr(
         analytics_scanner,
@@ -63,7 +63,7 @@ def test_live_monitor_runs_anomaly_detection_off_the_loop_thread(monkeypatch, tm
         loop = asyncio.get_running_loop()
         called = asyncio.Event()
 
-        def fake_detect(db, session_ids=None):
+        def fake_detect(db, session_ids=None, baselines=None):
             seen["tid"] = threading.get_ident()
             seen["session_ids"] = session_ids
             loop.call_soon_threadsafe(called.set)
@@ -92,7 +92,7 @@ def test_live_monitor_blocking_detection_does_not_starve_the_loop(monkeypatch, t
     entered = threading.Event()
     outcome: dict = {}
 
-    def blocking_detect(db, session_ids=None):
+    def blocking_detect(db, session_ids=None, baselines=None):
         entered.set()
         # Only a coroutine on the event loop sets ``release``. If detection
         # ran on the loop (the regression), nothing can set it, and the
@@ -136,19 +136,19 @@ def test_live_monitor_detection_failure_warns_once_then_rate_limits(monkeypatch,
     jsonl = tmp_path / "projects" / "proj-hash" / "sess-1.jsonl"
     cycles = {"n": 0}
 
-    def growing_file(dirs, age):
+    def growing_file(self):
         cycles["n"] += 1
         return [(jsonl, cycles["n"] * 100)]
 
     monkeypatch.setattr(analytics_paths, "get_claude_data_dirs", lambda: [tmp_path / "projects"])
-    monkeypatch.setattr(analytics_monitor, "_find_active_with_sizes", growing_file)
+    monkeypatch.setattr(analytics_paths.ActiveTranscripts, "poll", growing_file)
     monkeypatch.setattr(
         analytics_scanner,
         "parse_jsonl_from_offset",
         lambda path, offset: ([{"id": f"m{offset}", "session_id": "sess-1"}], offset + 100),
     )
 
-    def boom(db, session_ids=None):
+    def boom(db, session_ids=None, baselines=None):
         raise RuntimeError("database disk image is malformed")
 
     monkeypatch.setattr(analytics_anomalies, "detect_anomalies", boom)
@@ -209,7 +209,7 @@ def test_initial_scan_runs_db_work_off_the_loop_thread(monkeypatch, tmp_path):
     monkeypatch.setattr(analytics_paths, "get_claude_data_dirs", lambda: [tmp_path / "projects"])
     monkeypatch.setattr(analytics_scanner, "scan_all_projects", fake_scan)
     monkeypatch.setattr(
-        analytics_anomalies, "detect_anomalies", record("detect", lambda db, session_ids=None: []),
+        analytics_anomalies, "detect_anomalies", record("detect", lambda db, session_ids=None, baselines=None: []),
     )
     monkeypatch.setattr(analytics_anomalies, "auto_resolve_flags", record("resolve", lambda db: None))
     monkeypatch.setattr(db, "get_setting", record("get_setting", db.get_setting))
@@ -242,7 +242,7 @@ def test_initial_scan_detection_failure_logs_warning(monkeypatch, tmp_path, capl
     async def fake_scan(data_dirs, db_arg, progress_callback=None):
         return {"projects": 0, "messages": 0}
 
-    def boom(db_arg, session_ids=None):
+    def boom(db_arg, session_ids=None, baselines=None):
         raise RuntimeError("disk I/O error")
 
     monkeypatch.setattr(asyncio, "sleep", fast_sleep)
@@ -257,15 +257,6 @@ def test_initial_scan_detection_failure_logs_warning(monkeypatch, tmp_path, capl
     assert any("Initial anomaly detection failed" in r.getMessage() for r in warnings)
     assert all(r.exc_info for r in warnings if "anomaly" in r.getMessage())
     db.close()
-
-
-def test_find_active_with_sizes_reads_sizes(tmp_path):
-    proj = tmp_path / "projects" / "proj"
-    proj.mkdir(parents=True)
-    f = proj / "s.jsonl"
-    f.write_text("x" * 42)
-    result = analytics_monitor._find_active_with_sizes([tmp_path / "projects"], 600)
-    assert result == [(f, 42)]
 
 
 def test_scan_all_projects_walks_and_prunes_off_the_loop(monkeypatch, tmp_path):
@@ -394,7 +385,7 @@ def test_concurrent_anomaly_passes_are_serialized(monkeypatch):
     state = {"in_flight": 0, "peak": 0}
     guard = _threading.Lock()
 
-    def fake_detect(db, session_ids=None):
+    def fake_detect(db, session_ids=None, baselines=None):
         with guard:
             state["in_flight"] += 1
             state["peak"] = max(state["peak"], state["in_flight"])

@@ -11,6 +11,7 @@ from jacked.web.analytics_db import AnalyticsDB
 from jacked.web.analytics_anomalies import (
     detect_anomalies,
     auto_resolve_flags,
+    compute_baselines,
     _detect_cache_drop,
     _detect_cost_outlier,
 )
@@ -89,7 +90,7 @@ class TestCacheDropDetector:
             })
         _insert_session(db, "bad_cache", "proj1", bad_msgs)
 
-        flags = _detect_cache_drop(db, ["bad_cache"])
+        flags = _detect_cache_drop(db, ["bad_cache"], compute_baselines(db))
         assert len(flags) == 1
         assert flags[0]["flag_type"] == "cache_drop"
         assert flags[0]["session_id"] == "bad_cache"
@@ -111,7 +112,7 @@ class TestCacheDropDetector:
             })
         _insert_session(db, "terrible_cache", "proj1", bad_msgs)
 
-        flags = _detect_cache_drop(db, ["terrible_cache"])
+        flags = _detect_cache_drop(db, ["terrible_cache"], compute_baselines(db))
         assert len(flags) == 1
         assert flags[0]["severity"] == "critical"
         db.close()
@@ -140,7 +141,7 @@ class TestCacheDropDetector:
                 })
         _insert_session(db, "warmup_session", "proj1", msgs)
 
-        flags = _detect_cache_drop(db, ["warmup_session"])
+        flags = _detect_cache_drop(db, ["warmup_session"], compute_baselines(db))
         # After excluding first 5, cache is great -- no flag
         assert len(flags) == 0
         db.close()
@@ -161,7 +162,7 @@ class TestCacheDropDetector:
             })
         _insert_session(db, "short_session", "proj1", bad_msgs)
 
-        flags = _detect_cache_drop(db, ["short_session"])
+        flags = _detect_cache_drop(db, ["short_session"], compute_baselines(db))
         assert len(flags) == 0
         db.close()
 
@@ -180,7 +181,7 @@ class TestCacheDropDetector:
             })
         _insert_session(db, "good_cache", "proj1", good_msgs)
 
-        flags = _detect_cache_drop(db, ["good_cache"])
+        flags = _detect_cache_drop(db, ["good_cache"], compute_baselines(db))
         assert len(flags) == 0
         db.close()
 
@@ -203,7 +204,7 @@ class TestCostOutlierDetector:
             expensive_msgs.append({"cost": 0.30})
         _insert_session(db, "expensive", "proj1", expensive_msgs)
 
-        flags = _detect_cost_outlier(db, ["expensive"])
+        flags = _detect_cost_outlier(db, ["expensive"], compute_baselines(db))
         assert len(flags) == 1
         assert flags[0]["flag_type"] == "cost_outlier"
         assert flags[0]["session_id"] == "expensive"
@@ -220,7 +221,7 @@ class TestCostOutlierDetector:
             expensive_msgs.append({"cost": 5.00})  # 100x per-message cost
         _insert_session(db, "very_expensive", "proj1", expensive_msgs)
 
-        flags = _detect_cost_outlier(db, ["very_expensive"])
+        flags = _detect_cost_outlier(db, ["very_expensive"], compute_baselines(db))
         assert len(flags) == 1
         assert flags[0]["severity"] == "critical"
         db.close()
@@ -235,7 +236,7 @@ class TestCostOutlierDetector:
             short_msgs.append({"cost": 5.00})
         _insert_session(db, "short_expensive", "proj1", short_msgs)
 
-        flags = _detect_cost_outlier(db, ["short_expensive"])
+        flags = _detect_cost_outlier(db, ["short_expensive"], compute_baselines(db))
         assert len(flags) == 0
         db.close()
 
@@ -260,7 +261,7 @@ class TestCostOutlierDetector:
             "is_subagent": 0,
         } for i in range(6)])
 
-        flags = _detect_cost_outlier(db, ["quick_session"])
+        flags = _detect_cost_outlier(db, ["quick_session"], compute_baselines(db))
         assert len(flags) == 0
         db.close()
 
@@ -274,7 +275,7 @@ class TestCostOutlierDetector:
             normal_msgs.append({"cost": 0.05})
         _insert_session(db, "normal_cost", "proj1", normal_msgs)
 
-        flags = _detect_cost_outlier(db, ["normal_cost"])
+        flags = _detect_cost_outlier(db, ["normal_cost"], compute_baselines(db))
         assert len(flags) == 0
         db.close()
 

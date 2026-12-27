@@ -49,8 +49,9 @@ Three-layer architecture:
 - Writes flags to DB; auto-resolves when condition clears
 
 **Layer 3: Live Monitor** (WebSocket-driven)
-- Polls active session JSONL files via `pathlib.Path.stat()` for size changes
-- Poll interval: 5 seconds normally, 1 second when analytics tab has active WebSocket subscribers
+- Polls the known active JSONL files via `pathlib.Path.stat()` for size changes
+- Poll interval: 60 seconds normally, 1 second when analytics tab has active WebSocket subscribers
+- Lists the project directories at most once every 60 seconds to find new active files
 - Pushes new messages + flag updates via existing `WebSocketRegistry`
 
 **Cross-platform data paths:**
@@ -211,13 +212,13 @@ Replaces the existing empty analytics route with three sub-tabs. Uses Chart.js (
 ```python
 async def _analytics_live_monitor(app):
     active_files: dict[str, int] = {}  # path → last_byte_offset
+    transcripts = ActiveTranscripts(get_claude_data_dirs())
 
     while True:
         has_viewers = ws_registry.has_subscribers("analytics")
-        interval = 1.0 if has_viewers else 5.0
+        interval = 1.0 if has_viewers else 60.0
 
-        for jsonl_path in find_active_jsonl_files():
-            size = jsonl_path.stat().st_size
+        for jsonl_path, size in transcripts.poll():
             last_offset = active_files.get(str(jsonl_path), 0)
 
             if size > last_offset:
@@ -238,7 +239,7 @@ async def _analytics_live_monitor(app):
         await asyncio.sleep(interval)
 ```
 
-`find_active_jsonl_files()` uses `Path.stat().st_mtime` to find files modified in the last 10 minutes. Cross-platform — `pathlib` works identically on macOS, Linux, Windows.
+`ActiveTranscripts.poll()` reads the size of each known active file. At most once every 60 seconds it also calls `find_active_jsonl_files()`, which lists every project directory with `os.scandir` to find files modified in the last 10 minutes. The 7-day averages that the detectors compare against are computed at most once every 10 minutes and kept in memory.
 
 **WebSocket events:**
 
