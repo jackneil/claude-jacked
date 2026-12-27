@@ -104,7 +104,7 @@ dev = [
 ]
 
 [project.scripts]
-jacked = "jacked.cli:main"
+jacked = "jacked.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/jackneil/claude-jacked"

@@ -57,7 +57,7 @@ BASELINE: dict[str, int] = {
     "jacked/api/routes/features.py": 1460,
     "jacked/api/routes/system.py": 1136,
     "jacked/api/usage_monitor.py": 2254,
-    "jacked/cli.py": 8876,
+    "jacked/cli.py": 8817,
     "jacked/codex/installer.py": 570,
     "jacked/credentials/macos_store.py": 509,
     "jacked/credentials/runtime.py": 567,
