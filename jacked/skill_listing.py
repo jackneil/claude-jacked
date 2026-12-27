@@ -32,7 +32,8 @@ The model below mirrors the Claude Code source (read from the 2.1.287 binary on
 
 This module is pure (no FastAPI imports). The dashboard route, the CLI and the
 tests all call ``build_report``; the writer goes through the corruption-safe
-``jacked.memory.settings_io`` pair.
+``jacked.memory.settings_io`` pair. The sentences a person reads are in
+``jacked.skill_listing_text``.
 """
 from __future__ import annotations
 
@@ -50,6 +51,9 @@ from pathlib import Path
 
 from jacked.findbin import find_bin
 from jacked.public_errors import PublicError
+from jacked.skill_listing_text import (
+    applied_text, nothing_to_apply_text, recommendation_text, summary_short, summary_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1313,37 +1317,55 @@ def tokens(chars: int, chars_per_token: int = CHARS_PER_TOKEN) -> int:
 # Recommendation
 # --------------------------------------------------------------------------- #
 
+def _drops_used(sim: Simulation) -> bool:
+    return any(e.usage > 0 for e in sim.dropped)
+
+
 def recommend(
     entries: list[ListingEntry], *, fraction: float, max_desc: int,
     context_window: int, env_budget: int | None = None,
     chars_per_token: int = CHARS_PER_TOKEN,
 ) -> dict | None:
-    """Settings that show more descriptions, or ``None``.
+    """Settings that show the description of every used entry, or ``None``.
 
-    ``None`` when every description already fits, or when no option drops
-    fewer descriptions than the current settings. The recommended fraction is
-    never below the current one, so Apply can never make the listing worse.
+    Claude Code drops the least-used descriptions first, so a bigger budget
+    mostly pays for skills nobody uses. The goal is a description for each
+    entry with usage above 0. With no usage data the goal is all entries.
+
+    ``None`` when the current settings meet the goal, or when no option drops
+    fewer descriptions than they do. The recommended fraction is never below
+    the current one, so Apply never shrinks the budget.
 
     1. Keep the current budget: the largest ``maxDescChars`` in 150..1536
-       (step 50) that fits.
-    2. Else cap at 250 characters and take the smallest fraction in
-       0.015 / 0.02 / 0.025 / 0.03 that is above the current one and fits. A
-       budget from ``SLASH_COMMAND_TOOL_CHAR_BUDGET`` cannot be raised this way.
-    3. Else the option (cap 150 or 250, current or a higher fraction) that
+       (step 50) at which every description fits.
+    2. Else keep it with the largest of those caps that meets the goal.
+    3. Else cap at 250 characters and take the smallest fraction in
+       0.015 / 0.02 / 0.025 / 0.03 that is above the current one and meets the
+       goal. A budget from ``SLASH_COMMAND_TOOL_CHAR_BUDGET`` cannot be raised.
+    4. Else the option (cap 150 or 250, current or a higher fraction) that
        drops the fewest descriptions, with ``fits`` False, if it beats now.
     """
     cpt = chars_per_token
+    has_usage = any(e.usage > 0 for e in entries)
+
+    def meets_goal(sim: Simulation) -> bool:
+        return not _drops_used(sim) if has_usage else sim.fits
+
     budget = budget_chars(fraction, context_window, env_budget, cpt)
     current = simulate(entries, max_desc, budget)
-    if current.fits:
+    if meets_goal(current):
         return None
-    for cand in sorted(RECOMMEND_MAX_DESC_CANDIDATES, reverse=True):
+    caps = sorted(RECOMMEND_MAX_DESC_CANDIDATES, reverse=True)
+    for cand in caps:
         if listing_chars(entries, cand) <= budget:
+            return _rec(entries, cand, fraction, current, budget, env_budget, cpt)
+    for cand in caps:
+        if meets_goal(simulate(entries, cand, budget)):
             return _rec(entries, cand, fraction, current, budget, env_budget, cpt)
     higher = [] if env_budget else [f for f in RECOMMEND_FALLBACK_FRACTIONS if f > fraction]
     for frac in higher:
         new_budget = budget_chars(frac, context_window, None, cpt)
-        if listing_chars(entries, RECOMMEND_FALLBACK_MAX_DESC) <= new_budget:
+        if meets_goal(simulate(entries, RECOMMEND_FALLBACK_MAX_DESC, new_budget)):
             return _rec(entries, RECOMMEND_FALLBACK_MAX_DESC, frac, current, new_budget,
                         None, cpt)
     best = None
@@ -1362,7 +1384,12 @@ def recommend(
 
 def _rec(entries, max_desc, fraction, current: Simulation, budget, env_budget, cpt) -> dict:
     after = simulate(entries, max_desc, budget)
-    extra = max(0, tokens(after.emitted_chars, cpt) - tokens(current.emitted_chars, cpt))
+    used_kept = any(e.usage > 0 for e in entries) and not _drops_used(after)
+    unused_bare = len(after.dropped) if used_kept else 0
+    # Both listings fill a kept budget to its last gap, so the difference is not a cost.
+    same_budget = bool(unused_bare) and budget == current.budget
+    extra = 0 if same_budget else max(
+        0, tokens(after.emitted_chars, cpt) - tokens(current.emitted_chars, cpt))
     return {
         "max_desc_chars": int(max_desc),
         "budget_fraction": float(fraction),
@@ -1371,61 +1398,10 @@ def _rec(entries, max_desc, fraction, current: Simulation, budget, env_budget, c
         "listing_tokens_after": tokens(after.emitted_chars, cpt),
         "extra_tokens": extra,
         "budget_from_env": bool(env_budget),
-        "summary": recommendation_text(max_desc, fraction, extra, bool(env_budget), after.fits),
+        "summary": recommendation_text(
+            max_desc, fraction, extra, ENV_BUDGET_VAR if env_budget else None, after.fits,
+            unused_bare=unused_bare, same_budget=same_budget),
     }
-
-
-def _format_tokens(n: int) -> str:
-    if n >= 10_000:
-        return f"{round(n / 1000)}k"
-    if n >= 1000:
-        return f"{n / 1000:.1f}k".replace(".0k", "k")
-    return str(n)
-
-
-def _format_percent(fraction: float) -> str:
-    return f"{round(fraction * 100, 2):g}%"
-
-
-def recommendation_text(
-    max_desc: int, fraction: float, extra_tokens: int, from_env: bool, fits: bool = True,
-) -> str:
-    """One plain sentence that states exactly what the apply step writes."""
-    if from_env:
-        text = (f"Cap descriptions at {max_desc} characters. The budget comes from "
-                f"{ENV_BUDGET_VAR}, so jacked cannot raise it")
-    else:
-        text = (f"Cap descriptions at {max_desc} characters and use a "
-                f"{_format_percent(fraction)} budget")
-    if extra_tokens > 0:
-        text += f" (about {_format_tokens(extra_tokens)} more tokens per session)"
-    text += "."
-    if not fits:
-        text += " Some skills still show without a description. Turn off skills you do not use."
-    return text
-
-
-def applied_text(max_desc: int, fraction: float, dropped_after: int,
-                 window: int | None = None, overridden_by: list[str] | None = None) -> str:
-    """Confirmation after a write, in the same plain style, naming the window.
-
-    When another settings file also sets a listing value, it wins over the
-    user settings, so the message says the saved values are NOT in effect.
-    """
-    if overridden_by:
-        return (f"Saved to your user settings: descriptions capped at {max_desc} characters "
-                f"and a {_format_percent(fraction)} budget. These saved values are overridden "
-                f"by {', '.join(overridden_by)}, which also sets them, so Claude Code does not "
-                "use them. Change that file to change the listing.")
-    where = f" with a {window_label(window)} context window" if window else ""
-    text = (f"Saved. Descriptions are capped at {max_desc} characters and the budget is "
-            f"{_format_percent(fraction)}.")
-    if dropped_after:
-        noun = "skill still shows" if dropped_after == 1 else "skills still show"
-        text += f" {dropped_after} {noun} without a description{where}."
-    else:
-        text += f" Every skill shows its description{where}."
-    return text + " New Claude Code sessions use the change."
 
 
 # --------------------------------------------------------------------------- #
@@ -1462,46 +1438,6 @@ def _window_summary(entries, settings, window, cpt) -> dict:
         "fits": sim.fits,
         "dropped_count": len(sim.dropped),
     }
-
-
-def _format_chars(n: int) -> str:
-    return _format_tokens(n)
-
-
-def window_label(window: int) -> str:
-    if window == 1_000_000:
-        return "1M-token"
-    if window % 1000 == 0 and window < 1_000_000:
-        return f"{window // 1000}k-token"
-    return f"{window:,}-token"
-
-
-def summary_short(report: dict) -> str:
-    """One status line that always names the window it is about."""
-    label = window_label(report["context_window"])
-    size = f"({_format_chars(report['full_chars'])} of {_format_chars(report['budget_chars'])} characters)"
-    n = report["dropped_count"]
-    if n == 0:
-        text = f"With a {label} context window, every skill shows its description {size}."
-    else:
-        noun = "skill shows" if n == 1 else "skills show"
-        text = (f"With a {label} context window, {n} {noun} without a description, "
-                f"so Claude rarely picks them {size}.")
-    for key, other in sorted(report["windows"].items(), key=lambda kv: int(kv[0])):
-        if int(key) == report["context_window"] or not other["dropped_count"]:
-            continue
-        m = other["dropped_count"]
-        noun = "skill shows" if m == 1 else "skills show"
-        text += f" With a {window_label(int(key))} window, {m} {noun} without a description."
-    if not report.get("window_known", True):
-        text = (f"Your model's context window is unknown, so this uses a {label} window. "
-                + text)
-    return text
-
-
-def summary_text(report: dict) -> str:
-    """The CLI status line."""
-    return "Skill listing: " + summary_short(report)
 
 
 _PROBE = object()
@@ -1724,7 +1660,7 @@ def apply_action(
         rec = before["recommendation"]
         if rec is None:
             before["applied"] = None
-            before["message"] = "Every skill already shows its description. Nothing changed."
+            before["message"] = nothing_to_apply_text(before["dropped"])
             return before
         max_desc_chars, budget_fraction = rec["max_desc_chars"], rec["budget_fraction"]
     elif action == "explicit":

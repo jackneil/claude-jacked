@@ -420,6 +420,51 @@ class TestRecommend:
         assert "—" not in rec["summary"]
 
 
+class TestRecommendForUsedSkills:
+    """With usage data, the goal is a description for each used skill, not for all."""
+
+    def _mix(self, *, used, used_desc, unused, unused_desc=400):
+        return ([_entry(f"n{i:03d}", unused_desc) for i in range(unused)]
+                + [_entry(f"u{i:03d}", used_desc, usage=0.1) for i in range(used)])
+
+    def _recommend(self, entries):
+        return sl.recommend(entries, fraction=0.01, max_desc=1536, context_window=1_000_000)
+
+    def test_a_lower_cap_shows_every_used_skill_at_the_same_budget(self):
+        entries = self._mix(used=40, used_desc=1000, unused=200)
+        rec = self._recommend(entries)
+        assert rec["budget_fraction"] == 0.01 and rec["extra_tokens"] == 0
+        # 700 is the largest cap at which the 40 used descriptions fit.
+        assert rec["max_desc_chars"] == 700
+        assert {e.usage for e in sl.simulate(entries, 700, 30_000).dropped} == {0.0}
+        assert any(e.usage for e in sl.simulate(entries, 750, 30_000).dropped)
+        assert rec["summary"] == (
+            "Cap descriptions at 700 characters and keep the 1% budget. Every skill you have "
+            "used then shows its description. 200 you have not used stay as names only: turn "
+            "off the packs or plugins you do not use.")
+
+    def test_the_budget_grows_only_as_far_as_the_used_skills_need(self):
+        # Used skills need more than 1% at cap 150 and fit 2% at cap 250.
+        # All 300 descriptions would need 3%.
+        rec = self._recommend(self._mix(used=200, used_desc=400, unused=100))
+        assert (rec["max_desc_chars"], rec["budget_fraction"]) == (250, 0.02)
+        assert rec["extra_tokens"] > 0
+        assert "use a 2% budget (about " in rec["summary"]
+        assert f"{rec['dropped_after']} you have not used stay as names only" in rec["summary"]
+
+    def test_no_recommendation_when_only_unused_skills_are_bare(self, tmp_path):
+        # A cap of 250 would fit all 80, so this also fails if that step runs first.
+        for i in range(80):
+            _skill(tmp_path / ".claude" / "skills", f"skill-{i:03d}", "d" * 600)
+        (tmp_path / ".claude.json").write_text(json.dumps(
+            {"skillUsage": {"skill-079": {"usageCount": 1, "lastUsedAt": 0}}}))
+        rep = sl.apply_action(tmp_path, "recommended", environ={})
+        assert rep["dropped_count"] > 0 and rep["recommendation"] is None
+        assert rep["applied"] is None and not (tmp_path / ".claude" / "settings.json").exists()
+        assert rep["message"] == (
+            "Only skills you have not used show without a description. Nothing changed.")
+
+
 class TestReport:
     def test_report_shape_and_groups(self, tmp_path):
         skills = tmp_path / ".claude" / "skills"

@@ -76,7 +76,7 @@ BASELINE: dict[str, int] = {
     "jacked/service/tray.py": 2081,
     "jacked/service/update_status.py": 977,
     "jacked/service/updater.py": 2185,
-    "jacked/skill_listing.py": 1744,
+    "jacked/skill_listing.py": 1680,
     "jacked/transcript.py": 794,
     "jacked/web/analytics_db.py": 625,
     "jacked/web/auth.py": 3083,
