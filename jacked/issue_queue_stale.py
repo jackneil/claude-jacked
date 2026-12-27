@@ -9,7 +9,18 @@ process. It never imports the refresher.
 A stale cache has two causes. The refresher skips a project with no activity
 for 24 hours, so a project that was idle has an old cache, and that is not a
 fault. Or the refresher itself stopped. The heartbeat file tells the two
-apart: see ``jacked.data.hooks.issue_queue`` for the file and the rule.
+apart. The refresher keeps it in the folder of the cache files::
+
+    <jacked home>/.claude/jacked/issue-queue/last-pass.json
+    {"passed_at": "2026-11-05T09:50:00+00:00"}
+
+``passed_at`` is the time of the last healthy pass: a pass that wrote a cache,
+or a pass with no failure when no earlier failure is open. While the passes
+fail, the refresher keeps the old ``passed_at`` and adds ``"failing": true``
+(``jacked.service.issue_queue_health``). The hook reads ``passed_at`` only.
+When the cache is stale and the heartbeat is missing, cannot be used, or is 24
+hours old too, the refresher stopped, and the hook prints ``STALE_LINE``
+(#403).
 """
 
 from __future__ import annotations
@@ -34,7 +45,7 @@ STALE_AFTER = timedelta(hours=24)
 #: A timestamp further in the future than this cannot be used (a clock jump).
 FUTURE_SKEW = timedelta(minutes=5)
 
-#: The most bytes of the heartbeat file. It holds one timestamp.
+#: The most bytes of the heartbeat file. It holds one timestamp and one flag.
 MAX_HEARTBEAT_BYTES = 4 * 1024
 
 
@@ -67,8 +78,32 @@ def stale_line(refreshed_at: str, now: datetime) -> str:
     return STALE_LINE.format(date=stamp.astimezone(timezone.utc).date().isoformat())
 
 
+def read_heartbeat(heartbeat: Path) -> dict:
+    """The JSON object in the heartbeat file. Raises when there is none."""
+    beat = json.loads(read_regular(heartbeat, MAX_HEARTBEAT_BYTES).decode("utf-8"))
+    if not isinstance(beat, dict):
+        raise TypeError("the heartbeat is not an object")
+    return beat
+
+
+def heartbeat_age(beat: dict, now: datetime) -> timedelta:
+    """The time since ``passed_at``. Raises when that time cannot be used.
+
+    The refresher keeps an old ``passed_at`` by this same rule, so the two
+    sides agree on which one is good.
+
+    >>> noon = datetime(2026, 11, 5, 12, tzinfo=timezone.utc)
+    >>> heartbeat_age({"passed_at": "2026-11-05T09:50:00+00:00", "failing": True}, noon)
+    datetime.timedelta(seconds=7800)
+    """
+    age = now - datetime.fromisoformat(beat["passed_at"])  # no time zone: TypeError
+    if age < -FUTURE_SKEW:
+        raise ValueError("passed_at is in the future")
+    return age
+
+
 def refresher_alive(heartbeat: Path, now: datetime) -> bool:
-    """True when the refresher finished a pass inside ``STALE_AFTER``.
+    """True when a pass of the refresher was healthy inside ``STALE_AFTER``.
 
     ``heartbeat`` is the file that the refresher writes. Any heartbeat that
     cannot be used counts as a refresher that stopped: the line can then be
@@ -78,9 +113,7 @@ def refresher_alive(heartbeat: Path, now: datetime) -> bool:
     False
     """
     try:
-        beat = json.loads(read_regular(heartbeat, MAX_HEARTBEAT_BYTES).decode("utf-8"))
-        age = now - datetime.fromisoformat(beat["passed_at"])  # no time zone: TypeError
+        return heartbeat_age(read_heartbeat(heartbeat), now) < STALE_AFTER
     except Exception as exc:  # noqa: BLE001 -- missing, a folder, too large, not JSON, a wrong shape
         logger.debug("issue queue: no usable heartbeat (%s)", type(exc).__name__)
         return False
-    return -FUTURE_SKEW <= age < STALE_AFTER

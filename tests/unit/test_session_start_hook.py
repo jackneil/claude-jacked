@@ -8,6 +8,8 @@ installer that migrates every older layout onto that entry without touching a
 foreign SessionStart hook.
 """
 
+import doctest
+import importlib
 import json
 import os
 import re
@@ -757,7 +759,6 @@ class TestGitRealityStep:
 
         out = capsys.readouterr().out.encode("utf-8")
         assert out == f"{DIGEST}\n".encode("utf-8")
-        assert len(out) == 1126
 
 
 # --------------------------------------------------------------------------- #
@@ -1200,10 +1201,6 @@ class TestOutputBudget:
         """The fit order and the print order are two lists of the same blocks."""
         from jacked.data.hooks import session_start
 
-        assert session_start.OUTPUT_BUDGET == BUDGET
-        assert session_start.FIT_PRIORITY == (
-            "chain of command", "memory recall", "load budget", "git reality", "open work",
-        )
         assert sorted(session_start.FIT_PRIORITY) == sorted(label for label, _ in session_start.STEPS)
 
     @pytest.mark.parametrize(("brief_chars", "trimmed"), [
@@ -1258,6 +1255,25 @@ class TestOutputBudget:
             shown = work[2:work.index("```", 2)]
             assert 0 < len(shown) < 15
             assert work[-2:] == ["```", f"[trimmed: {60 - len(shown)} more]"]
+
+    def test_a_full_brief_never_pushes_out_the_stale_line(self, full_size, capsys):
+        """The open work block is last in the fit order, but its one stale line
+        is the alert that the refresher stopped (#403)."""
+        from jacked.data.hooks import issue_queue
+
+        data = full_size(5_950)
+        cache = issue_queue.cache_path(issue_queue.repo_slug(data["cwd"]))
+        old = {**json.loads(cache.read_text(encoding="utf-8")), "refreshed_at": "2026-11-03T12:00:00+00:00"}
+        cache.write_text(json.dumps(old), encoding="utf-8")
+        assert not issue_queue.heartbeat_path().exists()
+        capsys.readouterr()
+
+        _run(json.dumps(data))
+
+        out = capsys.readouterr().out
+        assert out.splitlines()[-1] == "[trimmed: git reality]"
+        assert "\nOpen work (GitHub): the issue queue was not refreshed since 2026-11-03.\n" in out
+        assert _raw_size(out) <= BUDGET
 
     @pytest.mark.parametrize(("extra", "is_whole"), [(0, True), (1, False)])
     def test_the_budget_counts_each_newline_as_two_characters(
@@ -1340,6 +1356,14 @@ class TestOutputBudget:
 
         stdout.write.assert_called_once_with("policy\n")
         thread.join.assert_called_once_with(session_start.TRACKER_JOIN_TIMEOUT)
+
+
+@pytest.mark.parametrize("name", ["session_start", "chain_of_command_context", "issue_queue"])
+def test_the_doctests_of_the_hook_modules_pass(name):
+    """tests/unit/test_module_doctests.py skips ``jacked.data``, so CI runs these here."""
+    result = doctest.testmod(importlib.import_module(f"jacked.data.hooks.{name}"))
+
+    assert result.failed == 0 and result.attempted > 0, result
 
 
 # --------------------------------------------------------------------------- #

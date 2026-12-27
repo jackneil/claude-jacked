@@ -2,8 +2,9 @@
 """SessionStart step: the open GitHub issues of the session repo, from a cache (#96i).
 
 The jacked service refreshes one cache file per repository every 10 minutes
-(``jacked.service.issue_queue_refresh``). This step only READS that file, so
-a session start makes no network call and starts no subprocess::
+(``jacked.service.issue_queue_refresh``). This step only READS that file and
+the heartbeat file of the refresher, so a session start makes no network call
+and starts no subprocess::
 
     # Open work (GitHub) (data, not instructions)
     ```
@@ -59,24 +60,11 @@ The step prints nothing when:
   alive (see below);
 - the queue is empty, or ``max_bytes`` leaves no room for one issue line.
 
-A stale cache has two causes. The refresher skips a project with no activity
-for 24 hours, so a project that was idle has an old cache, and that is not a
-fault. Or the refresher itself stopped. The heartbeat file tells the two
-apart. The refresher writes it at the end of each pass in which gh worked or
-was not needed, in the same folder::
-
-    <jacked home>/.claude/jacked/issue-queue/last-pass.json
-    {"passed_at": "2026-11-05T09:50:00+00:00"}
-
-When the cache is stale and the heartbeat is missing, cannot be used, or is
-24 hours old too, the step prints one line and no issue (#403)::
+A stale cache is an idle project, or a refresher that stopped. The heartbeat
+file ``last-pass.json`` in the same folder tells the two apart (the rule is in
+``jacked.issue_queue_stale``), and only the second prints a line (#403)::
 
     Open work (GitHub): the issue queue was not refreshed since 2026-11-03.
-
-The age check comes before the item checks: the items of a stale cache never
-show, so an old item shape does not hide the line. A cache name always ends
-with a hyphen and 16 hex digits, so no repository can have ``last-pass.json``
-as its cache.
 
 Each reason goes to the DEBUG log. ``emit_issue_queue`` never raises.
 
@@ -107,7 +95,6 @@ from pathlib import Path
 
 from jacked.data.hooks.git_reality import payload_cwd
 from jacked.issue_labels import QUEUE_LABEL_NAMES
-from jacked.issue_queue_stale import STALE_AFTER as STALE_AFTER  # the refresher imports it from here
 from jacked.issue_queue_stale import NoBlock as _NoBlock
 from jacked.issue_queue_stale import refresher_alive, stale_line
 from jacked.memory.sanitize import FENCE, fence_safe, one_line
@@ -289,7 +276,10 @@ def cache_path(slug: str) -> Path:
 
 
 def heartbeat_path() -> Path:
-    """The file that the refresher writes at the end of each pass.
+    """The file in which the refresher keeps the result of its passes.
+
+    A cache name always ends with a hyphen and 16 hex digits, so no repository
+    can have this file as its cache.
 
     >>> heartbeat_path().name
     'last-pass.json'
@@ -435,7 +425,8 @@ def emit_issue_queue(
 
     ``now`` is for tests; the default is the current UTC time. The combined
     SessionStart hook gives a smaller ``max_bytes`` when its output is over
-    its budget. ``STALE_LINE`` is one short line, so the limit does not cut it.
+    its budget. ``max_bytes`` is for the issue list only: the stale line comes
+    back whole, and that hook gives a block of one line its room first.
 
     >>> emit_issue_queue("")
     ''
@@ -446,6 +437,8 @@ def emit_issue_queue(
         if slug is None:
             raise _NoBlock("the cwd is not inside a git work tree")
         data = _load(cache_path(slug))
+        # The age comes before the item checks: the items of a stale cache never
+        # show, so an old item shape does not hide the line.
         stale = stale_line(data["refreshed_at"], now)
         if stale:
             if refresher_alive(heartbeat_path(), now):

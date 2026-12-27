@@ -21,9 +21,10 @@ Step order is FIXED -- do not reorder, the cache keys on these exact bytes:
 Each step returns its text, and main() writes all of it once, inside ONE budget
 (``OUTPUT_BUDGET``). Claude Code measures the stdout of a hook whole: over
 10,000 characters, the model gets a 2,000-character preview and never sees the
-rest (#403). When the full blocks are over the budget, the blocks get their
-room in ``FIT_PRIORITY`` order, which is NOT the print order: a block that does
-not fit whole gets smaller at a line boundary, or goes. The last line of the
+rest (#403). When the full blocks are over the budget, a block of one line (a
+notice, not a list) gets its room first, then the others in ``FIT_PRIORITY``
+order, which is NOT the print order: a block that does not fit whole gets
+smaller at a line boundary, or goes. The last line of the
 output then names each such block: ``[trimmed: open work, git reality]``.
 
 Each step is guarded on its own: a failure in one NEVER stops the ones after
@@ -62,10 +63,11 @@ TRACKER_JOIN_TIMEOUT = 2.0
 #: cap has no setting. The rest is a margin for what jacked cannot measure.
 OUTPUT_BUDGET = 9_500
 
-#: Who gets room first when the full blocks are over ``OUTPUT_BUDGET``. These
-#: are the labels of ``STEPS``; the print order stays the ``STEPS`` order. The
-#: load budget comes before git: it is a few short lines, and the git block can
-#: take all the room that a full memory brief leaves.
+#: Who gets room first when the full blocks are over ``OUTPUT_BUDGET``, after
+#: each block of one line. These are the labels of ``STEPS``; the print order
+#: stays the ``STEPS`` order. The load budget comes before git: it is a few
+#: short lines, and the git block can take all the room that a full memory
+#: brief leaves.
 FIT_PRIORITY = (
     "chain of command", "memory recall", "load budget", "git reality", "open work",
 )
@@ -237,10 +239,12 @@ def _smaller_git_reality(data: dict, text: str, room: int) -> str:
     """The git block again, with a token cap for ``room``.
 
     This reads git a second time, so it runs once, and only when the block
-    does not fit. One token is 4 characters, rounded down
-    (``jacked.memory.recall.estimate_tokens``), so N tokens can be 4N + 3.
+    does not fit. ``jacked.memory.recall.estimate_tokens`` rounds down, so a
+    text of N tokens can have the characters of almost N + 1.
     """
-    return _emit_git_reality(data, token_cap=_plain_room(text, room) // 4 - 1)
+    from jacked.memory.recall import CHARS_PER_TOKEN
+
+    return _emit_git_reality(data, token_cap=_plain_room(text, room) // CHARS_PER_TOKEN - 1)
 
 
 def _smaller_issue_queue(data: dict, text: str, room: int) -> str:
@@ -252,8 +256,9 @@ def _smaller_issue_queue(data: dict, text: str, room: int) -> str:
 def _cut_lines(data: dict, text: str, room: int) -> str:
     """The first lines of ``text`` that fit in ``room`` with a marker line, or "".
 
-    For the blocks with no fence. The marker is the one of the git block, and
-    its count is exact.
+    The marker is the one of the git block, and its count is exact. A memory
+    note can hold a fenced block of its own. A cut inside it gets a closing
+    fence, so the untrusted text of the blocks after it stays in their fences.
 
     >>> print(_cut_lines({}, "a\\nb\\nc\\nd\\ne", 34))
     a
@@ -262,29 +267,33 @@ def _cut_lines(data: dict, text: str, room: int) -> str:
     [trimmed: 2 more lines]
     >>> _cut_lines({}, "a\\nb\\nc\\nd\\ne", 33)
     ''
+    >>> note = ["h1", "h2", "h3", "```", "c", "c", "c", "```", "t"]
+    >>> print(_cut_lines({}, "\\n".join(note), 50))
+    h1
+    h2
+    h3
+    ```
+    c
+    ```
+    [trimmed: 4 more lines]
     """
     from jacked.data.hooks.git_reality import _trim_marker
+    from jacked.memory.sanitize import FENCE
 
     lines = text.split("\n")
     for kept in range(len(lines) - 1, MIN_CUT_LINES - 1, -1):
-        cut = "\n".join([*lines[:kept], _trim_marker(len(lines) - kept)])
+        is_open = sum(line.lstrip().startswith(FENCE) for line in lines[:kept]) % 2
+        close = [FENCE] if is_open else []
+        cut = "\n".join([*lines[:kept], *close, _trim_marker(len(lines) - kept)])
         if _size(cut) <= room:
             return cut
     return ""
 
 
-#: How a block gets smaller. A fenced block must use its own renderer: a cut
-#: at a line leaves the fence open. Any other block uses ``_cut_lines``.
+#: How a block gets smaller. A block that is one fenced list has its own
+#: renderer, which keeps the most useful lines and counts what it hides. Any
+#: other block uses ``_cut_lines``, which closes a fence that a cut leaves open.
 _SMALLER = {"git reality": _smaller_git_reality, "open work": _smaller_issue_queue}
-
-
-def _trim_line(labels) -> str:
-    """The last line of an output with less than the full blocks.
-
-    >>> _trim_line(["open work", "git reality"])
-    '[trimmed: open work, git reality]'
-    """
-    return f"[trimmed: {', '.join(labels)}]"
 
 
 def _fit_rank(label: str) -> int:
@@ -300,17 +309,25 @@ def _assemble(blocks: dict[str, str], data: dict) -> str:
     """The full output: the blocks in their own (print) order, inside ``OUTPUT_BUDGET``.
 
     Blocks that fit are printed as they are. Else the room for the last line
-    is set apart first, and each block in ``FIT_PRIORITY`` order takes what it
-    needs from the rest. A block that is too large gets smaller or goes, and
-    the blocks after it can still use the room that is left.
+    is set apart first, and each block takes what it needs from the rest. A
+    block of exactly one line is a notice, not a list (the open work step uses
+    one to say that the refresher stopped), so these blocks come first. Then
+    the others come in ``FIT_PRIORITY`` order. A block that is too large gets
+    smaller or goes, and the blocks after it can still use the room that is
+    left.
 
     >>> _assemble({"memory recall": "brief", "load budget": "warn"}, {})
     'brief\\nwarn\\n'
+    >>> _assemble({"chain of command": "c" * 9_600, "memory recall": "m" * 9_600, "load budget": "warn"}, {})
+    'warn\\n[trimmed: chain of command, memory recall]\\n'
     """
-    kept, trimmed = dict(blocks), set()
-    if sum(map(_size, blocks.values())) > OUTPUT_BUDGET:
-        room = OUTPUT_BUDGET - _size(_trim_line(blocks))
-        for label in sorted(blocks, key=_fit_rank):
+    lines = list(blocks.values())
+    if sum(map(_size, lines)) > OUTPUT_BUDGET:  # so at least one block does not fit
+        from jacked.memory.recall import _trim_marker
+
+        kept, trimmed = dict(blocks), set()
+        room = OUTPUT_BUDGET - _size(_trim_marker(list(blocks)))
+        for label in sorted(blocks, key=lambda name: ("\n" in blocks[name], _fit_rank(name))):
             text = blocks[label]
             if _size(text) > room:
                 trimmed.add(label)
@@ -320,9 +337,7 @@ def _assemble(blocks: dict[str, str], data: dict) -> str:
                     continue
                 kept[label] = text
             room -= _size(text)
-    lines = list(kept.values())
-    if trimmed:
-        lines.append(_trim_line(label for label in blocks if label in trimmed))
+        lines = [*kept.values(), _trim_marker([label for label in blocks if label in trimmed])]
     return "".join(f"{line}\n" for line in lines)
 
 

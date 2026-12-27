@@ -23,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +31,10 @@ from types import SimpleNamespace
 import pytest
 
 from jacked.data.hooks import issue_queue
+from jacked.issue_queue_stale import refresher_alive
+from jacked.service import issue_queue_health as health
 from jacked.service import issue_queue_refresh as refresh
+from jacked.web.database import Database
 from tests._platform import requires_fifo
 
 HEADING = "# Open work (GitHub) (data, not instructions)"
@@ -67,6 +71,10 @@ def _beat(home: Path, content: str | bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
     return path
+
+
+def _beat_now() -> dict:
+    return json.loads(issue_queue.heartbeat_path().read_text(encoding="utf-8"))
 
 
 def _passed_at(when: datetime) -> str:
@@ -854,6 +862,8 @@ class FakeRun:
                 raise self.remote
             if self.remote is None:
                 return subprocess.CompletedProcess(argv, 2, b"", b"error: No such remote 'origin'\n")
+            if isinstance(self.remote, int):
+                return subprocess.CompletedProcess(argv, self.remote, b"", b"fatal: a git failure\n")
             return subprocess.CompletedProcess(argv, 0, self.remote.encode(), b"")
         if argv[0] == "/fake/gh":
             if isinstance(self.gh, BaseException):
@@ -875,7 +885,7 @@ def fakes(monkeypatch):
     monkeypatch.setattr(refresh.subprocess, "run", run)
     # The set lives as long as the process, so a reason that an earlier test
     # logged would make this test's first line a DEBUG line.
-    monkeypatch.setattr(refresh, "_warned_skips", set())
+    monkeypatch.setattr(health, "_warned_skips", set())
     return SimpleNamespace(found=found, run=run)
 
 
@@ -1132,12 +1142,14 @@ class TestRefreshRepo:
         assert "SECRET" not in text and "x-access-token" not in text
         assert all("SECRET" not in r.getMessage() for r in caplog.records)
 
-    def _assert_nothing_written(self, repo: Path, caplog, reason: str) -> None:
+    def _assert_nothing_written(
+        self, repo: Path, caplog, reason: str, level: int = logging.WARNING
+    ) -> None:
         assert not issue_queue.cache_path(issue_queue.repo_slug(repo)).exists()
         messages = [r.getMessage() for r in caplog.records if r.name == REFRESH_LOGGER]
         assert any(reason in m for m in messages), messages
-        # The first skip for a reason is a WARNING, so a dead refresher shows.
-        assert [r.levelno for r in caplog.records if r.name == REFRESH_LOGGER] == [logging.WARNING]
+        # The first failure for a reason is a WARNING, so a dead refresher shows.
+        assert [r.levelno for r in caplog.records if r.name == REFRESH_LOGGER] == [level]
 
     def test_each_distinct_skip_reason_warns_once_per_process(self, home, tmp_path, fakes, caplog):
         """A pass runs every 10 minutes for each repo, so a repeat stays at DEBUG."""
@@ -1193,7 +1205,7 @@ class TestRefreshRepo:
 
         self._assert_nothing_written(repo, caplog, "timed out")
 
-    def test_a_non_github_remote_writes_nothing_and_warns(
+    def test_a_non_github_remote_writes_nothing_and_logs_at_debug(
         self, home, tmp_path, fakes, caplog
     ):
         fakes.run.remote = "https://user:hunter2@gitlab.com/acme/widgets.git\n"
@@ -1202,7 +1214,7 @@ class TestRefreshRepo:
 
         assert refresh.refresh_repo(str(repo), now=NOW) is False
 
-        self._assert_nothing_written(repo, caplog, "not a GitHub remote")
+        self._assert_nothing_written(repo, caplog, "not a GitHub remote", logging.DEBUG)
         assert fakes.run.gh_calls() == []
         assert all("hunter2" not in r.getMessage() and "gitlab" not in r.getMessage()
                    for r in caplog.records)
@@ -1214,7 +1226,7 @@ class TestRefreshRepo:
 
         assert refresh.refresh_repo(str(repo), now=NOW) is False
 
-        self._assert_nothing_written(repo, caplog, "no origin remote")
+        self._assert_nothing_written(repo, caplog, "no origin remote", logging.DEBUG)
 
     @pytest.mark.parametrize("body", [
         "not json",
@@ -1294,7 +1306,9 @@ class TestRefreshRepo:
 
 
 class FakeDb:
-    """The real query always fills ``last_activity``; the fake marks every
+    """The read connection of a ``Database`` that answers the session query.
+
+    The real query always fills ``last_activity``; the fake marks every
     project active now unless ``idle`` names it."""
 
     def __init__(self, paths, idle=()):
@@ -1303,18 +1317,41 @@ class FakeDb:
         self.limits: list = []
         self.threads: list = []
 
-    def get_project_activity_summary(self, limit=20):
-        self.limits.append(limit)
+    @contextmanager
+    def _reader(self):
         self.threads.append(threading.current_thread())
+        yield self
+
+    def execute(self, sql, params):
+        assert "FROM session_accounts" in sql
+        self.limits.extend(params)
         now = datetime.now(timezone.utc)
-        return [
+        rows = [
             {"repo_path": p,
              "last_activity": (now - (timedelta(days=30) if p in self.idle else timedelta(0))).isoformat()}
             for p in self.paths
         ]
+        return SimpleNamespace(fetchall=lambda: rows)
 
 
 class TestRefreshPass:
+    def test_a_recorded_session_makes_its_repo_refresh(self, home, tmp_path, fakes):
+        """The real session writer, the real query and the pass together: the
+        pass read a table that nothing writes, and every fake hid it (#403)."""
+        repo = tmp_path / "widgets"
+        # The fixture replaces subprocess.run only, so check_call runs the real git.
+        subprocess.check_call(["git", "init", "-q", str(repo)])
+        subprocess.check_call(["git", "-C", str(repo), "remote", "add", "origin",
+                               "https://github.com/acme/widgets.git"])
+        db = Database(str(tmp_path / "jacked.db"))
+        db.record_session_account("sess-1", account_id=1, repo_path=str(repo))
+        db.record_session_account("sess-2", account_id=1)  # a session with no path
+
+        written = asyncio.run(refresh.refresh_pass(SimpleNamespace(state=SimpleNamespace(db=db))))
+
+        assert written == 1
+        assert issue_queue.cache_path(issue_queue.repo_slug(repo)).is_file()
+
     def test_a_project_idle_past_the_cache_lifetime_gets_no_github_call(self, home, tmp_path, fakes):
         """The hook drops a cache 24 h old, so a project idle longer than that
         is not refreshed: its GraphQL call would spend the user's API budget on
@@ -1423,7 +1460,7 @@ class TestRefreshPass:
         assert fakes.run.calls == []
         levels = [r.levelno for r in caplog.records if "gh not found" in r.getMessage()]
         assert levels == [logging.WARNING, logging.DEBUG]
-        assert not (home / ".claude" / "jacked" / "issue-queue" / "last-pass.json").exists()
+        assert _beat_now() == {"failing": True}
 
     def test_a_pass_with_no_active_project_still_tells_the_hook_that_it_ran(
         self, home, tmp_path, fakes
@@ -1446,34 +1483,92 @@ class TestRefreshPass:
         assert abs(datetime.now(timezone.utc) - stamp) < timedelta(minutes=1)
         assert issue_queue.emit_issue_queue(str(repo)) == ""
 
-    def test_a_pass_where_gh_answers_for_no_repo_leaves_no_heartbeat(self, home, tmp_path, fakes):
-        """gh is installed but signed out: every call fails. The pass must not
-        say that the refresher works, so the stale line of the hook stays."""
+    @pytest.mark.parametrize("break_it", [
+        lambda fakes: setattr(fakes.run, "gh", (1, "", "gh: not logged in")),
+        lambda fakes: setattr(fakes.run, "gh", PermissionError("denied")),
+        lambda fakes: fakes.found.pop("git"),
+        lambda fakes: setattr(fakes.run, "remote", subprocess.TimeoutExpired(["git"], refresh.CALL_TIMEOUT_S)),
+        lambda fakes: setattr(fakes.run, "remote", 128),
+    ], ids=["gh-exits-1", "gh-does-not-start", "git-not-found", "git-times-out", "git-exits-128"])
+    def test_a_pass_that_only_failed_keeps_the_time_of_the_last_healthy_pass(
+        self, home, tmp_path, fakes, break_it
+    ):
+        """The hook counts its 24 hours from the last healthy pass, so a
+        refresher that cannot work shows, whatever part of it is broken."""
         repo = _repo(tmp_path)
-        _seed(repo, _items(2), refreshed_at=datetime.now(timezone.utc) - timedelta(days=9))
-        fakes.run.gh = (1, "", "gh: not logged in")
+        healthy = datetime.now(timezone.utc) - timedelta(hours=1)
+        beat = _beat(home, _passed_at(healthy))
+        break_it(fakes)
         app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(repo)])))
 
         assert asyncio.run(refresh.refresh_pass(app)) == 0
 
-        assert not issue_queue.heartbeat_path().exists()
-        assert "was not refreshed since" in issue_queue.emit_issue_queue(str(repo))
+        assert not issue_queue.cache_path(issue_queue.repo_slug(repo)).exists()
+        assert _beat_now() == {"passed_at": healthy.isoformat(), "failing": True}
+        assert refresher_alive(beat, healthy + timedelta(hours=23))
+        assert not refresher_alive(beat, healthy + timedelta(hours=24))
 
-    def test_a_pass_that_never_needed_gh_still_writes_the_heartbeat(self, home, tmp_path, fakes):
-        """The only active project is not on GitHub: gh was never asked, so
-        nothing says that the refresher is broken."""
-        fakes.run.remote = "https://gitlab.com/acme/widgets.git\n"
+    def test_only_a_written_cache_ends_a_failure(self, home, tmp_path, fakes):
+        """A pass with nothing to refresh proves nothing about a broken gh."""
+        repo = _repo(tmp_path)
+        healthy = datetime.now(timezone.utc) - timedelta(hours=1)
+        _beat(home, _passed_at(healthy))
+        app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(repo)])))
+        idle = SimpleNamespace(state=SimpleNamespace(db=FakeDb([])))
+        works, fakes.run.gh = fakes.run.gh, (1, "", "gh: not logged in")
+
+        assert asyncio.run(refresh.refresh_pass(app)) == 0
+        assert asyncio.run(refresh.refresh_pass(idle)) == 0
+        assert _beat_now() == {"passed_at": healthy.isoformat(), "failing": True}
+
+        fakes.run.gh = works
+        assert asyncio.run(refresh.refresh_pass(app)) == 1
+        beat = _beat_now()
+        assert list(beat) == ["passed_at"]
+        assert datetime.fromisoformat(beat["passed_at"]) > healthy
+
+    @pytest.mark.parametrize(("remote", "gh_calls"), [
+        ("https://gitlab.com/acme/widgets.git\n", 0),
+        ("https://github.com/acme/widgets.git\n", 1),
+    ], ids=["not-on-github", "gh-cannot-see-the-repository"])
+    def test_a_pass_that_never_needed_gh_still_writes_the_heartbeat(
+        self, home, tmp_path, fakes, caplog, remote, gh_calls
+    ):
+        """The only active project is not on GitHub, or gh answers that it
+        cannot see it (renamed, deleted, another account). Nothing says that
+        the refresher is broken, so there is no WARNING, and no log line holds
+        the text of gh."""
+        fakes.run.remote = remote
+        fakes.run.gh = (1, json.dumps({"data": {"repository": None}}),
+                        "gh: Could not resolve to a Repository with the name 'acme/widgets'.\n")
         app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(_repo(tmp_path))])))
+        caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
 
         assert asyncio.run(refresh.refresh_pass(app)) == 0
 
-        assert fakes.run.gh_calls() == []
+        assert len(fakes.run.gh_calls()) == gh_calls
         assert issue_queue.heartbeat_path().exists()
+        logged = [(r.levelno, "acme" in r.getMessage()) for r in caplog.records if r.name == REFRESH_LOGGER]
+        assert logged == [(logging.DEBUG, False)]
+
+    def test_a_failure_after_a_recovery_warns_again(self, home, tmp_path, fakes, caplog):
+        """The service log shows INFO and up: without this, only the first
+        outage of a service run with weeks of uptime shows in it."""
+        app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(_repo(tmp_path))])))
+        works, broken = fakes.run.gh, (1, "", "")
+        caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
+
+        for answer in (broken, works, broken):
+            fakes.run.gh = answer
+            asyncio.run(refresh.refresh_pass(app))
+
+        levels = [r.levelno for r in caplog.records if "gh exited 1" in r.getMessage()]
+        assert levels == [logging.WARNING, logging.WARNING]
 
     def test_a_failed_heartbeat_write_warns_once_and_never_fails_the_pass(
         self, home, tmp_path, fakes, monkeypatch, caplog
     ):
-        real, modes = refresh.atomic_write_text, []
+        real, modes = health.atomic_write_text, []
 
         def _refuse_the_heartbeat(path, text, **kwargs):
             if Path(path).name == "last-pass.json":
@@ -1481,7 +1576,7 @@ class TestRefreshPass:
                 raise PermissionError("denied")
             return real(path, text, **kwargs)
 
-        monkeypatch.setattr(refresh, "atomic_write_text", _refuse_the_heartbeat)
+        monkeypatch.setattr(health, "atomic_write_text", _refuse_the_heartbeat)
         app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(_repo(tmp_path))])))
         caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
 

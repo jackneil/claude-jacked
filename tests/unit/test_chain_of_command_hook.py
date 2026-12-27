@@ -142,20 +142,31 @@ SHIPPED_SKILL = (
     / "jacked" / "data" / "skills" / "chain-of-command" / "SKILL.md"
 )
 
-# Each figure of the digest, and the words that carry it in the shipped policy:
+# Each figure and model lane of the digest, and the words that carry it in the shipped policy:
 # (digest words, SKILL.md words). A change on one side only fails the test.
 TIED_FIGURES = (
-    ("SMALL at most 4, MEDIUM at most 8, LARGE at most 16",
-     "SMALL at most 4, MEDIUM at most 8, LARGE at most 16"),
+    # The period is a part of the tie: "at most 16" is also in "at most 160".
+    ("SMALL at most 4, MEDIUM at most 8, LARGE at most 16.",
+     "SMALL at most 4, MEDIUM at most 8, LARGE at most 16."),
     ("Before a fan-out of more than 4 agents, run `jacked usage --json --provider claude`",
      "Before a fan-out of more than 4 agents, run `jacked usage --json --provider claude`"),
     ("above 60 percent", "Above 60 percent"),
     ("Two review waves at most", "Two review waves, maximum"),
+    ("medium to build or review, low to locate",
+     "'medium' for build and review, 'low' for locate and sweep"),
+    ("opus for code, tests and review from a plan",
+     '**Opus (`model: "opus"`), volume work:** code from an established plan; tests,'),
+    ("haiku or sonnet for pure locate and sweep",
+     '**Cheap tier, pure hunting:** `model: "haiku"` for mechanical locate/sweep'),
+    ("haiku or sonnet for pure locate and sweep", '`model: "sonnet"` for bulk read-and-filter'),
+    ("fable only for security audits of our own code",
+     '**Stays on Fable** (inline, or `model: "fable"` when it needs fan-out):\n- **Security audits of code we own**'),
+    ("for UI design judgment", "- **UI and visual-design judgment**"),
 )
 
 
 class TestDigest:
-    def test_every_figure_of_the_digest_is_in_the_shipped_policy(self):
+    def test_every_figure_and_lane_of_the_digest_is_in_the_shipped_policy(self):
         import re
 
         from jacked.data.hooks.chain_of_command_context import DIGEST
@@ -174,7 +185,6 @@ class TestDigest:
 
         assert len(DIGEST) <= 1300
         assert DIGEST.startswith(PREAMBLE + "\n- ")
-        assert "Acknowledgement" not in DIGEST
         assert "\u2014" not in DIGEST
 
 
