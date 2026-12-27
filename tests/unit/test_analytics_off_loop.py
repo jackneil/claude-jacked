@@ -152,6 +152,7 @@ def test_live_monitor_detection_failure_warns_once_then_rate_limits(monkeypatch,
         raise RuntimeError("database disk image is malformed")
 
     monkeypatch.setattr(analytics_anomalies, "detect_anomalies", boom)
+    monkeypatch.setattr(analytics_anomalies, "auto_resolve_flags", lambda db: None)
     real_sleep = asyncio.sleep
 
     async def fast_sleep(_seconds, *args, **kwargs):

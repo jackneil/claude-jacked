@@ -84,15 +84,17 @@ def _rollup_pending_days(db) -> None:
 # ---------------------------------------------------------------------------
 
 # Serializes anomaly passes. ``detect_anomalies`` reads "is a flag already
-# active" and then inserts, and the flags table has no unique constraint. The
-# initial scan's full pass and a live pass run in different worker threads,
-# so without this lock both can insert the same flag. The lock blocks only
-# the other worker thread, never the event loop.
+# active" and then raises it. The initial scan's full pass and a live pass run
+# in different worker threads, so without this lock both can raise and
+# broadcast the same flag. The lock blocks only the other worker thread, never
+# the event loop.
 _ANOMALY_PASS_LOCK = threading.Lock()
 
 
 def _run_anomaly_pass(db, session_ids: list[str] | None = None) -> list[dict]:
-    """Detect anomalies, then auto-resolve stale flags. Return the new flags.
+    """Resolve stale flags, then detect anomalies. Return the new flags.
+
+    The resolve step comes first, so a pass never closes a flag that it raised.
 
     This function does blocking SQLite work on the analytics DB. Call it
     through ``asyncio.to_thread`` only, never on the event loop.
@@ -102,9 +104,8 @@ def _run_anomaly_pass(db, session_ids: list[str] | None = None) -> list[dict]:
     from jacked.web.analytics_anomalies import auto_resolve_flags, detect_anomalies
 
     with _ANOMALY_PASS_LOCK:
-        flags = detect_anomalies(db, session_ids=session_ids)
         auto_resolve_flags(db)
-    return flags
+        return detect_anomalies(db, session_ids=session_ids)
 
 
 def _stat_sizes(paths: list[Path]) -> list[tuple[Path, int]]:

@@ -3,7 +3,6 @@
 V1 detectors:
 - cache_drop: session cache hit ratio much lower than 7-day average
 - cost_outlier: session cost much higher than 7-day per-session average
-- subagent_explosion: too many subagent messages in a session
 """
 
 import logging
@@ -28,8 +27,7 @@ COST_OUTLIER_CRITICAL_MULT = 6.0     # > 6x average
 COST_OUTLIER_MIN_MESSAGES = 5        # skip sessions with < 5 messages
 COST_OUTLIER_MIN_DURATION_MIN = 5    # skip sessions < 5 minutes
 
-SUBAGENT_WARNING_THRESHOLD = 20      # > 20 subagent messages
-SUBAGENT_CRITICAL_THRESHOLD = 50     # > 50 subagent messages
+SESSION_LIVE_FOR = timedelta(hours=1)  # a quiet session holds a flag this long
 
 
 # ---------------------------------------------------------------------------
@@ -56,6 +54,25 @@ def _has_active_flag(db: AnalyticsDB, session_id: str, flag_type: str) -> bool:
         if f["session_id"] == session_id and f["flag_type"] == flag_type:
             return True
     return False
+
+
+def live_session_ids(db: AnalyticsDB) -> set[str]:
+    """The sessions with a message in the last hour.
+
+    An open flag belongs to one of these. ``detect_anomalies`` raises flags
+    for them only, and ``auto_resolve_flags`` resolves the flags of all other
+    sessions. Both sides must use this one rule: when the detectors had no
+    such rule, each service start raised a flag for each finished session in
+    the history and resolved it in the same pass (#420).
+    """
+    cutoff = (datetime.now(timezone.utc) - SESSION_LIVE_FOR).isoformat()
+    with db._reader() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT session_id FROM messages INDEXED BY idx_messages_ts "
+            "WHERE timestamp >= ?",
+            (cutoff,),
+        ).fetchall()
+    return {r["session_id"] for r in rows}
 
 
 def _7day_cutoff_iso() -> str:
@@ -265,82 +282,36 @@ def _detect_cost_outlier(db: AnalyticsDB, session_ids: list[str] | None = None) 
 
 
 # ---------------------------------------------------------------------------
-# subagent_explosion detector
-# ---------------------------------------------------------------------------
-
-def _detect_subagent_explosion(db: AnalyticsDB, session_ids: list[str] | None = None) -> list[dict]:
-    """Detect sessions with excessive subagent usage.
-
-    Warning: > 20 subagent messages. Critical: > 50.
-    """
-    if _is_snoozed(db, "subagent_explosion"):
-        return []
-
-    flags = []
-
-    # Get candidate sessions with subagent counts
-    where_clause = ""
-    params: list = []
-    if session_ids:
-        placeholders = ",".join("?" for _ in session_ids)
-        where_clause = f"WHERE session_id IN ({placeholders})"
-        params = list(session_ids)
-
-    with db._reader() as conn:
-        sessions = conn.execute(
-            f"SELECT session_id, project_hash, "
-            f"  SUM(CASE WHEN is_subagent = 1 THEN 1 ELSE 0 END) AS subagent_count "
-            f"FROM messages {where_clause} "
-            f"GROUP BY session_id",
-            params,
-        ).fetchall()
-
-    for s in sessions:
-        sid = s["session_id"]
-        count = s["subagent_count"]
-
-        if count <= SUBAGENT_WARNING_THRESHOLD:
-            continue
-
-        if _has_active_flag(db, sid, "subagent_explosion"):
-            continue
-
-        severity = "critical" if count > SUBAGENT_CRITICAL_THRESHOLD else "warning"
-
-        flags.append({
-            "flag_type": "subagent_explosion",
-            "severity": severity,
-            "session_id": sid,
-            "project_hash": s["project_hash"],
-            "message": f"{count} subagent messages in session",
-        })
-
-    return flags
-
-
-# ---------------------------------------------------------------------------
 # Orchestrator
 # ---------------------------------------------------------------------------
 
 def detect_anomalies(db: AnalyticsDB, session_ids: list[str] | None = None) -> list[dict]:
-    """Run all v1 detectors. Returns list of newly inserted flag dicts."""
+    """Run all v1 detectors on live sessions. Return the flags raised.
+
+    *session_ids* limits the pass to these sessions. A session that is not
+    live gets no flag (see ``live_session_ids``).
+    """
+    live = live_session_ids(db)
+    candidate_ids = sorted(live if session_ids is None else live.intersection(session_ids))
+    if not candidate_ids:
+        return []
+
     detectors = [
         _detect_cache_drop,
         _detect_cost_outlier,
-        _detect_subagent_explosion,
     ]
 
     new_flags = []
     for detector in detectors:
         try:
-            candidates = detector(db, session_ids)
+            candidates = detector(db, candidate_ids)
         except Exception:
             logger.exception("Anomaly detector %s failed", detector.__name__)
             continue
 
         for flag in candidates:
             try:
-                db.insert_flag(
+                db.upsert_flag(
                     flag_type=flag["flag_type"],
                     severity=flag["severity"],
                     session_id=flag["session_id"],
@@ -349,7 +320,7 @@ def detect_anomalies(db: AnalyticsDB, session_ids: list[str] | None = None) -> l
                 )
                 new_flags.append(flag)
             except Exception:
-                logger.exception("Failed to insert flag %s", flag)
+                logger.exception("Failed to store flag %s", flag)
 
     return new_flags
 
@@ -359,26 +330,11 @@ def detect_anomalies(db: AnalyticsDB, session_ids: list[str] | None = None) -> l
 # ---------------------------------------------------------------------------
 
 def auto_resolve_flags(db: AnalyticsDB) -> None:
-    """Auto-resolve flags for completed sessions (no new messages in 1 hour)."""
-    one_hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
-
-    active = db.get_active_flags()
+    """Resolve the flags of the sessions that are not live any more."""
+    active = [flag for flag in db.get_active_flags() if flag["session_id"]]
+    if not active:
+        return
+    live = live_session_ids(db)
     for flag in active:
-        sid = flag.get("session_id")
-        if not sid:
-            continue
-
-        # Check if the session has any message newer than 1 hour ago
-        with db._reader() as conn:
-            row = conn.execute(
-                "SELECT MAX(timestamp) AS last_ts FROM messages WHERE session_id = ?",
-                (sid,),
-            ).fetchone()
-
-        if row is None or row["last_ts"] is None:
-            # No messages at all -- resolve
-            db.resolve_flag(flag["id"])
-            continue
-
-        if row["last_ts"] < one_hour_ago:
+        if flag["session_id"] not in live:
             db.resolve_flag(flag["id"])

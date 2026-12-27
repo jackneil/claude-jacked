@@ -1,7 +1,7 @@
 """Unit tests for jacked.web.analytics_anomalies — anomaly detectors.
 
-Covers: cache_drop, cost_outlier, subagent_explosion detectors,
-detect_anomalies orchestrator, and auto_resolve_flags.
+Covers: cache_drop and cost_outlier detectors, detect_anomalies orchestrator,
+auto_resolve_flags, and the two together in one pass.
 """
 
 from datetime import datetime, timedelta, timezone
@@ -13,8 +13,8 @@ from jacked.web.analytics_anomalies import (
     auto_resolve_flags,
     _detect_cache_drop,
     _detect_cost_outlier,
-    _detect_subagent_explosion,
 )
+from jacked.web.analytics_monitor import _run_anomaly_pass
 
 
 # ---------------------------------------------------------------------------
@@ -30,14 +30,15 @@ def _ts(hours_ago=0, days_ago=0):
     return dt.isoformat()
 
 
-def _insert_session(db, session_id, project_hash, messages):
+def _insert_session(db, session_id, project_hash, messages, started_ago=timedelta(hours=2)):
     """Helper: insert a batch of messages for a session.
 
     Timestamps are relative to now (1 minute apart, starting 2 hours ago)
     so they stay inside the detectors' 7-day rolling window and sessions
-    with 6+ messages clear the 5-minute duration gate.
+    with 6+ messages clear the 5-minute duration gate. A session of the
+    default start is finished; pass a shorter *started_ago* for a live one.
     """
-    base = datetime.now(timezone.utc) - timedelta(hours=2)
+    base = datetime.now(timezone.utc) - started_ago
     db.insert_messages([{
         "id": f"{session_id}_{i}",
         "session_id": session_id,
@@ -279,72 +280,20 @@ class TestCostOutlierDetector:
 
 
 # ---------------------------------------------------------------------------
-# subagent_explosion detector
-# ---------------------------------------------------------------------------
-
-class TestSubagentExplosionDetector:
-    def test_detects_many_subagent_messages(self):
-        """25 subagent messages should trigger warning."""
-        db = _make_db()
-        msgs = []
-        for i in range(30):
-            msgs.append({
-                "is_subagent": True if i < 25 else False,
-                "cost": 0.05,
-            })
-        _insert_session(db, "subagent_heavy", "proj1", msgs)
-
-        flags = _detect_subagent_explosion(db, ["subagent_heavy"])
-        assert len(flags) == 1
-        assert flags[0]["flag_type"] == "subagent_explosion"
-        assert flags[0]["severity"] == "warning"
-        db.close()
-
-    def test_critical_severity_for_extreme_subagent(self):
-        """55 subagent messages should be critical."""
-        db = _make_db()
-        msgs = []
-        for i in range(60):
-            msgs.append({
-                "is_subagent": True if i < 55 else False,
-                "cost": 0.05,
-            })
-        _insert_session(db, "subagent_extreme", "proj1", msgs)
-
-        flags = _detect_subagent_explosion(db, ["subagent_extreme"])
-        assert len(flags) == 1
-        assert flags[0]["severity"] == "critical"
-        db.close()
-
-    def test_no_flag_for_few_subagents(self):
-        """10 subagent messages should not trigger."""
-        db = _make_db()
-        msgs = []
-        for i in range(15):
-            msgs.append({
-                "is_subagent": True if i < 10 else False,
-                "cost": 0.05,
-            })
-        _insert_session(db, "modest_subagent", "proj1", msgs)
-
-        flags = _detect_subagent_explosion(db, ["modest_subagent"])
-        assert len(flags) == 0
-        db.close()
-
-
-# ---------------------------------------------------------------------------
 # detect_anomalies orchestrator
 # ---------------------------------------------------------------------------
+
+def _insert_expensive_session(db, session_id, started_ago):
+    """A session that costs more than 6x the average of the normal sessions."""
+    _insert_session(db, session_id, "proj1", [{"cost": 5.00} for _ in range(10)], started_ago)
+
 
 class TestDetectAnomalies:
     def test_orchestrator_inserts_flags(self):
         """detect_anomalies should insert flags into the DB and return them."""
         db = _make_db()
         _seed_normal_sessions(db, count=5)
-
-        # Add a session that trips subagent_explosion
-        msgs = [{"is_subagent": True, "cost": 0.05} for _ in range(25)]
-        _insert_session(db, "boom", "proj1", msgs)
+        _insert_expensive_session(db, "boom", timedelta(minutes=30))
 
         new_flags = detect_anomalies(db, session_ids=["boom"])
         assert len(new_flags) >= 1
@@ -358,9 +307,7 @@ class TestDetectAnomalies:
         """Flags should not be duplicated for the same session+type."""
         db = _make_db()
         _seed_normal_sessions(db, count=5)
-
-        msgs = [{"is_subagent": True, "cost": 0.05} for _ in range(25)]
-        _insert_session(db, "boom", "proj1", msgs)
+        _insert_expensive_session(db, "boom", timedelta(minutes=30))
 
         # First run
         detect_anomalies(db, session_ids=["boom"])
@@ -370,26 +317,40 @@ class TestDetectAnomalies:
 
         # Only one set of flags in DB
         active = db.get_active_flags()
-        subagent_flags = [f for f in active if f["session_id"] == "boom"
-                          and f["flag_type"] == "subagent_explosion"]
-        assert len(subagent_flags) == 1
+        cost_flags = [f for f in active if f["session_id"] == "boom"
+                      and f["flag_type"] == "cost_outlier"]
+        assert len(cost_flags) == 1
         db.close()
 
     def test_orchestrator_respects_snooze(self):
         """Snoozed flag types should not fire."""
         db = _make_db()
         _seed_normal_sessions(db, count=5)
+        _insert_expensive_session(db, "boom", timedelta(minutes=30))
 
-        msgs = [{"is_subagent": True, "cost": 0.05} for _ in range(25)]
-        _insert_session(db, "boom", "proj1", msgs)
-
-        # Snooze subagent_explosion until far future
+        # Snooze cost_outlier until far future
         future = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
-        db.set_setting("snooze_subagent_explosion_until", future)
+        db.set_setting("snooze_cost_outlier_until", future)
 
         flags = detect_anomalies(db, session_ids=["boom"])
-        subagent_flags = [f for f in flags if f["flag_type"] == "subagent_explosion"]
-        assert len(subagent_flags) == 0
+        cost_flags = [f for f in flags if f["flag_type"] == "cost_outlier"]
+        assert len(cost_flags) == 0
+        db.close()
+
+    def test_a_full_pass_writes_no_flag_for_a_finished_session(self):
+        """Each service start wrote one row for each finished session over a
+        threshold, and the resolve step of the same pass closed it (#420)."""
+        db = _make_db()
+        _seed_normal_sessions(db, count=5)
+        _insert_expensive_session(db, "finished", timedelta(hours=30))
+        _insert_expensive_session(db, "live", timedelta(minutes=30))
+
+        raised = _run_anomaly_pass(db)
+
+        with db._reader() as conn:
+            rows = conn.execute("SELECT session_id, resolved_at FROM flags").fetchall()
+        assert [f["session_id"] for f in raised] == ["live"]
+        assert [tuple(r) for r in rows] == [("live", None)]
         db.close()
 
 
@@ -416,8 +377,8 @@ class TestAutoResolveFlags:
             "estimated_cost_usd": 0.05,
             "is_subagent": 0,
         }])
-        db.insert_flag("subagent_explosion", "warning", "stale_session", "proj1",
-                        "Too many subagents")
+        db.upsert_flag("cost_outlier", "warning", "stale_session", "proj1",
+                        "Session cost is 4x the average")
 
         auto_resolve_flags(db)
 
@@ -443,8 +404,8 @@ class TestAutoResolveFlags:
             "estimated_cost_usd": 0.05,
             "is_subagent": 0,
         }])
-        db.insert_flag("subagent_explosion", "warning", "active_session", "proj1",
-                        "Too many subagents")
+        db.upsert_flag("cost_outlier", "warning", "active_session", "proj1",
+                        "Session cost is 4x the average")
 
         auto_resolve_flags(db)
 

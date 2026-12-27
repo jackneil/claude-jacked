@@ -225,7 +225,7 @@ class TestSessionList:
             _msg("m1", session_id="s1"),
             _msg("m2", session_id="s2"),
         ])
-        db.insert_flag("cost_spike", "warning", "s1", "p1", "High cost")
+        db.upsert_flag("cost_spike", "warning", "s1", "p1", "High cost")
         result = db.get_session_list(days=1, flagged_only=True)
         assert len(result) == 1
         assert result[0]["session_id"] == "s1"
@@ -235,8 +235,8 @@ class TestSessionList:
         """Joining flags row-by-row counted every message once per open flag."""
         db = _make_db()
         db.insert_messages([_msg("m1", session_id="s1", estimated_cost_usd=1.0)])
-        db.insert_flag("cost_spike", "warning", "s1", "p1", "one")
-        db.insert_flag("subagent_explosion", "critical", "s1", "p1", "two")
+        db.upsert_flag("cost_spike", "warning", "s1", "p1", "one")
+        db.upsert_flag("cache_drop", "critical", "s1", "p1", "two")
         flagged = db.get_session_list(days=1, flagged_only=True)[0]
         assert flagged["total_cost"] == pytest.approx(1.0)
         assert flagged["message_count"] == 1
@@ -381,7 +381,7 @@ class TestScanState:
 class TestFlags:
     def test_insert_and_query_active(self):
         db = _make_db()
-        fid = db.insert_flag("cost_spike", "warning", "s1", "p1", "Cost exceeded threshold")
+        fid = db.upsert_flag("cost_spike", "warning", "s1", "p1", "Cost exceeded threshold")
         assert isinstance(fid, int)
         assert fid > 0
         flags = db.get_active_flags()
@@ -394,7 +394,7 @@ class TestFlags:
 
     def test_insert_with_detail(self):
         db = _make_db()
-        db.insert_flag("anomaly", "critical", "s1", "p1", "Unusual pattern",
+        db.upsert_flag("anomaly", "critical", "s1", "p1", "Unusual pattern",
                        detail="Details here")
         flags = db.get_active_flags()
         assert flags[0]["detail"] == "Details here"
@@ -402,7 +402,7 @@ class TestFlags:
 
     def test_resolve_flag(self):
         db = _make_db()
-        fid = db.insert_flag("test", "info", "s1", "p1", "msg")
+        fid = db.upsert_flag("test", "info", "s1", "p1", "msg")
         db.resolve_flag(fid)
         flags = db.get_active_flags()
         assert len(flags) == 0
@@ -410,13 +410,52 @@ class TestFlags:
 
     def test_resolve_flags_for_session(self):
         db = _make_db()
-        db.insert_flag("a", "info", "s1", "p1", "msg1")
-        db.insert_flag("b", "warning", "s1", "p1", "msg2")
-        db.insert_flag("c", "info", "s2", "p1", "msg3")
+        db.upsert_flag("a", "info", "s1", "p1", "msg1")
+        db.upsert_flag("b", "warning", "s1", "p1", "msg2")
+        db.upsert_flag("c", "info", "s2", "p1", "msg3")
         db.resolve_flags_for_session("s1")
         flags = db.get_active_flags()
         assert len(flags) == 1
         assert flags[0]["session_id"] == "s2"
+        db.close()
+
+    def test_upsert_reopens_the_newest_row_and_leaves_the_older_ones(self):
+        """The history holds many rows for one session and type. A write that
+        inserts again, or that reopens all of them, fills the dashboard."""
+        db = _make_db()
+        with db._writer() as conn:
+            conn.executemany(
+                "INSERT INTO flags (id, created_at, flag_type, severity, session_id, message, resolved_at) "
+                "VALUES (?, ?, ?, 'warning', ?, 'old', ?)",
+                [
+                    (1, _ts(days_ago=9), "cost_outlier", "s1", _ts(days_ago=9)),
+                    (2, _ts(days_ago=8), "cost_outlier", "s1", _ts(days_ago=8)),
+                    (3, _ts(days_ago=7), "cache_drop", "s1", _ts(days_ago=7)),
+                    (4, _ts(days_ago=6), "cost_outlier", "s2", _ts(days_ago=6)),
+                ],
+            )
+
+        assert db.upsert_flag("cost_outlier", "critical", "s1", "p1", "new") == 2
+
+        active = db.get_active_flags()
+        assert [(f["id"], f["severity"], f["message"]) for f in active] == [(2, "critical", "new")]
+        assert active[0]["created_at"] > _ts(hours_ago=1)
+        with db._reader() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM flags").fetchone()[0] == 4
+        db.close()
+
+    def test_an_open_flag_of_a_retired_type_is_resolved_at_open(self, tmp_path):
+        """An alert that an older version left open must not outlive the upgrade."""
+        path = str(tmp_path / "analytics.db")
+        old = AnalyticsDB(path)
+        old.upsert_flag("subagent_explosion", "critical", "s1", "p1", "60 subagent messages")
+        old.upsert_flag("cost_outlier", "warning", "s1", "p1", "4x")
+        old.close()
+
+        db = AnalyticsDB(path)
+        assert [f["flag_type"] for f in db.get_active_flags()] == ["cost_outlier"]
+        with db._reader() as conn:
+            assert conn.execute("SELECT COUNT(*) FROM flags").fetchone()[0] == 2
         db.close()
 
     def test_resolve_nonexistent_flag(self):

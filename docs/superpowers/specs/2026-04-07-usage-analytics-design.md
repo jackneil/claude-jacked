@@ -11,7 +11,7 @@ Claude Code users have no visibility into what's consuming their usage quota. Se
 ## Goals
 
 1. **Parse Claude Code's local JSONL conversation files** into a queryable format
-2. **Detect anomalies** — cache health drops, cost outlier sessions, subagent explosion, context bloat, resume spikes, inactive burn
+2. **Detect anomalies** — cache health drops, cost outlier sessions, context bloat, resume spikes, inactive burn
 3. **Live monitoring** — watch active sessions and push updates via WebSocket
 4. **Trend visibility** — daily/weekly/monthly token consumption and cost trends
 5. **Cross-platform** — macOS, Linux, Windows with identical behavior
@@ -118,7 +118,7 @@ CREATE TABLE daily_summaries (
 CREATE TABLE flags (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,
-    flag_type TEXT NOT NULL,           -- cache_drop, cost_outlier, subagent_explosion,
+    flag_type TEXT NOT NULL,           -- cache_drop, cost_outlier,
                                       -- context_bloat, resume_spike, inactive_burn
     severity TEXT NOT NULL,            -- warning, critical
     session_id TEXT,
@@ -151,13 +151,12 @@ CREATE TABLE analytics_settings (
 
 ### 3. Anomaly Detection
 
-**V1: Three flag types** (most impactful, lowest false-positive risk). Additional types added in follow-up after user feedback.
+**V1: Two flag types** (most impactful, lowest false-positive risk). Additional types added in follow-up after user feedback.
 
 | Flag Type | Detection | Warning Threshold | Critical Threshold |
 |-----------|-----------|-------------------|-------------------|
 | `cache_drop` | Session cache hit ratio vs 7-day session average. **Excludes first 5 messages** of each session (cache warmup). Only fires for sessions with 10+ messages. | < 70% (when avg is 90%+) | < 30% |
 | `cost_outlier` | Session estimated cost vs 7-day per-session average. Only fires for sessions with 5+ messages and 5+ minutes duration (avoids flagging quick tests). | > 3× average | > 6× average |
-| `subagent_explosion` | Count of subagent messages (is_subagent=1) per session | > 20 subagent messages | > 50 subagent messages |
 
 **Deferred to v2** (need user feedback on false-positive rates first):
 - `context_bloat` — input tokens growth detection
@@ -167,13 +166,12 @@ CREATE TABLE analytics_settings (
 **Flag descriptions are actionable and specific:**
 - "billing-api session 4a2f: 312K output in 22 min — 3.2× your average"
 - "claude-jacked session 8b1c: cache hit rate dropped to 17% (your average is 94%) — possible cache bug"
-- "web-app session 3f9a: 42 subagent calls — each duplicates full context"
 - "Session e2d1: context growing 180% across messages — consider /compact"
 - "Session 7c3b: resume cost spike — 480K cache_create tokens, 0 cache_read"
 
 **No model routing recommendations.** Flags focus exclusively on anomalies the user didn't choose.
 
-**Auto-resolution:** Flags for completed sessions auto-resolve 1 hour after the last message in that session. Active session flags are re-evaluated each scan cycle — if the condition has cleared (e.g., cache recovered), `resolved_at` is set. Resolved flags drop off the active list but remain in DB for history.
+**Auto-resolution:** Flags for completed sessions auto-resolve 1 hour after the last message in that session. The detectors use the same rule: a session with no message in the last hour gets no flag. One row serves each session and flag type: a flag that comes back reopens its newest row. Active session flags are re-evaluated each scan cycle — if the condition has cleared (e.g., cache recovered), `resolved_at` is set. Resolved flags drop off the active list but remain in DB for history.
 
 **Dismiss/snooze:** Users can dismiss individual flags (sets `resolved_at`) or snooze a flag type for 24 hours (stored in `analytics_settings` as `snooze_{flag_type}_until`). Snoozed types are excluded from detection.
 
