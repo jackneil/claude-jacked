@@ -690,7 +690,7 @@ A pack that is already on your machine stays on after an upgrade. If you remove 
 
 Packs can also be toggled from the dashboard (Settings > Features > Skill Packs). Skills install for Codex too when it is present. Removal is source-checked against the skills CLI lockfile, so a same-named skill you installed yourself from another repo is never touched, and a skill directory you already own is never overwritten. Enabling a pack pulls third-party content from that repo's main branch, and each later install or upgrade refreshes it from there; review the source before you enable it. A disable is durable: a pack you turn off stays off across future installs.
 
-### Skill Listing Budget (keep every skill visible to Claude)
+### Skill Listing Budget (keep the skills you use visible to Claude)
 
 Claude Code sends Claude a list of your skills and commands in each session. Each entry has a name and a description. The list has a character budget: 1% of the context window by default. When the list is larger than the budget, Claude Code keeps all names but removes descriptions, starting with the skills you use least. Claude rarely selects a skill that has no description. Skill packs add many entries, so they can push the list over the budget.
 
@@ -717,7 +717,9 @@ The recommendation changes two keys in `~/.claude/settings.json` and no other ke
 | `skillListingMaxDescChars` | 1536 | The maximum number of characters for each description. |
 | `skillListingBudgetFraction` | 0.01 | The part of the context window that the list can use. |
 
-jacked first keeps the budget and finds the largest description cap (150 to 1536 characters) that fits. If no cap fits, jacked sets the cap to 250 characters and finds the smallest budget (1.5%, 2%, 2.5% or 3%) that fits. jacked never recommends a budget that is smaller than your current budget. If no change shows more descriptions, jacked does not recommend a change. A new Claude Code session uses the new settings. If `SLASH_COMMAND_TOOL_CHAR_BUDGET` is set, it sets the budget, and the budget setting has no effect.
+The goal is that each skill you have used shows its description. If only skills you have not used show without one, jacked does not recommend a change. To make the list shorter, turn off the skills, packs or plugins you do not use. When Claude Code has no usage data yet, the goal is that all skills show their descriptions.
+
+jacked first keeps the budget and finds the largest description cap (150 to 1536 characters) at which all descriptions fit. If there is none, jacked finds the largest cap that meets the goal at the same budget. If no cap meets the goal, jacked sets the cap to 250 characters and finds the smallest budget (1.5%, 2%, 2.5% or 3%) that meets it. jacked never recommends a budget that is smaller than your current budget. If none of these steps meets the goal, jacked recommends the setting that shows the most descriptions, if it shows more than your current settings. A new Claude Code session uses the new settings. If `SLASH_COMMAND_TOOL_CHAR_BUDGET` is set, it sets the budget, and the budget setting has no effect.
 
 The report also shows skill files whose frontmatter is not strict YAML. Claude Code reads these files, but other tools, for example Codex, can reject them. Put quotes around a value that contains a colon.
 
