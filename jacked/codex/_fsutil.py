@@ -205,7 +205,9 @@ def _copy_tree_with(src: Path, dst: Path, extras: Mapping[str, str], copy=_copy_
             raise ValueError(f"unsafe extra file beside a skill: {name!r}")
     copy(src, dst)
     for name, text in extras.items():
-        if not (dst / name).exists():
+        # Only a FILE of `src` wins, as in `_sha_dir`. A folder with that name
+        # makes this write raise, so the hash and the folder never disagree.
+        if not (dst / name).is_file():
             (dst / name).write_bytes(text.encode("utf-8"))
 
 
