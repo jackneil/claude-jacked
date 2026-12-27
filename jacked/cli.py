@@ -5471,26 +5471,22 @@ def _tray_import_failure_notice() -> str:
     )
 
 
-# Claude Code plugins that some jacked skills can use when they are on. None is
+# Claude Code plugins that a shipped jacked skill uses when present. None is
 # required and jacked installs none of them: each skill that names one says
 # what to do when it is missing (#410). `jacked doctor` lists the ones that
-# are off.
+# settings.json has no entry for; one the user turned off stays unlisted.
 _OPTIONAL_PLUGINS = {
     "superpowers@claude-plugins-official": (
         "brainstorm and plan skills that /jack-it-up uses when present; "
-        "its start hook adds about 4 KB to every session"
+        "its hook adds about 4 KB at every session start and compaction"
     ),
     "playwright@claude-plugins-official": "a second browser for /qa and /ux",
-    "commit-commands@claude-plugins-official": "/commit, /commit-push-pr",
-    "code-review@claude-plugins-official": "/code-review multi-agent PR review",
-    "frontend-design@claude-plugins-official": "UI/UX design quality in code review",
-    "code-simplifier@claude-plugins-official": "code simplification agent",
-    "claude-md-management@claude-plugins-official": "CLAUDE.md audit and improvement",
+    "frontend-design@claude-plugins-official": "a design reviewer in /dcr on UI changes",
 }
 
 
 def _installed_plugins() -> set[str]:
-    """Set of enabled Claude Code plugin ids from settings.json (empty if none)."""
+    """Plugin ids that settings.json has an entry for, on or off (empty if none)."""
     import json
 
     settings_path = _jacked_home() / ".claude" / "settings.json"
@@ -5513,7 +5509,10 @@ def _recommend_external_tools():
     installed = _installed_plugins()
     missing_plugins = [(p, d) for p, d in _OPTIONAL_PLUGINS.items() if p not in installed]
     if missing_plugins:
-        console.print("\n[bold]Optional Claude Code plugins[/bold] (enable with /plugins):")
+        console.print(
+            "\n[bold]Optional Claude Code plugins[/bold] "
+            "(add one with: claude plugin install NAME@claude-plugins-official):"
+        )
         for plugin, desc in missing_plugins:
             name = plugin.split("@")[0]
             console.print(f"    {name:30s} - {desc}")

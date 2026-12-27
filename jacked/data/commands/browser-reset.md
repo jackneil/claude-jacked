@@ -172,7 +172,7 @@ Chrome DevTools MCP fix:
 
 **If only a limited subset of tools is visible** (e.g. ~9 Chrome DevTools tools instead of the full set), the client is in read-only / plan mode — exit it and the full toolset returns.
 
-**If Playwright MCP is not responding:**
+**If Playwright MCP is not responding** (the Playwright plugin is optional; when it is not installed, skip this block):
 ```
 Playwright MCP fix:
 

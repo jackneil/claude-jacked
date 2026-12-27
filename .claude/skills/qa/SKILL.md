@@ -353,6 +353,6 @@ Remove the screenshot directory after presenting the report:
 rm -rf "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/tmp/qa_screenshots"
 ```
 
-This command is **read-only** — the QA pass detects and reports issues but does NOT fix them. The single exception is Step 8, which writes a regression test only on explicit user approval (an opt-in follow-on, never part of the detection pass). The detailed issue list is returned to the parent caller (Claude Code), which should then build a fix plan from the findings (with `superpowers:writing-plans` when that skill is listed), let the user iterate on it, and execute with `/dcr` verification.
+This command is **read-only** — the QA pass detects and reports issues but does NOT fix them. The single exception is Step 8, which writes a regression test only on explicit user approval (an opt-in follow-on, never part of the detection pass). The detailed issue list is returned to the parent caller (Claude Code), which should then build a fix plan from the findings as HTML, starting from `~/.claude/jacked-templates/plan-template.html` (with `superpowers:writing-plans` when that skill is listed), let the user iterate on it, and execute with `/dcr` verification.
 
 > **Tip:** Run `/jacked-setup qa` to generate a repo-specific config that skips browser detection, bakes in your tech stack, and adds framework-specific QA checks.

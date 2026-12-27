@@ -124,13 +124,13 @@ Output: A clear understanding of what to build and why, plus a written spec (goa
 
 ### Phase 2: Write Plan
 
-**Optional sub-skill:** if `superpowers:writing-plans` is in your skill list, use it with the HTML instruction below. If it is not, write the plan yourself: copy the template, then one task per acceptance criterion, each with the exact files, the test to write first, the command that runs it and the commit message.
+**Optional sub-skill:** if `superpowers:writing-plans` is in your skill list, use it with the HTML instruction below. If it is not, write the plan yourself: copy `~/.claude/jacked-templates/plan-template.html` to `docs/superpowers/plans/{YYYY-MM-DD}-{slug}.html`, then write one or more tasks per acceptance criterion, each with the exact files, the test to write first, the command that runs it and the commit message.
 
 Turn the brainstorm output into a concrete, task-by-task implementation plan with complete code, exact file paths, test commands, and commit messages. No placeholders. No "TBD." Every task traces to an acceptance criterion from the spec.
 
 **Slice vertically, not horizontally.** When the feature spans multiple layers, decompose into thin end-to-end vertical slices (the smallest user-visible behavior working all the way through — UI-first-with-mocks, then wire down) rather than horizontal layer-by-layer steps. Horizontal slicing hides integration mismatches until every layer is built in isolation; vertical slicing surfaces them on slice two.
 
-**Output format: HTML, not Markdown.** When you use `superpowers:writing-plans`, **explicitly instruct the sub-skill in its prompt**:
+**Output format: HTML, not Markdown.** The plan starts from `~/.claude/jacked-templates/plan-template.html` and is saved to `docs/superpowers/plans/{YYYY-MM-DD}-{slug}.html`, whoever writes it. When you use `superpowers:writing-plans`, **explicitly instruct the sub-skill in its prompt**:
 
 > "Write this plan as HTML using the template at `~/.claude/jacked-templates/plan-template.html`. Output `.html`, not `.md`. Save to `docs/superpowers/plans/{YYYY-MM-DD}-{slug}.html`. Do not produce Markdown."
 
@@ -152,11 +152,11 @@ Output: A reviewed, clean plan, traced to the spec.
 
 ### Phase 4: Execute the Plan
 
-**Optional sub-skill:** if `superpowers:subagent-driven-development` is in your skill list, use it. If it is not, do the same thing directly: dispatch one fresh subagent per plan task with that task's text, its acceptance criteria and the files it may touch. When it reports, review its diff against the spec, then for code quality, before you start the next task.
+**Optional sub-skill:** if `superpowers:subagent-driven-development` is in your skill list, use it. If it is not, do the same thing directly: dispatch one fresh subagent per plan task with that task's text, its acceptance criteria and the files it may touch. When it reports, dispatch a spec reviewer, then a code-quality reviewer, on its diff; send failures back to the implementer and re-review; start the next task only when both pass.
 
-Either way: a fresh subagent per task with two-stage review (spec compliance, then code quality). Run the whole plan inline in this session only where subagents are not available.
+Either way: a fresh subagent per task with two-stage review (spec compliance, then code quality). Run the whole plan inline in this session only where subagents are not available; the two reviews still apply to each task. Do not use `superpowers:executing-plans`, even when a plan header names it.
 
-**Model overlay (Fable-class sessions):** the sub-skill's dispatches follow the Model Economics lanes - every implementer subagent and both per-task reviewers spawn with explicit `model: "opus"` (implementation from a reviewed plan and review-against-spec are volume work). Include in each implementer's prompt: "If this task requires a design decision the plan does not cover, STOP and report back - do not invent architecture." The main loop (Fable) makes that call and re-dispatches.
+**Model overlay (Fable-class sessions):** every Phase 4 dispatch follows the Model Economics lanes - every implementer subagent and both per-task reviewers spawn with explicit `model: "opus"` (implementation from a reviewed plan and review-against-spec are volume work). Include in each implementer's prompt: "If this task requires a design decision the plan does not cover, STOP and report back - do not invent architecture." The main loop (Fable) makes that call and re-dispatches.
 
 Implement the plan task by task. Each task follows TDD (test first, implement, verify). Commit after each task.
 

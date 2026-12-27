@@ -3,7 +3,7 @@ uninstall removal.
 
 Every `jacked.packs` function is replaced with an in-memory fake (autospec-ish
 closures that record their calls) so no test touches npx, the network, or a real
-home. The heavy `install` internals (`_run_install`, the required-plugin warning)
+home. The heavy `install` internals (`_run_install`)
 are no-op'd, and the two external side-effect points the full `uninstall` path
 hits (Codex uninstall, Chrome DevTools MCP) are neutralized per-test.
 """
@@ -69,7 +69,6 @@ def env(tmp_path, monkeypatch):
 
     # `install` does a lot of real filesystem/plugin work we don't exercise here.
     monkeypatch.setattr(cli, "_run_install", lambda **k: set())
-    monkeypatch.setattr(cli, "_warn_required_plugins_missing", lambda *a, **k: None)
 
     return SimpleNamespace(home=home, buf=buf, monkeypatch=monkeypatch)
 
