@@ -8,7 +8,7 @@ Condition: a current system reminder contains "Plan mode is active" or "you MUST
 
 - Set `phase = PLANNING` and skip step 1 ENTIRELY (both its phase detection and its diff-based tier classification — the phase and tier are settled here). Classify the RISK TIER from the plan's blast radius instead: an architectural/multi-system plan (or one touching a sensitive area) is LARGE; a narrow single-feature plan is MEDIUM. Announce the tier as usual.
 - Find the plan file path in the system reminder and read it as the review target (`.html`, jacked's preferred format, or legacy `.md`; both are valid). If no path is found, ask: "What plan doc should I review?"
-- **Lens selection**: use Planning Phase Lenses from Config Override if present; otherwise apply the defaults listed in Config Override (Guardrails + Logic & Edge Cases + Maintainability + Simplicity & Reuse). Config Override takes precedence over step 0 defaults.
+- **Lens selection**: use Planning Phase Lenses from Config Override if present; otherwise apply the defaults listed in Config Override (Guardrails + Intent & Requirements + Logic & Edge Cases + Maintainability + Simplicity & Reuse). Config Override takes precedence over step 0 defaults.
 - Reviewers analyze the plan document: architectural soundness, completeness, missing edge cases, over-engineering, logical gaps. Reviewers remain READ-ONLY as always.
 - **Fix phase**: you edit the plan file to incorporate findings; it is the one file editable in plan mode. Do not edit any other files.
 
@@ -32,7 +32,7 @@ If `frontend_review = true` (from step 3b), spawn an **additional dedicated revi
 - On a Fable-class session, pass `model: "fable"` explicitly (visual-design judgment stays on the top model)
 - Prompt MUST start with: "Invoke the frontend-design skill for design context."
 - If the diff also touches motion/animation code (CSS `transition:`/`animation:`/`@keyframes`/animated `transform`, Motion/Framer Motion imports, spring configs, gesture/drag handlers), the prompt MUST additionally say: "Invoke the review-animations skill and judge every animation against its ten non-negotiable standards; pull exact curves/durations from its STANDARDS.md instead of approximating." The emil-design-eng and apple-design skills carry the deeper craft rules. If review-animations is not available, fall back to the focus areas below.
-- Assign a dedicated **Frontend Design & Aesthetics** lens (outside the 11 standard lenses)
+- Assign a dedicated **Frontend Design & Aesthetics** lens (outside the 12 standard lenses)
 - Focus areas: design quality (typography, color, spacing, layout intentionality), visual consistency
   (does new code match or improve the existing aesthetic?), motion/animation (purposeful and performant?),
   accessibility (contrast ratios, focus states, semantic HTML), responsive behavior (breakpoints, touch targets)

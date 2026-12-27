@@ -509,11 +509,11 @@ skills, and the `swarm`, `goal-maker`, `browser-reset`, and `jacked-setup`
 commands (each is wired to Claude Code machinery Codex has no analog for).
 Upgrades prune any previously-shipped copies of these.
 
-Codex does not start the `cleanup` command or the `review-animations`,
+Codex does not start the `cleanup` and `dc` commands or the `review-animations`,
 `test-diet` and `reimagine` skills by itself. Each one sets
 `disable-model-invocation: true`, so the install gives its Codex skill an
 `agents/openai.yaml` with `allow_implicit_invocation: false`. To start one in
-Codex, type `$cleanup`, `$review-animations`, `$test-diet` or `$reimagine`.
+Codex, type `$cleanup`, `$dc`, `$review-animations`, `$test-diet` or `$reimagine`.
 
 Manifest and uninstall: everything above is recorded in
 `~/.codex/jacked-codex-manifest.json` (skills, prompts, agents, mcp, hooks), which
@@ -544,7 +544,7 @@ PasserJack hooks, and any shared `~/.agents/skills` still claimed by Codex.
 Language-specific coding standards enforced through templates and git hooks.
 
 **Templates** (`~/.claude/jacked-guardrails/`):
-- `base.md` — universal rules: size limits, structure, /dc before commits, lint before push
+- `base.md` — universal rules: size limits, structure, /dcr inline before commits, lint before push
 - `python.md`, `node.md`, `rust.md`, `go.md` — language-specific tooling and patterns
 
 **Per-project setup** (`jacked init` or `jacked guardrails init`):
@@ -616,7 +616,7 @@ For instructions that apply to every compaction, add a "Compact Instructions" se
 
 | Command | What It Does |
 |---------|-------------|
-| `/dc` | Double-check reviewer -- auto-detects phase (planning/implementation/post-implementation) |
+| `/dc` | Shortcut for `/dcr inline`: reviews a small change in the main loop with no agents. `/dc grill` questions you instead. Only the user starts it |
 | `/pr` | Pull request workflow -- checks status, creates/updates PRs |
 | `/learn` | Distills a lesson from the current session into a CLAUDE.md rule |
 | `/blindspot` | Pre-build discovery pass: surfaces unknown-unknowns, teaches you to prompt well, asks must-have questions |

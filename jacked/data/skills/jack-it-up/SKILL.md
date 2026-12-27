@@ -26,19 +26,6 @@ digraph mindset {
 
 Be inquisitive, not just task-completing. Ask "is this the best way?" at every stage. This is NOT scope creep — it is thoroughness. The difference: scope creep adds features nobody asked for; thoroughness ensures the requested features work flawlessly.
 
-## Red Flags — Stop and Refocus
-
-These thoughts mean the work is drifting toward "just get it done":
-
-| Thought | What to do instead |
-|---------|-------------------|
-| "This is good enough" | Run /dc. If it finds issues, it's not good enough. |
-| "Let me skip the review, it's simple" | Simple things break in subtle ways. Review it. |
-| "I'll fix that later" | Fix it now. "Later" means "never." |
-| "The tests pass, we're done" | Tests passing is the minimum. Review quality, not just correctness. |
-| "This review cycle is overkill" | The review found issues last time. Trust the process. |
-| "I'll just keep going in this one thread" (brainstorm + plan + execute all piled up) | Context rot / kitchen-sink session — quality degrades as the window fills. Fix: /clear and re-load the saved spec + plan before continuing. |
-
 ## Model Economics - Fable Plans, Opus Swarms
 
 On a Fable-class session (any session model above Opus), this cycle auto-applies the **chain-of-command** dispatch policy for its entire duration (no separate invocation needed). The cycle is ~80% dispatched tokens - implementers, per-task reviewers, recursion waves, browser agents - and letting all of that inherit the session model burns top-tier budget on volume work while adding nothing recursion redundancy doesn't already provide.
@@ -48,12 +35,12 @@ On a Fable-class session (any session model above Opus), this cycle auto-applies
 | Lane | Model | What |
 |------|-------|------|
 | Main loop (you) | Session model (Fable) | Brainstorm, spec, plan, dispatch prompts, judging every result, gate decisions, fixes-with-judgment, final verdicts |
-| Volume dispatches | `model: "opus"`, EXPLICIT on every spawn | Implementer subagents, spec/quality reviewers, dcr/dc reviewer waves, pre-mortem, validators, doc agents, browser-driving, pr-workflow-checker, comprehension-bearing exploration (tracing behavior, semantic hunts) |
+| Volume dispatches | `model: "opus"`, EXPLICIT on every spawn | Implementer subagents, spec/quality reviewers, dcr reviewer waves, pre-mortem, validators, doc agents, browser-driving, pr-workflow-checker, comprehension-bearing exploration (tracing behavior, semantic hunts) |
 | Search dispatches | `model: "haiku"` (mechanical) or `model: "sonnet"` (bulk filter), EXPLICIT | Pure locate/sweep: grep/glob fan-out, call-site inventories, "which files import X", convention sweeps, Explore-type agents. Gate: output is pointers/excerpts with zero interpretation AND the consumer reads what comes back (a miss is recoverable). Load-bearing completeness claims get their patterns written by the main loop, or go to Opus. |
 
-**Two dispatch lanes stay on Fable** (explicit `model: "fable"`): security-audit reviewers (Fable is materially better at spotting real vulnerabilities in code we own) and visual-design judgment (does it line up, is it well designed). `/dcr`, `/dc`, and `/ux` carry these rules internally - do not override them back to inherit.
+**Two dispatch lanes stay on Fable** (explicit `model: "fable"`): security-audit reviewers (Fable is materially better at spotting real vulnerabilities in code we own) and visual-design judgment (does it line up, is it well designed). `/dcr` and `/ux` carry these rules internally - do not override them back to inherit.
 
-**Why quality goes UP, not down:** review signal comes from lens focus, deterministic diagnostics, and per-finding validation — `/dcr` scales its reviewer fan-out to the RISK TIER of the change (one consolidated reviewer for a small mechanical change; the full persona/pre-mortem fan-out for large or security-sensitive work), and `/dc` skips its pre-mortem analyst for small contained changes. Fable-grade judgment still gates everything: the main loop adjudicates every finding before it triggers a fix, reads the diffs before trusting them, and makes every ship/fix/re-run call. Focused finders, stronger judge, tokens spent where a miss is expensive.
+**Why quality goes UP, not down:** review signal comes from lens focus, deterministic diagnostics, and per-finding validation — `/dcr` scales its reviewer fan-out to the RISK TIER of the change (one consolidated reviewer for a small mechanical change; the full persona/pre-mortem fan-out for large or security-sensitive work). Fable-grade judgment still gates everything: the main loop adjudicates every finding before it triggers a fix, reads the diffs before trusting them, and makes every ship/fix/re-run call. Focused finders, stronger judge, tokens spent where a miss is expensive.
 
 On an Opus-or-below session, dispatch with the session's model (floor is Opus for anything that understands, judges, or produces) - the Fable/Opus split matters only when there is a tier above Opus to protect. The search lane applies on EVERY session tier: pure locate/sweep hunts go to Haiku/Sonnet regardless of what the main loop runs on, because the deterministic tools carry the recall and Opus adds nothing but cost there.
 
@@ -68,9 +55,9 @@ digraph cycle {
 
     brainstorm [label="1. Brainstorm + Spec"];
     plan [label="2. Write Plan"];
-    review_plan [label="3. Review Plan\n(/dc on plan)"];
+    review_plan [label="3. Review Plan\n(/dcr on plan)"];
     execute [label="4. Execute Plan\n(one subagent per task)"];
-    review_impl [label="5. Double-Check Review\n(/dc on implementation)"];
+    review_impl [label="5. Double-Check Review\n(/dcr on implementation)"];
     clean [shape=diamond, label="Clean pass?"];
     verify [label="6. Prove It Runs\n(/qa · /ux · run it directly — capture evidence)"];
     ship [label="7. Ship It\n(/pr)"];
@@ -116,7 +103,7 @@ This is informational only — it doesn't block or change the brainstorm flow. I
 
 For a large or ambiguous feature, don't guess the spec — let Claude interview the user with `AskUserQuestion` first. One round of targeted questions beats a confidently-wrong spec.
 
-Write it inline at the top of the Phase-2 plan, or — for a substantial feature — as its own artifact at `docs/superpowers/specs/{YYYY-MM-DD}-{slug}.html` (HTML, same template as plans; it's a human-read contract, so the artifact-format rule applies). Every task in the plan MUST trace to an acceptance criterion — anything that doesn't is scope creep. Phase 3's `/dc` plan review checks the plan against these acceptance criteria and non-goals.
+Write it inline at the top of the Phase-2 plan, or — for a substantial feature — as its own artifact at `docs/superpowers/specs/{YYYY-MM-DD}-{slug}.html` (HTML, same template as plans; it's a human-read contract, so the artifact-format rule applies). Every task in the plan MUST trace to an acceptance criterion — anything that doesn't is scope creep. Phase 3's `/dcr` plan review checks the plan against these acceptance criteria and non-goals.
 
 **Context hygiene:** once the spec is on disk it's safe to `/clear` the heavy brainstorm context and re-open the spec to write the plan with a clean window. Nothing is lost — the spec persists.
 
@@ -140,7 +127,7 @@ Why HTML: plans are artifacts the human re-reads during execution. Markdown open
 
 ### Phase 3: Review the Plan
 
-Invoke `/dc` (which auto-detects planning phase). The double-check review spawns reviewers and a pre-mortem analyst to stress-test the plan.
+Invoke `/dcr` with the path of the plan file (it auto-detects the planning phase). It spawns reviewers, plus a pre-mortem analyst at the LARGE tier, to stress-test the plan.
 
 - If CRITICAL or MEDIUM issues found → fix the plan, re-review until clean.
 - Verify every plan task traces to an acceptance criterion in the spec, and that nothing has drifted into the non-goals.
@@ -164,15 +151,15 @@ Output: Working implementation with passing tests.
 
 ### Phase 5: Double-Check Review
 
-Invoke `/dc` (which auto-detects implementation/post-implementation phase). The review:
+Invoke `/dcr` (which auto-detects implementation/post-implementation phase). The review:
 
 1. Captures ALL gaps, issues, and problems found across every lens
 2. Documents findings as a structured list with file:line references and severity
-3. Turns the findings into a fix plan (through `superpowers:writing-plans` when that skill is listed)
-4. Reviews that fix plan before presenting it
+3. Validates each CRITICAL and MEDIUM finding against the code and fixes the confirmed ones itself
+4. Verifies those fixes in one more wave, then gives a verdict
 
 - If the review passes clean → proceed to Phase 6 (prove it runs), then ship.
-- If findings exist → the fix plan becomes the input for a new Phase 4 (execute) → Phase 5 (review) cycle.
+- If the verdict is Needs Work → the open findings become the input for a new Phase 4 (execute) → Phase 5 (review) cycle.
 
 ### The Loop
 
@@ -181,11 +168,11 @@ Phases 4 and 5 repeat until a clean pass. Each cycle:
 - Increases confidence (more lenses pass clean)
 - Converges toward 10/10 quality
 
-Do NOT declare "done" until the final /dc review passes with no CRITICAL or MEDIUM findings **and** you can show evidence rather than assert success: the passing test command and its actual output, plus the Phase-6 end-to-end run result (or screenshot) demonstrating each acceptance criterion. "Show evidence, do not assert success" — captured proof, not "it works," is what makes an unattended/overnight run trustworthy.
+Do NOT declare "done" until the final /dcr review passes with no CRITICAL or MEDIUM findings **and** you can show evidence rather than assert success: the passing test command and its actual output, plus the Phase-6 end-to-end run result (or screenshot) demonstrating each acceptance criterion. "Show evidence, do not assert success" — captured proof, not "it works," is what makes an unattended/overnight run trustworthy.
 
 ### Phase 6: Prove It Runs (End-to-End Verification)
 
-A clean `/dc` and green tests mean the code reviews well and the units pass — they do NOT mean the assembled feature actually works. `/dc` reviews artifacts; it never runs the app. Close that trust-then-verify gap before shipping: exercise the real feature end-to-end and capture evidence.
+A clean `/dcr` and green tests mean the code reviews well and the units pass — they do NOT mean the assembled feature actually works. `/dcr` reviews artifacts; it never runs the app. Close that trust-then-verify gap before shipping: exercise the real feature end-to-end and capture evidence.
 
 - **UI changes** → invoke `/qa` (single component or bug fix) or `/ux` (multi-page change / new flow) to drive the running interface; `/qa-video` when you want a recorded walkthrough.
 - **Non-UI changes** → run the app / CLI / endpoint directly against a real input (if a `/verify` command is available in your setup, you can invoke it instead).
@@ -222,6 +209,6 @@ Output: PR URL. The cycle is complete.
 - **Exploratory prototyping** — brainstorm is enough, skip the full cycle
 - **User explicitly asks for speed over quality** — respect the request
 
-## Integration with /dc
+## Integration with /dcr
 
-The `/dc` skill already implements the findings-to-plan pipeline for implementation reviews (Phase 5). This skill orchestrates the full cycle around it. When `/dc` produces a reviewed fix plan, this skill picks it up and executes it, then runs `/dc` again.
+`/dcr` validates and fixes the findings of Phase 5 itself. This skill orchestrates the full cycle around it. When `/dcr` ends at Needs Work, this skill takes the open findings into a new Phase 4, then runs `/dcr` again.

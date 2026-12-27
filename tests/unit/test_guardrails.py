@@ -193,7 +193,7 @@ class TestCreateGuardrails:
         result = guardrails.create_guardrails(tmp_path, language="python")
         content = Path(result["path"]).read_text(encoding="utf-8")
         assert "# Design Guardrails" in content
-        assert "Run /dc before any commit" in content
+        assert "Run /dcr inline before any commit" in content
         assert "Run the project linter before pushing" in content
 
     def test_contains_python_content(self, tmp_path):
@@ -786,17 +786,17 @@ class TestTemplateContent:
             assert content.startswith("#!/bin/sh")
 
     def test_base_template_has_quality_gates(self):
-        """Base template includes /dc and linter enforcement rules.
+        """Base template includes the /dcr and linter enforcement rules.
 
         >>> from jacked.guardrails import GUARDRAILS_TEMPLATES
         >>> content = (GUARDRAILS_TEMPLATES / 'base.md').read_text(encoding='utf-8')
-        >>> '/dc' in content and 'linter' in content
+        >>> '/dcr inline' in content and 'linter' in content
         True
         """
         content = (guardrails.GUARDRAILS_TEMPLATES / "base.md").read_text(
             encoding="utf-8"
         )
-        assert "/dc" in content
+        assert "/dcr inline" in content
         assert "linter" in content
 
 

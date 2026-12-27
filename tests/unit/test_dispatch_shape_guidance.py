@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from tests._skill_text import skill_text
+
 DATA = Path(__file__).resolve().parents[2] / "jacked" / "data"
 
 
@@ -87,7 +89,7 @@ def test_chain_of_command_dispatch_shape_is_injected_by_the_session_hook():
 
 
 def test_dcr_validates_findings_in_the_main_loop_by_default():
-    text = _read("skills/dcr/SKILL.md")
+    text = skill_text("dcr")
     assert "never one validator per raw finding" in text
     assert "per CLUSTER of related findings" in text
     assert "The FULL suite runs once, on a frozen tree, as the final gate" in text
@@ -142,31 +144,22 @@ def test_chain_of_command_scopes_reviews_and_converges():
     assert "One finding per bug class, every instance listed" in text
 
 
-
-def test_dc_planning_loop_converges_instead_of_always_continuing():
-    text = _read("commands/dc.md")
-    assert "the answer is always yes" not in text
-    assert "do NOT run it past convergence either" in text
-    assert "reviews the DELTA since the previous cycle" in text
-
-
-def test_dc_classifies_the_tier_first_and_runs_small_inline():
-    text = _read("commands/dc.md")
-    body = text.split("---", 2)[2]
-    first_heading = next(line for line in body.splitlines() if line.startswith("## "))
-    assert "RISK TIER" in first_heading
-    assert "/dcr` RISK TIER" in text
-    assert "**INLINE in the main loop, ZERO agents spawned**" in text
-    assert "Do not spawn any agent at SMALL" in text
-    assert "one double-check-reviewer carrying every selected lens" in text
-    assert "main reviewer + pre-mortem analyst" in text
-    assert "SMALL at most 4, MEDIUM at most 8, LARGE at most 16" in text
-    assert "## MULTI-THREAD SPAWNING (LARGE only, inside the budget)" in text
+def test_dc_is_the_inline_mode_of_dcr_and_spawns_no_agent():
+    """The one path for a small change that costs zero agents. A mode that
+    still spawned a reviewer would bill every small change for a full wave."""
+    assert "`inline $ARGUMENTS`" in _read("commands/dc.md")
+    modes = skill_text("dcr", ()).split("## MODES", 1)[1].split("\n## ", 1)[0]
+    assert "for a SMALL change only" in modes
+    assert "spawn no agent of any kind" in modes
+    assert "If the tier comes out MEDIUM or LARGE, say so in one line and run the normal engine" in modes
     # The inline review keeps the gates the agent path has.
-    assert "DETERMINISM GATE" in text and "NEGATIVE-REQUIREMENTS sub-check" in text
-    assert "same VERDICT format" in text
+    assert "Setup, the diagnostic pre-gate, validation, the fix phase and the verdict rules apply unchanged" in modes
+    setup = _read("skills/dcr/references/setup.md")
+    assert "Guardrails and Intent & Requirements are always included." in setup
+    assert "**NEGATIVE-REQUIREMENTS sub-check (every time):**" in setup
     # Grill mode stays interactive and agent-free.
-    assert "GRILL MODE has no tier: it is always inline." in text
+    assert "No tier, no agents, no report." in modes
+    assert "Do NOT spawn a subagent." in _read("skills/dcr/references/grill.md")
 
 
 def _cadence(text: str) -> str:
@@ -193,9 +186,9 @@ def test_full_suite_runs_once_per_goal_never_per_milestone():
         assert "ONCE per goal, at the very end" in text, relative
         assert "never per milestone" in text, relative
     # The old wording lived in exactly these two engines.
-    for relative in ("skills/dcr/SKILL.md", "skills/chain-of-command/SKILL.md"):
-        assert "per PUSH" not in _read(relative), relative
-    assert _read("skills/dcr/SKILL.md").count("never per milestone") == 2  # both fix-phase lines
+    for name in ("dcr", "chain-of-command"):
+        assert "per PUSH" not in skill_text(name), name
+    assert skill_text("dcr").count("never per milestone") == 2  # the pre-gate line and the fix-phase line
     goal = _read("commands/goal-maker.md")
     cadence = _cadence(goal)
     assert cadence == _cadence(_read("skills/whats-next/SKILL.md"))
@@ -276,10 +269,10 @@ def test_reviews_run_beside_the_one_gate_never_before_it():
         assert "Run any /dcr and /cso review of the combined tree beside that one gate" in text, relative
         assert "as read-only reviews, not before it" in text, relative
         assert REVIEW_COST in text, relative
-    dcr = _read("skills/dcr/SKILL.md")
+    dcr = skill_text("dcr")
     assert "run this review beside that one gate over the same combined tree, not before it" in dcr
     assert "the end-of-goal review runs beside that gate, not before it" in dcr
-    assert dcr.count(REVIEW_COST) == 2  # both fix-phase lines
+    assert dcr.count(REVIEW_COST) == 2  # the pre-gate line and the fix-phase line
     bhag = _read("commands/bhag.md")
     assert "Run /dcr and /cso beside the step 4 gate over the same tree, not before it" in bhag
     assert REVIEW_COST in bhag

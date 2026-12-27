@@ -12,11 +12,18 @@ runtime-behavior assertions.
 /dcr ships as a SKILL (`jacked/data/skills/dcr/SKILL.md`), not a command file,
 so every content assertion here is scoped to the engine body below the
 `<!-- ENGINE -->` marker rather than the repo-dispatch preamble above it.
+
+SKILL.md holds only what binds in the middle of a run. The rest lives in
+`references/`. The `dcr` fixture is the text that every run reads, and `core`
+is SKILL.md alone.
 """
 
+import re
 from pathlib import Path
 
 import pytest
+
+from tests._skill_text import SKILLS, skill_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CMD = REPO_ROOT / "jacked" / "data" / "skills" / "dcr" / "SKILL.md"
@@ -25,6 +32,8 @@ REFS = CMD.parent / "references"
 LARGE_TIER = REFS / "large-tier.md"
 CODEX_ENGINE = REFS / "codex-engine.md"
 CONDITIONAL = REFS / "conditional.md"
+#: The references that every run reads, in the order a run reads them.
+EVERY_RUN = ("setup.md", "reviewer-prompt.md", "report.md")
 
 ENGINE_MARKER = "<!-- ENGINE -->"
 
@@ -41,8 +50,15 @@ def _engine_body(text: str) -> str:
 
 
 @pytest.fixture(scope="module")
+def core() -> str:
+    """SKILL.md below the marker: the part Claude Code carries on every turn."""
+    return _engine_body(skill_text("dcr", ()))
+
+
+@pytest.fixture(scope="module")
 def dcr() -> str:
-    return _engine_body(CMD.read_text(encoding="utf-8"))
+    """The text that every run reads, whatever its tier or engine."""
+    return _engine_body(skill_text("dcr", EVERY_RUN))
 
 
 @pytest.fixture(scope="module")
@@ -162,14 +178,14 @@ def test_report_names_the_engine(dcr: str):
 
 
 def test_repo_wrapper_carries_engine_section():
-    """The repo's generated .claude/skills/dcr/SKILL.md wrapper must stay in sync
-    on the engine contract (it embeds the full engine body)."""
+    """The repo's generated .claude/skills/dcr/SKILL.md wrapper has no
+    references/ beside it, so it must name the file that holds the engine check
+    and the installed folder to read it from."""
     wrapper = REPO_WRAPPER.read_text(encoding="utf-8")
     for anchor in (
-        "## REVIEW ENGINE",
-        "### CODEX DISPATCH",
-        "jacked dcr engine --json",
-        "references/codex-engine.md",
+        "Read `references/setup.md`",
+        "Read `references/reviewer-prompt.md`",
+        "read `~/.claude/skills/dcr/references/` (Claude Code)",
     ):
         assert anchor in wrapper, f"repo dcr wrapper missing engine anchor: {anchor}"
 
@@ -272,10 +288,9 @@ def _frontmatter(text: str) -> dict:
     return yaml.safe_load(text.split("---\n", 2)[1])
 
 
-def test_budget_first_section_precedes_the_lenses(dcr: str):
-    assert dcr.startswith("## BUDGET FIRST"), "the budget must be the first thing the engine says"
-    assert dcr.index("## BUDGET FIRST") < dcr.index("## REVIEW LENSES")
-    budget = dcr[: dcr.index("## REVIEW LENSES")]
+def test_budget_is_the_first_thing_the_engine_says(core: str):
+    assert core.startswith("## BUDGET FIRST"), "the budget must be the first thing the engine says"
+    budget = core[: core.index("## MODES")]
     assert "| **Agent budget (whole run)** | at most 4 | at most 8 | at most 16 |" in budget
     assert "validators, re-check reviewers" in budget
     assert "**Two waves by default:**" in budget
@@ -287,12 +302,19 @@ def test_budget_first_section_precedes_the_lenses(dcr: str):
     )
 
 
-def test_skill_points_to_both_reference_files_and_they_exist(dcr: str):
+@pytest.mark.parametrize("name", sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")))
+def test_every_reference_a_shipped_skill_names_is_a_file_it_ships(name: str):
+    """A step that says `Read references/x.md` for a file that is not there
+    sends the run on without that step's rules, and nothing fails."""
+    named = set(re.findall(r"references/([\w-]+\.md)", skill_text(name)))
+    missing = sorted(n for n in named if not (SKILLS / name / "references" / n).is_file())
+    assert missing == [], f"{name} names reference files that it does not ship"
+
+
+def test_skill_says_when_and_where_to_read_its_references(dcr: str):
     assert "Read `references/large-tier.md` (relative to this skill's directory)" in dcr
     assert "SMALL/MEDIUM never read it" in dcr
     assert "Read `references/codex-engine.md`" in dcr
-    assert LARGE_TIER.is_file(), "references/large-tier.md must ship beside SKILL.md"
-    assert CODEX_ENGINE.is_file(), "references/codex-engine.md must ship beside SKILL.md"
     # a /jacked-setup repo copy or a Codex prompt has no references/ beside it
     assert "~/.claude/skills/dcr/references/" in dcr
     assert "~/.agents/skills/dcr/references/" in dcr
@@ -337,7 +359,7 @@ def test_every_finding_carries_scope_provenance(dcr: str, codex_engine: str):
     assert "14. **One finding per bug class (always)**" in dcr
     assert "Never split one defect pattern across two findings" in dcr
     assert "On a fix-verification wave, sweep only the fix diff" in dcr
-    assert "SPAWNING INSTRUCTIONS items 1-14" in codex_engine
+    assert "SPAWNING INSTRUCTIONS items 1-15" in codex_engine
     assert "List every other instance of the same defect in `other_locations`" in codex_engine
 
 
@@ -374,7 +396,7 @@ def test_review_md_loads_with_or_without_a_repo_config(dcr: str):
 
 
 def test_diagnostics_run_as_pre_gate_before_wave_one(dcr: str):
-    assert "### DIAGNOSTIC PRE-GATE (POST-IMPLEMENTATION only — runs BEFORE Wave 1)" in dcr
+    assert "### DIAGNOSTIC PRE-GATE (IMPLEMENTATION and POST-IMPLEMENTATION — runs BEFORE Wave 1)" in dcr
     assert "do not spawn reviewers onto a tree that lint or tests already condemn" in dcr
     assert "Do NOT fabricate diagnostics" in dcr
 
@@ -405,8 +427,7 @@ SECURITY_FRAMING = (
 )
 
 
-def test_conditional_reference_exists_and_skill_points_to_each_section(dcr: str):
-    assert CONDITIONAL.is_file(), "references/conditional.md must ship beside SKILL.md"
+def test_skill_points_to_each_conditional_section(dcr: str):
     for pointer in (
         "**Plan mode active** → Read `references/conditional.md` § PLAN MODE",
         "**Either directory exists** → Read `references/conditional.md` § SPECIALIST LENS DISCOVERY",
@@ -459,7 +480,7 @@ def test_repo_wrapper_carries_tier_contract():
     for anchor in (
         "## BUDGET FIRST",
         "### RISK TIER",
-        "ONE consolidated reviewer carries every selected lens",
+        "1 consolidated — all selected lenses in one prompt",
         "### SUBSEQUENT WAVES — Fix Verification",
         "Default wave cap is **2**",
     ):

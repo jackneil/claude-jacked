@@ -411,7 +411,7 @@ EDITED_MD = [
     DATA / "commands" / "learn.md",
     DATA / "commands" / "goal-maker.md",
     DATA / "commands" / "bhag.md",
-    DATA / "skills" / "dcr" / "SKILL.md",
+    DATA / "skills" / "dcr" / "references" / "report.md",
     DATA / "skills" / "release" / "SKILL.md",
     DATA / "skills" / "checkpoint" / "SKILL.md",
 ]
