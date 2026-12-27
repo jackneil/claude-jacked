@@ -63,7 +63,7 @@ def test_the_rules_block_has_the_test_cost_rule_between_its_markers():
 def test_goal_maker_tests_line_has_the_approved_text():
     line = next(row for row in _read("commands/goal-maker.md").splitlines() if row.startswith("- **Tests**"))
     assert (
-        "the repo's real test command green; a test at the boundary that owns each new behavior, "
+        "the gate green (the template's Verify section defines it); a test at the boundary that owns each new behavior, "
         "one for each contract, and the tests that the change made obsolete deleted in the same "
         'change (never kept as "stays removed" checks).'
     ) in line

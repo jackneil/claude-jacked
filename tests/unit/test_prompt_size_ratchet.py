@@ -35,11 +35,11 @@ SLACK = 500
 # The character count of each core over LIMIT, sorted by path.
 BASELINE: dict[str, int] = {
     "commands/benchmark.md": 17077,
-    "commands/bhag.md": 16515,
+    "commands/bhag.md": 16862,
     "commands/canary.md": 16419,
     "commands/cleanup.md": 30089,
     "commands/cso.md": 20665,
-    "commands/goal-maker.md": 17860,
+    "commands/goal-maker.md": 17990,
     "commands/jacked-setup.md": 57961,
     "commands/land-and-deploy.md": 15526,
     "commands/retro.md": 13384,
@@ -64,7 +64,7 @@ BASELINE: dict[str, int] = {
     "skills/swarm-research/SKILL.md": 19967,
     "skills/test-diet/SKILL.md": 19251,
     "skills/ux/SKILL.md": 49803,
-    "skills/whats-next/SKILL.md": 27963,
+    "skills/whats-next/SKILL.md": 28235,
 }
 
 

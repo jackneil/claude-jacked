@@ -235,8 +235,7 @@ def test_every_done_condition_allows_a_blocked_entry_with_a_reason(name: str) ->
 # --- The Verify checklist agrees with the blocked terminal state (K10) -----
 
 VERIFY_GLOBAL = (
-    "The global gates (the test command and each applicable review gate) must ALL pass "
-    "before you stop."
+    "The gate and each applicable review gate must ALL pass before you stop."
 )
 VERIFY_SCOPED = (
     "Each per-milestone item applies to a worklist entry that is done; a blocked entry "

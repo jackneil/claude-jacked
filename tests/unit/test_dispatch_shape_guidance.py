@@ -143,7 +143,7 @@ def test_chain_of_command_scopes_reviews_and_converges():
     assert "A review loop converges" in text
     assert "split the PR instead of reviewing again" in text
     assert "Exhaustive on the FIRST pass of any task; convergent after that." in text
-    assert "The full suite runs ONCE per goal, at the very end" in text
+    assert "The gate runs ONCE per goal, at the very end" in text
     assert "LOW findings go to the main loop unverified" in text
     assert "only at CRITICAL/MEDIUM and only inside the diff's reach" in text
     assert "One finding per bug class, every instance listed" in text
@@ -218,15 +218,27 @@ def test_each_forger_reads_the_one_brief_template():
         assert "If neither is there, stop and tell the user to run `jacked install`." in text, name
 
 
-def test_full_suite_runs_once_per_goal_never_per_milestone():
+GATE = (
+    "The gate is the merge check the repo's instruction files document, plus the full test command where they "
+    "document no narrower check or the diff touches what they call broad."
+)
+
+
+def test_the_gate_runs_once_per_goal_never_per_milestone():
     """Jack, 2026-11-03: a 16-milestone goal ran a full local gate plus a hosted
-    CI round per milestone. The full suite and hosted CI run ONCE per goal, at
-    the very end; milestones get targeted tests only. The behaviors block and
-    both engines say so, and the brief template carries the block's sentences."""
+    CI round per milestone. The gate and hosted CI run ONCE per goal, at the
+    very end; milestones get targeted tests only. #413: a repo that documents a
+    narrower merge check pays for that check. A file with its own version of the
+    gate sends a run back to the full suite, so each one has the same sentence."""
     for relative in ("rules/jacked_behaviors.md", "skills/chain-of-command/SKILL.md"):
         text = _read(relative)
         assert "ONCE per goal, at the very end" in text, relative
         assert "never per milestone" in text, relative
+        assert GATE in text, relative
+    verify = _read("templates/goal-brief.md").split("\nVerify: ", 1)[1]
+    assert GATE in verify and "the gate passes in the transcript" in verify  # the judge sees only this part
+    for relative in ("commands/goal-maker.md", "skills/whats-next/SKILL.md"):
+        assert "if they name none, look in `AGENTS.md` at the repo root" in _read(relative), relative
     # The old wording lived in exactly these two engines.
     for name in ("dcr", "chain-of-command"):
         assert "per PUSH" not in skill_text(name), name
@@ -236,14 +248,14 @@ def test_full_suite_runs_once_per_goal_never_per_milestone():
     assert "In `/bhag` a cell is the merge unit" in behaviors
     assert (
         "If it fails: fix with targeted tests, re-run the failing tests, "
-        "then run the full suite once more." in behaviors
+        "then run the gate once more." in behaviors
     )
     assert "for a `SKILL.md`, grep its parent directory name" in behaviors
     assert "(outside a goal, once per push; a /bhag cell is its own batch)" in _read("skills/chain-of-command/SKILL.md")
     bhag = _read("commands/bhag.md")
     assert "Run only the targeted tests while building the cell" in bhag
     assert "every test file that imports or reads a changed file" in bhag
-    assert "run <repo's real test command> ONCE" in bhag and "never after each edit" in bhag
+    assert "run the gate ONCE" in bhag and "never after each edit" in bhag and GATE in bhag
 
 
 def test_merge_mode_stacks_milestones_and_merges_once_at_the_end():
@@ -321,8 +333,8 @@ def test_merge_mode_records_the_full_gate_so_a_resume_can_see_it():
     assert "the local full gate was green" not in goal
     assert "it is stale when the top of the stack has moved past <sha>" in goal
     assert "a targeted CI-failure fix or a `gh pr update-branch` merge" in goal
-    assert "that line is missing or stale, the boot drill's next step is the full gate" in goal
-    assert "(entry started, verify result, full gate result, blocker, discovered work)" in goal
+    assert "that line is missing or stale, the boot drill's next step is the gate" in goal
+    assert "(entry started, verify result, gate result, blocker, discovered work)" in goal
 
 
 def test_merge_mode_resolves_the_default_branch_instead_of_assuming_main():
@@ -336,7 +348,7 @@ def test_merge_mode_routes_a_done_milestone_the_end_gate_cannot_save():
     goal = _read("commands/goal-maker.md")
     assert "a done milestone leaves the stack like a blocked one" in goal
     assert "never a history rewrite" in goal
-    assert "run the full gate once more over the new top of the stack" in goal
+    assert "run the gate once more over the new top of the stack" in goal
     assert "appends the new head SHA to the evidence of each entry whose branch moved" in goal
 
 
