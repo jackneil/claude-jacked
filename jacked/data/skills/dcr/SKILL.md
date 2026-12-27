@@ -45,7 +45,7 @@ Announce the tier with a one-line justification. An explicit "full dcr" / "max r
 
 **LARGE-tier material:** at the LARGE tier only, Read `references/large-tier.md` (relative to this skill's directory) before building Wave 1; SMALL/MEDIUM never read it. It holds the persona, wild-card, and pre-mortem pools and the pre-mortem analyst prompt. If no copy exists, announce `references/large-tier.md not found — run jacked install` and run the LARGE shape without personas, wild cards, or the pre-mortem analyst.
 
-**Reference path rule (every `references/` file):** read it relative to this skill's directory. A `/jacked-setup` repo copy of this engine or a Codex prompt has no `references/` beside it: read `~/.claude/skills/dcr/references/` (Claude Code) or `~/.agents/skills/dcr/references/` (Codex) instead. If `references/conditional.md` cannot be found, announce `references/conditional.md not found — run jacked install` and continue without that section.
+**Reference path rule (every `references/` file):** look beside this SKILL.md first, then in `~/.claude/skills/dcr/references/` (Claude Code) or `~/.agents/skills/dcr/references/` (Codex). `setup.md`, `reviewer-prompt.md` and `report.md` hold required steps: check all three before step 0; if one is missing, stop and say to run `jacked install`. Without `grill.md`, say so and refuse only grill mode. If `references/conditional.md` cannot be found, announce `references/conditional.md not found — run jacked install` and continue without that section.
 
 ## MODES
 
@@ -63,7 +63,7 @@ The first argument picks the mode.
 
 ### SETUP (steps 0 to 6)
 
-Before the first reviewer spawns, Read `references/setup.md` and do steps 0 to 6 in order. If no copy exists, stop and say to run `jacked install`. Two parts bind every wave:
+Read `references/setup.md` and do steps 0 to 6 in order. Two parts bind every wave:
 
 Step 3 state:
    - `covered = Set()` — lenses that passed clean

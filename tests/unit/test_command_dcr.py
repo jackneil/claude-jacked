@@ -177,17 +177,15 @@ def test_report_names_the_engine(dcr: str):
     assert "**Engine:** Codex ([model], effort [effort]" in dcr
 
 
-def test_repo_wrapper_carries_engine_section():
-    """The repo's generated .claude/skills/dcr/SKILL.md wrapper has no
-    references/ beside it, so it must name the file that holds the engine check
-    and the installed folder to read it from."""
-    wrapper = REPO_WRAPPER.read_text(encoding="utf-8")
-    for anchor in (
-        "Read `references/setup.md`",
-        "Read `references/reviewer-prompt.md`",
-        "read `~/.claude/skills/dcr/references/` (Claude Code)",
-    ):
-        assert anchor in wrapper, f"repo dcr wrapper missing engine anchor: {anchor}"
+def test_repo_copy_carries_the_references_its_engine_reads():
+    """A cloud session gets the repo's .claude/ and no ~/.claude/skills/. The
+    engine reads the folder beside it first, so a repo copy without the
+    references stops there, and a stale one wins over the installed files."""
+    shipped = {p.name: p.read_bytes() for p in REFS.glob("*.md")}
+    copied = {p.name: p.read_bytes() for p in (REPO_WRAPPER.parent / "references").glob("*.md")}
+    assert copied == shipped, "copy jacked/data/skills/dcr/references/*.md to .claude/skills/dcr/references/"
+    setup = (REPO_ROOT / "jacked" / "data" / "commands" / "jacked-setup.md").read_text(encoding="utf-8")
+    assert "cp ~/.claude/skills/dcr/references/*.md .claude/skills/dcr/references/" in setup
 
 
 # ---------------------------------------------------------------------------
@@ -315,9 +313,12 @@ def test_skill_says_when_and_where_to_read_its_references(dcr: str):
     assert "Read `references/large-tier.md` (relative to this skill's directory)" in dcr
     assert "SMALL/MEDIUM never read it" in dcr
     assert "Read `references/codex-engine.md`" in dcr
-    # a /jacked-setup repo copy or a Codex prompt has no references/ beside it
-    assert "~/.claude/skills/dcr/references/" in dcr
-    assert "~/.agents/skills/dcr/references/" in dcr
+    # A Codex prompt has no references/ beside it, so the rule names the installed folders too.
+    assert "look beside this SKILL.md first, then in `~/.claude/skills/dcr/references/` (Claude Code)" in dcr
+    assert "`~/.agents/skills/dcr/references/` (Codex)" in dcr
+    # Three files hold required steps. A run without one stops before it spawns a reviewer.
+    assert "`setup.md`, `reviewer-prompt.md` and `report.md` hold required steps: check all three before step 0" in dcr
+    assert "if one is missing, stop and say to run `jacked install`" in dcr
 
 
 def test_description_no_longer_promises_recursion():
