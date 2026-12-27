@@ -4016,6 +4016,11 @@ def _rewire_memory_hooks_on_install(home: Path, existing: dict, settings_path: P
         return
     _install_memory_capture_hook(existing, settings_path)
     _install_memory_recall_hook(existing, settings_path)
+    from jacked.memory.status_notes import remember_overlap_note
+
+    _overlap = remember_overlap_note(existing)
+    if _overlap:
+        console.print(f"[yellow][!][/yellow] {_rich_escape(_overlap)}")
 
 
 def _remove_memory_hooks(settings_path: Path) -> bool:
@@ -6789,30 +6794,10 @@ def memory_status(quiet: bool):
             f"  [yellow]last sync error: {_rich_escape(str(st['last_sync_error']))}[/yellow]"
         )
 
-    # Honesty cross-check: state says enabled but the capture hook is not actually
-    # installed in settings.json (a half-applied enable, or a settings edit that
-    # dropped it). Surface it so a user isn't fooled into thinking capture runs.
-    if st["enabled"]:
-        try:
-            from jacked.memory import hooks_config, settings_io
+    from jacked.memory import status_notes as _status_notes
 
-            settings = settings_io.read_settings(settings_io.settings_path(home))
-            if not hooks_config.has_capture_entry(settings):
-                console.print(
-                    "  [yellow]enabled in state but the capture hook is not installed in "
-                    "settings.json (run jacked install or re-enable from the dashboard)[/yellow]"
-                )
-            elif not hooks_config.has_recall_entry(settings):
-                console.print(
-                    "  [yellow]capture hook installed but the recall hook is missing; "
-                    "the SessionStart brief will not inject (re-enable from the "
-                    "dashboard or run jacked memory init)[/yellow]"
-                )
-        except settings_io.SettingsUnreadableError:
-            console.print(
-                "  [yellow]settings.json is unreadable; cannot confirm the capture hook is "
-                "installed[/yellow]"
-            )
+    for _note in _status_notes.settings_notes(home, st["enabled"]):
+        console.print(f"  [yellow]{_rich_escape(_note)}[/yellow]")
 
     # Cheap scan for legacy .remember dirs that can still be imported.
     if st["initialized"]:
