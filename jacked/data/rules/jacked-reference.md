@@ -69,11 +69,11 @@ You may keep Markdown for an internal artifact **only** when a downstream tool *
 ## CLI Commands
 
 ```
-jacked install [--sounds] [--force] [--no-packs] [--packs NAME]  # Install suite (+ default skill packs; --no-packs to skip)
+jacked install [--sounds] [--force] [--no-packs] [--packs NAME]  # Install suite (refreshes the skill packs you have; --no-packs to skip)
 jacked uninstall [--sounds]                         # Remove from Claude Code (also removes enabled skill packs)
-jacked packs list                                   # List skill packs + on/off/default status + install counts
+jacked packs list                                   # List the optional skill packs + on/off status + install counts
 jacked packs enable NAME / disable NAME             # Install / durably remove a pack via the npx skills CLI
-jacked packs update [NAME]                          # Refresh enabled packs from their upstream repos
+jacked packs update [NAME]                          # Refresh the packs you have from their upstream repos
 jacked skills listing [--apply|--reset] [--window 200k|1m] [--json]  # Skills Claude sees without a description + fix
 jacked permissions audit [--fix] [--yes]            # Audit permission rules for dangerous wildcards
 jacked check-version                                # Check for newer PyPI version
@@ -162,18 +162,20 @@ Skill packs (0.82.0+): curated collections of third-party skills installed LIVE
 from their upstream GitHub repos via the vercel-labs skills CLI (`npx skills`,
 Node 18+ required); nothing is vendored. Registry ships in jacked/data/packs.json
 (currently `marketing` = 28 curated skills from coreyhaines31/marketingskills,
-`design-extras` = improve-animations from emilkowalski/skills). Packs marked
-`default: true` install by DEFAULT on a plain `jacked install`; opt out with
-`jacked install --no-packs` (per-run) or `jacked packs disable NAME` (durable).
+`design-extras` = improve-animations from emilkowalski/skills, `ui-skills` = 4
+skills from ibelick/ui-skills). Packs are OPTIONAL: a new install adds none; add
+one with `jacked packs enable NAME`, remove it with `jacked packs disable NAME`.
 State in ~/.claude/jacked-packs.json is a v2 three-state model
 (`{"version":2,"packs":{name:{"state":"enabled"|"disabled","at":iso}}}`): an
-explicit decision wins, and a pack with no entry follows the registry `default`.
-Disable writes a durable "disabled" (never drops the entry) so a default-on pack
-the user removed is not silently reinstalled next install. v1 files migrate on
+explicit decision wins, and a pack with no entry is on when a skill from it is
+already installed (or when the registry marks it `default: true`; none is now).
+Disable writes a durable "disabled" (never drops the entry). v1 files migrate on
 load. Skills land canonical in ~/.agents/skills/ with symlinks in ~/.claude/skills/
 tracked by the skills CLI lockfile (~/.agents/.skill-lock.json). Every
-`jacked install` refreshes the effectively-enabled packs (defaults minus
-disabled, plus explicit-enabled). Dashboard toggles: Settings > Features > Skill
+`jacked install` and upgrade refreshes the packs that are on. A pack skill that
+the user removed (gone from ~/.claude/skills, lock entry still there) stays
+removed: the output says how many were left out, and `jacked packs enable NAME`
+brings them back. Dashboard toggles: Settings > Features > Skill
 Packs (GET/PUT /api/packs; GET exposes enabled/default/explicit per pack). Exit
 codes from the skills CLI are untrusted (rc=0 even when nothing installs); jacked
 verifies every operation on disk. Removal is lockfile-source-checked and install
