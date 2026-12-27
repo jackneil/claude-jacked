@@ -2,7 +2,7 @@
 
 **When you hit a Claude Code usage limit, jacked shows which account has headroom and helps you move deliberately instead of guessing which credentials a session is using.** Run every Claude, Codex, and Grok account you own as one fleet, watch the 5-hour, 7-day, and per-model usage of each Claude and Codex account plus Grok’s weekly usage, and get an auto-swap recommendation before a limit stops you. The whole fleet stays one click away in a macOS menu-bar app, or a system-tray app on Windows and Linux.
 
-It is also a skills manager for Claude Code: one `jacked install` deploys 20 curated slash commands, 34 skills, and 10 review agents into `~/.claude`, mirrors them into Codex when Codex is installed, and keeps them updated from a web dashboard.
+It is also a skills manager for Claude Code: one `jacked install` deploys 20 curated slash commands, 34 skills, and 2 review agents into `~/.claude`, mirrors them into Codex when Codex is installed, and keeps them updated from a web dashboard.
 
 <table>
 <tr>
@@ -17,7 +17,7 @@ It is also a skills manager for Claude Code: one `jacked install` deploys 20 cur
 
 - **Run multiple Claude accounts without losing account truth.** Add every account you own, watch each account's 5-hour (when its plan has one), 7-day, and per-model usage live, and let auto-swap recommend a fresh account before you hit a limit. Credential changes report what was actually verified, and session cards distinguish where a session started, what configuration was later observed, and whether the provider runtime is still unverified. Works for Codex, Grok, and Google Antigravity (`agy`) accounts too, side by side with Claude. Grok shows the weekly limit and reset time. Antigravity shows Gemini 5h/7d windows plus Claude & GPT model limits via `agy usage --json`.
 - **A menu-bar app that actually earns its pixels.** A live pill shows usage for the account jacked can currently resolve next to the clock (`18%·4%·F9%`, tinted green/yellow/red). Left-click drops the whole fleet down in a compact panel: every account, every org, per-model caps, reset times, and the current credential state. Right-click for actions, or pin the panel to your screen edge. It refreshes within about a second of any account switch or usage change, and it tells you when a new jacked version ships: a badge on the icon, a notification banner, and a one-click update.
-- **A curated skills suite, one command to install.** `jacked install` puts 20 battle-tested slash commands, 34 skills, and 10 review agents into Claude Code (`/dcr` risk-tiered multi-lens review, `/qa`/`/ux` browser testing, `/release`, `/whats-next` roadmap advisor, `/lockdown` supply-chain audit, and more; skills are slash-invocable too, so all 54 answer to a `/name`), plus design-engineering skills for UI animation and polish adapted with credit from [Emil Kowalski's skills](https://github.com/emilkowalski/skills) and a website-cloning skill adapted with credit from [JCodesMore's ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template). When Codex is installed too, the same pass deploys the suite into Codex's native formats: skills into `~/.agents/skills`, commands as both prompts and command-derived skills, the behavioral rules (Codex-adapted) into `~/.codex/AGENTS.md`, the 10 review agents as Codex TOML custom agents, the chrome-devtools MCP server, and a `$qa` suggestion hook, with a few Claude-only helpers held back and everything tracked in a Codex manifest so `jacked uninstall` reverses it. Upgrades diff cleanly: added/changed/removed, never touching your own files. On top of the bundled suite, `jacked install` also installs curated third-party skill packs live from their upstream repos (a 28-skill `marketing` pack and a `design-extras` pack, on by default), opt out with `--no-packs` or `jacked packs disable`.
+- **A curated skills suite, one command to install.** `jacked install` puts 20 battle-tested slash commands, 34 skills, and 2 review agents into Claude Code (`/dcr` risk-tiered multi-lens review, `/qa`/`/ux` browser testing, `/release`, `/whats-next` roadmap advisor, `/lockdown` supply-chain audit, and more; skills are slash-invocable too, so all 54 answer to a `/name`), plus design-engineering skills for UI animation and polish adapted with credit from [Emil Kowalski's skills](https://github.com/emilkowalski/skills) and a website-cloning skill adapted with credit from [JCodesMore's ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template). When Codex is installed too, the same pass deploys the suite into Codex's native formats: skills into `~/.agents/skills`, commands as both prompts and command-derived skills, the behavioral rules (Codex-adapted) into `~/.codex/AGENTS.md`, the same review agents as Codex TOML custom agents, the chrome-devtools MCP server, and a `$qa` suggestion hook, with a few Claude-only helpers held back and everything tracked in a Codex manifest so `jacked uninstall` reverses it. Upgrades diff cleanly: added/changed/removed, never touching your own files. Curated third-party skill packs are optional: `jacked packs enable NAME` installs one live from its upstream repo (`marketing` with 28 skills, `design-extras`, `ui-skills`).
 - **Manage everything from a web dashboard.** Accounts, usage analytics, feature toggles, appearance themes, swap history, logs, all from your browser. No config files, no terminal commands.
 - **Permission hygiene built in.** `jacked permissions audit` finds (and can prune) dangerously broad Bash wildcards in your Claude Code permission allowlists, and the dashboard's Permissions panel manages allow rules with project vs global scope.
 
@@ -149,10 +149,10 @@ Token usage and estimated cost per session, agent activity, hook health, and com
 
 | Feature | What It Does |
 |---------|--------------|
-| **10 Code Reviewers** | Automatic checks for bugs, security issues, complexity, missing tests |
+| **10 Code Reviewers** (2 installed, 8 optional) | Automatic checks for bugs, security issues, complexity, missing tests. `double-check-reviewer` and `pr-workflow-checker` are installed; turn on another with `jacked agents enable NAME` |
 | **20 Slash Commands** | `/dc`, `/pr`, `/learn`, `/remember`, `/blindspot`, `/redo`, `/retry`, `/techdebt`, `/audit-rules`, `/cleanup`, `/swarm`, `/goal-maker`, `/bhag`, `/jacked-setup`, `/cso`, `/retro`, `/canary`, `/benchmark`, `/land-and-deploy`, `/browser-reset` |
 | **34 Skills** | Knowledge packs and engines Claude picks up automatically, every one also typeable as `/name`. `test-diet`, `review-animations` and `reimagine` are skills that only the user starts: Claude never picks them up by itself. Ten used to ship as commands and keep their familiar slash workflow: `/dcr`, `/qa`, `/ux`, `/qa-video`, `/demo-video`, `/docs-sync`, `/swarm-research`, `/release`, `/whats-next`, `/lockdown`. The rest stand alone: `jacked-advisor`, `night-shift`, `jack-it-up`, `coverage-matrix`, `recursive-10-10-product-hardening`, `aesthetic-dogfood-audit`, `human-factors`, `plan-prices`, `chain-of-command`, `deploy-to-railway`, `launch-post`, `logo-forge`, `clone-website`, `claude-md-optimizer`, `memory-librarian`, `checkpoint`, `recover`, `test-diet`, `show-me`, `reimagine`, and the design-engineering set (`emil-design-eng`, `review-animations`, `animation-vocabulary`, `apple-design`) |
-| **Skill Packs** (optional, on by default) | Curated third-party skill collections pulled live from their upstream repos via the `npx skills` CLI, separate from the bundled suite: `marketing` (28 skills) + `design-extras`. Opt out with `--no-packs` or `jacked packs disable` |
+| **Skill Packs** (optional) | Curated third-party skill collections pulled live from their upstream repos via the `npx skills` CLI, separate from the bundled suite: `marketing` (28 skills), `design-extras` and `ui-skills`. Add one with `jacked packs enable NAME` |
 | **Memory Vault** (optional, opt in) | Cross-repo memory in a git-backed Markdown vault at `~/jacked-vault`. Event-triggered capture (session end plus merges to `main`), a budgeted SessionStart recall brief, and a `jacked memory` CLI. No database, no embeddings, Obsidian-compatible. Enable from the dashboard or `jacked memory init` |
 | **Statusline** (on by default) | One live status line inside every Claude Code session: model + effort, context use, 5h/7d rate limits with reset times, and evidence-qualified account state. Works on macOS, Linux, and Windows. Never replaces a statusline you set up yourself, except the old bash `statusline.sh` it replaced (saved as a backup) |
 | **Behavioral Rules** | Smart defaults that make Claude follow better workflows |
@@ -361,6 +361,7 @@ Common issues:
 - **"Port 8321 in use"** - run `jacked service status`. A v2 service quarantines itself onto a discoverable dynamic port instead of killing the listener, so use the dashboard URL status prints.
 - **The service refuses to start** - run `jacked service status`. Status prints the last start failure with its reason, for example a refused runtime path. The reason no longer stays in `~/.claude/jacked-tray.log`. The Claude Code statusline shows `jacked service down` while the service is not running. Correct the reported cause, then run `jacked service restart`.
 - **Auto-update ran but the tray never came back** - the upgrade rolls itself back when the new version cannot start, so first read `~/.claude/jacked-update-failed.txt`. It names the version that failed, the version that was restored, and the commands to finish by hand. Run `jacked service preflight` to see the refusal in full. If the file is absent, run `jacked service status`, then `jacked service recover` to reconcile a provably owned native definition. Recovery replaces a known legacy definition that jacked wrote in an earlier version. Recovery stops with exact-path guidance if it finds a foreign artifact.
+- **The service uses a lot of CPU** - run `jacked doctor`. The `Service CPU:` line gives the share of one core that the service has used since it started. It is an average over that whole time, so a problem that starts late moves it slowly. Ten minutes after a start, a share above 5% is marked as more than normal. If you see that, open an issue with the line in it.
 - **Claude Code keeps asking me to log in** - jacked was rotating the active account's CC refresh token out from under Claude Code. Fixed in 0.41.2+. Update and the issue goes away. Architecture doc at `docs/architecture/oauth-and-credential-flows.md` §7.1-7.3 explains the full mechanism.
 - **Sessions drift back to another account** - a Claude Code session that still holds an older account refreshes its OAuth token and writes the new payload into the shared credential store, which replaces the account you chose. jacked repairs this on its own: it adopts the rotated tokens into the account they belong to, then republishes your chosen account over the foreign write. An account jacked does not recognize is never overwritten. If your chosen account can no longer refresh (its card shows a token error), jacked keeps the account that holds the store and marks it, so every session shows the true account; re-auth the chosen account from its card to make it the default again. See `docs/architecture/oauth-and-credential-flows.md` section 11.
 - **Auto-update failed** - read `~/.claude/jacked-update-failed.txt` and the log at `~/.claude/jacked-update.log`. The recovery file lists the exact commands to finish the upgrade manually.
@@ -604,14 +605,25 @@ Type these directly in Claude Code:
 
 ### Smart Reviewers
 
-These work automatically when Claude thinks they'd help, or you can ask for them:
+These work automatically when Claude thinks they'd help, or you can ask for them. jacked installs the two that its own commands use. The other eight are optional, because Claude Code sends the description of each installed agent with every request:
 
-| Reviewer | What It Catches |
-|----------|-----------------|
-| **Double-check** | Security holes, authentication gaps, data leaks |
-| **Code Simplicity** | Over-complicated code, unnecessary abstractions |
-| **Error Handler** | Missing error handling, potential crashes |
-| **Test Coverage** | Untested code, missing edge cases |
+| Reviewer | Installed | What It Does |
+|----------|-----------|--------------|
+| `double-check-reviewer` | Yes (`/dcr`, `/dc`) | Catches security holes, authentication gaps, data leaks |
+| `pr-workflow-checker` | Yes (`/pr`) | Checks the PR status and creates or updates the PR |
+| `code-simplicity-reviewer` | Optional | Catches over-complicated code, unnecessary abstractions |
+| `defensive-error-handler` | Optional | Catches missing error handling, potential crashes |
+| `test-coverage-engineer`, `test-coverage-improver` | Optional | Find untested code and add the tests |
+| `git-pr-workflow-manager`, `issue-pr-coordinator` | Optional | Organize branches, PRs and issues |
+| `readme-maintainer`, `wiki-documentation-architect` | Optional | Keep the README and the wiki in step with the code |
+
+```bash
+jacked agents list                              # see which agents are on
+jacked agents enable code-simplicity-reviewer   # install an optional one; it stays on after upgrades
+jacked agents disable code-simplicity-reviewer  # turn it off again, for good
+```
+
+An upgrade from a version that installed all ten removes the optional ones that you did not edit. A copy that you edited stays where it is.
 
 **Example:** After building a new feature:
 ```
@@ -645,7 +657,7 @@ The full set, grouped:
 | **Docs & branding** | `docs-sync`, `demo-video`, `launch-post`, `logo-forge`, `claude-md-optimizer`, `reimagine` (redesign a page with Nano Banana 3 through the Higgsfield CLI, review the directions with `show-me`, then implement the pick; priced first, privacy-gated, only the user starts it) |
 | **Ops & infrastructure** | `deploy-to-railway`, `release` (the repo's own ship pipeline, detected rather than assumed), `plan-prices` (re-reads published list prices and reports what moved), `lockdown` (supply-chain audit), `memory-librarian` (dedupes and reconciles the Memory Vault), `chain-of-command` (session model-dispatch policy: top model plans and judges, Opus does volume work, cheap tiers do pure search) |
 
-The four design-engineering skills are adapted from [Emil Kowalski](https://emilkowal.ski)'s excellent [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), built on his years of design-engineering work and his course at [animations.dev](https://animations.dev/). They teach Claude the craft details agents usually get wrong: easing choice, spring parameters, interruptibility, `prefers-reduced-motion`, and when the right animation is no animation. When a diff touches motion code, jacked's `/dcr` frontend reviewer prompt asks for `review-animations` and its ten standards, and it falls back to its own motion focus areas when the skill is not available to it (`review-animations` is a skill that only the user starts).
+The four design-engineering skills are adapted from [Emil Kowalski](https://emilkowal.ski)'s excellent [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), built on his years of design-engineering work and his course at [animations.dev](https://animations.dev/). They teach Claude the craft details agents usually get wrong: easing choice, spring parameters, interruptibility, `prefers-reduced-motion`, and when the right animation is no animation. When a diff touches motion code, jacked's `/dcr` frontend reviewer reads the standards file of `review-animations` and judges the motion against its ten standards. It reads the file because `review-animations` is a skill that only the user starts. It falls back to its own motion focus areas when the file is not there.
 
 #### Get a second opinion with `/jacked-advisor`
 
@@ -657,28 +669,29 @@ Jacked checks the other signed-in CLIs (Claude Code, Codex, Grok and Antigravity
 
 To preview the choice from Claude Code without spending model usage, run `jacked advisor --from claude --lens human-factors`. Add `--provider grok` to consider Grok alone. Sending a question requires `--ask` and a brief on standard input. The skill needs the Jacked CLI and accounts with recent usage in Jacked. The Claude Code plugin alone can only provide the instructions.
 
-### Skill Packs (installed by default, opt out anytime)
+### Skill Packs (optional)
 
-Beyond the bundled suite, jacked installs curated collections of third-party skills directly from their upstream repos. Nothing is vendored: install and updates run through the [vercel-labs skills CLI](https://github.com/vercel-labs/skills) (`npx skills`, requires Node 18+), so the upstream repo stays the source of truth and every `jacked install` refreshes them. If Node is not present, packs are skipped with a note and the rest of the install is unaffected.
-
-The default packs install with a plain `jacked install`. To opt out:
+Beyond the bundled suite, jacked can install curated collections of third-party skills directly from their upstream repos. Packs are optional: a new install adds none, because each skill takes room in the [skill listing](#skill-listing-budget-keep-every-skill-visible-to-claude) that Claude reads. Nothing is vendored: install and updates run through the [vercel-labs skills CLI](https://github.com/vercel-labs/skills) (`npx skills`, requires Node 18+), so the upstream repo stays the source of truth and every `jacked install` refreshes the packs you have. If Node is not present, packs are skipped with a note and the rest of the install is unaffected.
 
 ```bash
-jacked install --no-packs          # skip packs entirely for this install
-jacked packs disable marketing     # durably remove a pack (it won't return on the next install)
-jacked packs list                  # see packs, on/off/default status, and install counts
-jacked packs enable design-extras  # re-enable a disabled pack, or add a non-default one
-jacked packs update                # refresh enabled packs from upstream
+jacked packs list                  # see packs, on/off status, and install counts
+jacked packs enable marketing      # add a pack, or restore skills you removed from it
+jacked packs disable marketing     # remove a pack and its skills
+jacked packs update                # refresh the packs you have from upstream
+jacked install --no-packs          # do not refresh packs in this install
 ```
+
+A pack that is already on your machine stays on after an upgrade. If you remove single skills of a pack from `~/.claude/skills`, an upgrade leaves them out and refreshes the rest.
 
 | Pack | Source | What you get |
 |------|--------|--------------|
 | `marketing` | [coreyhaines31/marketingskills](https://github.com/coreyhaines31/marketingskills) | 28 curated marketing skills (of the repo's 47): paid ads with quantified kill/scale rules, AI SEO, pricing research, prospecting, positioning, cold email, PR and newsjacking, RevOps scoring, and more. |
 | `design-extras` | [emilkowalski/skills](https://github.com/emilkowalski/skills) | `improve-animations`: audits a whole codebase's motion and writes self-contained, prioritized fix plans any agent can execute. |
+| `ui-skills` | [ibelick/ui-skills](https://github.com/ibelick/ui-skills) | 4 design-engineering skills: a fast UI cleanup pass, a WCAG accessibility audit, an animation-performance audit, and a `DESIGN.md` generator. |
 
-Packs can also be toggled from the dashboard (Settings > Features > Skill Packs). Skills install for Codex too when it is present. Removal is source-checked against the skills CLI lockfile, so a same-named skill you installed yourself from another repo is never touched, and a skill directory you already own is never overwritten. Because packs are on by default, a plain `jacked install` pulls third-party content from those repos' main branch at install time; if that trust boundary matters for your environment, run `jacked install --no-packs` or disable the packs you do not want. A disable is durable: a pack you turn off stays off across future installs.
+Packs can also be toggled from the dashboard (Settings > Features > Skill Packs). Skills install for Codex too when it is present. Removal is source-checked against the skills CLI lockfile, so a same-named skill you installed yourself from another repo is never touched, and a skill directory you already own is never overwritten. Enabling a pack pulls third-party content from that repo's main branch, and each later install or upgrade refreshes it from there; review the source before you enable it. A disable is durable: a pack you turn off stays off across future installs.
 
-### Skill Listing Budget (keep every skill visible to Claude)
+### Skill Listing Budget (keep the skills you use visible to Claude)
 
 Claude Code sends Claude a list of your skills and commands in each session. Each entry has a name and a description. The list has a character budget: 1% of the context window by default. When the list is larger than the budget, Claude Code keeps all names but removes descriptions, starting with the skills you use least. Claude rarely selects a skill that has no description. Skill packs add many entries, so they can push the list over the budget.
 
@@ -705,7 +718,9 @@ The recommendation changes two keys in `~/.claude/settings.json` and no other ke
 | `skillListingMaxDescChars` | 1536 | The maximum number of characters for each description. |
 | `skillListingBudgetFraction` | 0.01 | The part of the context window that the list can use. |
 
-jacked first keeps the budget and finds the largest description cap (150 to 1536 characters) that fits. If no cap fits, jacked sets the cap to 250 characters and finds the smallest budget (1.5%, 2%, 2.5% or 3%) that fits. jacked never recommends a budget that is smaller than your current budget. If no change shows more descriptions, jacked does not recommend a change. A new Claude Code session uses the new settings. If `SLASH_COMMAND_TOOL_CHAR_BUDGET` is set, it sets the budget, and the budget setting has no effect.
+The goal is that each skill you have used shows its description. If only skills you have not used show without one, jacked does not recommend a change. To make the list shorter, turn off the skills, packs or plugins you do not use. When Claude Code has no usage data yet, the goal is that all skills show their descriptions.
+
+jacked first keeps the budget and finds the largest description cap (150 to 1536 characters) at which all descriptions fit. If there is none, jacked finds the largest cap that meets the goal at the same budget. If no cap meets the goal, jacked sets the cap to 250 characters and finds the smallest budget (1.5%, 2%, 2.5% or 3%) that meets it. jacked never recommends a budget that is smaller than your current budget. If none of these steps meets the goal, jacked recommends the setting that shows the most descriptions, if it shows more than your current settings. A new Claude Code session uses the new settings. If `SLASH_COMMAND_TOOL_CHAR_BUDGET` is set, it sets the budget, and the budget setting has no effect.
 
 The report also shows skill files whose frontmatter is not strict YAML. Claude Code reads these files, but other tools, for example Codex, can reject them. Put quotes around a value that contains a colon.
 
@@ -1006,7 +1021,7 @@ Yes, over Tailscale. Remote account authorization works too: the dashboard shows
 
 ### How do I install the slash commands, skills, and review agents?
 
-`uv tool install claude-jacked` then `jacked install`. That deploys 20 slash commands, 34 skills, and 10 review agents into `~/.claude`. Skills are slash-invocable too, so `/dcr`, `/qa`, `/lockdown` and the rest work exactly like the commands do. Teams can install it as a Claude Code plugin instead, with no Python required.
+`uv tool install claude-jacked` then `jacked install`. That deploys 20 slash commands, 34 skills, and 2 review agents into `~/.claude`. Eight more agents are optional: `jacked agents list` shows them, and `jacked agents enable NAME` installs one. Skills are slash-invocable too, so `/dcr`, `/qa`, `/lockdown` and the rest work exactly like the commands do. Teams can install it as a Claude Code plugin instead, with no Python required.
 
 ### Will jacked overwrite my own Claude Code settings?
 
@@ -1294,18 +1309,20 @@ All data stays on your machine. The dashboard reads Claude Code's configuration 
 <details>
 <summary><strong>All Agents</strong></summary>
 
-| Agent | Description |
-|-------|-------------|
-| `double-check-reviewer` | CTO/CSO-level review for security, auth gaps, data leaks |
-| `code-simplicity-reviewer` | Reviews for over-engineering and unnecessary complexity |
-| `defensive-error-handler` | Audits error handling and adds defensive patterns |
-| `git-pr-workflow-manager` | Manages branches, commits, and PR organization |
-| `pr-workflow-checker` | Checks PR status and handles PR lifecycle |
-| `issue-pr-coordinator` | Scans issues, groups related ones, manages PR workflows |
-| `test-coverage-engineer` | Analyzes and improves test coverage |
-| `test-coverage-improver` | Adds doctests and test files systematically |
-| `readme-maintainer` | Keeps README in sync with code changes |
-| `wiki-documentation-architect` | Creates/maintains GitHub Wiki documentation |
+`jacked install` installs the two core agents. The other eight are optional: `jacked agents enable NAME` turns one on.
+
+| Agent | Kind | Description |
+|-------|------|-------------|
+| `double-check-reviewer` | core | CTO/CSO-level review for security, auth gaps, data leaks |
+| `code-simplicity-reviewer` | optional | Reviews for over-engineering and unnecessary complexity |
+| `defensive-error-handler` | optional | Audits error handling and adds defensive patterns |
+| `git-pr-workflow-manager` | optional | Manages branches, commits, and PR organization |
+| `pr-workflow-checker` | core | Checks PR status and handles PR lifecycle |
+| `issue-pr-coordinator` | optional | Scans issues, groups related ones, manages PR workflows |
+| `test-coverage-engineer` | optional | Analyzes and improves test coverage |
+| `test-coverage-improver` | optional | Adds doctests and test files systematically |
+| `readme-maintainer` | optional | Keeps README in sync with code changes |
+| `wiki-documentation-architect` | optional | Creates/maintains GitHub Wiki documentation |
 
 </details>
 

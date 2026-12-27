@@ -69,6 +69,17 @@ def test_doctor_service_healthy_via_http_probe(monkeypatch):
          patch("httpx.get", return_value=fake_resp):
         result = CliRunner().invoke(main, ["doctor"])
     assert "healthy" in result.output.lower()
+    assert "Service CPU" not in result.output  # a service that sends no numbers
+
+
+def test_doctor_prints_the_cpu_share_of_the_running_service():
+    """A service at a third of a core looked HEALTHY, with nothing about the cost."""
+    answer = MagicMock(status_code=200)
+    answer.json.return_value = {"current": "1", "cpu_seconds": 1036.8, "uptime_seconds": 3600.0}
+    text = _doctor(*_healthy_service_probes(), patch("httpx.get", return_value=answer))
+
+    assert "Service: HEALTHY" in text
+    assert "Service CPU: 28.8% of a core since start, more than the normal 5%" in text
 
 
 def test_doctor_http_200_without_pid_is_not_healthy():

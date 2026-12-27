@@ -1018,11 +1018,12 @@ class TestGitCalls:
 
         from click.testing import CliRunner
 
-        from jacked.cli import _valid_hook_names, main
+        from jacked.cli import main
+        from jacked.hook_launch import valid_hook_names
 
         repo = _repo(root)
         _commit(repo, "standalone\n")
-        assert "git_reality" in _valid_hook_names()
+        assert "git_reality" in valid_hook_names()
 
         result = CliRunner().invoke(
             main, ["_hook", "git_reality"], input=json.dumps({"cwd": str(repo)})

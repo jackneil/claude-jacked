@@ -20,7 +20,7 @@ Design contracts:
   so leaving it in place strands a machine on a wrong account label for
   good. Install adopts it with the same backup an explicit enable saves.
 - Enable state is three-valued (enabled / disabled / unset) like skill
-  packs: unset means "default on", and an explicit disable survives
+  packs, but here unset means "default on"; an explicit disable survives
   upgrades instead of being silently re-enabled.
 """
 

@@ -1,6 +1,6 @@
 ---
 name: chain-of-command
-description: Lock in the session model-dispatch policy - the main loop (Fable, or best available) does ALL strategy, planning, understanding, judging, and verification; every dispatched subagent that writes code or reviews from an established plan runs on Opus; pure locate/sweep hunts run on Haiku or Sonnet. Use when the user invokes /chain-of-command or says "chain of command", "fable plans, opus codes", "use the model split", "minimize fable usage", or "opus for the grunt work". Applies from invocation until the session ends or the user revokes it.
+description: Set the session's model split. The main loop plans, judges and verifies; coding agents run on Opus, security and UI-design reviews on Fable, locate and sweep hunts on Haiku or Sonnet. Use on "chain of command" or "fable plans, opus codes".
 ---
 
 # Chain of command: Fable plans, Opus codes

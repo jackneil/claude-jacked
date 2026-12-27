@@ -1,7 +1,8 @@
 """The counts of shipped commands, skills and agents that the README and the reference give are the counts of the tree.
 
 Each count comes from ``jacked/data``: a skill is a folder with a ``SKILL.md``, a command is a ``.md`` file of
-``commands/``, an agent is a ``.md`` file of ``agents/``. So a branch that adds a skill, or a rebase onto one, fails
+``commands/``, an agent is a ``.md`` file of ``agents/``, and ``CORE_AGENTS`` holds the agents that a plain
+install writes. So a branch that adds a skill, or a rebase onto one, fails
 here until each sentence of the README and the reference gives the new count. The counts of the marketing pack and
 of the release history are other numbers, and no pattern here reads them.
 """
@@ -13,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from jacked.agent_catalog import CORE_AGENTS
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "jacked" / "data"
 README = ROOT / "README.md"
@@ -22,15 +25,17 @@ REFERENCE = DATA / "rules" / "jacked-reference.md"
 def _counts() -> dict[str, int]:
     skills = len(list((DATA / "skills").glob("*/SKILL.md")))
     commands = len(list((DATA / "commands").glob("*.md")))
-    return {"skills": skills, "commands": commands, "agents": len(list((DATA / "agents").glob("*.md"))),
-            "slash": skills + commands}
+    agents = len(list((DATA / "agents").glob("*.md")))
+    return {"skills": skills, "commands": commands, "agents": agents, "slash": skills + commands,
+            "core": len(CORE_AGENTS), "optional": agents - len(CORE_AGENTS)}
 
 
 #: (file, pattern, the count of each group). Each pattern reads one sentence shape; each must match.
 SENTENCES = [
-    (README, r"(\d+) curated slash commands, (\d+) skills, and (\d+) review agents", ("commands", "skills", "agents")),
+    (README, r"(\d+) curated slash commands, (\d+) skills, and (\d+) review agents", ("commands", "skills", "core")),
     (README, r"(\d+) battle-tested slash commands, (\d+) skills, and (\d+) review agents",
-     ("commands", "skills", "agents")),
+     ("commands", "skills", "core")),
+    (README, r"\*\*(\d+) Code Reviewers\*\* \((\d+) installed, (\d+) optional\)", ("agents", "core", "optional")),
     (README, r"so all (\d+) answer to a `/name`", ("slash",)),
     (README, r"Includes all (\d+) commands, (\d+) skills, and (\d+) agents", ("commands", "skills", "agents")),
     (README, r"any of the (\d+) built-in code reviewers, (\d+) slash commands, and (\d+) skills",
@@ -38,10 +43,10 @@ SENTENCES = [
     (README, r"Enable or disable any of the (\d+) slash commands\.", ("commands",)),
     (README, r"\| \*\*(\d+) Skills\*\* \|", ("skills",)),
     (README, r"`jacked install` ships (\d+) skills:", ("skills",)),
-    (README, r"That deploys (\d+) slash commands, (\d+) skills, and (\d+) review agents", ("commands", "skills", "agents")),
+    (README, r"That deploys (\d+) slash commands, (\d+) skills, and (\d+) review agents", ("commands", "skills", "core")),
     (REFERENCE, r"Slash commands \((\d+) total", ("commands",)),
     (REFERENCE, r"Skills \((\d+) total", ("skills",)),
-    (REFERENCE, r"The (\d+) review agents converted", ("agents",)),
+    (REFERENCE, r"Smart Reviewers \((\d+) agents: (\d+) core, (\d+) optional\)", ("agents", "core", "optional")),
 ]
 
 

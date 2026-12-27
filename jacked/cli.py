@@ -23,7 +23,9 @@ from rich.panel import Panel
 # inside the commands that use it so unrelated CLI calls stay fast.
 from jacked.dcr_settings import EFFORT_CHOICES as _DCR_EFFORT_CHOICES
 from jacked.dcr_settings import ENGINE_CHOICES as _DCR_ENGINE_CHOICES
+from jacked import agent_catalog
 from jacked.advisor.command import advisor
+from jacked.agents_cli import agents_group
 from jacked.issues_cli import issues_group
 from jacked.testdiet.commands import recorder_group
 from jacked.antigravity_cli import antigravity_group
@@ -32,40 +34,19 @@ from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnread
 from jacked.memory.settings_io import read_settings as _read_settings_strict
 from jacked.hook_command import build_hook_command as _build_hook_command
 from jacked.hook_entries import is_managed_hook_path as _is_jacked_managed_hook_path
+from jacked.hook_launch import degrade_unencodable_output, run_hook, setup_logging
 from jacked.hosted import exit_if_app_hosts_jacked, hosted_owner_notice, run_hosted
 from jacked.service import REPLACEMENT_READY_TIMEOUT
 from jacked import __version__ as _JACKED_VERSION, retired_integrity  # the files of the retired settings integrity check (#99i)
 
 
-# Windows legacy consoles (cp1252 / cp437 OEM) can't encode glyphs like → or −;
-# without this, ANY jacked subcommand that prints one dies with
-# UnicodeEncodeError. That crash silently aborted the tray-update batch (a
-# `jacked _update_status`/`jacked install --force` step exits non-zero, the
-# batch's DRIFT_GUARD bails, and the service is never restarted) and made
-# `jacked install` look failed. Degrade unencodable chars to a placeholder
-# instead of raising — ASCII output is unaffected. Belt-and-suspenders with the
-# ASCII-only install summary; this also covers any stray glyph elsewhere.
-if sys.platform == "win32":
-    for _stream in (sys.stdout, sys.stderr):
-        try:
-            _stream.reconfigure(errors="replace")
-        except (AttributeError, ValueError, OSError):
-            pass
+degrade_unencodable_output()
 
 console = Console()
 
 # Extras names are package extras: a bare identifier list, never shell text.
 _EXTRAS_NAME_RE = re.compile(r"[A-Za-z0-9_.,-]{0,64}")
 logger = logging.getLogger(__name__)
-
-
-def setup_logging(verbose: bool = False):
-    """Configure logging based on verbosity."""
-    level = logging.DEBUG if verbose else logging.WARNING
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    )
 
 
 DB_PATH = Path.home() / ".claude" / "jacked.db"
@@ -118,8 +99,8 @@ def _log_to_db(table: str, **kwargs):
 @click.pass_context
 def main(ctx, verbose: bool):
     """Jacked - Cross-machine context for Claude Code sessions."""
-    # Idempotent, and already done by `python -m jacked`. Repeated here because
-    # the `jacked.exe` console-script entry point skips __main__.py entirely,
+    # Idempotent, and already done by jacked/__main__.py. Repeated here because
+    # a console script that an older release wrote calls this function directly,
     # and a GUI-spawned exe can also land here with None std streams.
     from jacked.headless import ensure_std_streams
     ensure_std_streams()
@@ -2354,22 +2335,6 @@ def _spawn_windows_upgrade_helper(
     sys.exit(0)
 
 
-def _valid_hook_names() -> frozenset[str]:
-    """Allowlist of hook names derived from files in data/hooks/.
-
-    Using the filesystem as the single source of truth means adding a
-    new hook doesn't require updating a separate list.
-    """
-    hooks_dir = _get_data_root() / "hooks"
-    if not hooks_dir.exists():
-        return frozenset()
-    return frozenset(
-        p.stem
-        for p in hooks_dir.glob("*.py")
-        if not p.stem.startswith("_")
-    )
-
-
 @main.command(name="_update_status_init", hidden=True)
 @click.argument("from_version")
 @click.argument("to_version")
@@ -2631,31 +2596,9 @@ def _hook_shim(name: str, hook_args: tuple):
 
     Indirection keeps settings.json paths stable across `uv tool upgrade`.
     """
-    if name not in _valid_hook_names():
-        # Retired/unknown hooks FAIL OPEN (exit 0): a stale settings.json entry
-        # (e.g. the removed security_gatekeeper wired as PreToolUse) must never
-        # block the user's tool calls between a package upgrade and the
-        # `jacked install` that prunes the entry. Exit 2 would mean "deny".
-        click.echo(f"Unknown hook: {name} (retired? run `jacked install` to prune)", err=True)
-        sys.exit(0)
-
-    import importlib
-    try:
-        module = importlib.import_module(f"jacked.data.hooks.{name}")
-    except ImportError as e:
-        click.echo(f"Hook import failed: {name} ({e})", err=True)
-        sys.exit(2)
-
-    if not hasattr(module, "main"):
-        click.echo(f"Hook has no main(): {name}", err=True)
-        sys.exit(2)
-
-    # Forward extra argv only when present, so no-parameter hook mains keep
-    # working (they're always invoked without extra args).
-    if hook_args:
-        module.main(list(hook_args))
-    else:
-        module.main()
+    # jacked/__main__.py runs a plain launch before this module is imported,
+    # through the same run_hook (see jacked/hook_launch.py).
+    run_hook(name, hook_args)
 
 
 @main.command()
@@ -3197,11 +3140,13 @@ def _install_asset_dir(
     *,
     glob_pattern: str = "*.md",
     force: bool = False,
+    files: list[Path] | None = None,
 ) -> tuple[int, int, str | None]:
     """Install assets from src_dir to dst_dir with conflict handling.
 
     Handles: symlink detection, hardlink detection, content comparison,
-    force overwrite, and interactive conflict prompts.
+    force overwrite, and interactive conflict prompts. `files` names the
+    sources to install; the default is each match of glob_pattern.
 
     Returns (installed_count, skipped_count, link_method).
     """
@@ -3213,7 +3158,7 @@ def _install_asset_dir(
     skipped = 0
     link_method = None
 
-    for src_file in sorted(src_dir.glob(glob_pattern)):
+    for src_file in sorted(src_dir.glob(glob_pattern)) if files is None else files:
         dst_file = dst_dir / src_file.name
 
         # Already a correct symlink — always skip
@@ -4225,38 +4170,6 @@ def _run_claude_mcp(
         return None
 
 
-def _run_claude_plugin(
-    *args: str, timeout: int = 120
-) -> "subprocess.CompletedProcess[str] | None":
-    """Run a ``claude plugin`` subcommand, returning the result or None on error.
-
-    stdin is closed (DEVNULL) so an unexpected confirmation prompt can never
-    hang ``jacked install``. The updater runs ``jacked install --force`` under
-    the service's system-only PATH, so the binary is resolved with
-    ``find_bin``.
-    """
-    import subprocess
-
-    from jacked.findbin import find_bin
-    from jacked.winproc import NO_WINDOW
-
-    claude_bin = find_bin("claude")
-    if not claude_bin:
-        return None
-
-    try:
-        return subprocess.run(
-            [claude_bin, "plugin", *args],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-            creationflags=NO_WINDOW,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-
-
 def _install_chrome_devtools_mcp(force: bool = False) -> None:
     """Install Chrome DevTools MCP server (user-scoped via ``claude mcp add``)."""
     result = _run_claude_mcp("get", "chrome-devtools")
@@ -4469,7 +4382,7 @@ def _write_project_env(repo_path: str, env_path: str) -> bool:
     "--packs",
     "packs_csv",
     default=None,
-    help="Comma-separated skill packs to explicitly enable and install (e.g. --packs marketing). Default packs install anyway; use this to add a non-default pack or re-enable one you disabled. See `jacked packs list`.",
+    help="Comma-separated skill packs to explicitly enable and install (e.g. --packs marketing). Packs are optional: this is `jacked packs enable NAME` as part of an install. See `jacked packs list`.",
 )
 @click.option(
     "--no-packs",
@@ -4495,8 +4408,9 @@ def install(
     artifacts from retired features (the security gatekeeper hook and the
     session-indexing Stop hook) left behind by older versions.
 
-    Default skill packs install too (opt out with --no-packs, or durably
-    remove one with `jacked packs disable NAME`).
+    Skill packs are optional: add one with `jacked packs enable NAME`. An
+    install refreshes the packs you already have (--no-packs skips that).
+    Only the core agents install; add one with `jacked agents enable NAME`.
     """
     import json
 
@@ -4570,6 +4484,8 @@ def install(
     # jacked installed before but no longer ships, then persist the new
     # manifest + the dashboard-readable last-install record.
     _current_hashes = _mani.hash_source(pkg_root)
+    # Before the diff: an agent that is not wanted leaves the disk and the manifest.
+    _retired = agent_catalog.retire_unwanted(home, pkg_root, _prior_manifest, _current_hashes)
     # Full-dir hashes of the skill dirs we just wrote, so a later run can tell a
     # user-edited SIDECAR from jacked's own content (SKILL.md alone can't).
     # Hash ONLY the skills _run_install actually wrote: a skill skipped on
@@ -4609,10 +4525,10 @@ def install(
     _swept, _stale_cmds = _mani.sweep_migrated_commands(
         home, _mani.migrated_skill_names(pkg_root), _prior_manifest,
     )
-    _pruned += _swept
+    _pruned += _swept + [f"agents/{_nm}.md" for _nm in _retired.removed]
     _now = datetime.now(timezone.utc).isoformat()
     _mani.write(_manifest_path, _ver, _current_hashes, _now)
-    _record = _isum.build_record(_d, _prior_version, _ver, _now)
+    _record = {**_isum.build_record(_d, _prior_version, _ver, _now), "retired_agents": _retired.record()}
     # Outcome, not intent: the diff says what SHOULD go; record what actually
     # did, and keep the rendered "removed" lines honest for preserved files.
     _record["pruned"] = _pruned
@@ -4675,6 +4591,7 @@ def install(
     else:
         console.print("")
         console.print(_isum.render_terminal(_record))
+        agent_catalog.report_retired(_retired, console)
         # render_terminal already lists diff-driven removals; only the sweep's
         # extra deletions and the not-deleted outcomes need their own lines.
         if _swept:
@@ -4700,9 +4617,6 @@ def install(
                 "Delete it yourself if it's a pre-0.96 leftover."
             )
         render_provider_install_summary(console, _prov_info)
-        # Required-plugin blocker only — the full recommendations now live in
-        # `jacked doctor`.
-        _warn_required_plugins_missing()
 
 
 def _run_install(
@@ -4866,12 +4780,14 @@ def _run_install(
             atomic_copy_file(ref_src, ref_dst)
             console.print("[green][OK][/green] Installed jacked reference doc")
 
-    # Install agents (symlink for editable, copy otherwise)
+    # Install the wanted agents (symlink for editable, copy otherwise). `install`
+    # removes jacked's copies of the others once it has the prior manifest.
     editable = _is_editable_install()
     agents_src = pkg_root / "agents"
     agents_dst = home / ".claude" / "agents"
     agent_count, agent_skipped, agent_method = _install_asset_dir(
-        agents_src, agents_dst, "agent", glob_pattern="*.md", force=force
+        agents_src, agents_dst, "agent", force=force,
+        files=agent_catalog.wanted_files(pkg_root, home),
     )
     if agents_src.exists():
         method_label = f" ({agent_method})" if agent_method and editable else ""
@@ -5002,9 +4918,6 @@ def _run_install(
     # Install Chrome DevTools MCP server (user-scoped)
     _install_chrome_devtools_mcp(force=force)
 
-    # Auto-install required Claude Code plugins (user-scoped, best-effort)
-    _install_required_plugins(force=force)
-
     # Ensure analytics DB exists
     try:
         from jacked.web.database import Database
@@ -5091,14 +5004,16 @@ def _pack_trust_line(pack) -> str:
     )
 
 
-def _emit_pack_result(name: str, res, total: int, as_json: bool, results: dict) -> None:
+def _emit_pack_result(plan, res, as_json: bool, results: dict) -> None:
     """Record and print the outcome for ONE pack.
 
     ``res`` is a PackOpResult-like carrying ``.ok``, ``.installed`` (list),
     ``.missing`` (list), ``.message``, and optional ``.skipped`` (list). Builds
     ``results[name]`` (installed as a count) and prints the [OK]/[FAIL] line plus
-    a loud [!] line for any skipped (pre-existing user-owned) skill dirs.
+    a loud [!] line for any skipped (pre-existing user-owned) skill dirs, and
+    one line for the skills that ``plan`` (a PackPlan) left out.
     """
+    name = plan.pack.name
     installed = list(getattr(res, "installed", []) or [])
     missing = list(getattr(res, "missing", []) or [])
     skipped = list(getattr(res, "skipped", []) or [])
@@ -5107,6 +5022,7 @@ def _emit_pack_result(name: str, res, total: int, as_json: bool, results: dict) 
         "installed": len(installed),
         "missing": missing,
         "skipped": skipped,
+        "left_out": list(plan.left_out),
         "message": getattr(res, "message", ""),
     }
     if as_json:
@@ -5114,7 +5030,7 @@ def _emit_pack_result(name: str, res, total: int, as_json: bool, results: dict) 
     if res.ok:
         console.print(
             f"[green][OK][/green] Pack '{name}': "
-            f"{len(installed)}/{total} skills installed"
+            f"{len(installed)}/{plan.total} skills installed"
         )
     else:
         console.print(f"[red][FAIL][/red] {_rich_escape(getattr(res, 'message', ''))}")
@@ -5123,6 +5039,8 @@ def _emit_pack_result(name: str, res, total: int, as_json: bool, results: dict) 
             f"[yellow][!][/yellow] Pack '{name}': left "
             f"{_rich_escape(', '.join(skipped))} untouched (a skill dir you already own)"
         )
+    if plan.left_out:
+        console.print(f"[dim][-] {plan.left_out_note()}[/dim]")
 
 
 def _run_packs_phase(
@@ -5134,23 +5052,24 @@ def _run_packs_phase(
     no_packs: bool = False,
     only: list[str] | None = None,
 ) -> dict:
-    """Install/refresh the effectively-enabled skill packs as part of `jacked install`.
+    """Install/refresh the skill packs that are on, as part of `jacked install`.
 
     `jacked packs update` runs this same phase (``only`` narrows it to one
-    pack), so a refresh after an upgrade also installs a pack the new version
-    turns on and still reports a shadowed skill (#178i).
+    pack), so a refresh after an upgrade also repairs a pack with a skill that
+    never landed and still reports a shadowed skill (#178i).
 
-    Effectively-enabled = every registry pack marked ``default: true`` that the
-    user has not explicitly disabled, plus any pack explicitly enabled (via a
-    prior toggle or ``--packs`` this run). Returns
-    ``{name: {"ok", "installed", "missing", "skipped", "message"}}`` for the JSON
-    record (empty when nothing is enabled, ``--no-packs`` was passed, or npx is
-    missing). Never fails the overall install: a pack error prints loud but the
-    caller's exit code stays 0.
+    ``packs.is_effectively_enabled`` decides which packs are on. A skill that
+    the user removed from one stays removed, and the output says so once per
+    pack (#409). Only a pack named in ``--packs`` this run gets those skills
+    back: the user asked for that pack, as with `jacked packs enable`.
+
+    Returns ``{name: {"ok", "installed", "missing", "skipped", "left_out",
+    "message"}}`` for the JSON record (empty when no pack is on, ``--no-packs``
+    was passed, or npx is missing). Never fails the overall install: a pack
+    error prints loud but the caller's exit code stays 0.
     """
-    from types import SimpleNamespace
-
     from jacked import packs as _packs
+    from jacked.pack_plan import plan_pack
 
     registry = _packs.load_registry(pkg_root)
 
@@ -5160,7 +5079,7 @@ def _run_packs_phase(
         return {}
 
     # --packs explicitly enables (durably) + installs the named packs. This is
-    # additive to the default-on set; install() already rejected unknown names,
+    # additive to the packs already on; install() already rejected unknown names,
     # so the registry re-check here is a backstop.
     if requested_packs:
         unknown = [p for p in requested_packs if p not in registry]
@@ -5193,58 +5112,37 @@ def _run_packs_phase(
             )
         return results
 
-    # Discriminate install vs refresh, not by "was it enabled this run" but by
-    # whether every skill is already on disk AND tracked as OURS (own-source in
-    # the lockfile). A pack that's fully present and ours is refreshed via one
-    # batched update; anything else -- missing skills, or skills shadowed by a
-    # same-named dir from another source or a user's own hand-made skill -- goes
-    # to install, where the collision guard surfaces the shadow loudly instead
-    # of the refresh path silently reporting "up to date" (it can only update
-    # own-source skills, so a foreign shadow would be a silent no-op).
-    to_install: list[str] = []
-    to_update: list[str] = []
-    for name in targets:
-        st = _packs.pack_status(registry[name], home)
-        skills = st.get("skills", [])
-        fully_ours = bool(skills) and all(
-            s.get("installed") and s.get("source_ok") is True for s in skills
-        )
-        if fully_ours:
-            to_update.append(name)
-        else:
-            to_install.append(name)
-
-    for name in to_install:
-        pack = registry[name]
+    # Install vs refresh depends on what is on disk, not on "was it enabled this
+    # run" (see plan_pack). The packs that are present and ours are refreshed via
+    # one batched update; a pack with a skill that never landed, or one shadowed
+    # by a same-named skill of another owner, goes to install. There the
+    # collision guard surfaces the shadow loudly. An update touches own-source
+    # skills only, so it would skip a shadow in silence and report the pack as
+    # up to date.
+    plans = [
+        plan_pack(registry[name], home, restore=name in requested_packs)
+        for name in targets
+    ]
+    for plan in plans:
+        if plan.refresh:
+            continue
         if not as_json:
-            console.print(_pack_trust_line(pack))
-        res = _packs.install_pack(pack, home, include_codex=include_codex)
-        _emit_pack_result(name, res, len(pack.skills), as_json, results)
+            console.print(_pack_trust_line(plan.pack))
+        res = _packs.install_pack(plan.pack, home, include_codex=include_codex)
+        _emit_pack_result(plan, res, as_json, results)
 
+    to_update = [plan for plan in plans if plan.refresh]
     if to_update:
-        update_targets = [registry[n] for n in to_update]
-        upd = _packs.update_packs(update_targets, home, include_codex=include_codex)
-        # Per-pack attribution comes from upd.per_pack[name] — the aggregate
+        upd = _packs.update_packs(
+            [plan.pack for plan in to_update], home, include_codex=include_codex
+        )
+        # Per-pack attribution comes from upd.per_pack[name]: the aggregate
         # upd.ok is False whenever ANY pack in the batch failed, so keying the
-        # per-pack line off it would print [FAIL] on a healthy sibling.
-        per_pack = getattr(upd, "per_pack", None) or {}
-        for name in to_update:
-            pack = registry[name]
-            res = per_pack.get(name)
-            if res is None:
-                # Fallback for a packs.py without per_pack: derive this pack's
-                # truth from on-disk status, never from the batch aggregate, so
-                # a sibling's failure still can't mark this one FAIL.
-                st = _packs.pack_status(pack, home)
-                skills = st.get("skills", [])
-                res = SimpleNamespace(
-                    installed=[s["name"] for s in skills if s.get("installed")],
-                    missing=[s["name"] for s in skills if not s.get("installed")],
-                    skipped=[],
-                    message=getattr(upd, "message", ""),
-                )
-                res.ok = not res.missing
-            _emit_pack_result(name, res, len(pack.skills), as_json, results)
+        # per-pack line off it would print [FAIL] on a healthy sibling. Only a
+        # batch that never ran (npx went away) has no per_pack entry.
+        for plan in to_update:
+            res = upd.per_pack.get(plan.pack.name, upd)
+            _emit_pack_result(plan, res, as_json, results)
 
     return results
 
@@ -5514,19 +5412,22 @@ def _tray_import_failure_notice() -> str:
     )
 
 
-# Plugins that jacked's behaviors and skills genuinely depend on. Missing
-# any of these means key workflows are broken, so install surfaces them as a
-# blocker; the full (optional/recommended) list lives in `jacked doctor`.
-_REQUIRED_PLUGINS = {
-    "superpowers@claude-plugins-official": "brainstorming, planning, TDD, subagent workflows",
-    "playwright@claude-plugins-official": "/qa and /ux browser testing",
-    "commit-commands@claude-plugins-official": "/commit, /commit-push-pr",
-    "code-review@claude-plugins-official": "/code-review multi-agent PR review",
+# Claude Code plugins that a shipped jacked skill uses when present. None is
+# required and jacked installs none of them: each skill that names one says
+# what to do when it is missing (#410). `jacked doctor` lists the ones that
+# settings.json has no entry for; one the user turned off stays unlisted.
+_OPTIONAL_PLUGINS = {
+    "superpowers@claude-plugins-official": (
+        "brainstorm and plan skills that /jack-it-up uses when present; "
+        "its hook adds about 4 KB at every session start and compaction"
+    ),
+    "playwright@claude-plugins-official": "a second browser for /qa and /ux",
+    "frontend-design@claude-plugins-official": "a design reviewer in /dcr on UI changes",
 }
 
 
 def _installed_plugins() -> set[str]:
-    """Set of enabled Claude Code plugin ids from settings.json (empty if none)."""
+    """Plugin ids that settings.json has an entry for, on or off (empty if none)."""
     import json
 
     settings_path = _jacked_home() / ".claude" / "settings.json"
@@ -5539,122 +5440,23 @@ def _installed_plugins() -> set[str]:
     return set()
 
 
-def _warn_required_plugins_missing() -> None:
-    """Print one yellow warning per genuinely-required, currently-missing plugin.
-
-    Prints nothing when every required plugin is enabled. This is the only
-    plugin nag the `install` command keeps — full recommendations moved to
-    `jacked doctor`.
-    """
-    installed = _installed_plugins()
-    missing = [(p, d) for p, d in _REQUIRED_PLUGINS.items() if p not in installed]
-    if not missing:
-        return
-    console.print("")
-    for plugin, desc in missing:
-        name = plugin.split("@")[0]
-        console.print(
-            f"[yellow]! Required plugin missing:[/yellow] {name} ({desc}). "
-            "Enable it via /plugins."
-        )
-
-
-def _install_required_plugins(force: bool = False) -> None:
-    """Auto-install jacked's required Claude Code plugins (best-effort).
-
-    Runs ``claude plugin install <id> -s user`` for each required plugin that
-    isn't already present in settings.json's enabledPlugins. Idempotent and
-    non-fatal: a missing ``claude`` binary, a timeout, or a plugin error just
-    prints a warning with the manual fallback — install never aborts over it.
-    A plugin the user explicitly disabled (key present but false) is left alone
-    unless ``force`` is set.
-    """
-    from jacked.findbin import find_bin
-
-    if not find_bin("claude"):
-        console.print(
-            "[yellow][WARN][/yellow] `claude` CLI not found. Skipping plugin "
-            "install. Enable required plugins via /plugins."
-        )
-        return
-
-    installed = _installed_plugins()
-    for plugin, desc in _REQUIRED_PLUGINS.items():
-        name = plugin.split("@")[0]
-        if plugin in installed and not force:
-            console.print(f"[dim][-][/dim] Plugin already configured: {name}")
-            continue
-        result = _run_claude_plugin("install", plugin, "-s", "user")
-        if result is None:
-            console.print(
-                f"[yellow][WARN][/yellow] Could not install {name}. Enable it via /plugins."
-            )
-        elif result.returncode == 0:
-            console.print(f"[green][OK][/green] Plugin installed: {name} ({desc})")
-        else:
-            tail = (result.stderr or result.stdout or "").strip().splitlines()
-            msg = tail[-1] if tail else "unknown error"
-            console.print(
-                f"[yellow][WARN][/yellow] Plugin install failed for {name}: {msg} "
-                "(enable it via /plugins)"
-            )
-
-
 def _recommend_external_tools():
     """Print recommendations for useful external tools and Claude Code plugins."""
-    import json
     import shutil
     import sys
 
     tools = []
-    plugins_needed = []
 
-    # ---------------------------------------------------------------
-    # Claude Code plugins — check which are installed
-    # ---------------------------------------------------------------
-    settings_path = _jacked_home() / ".claude" / "settings.json"
-    installed_plugins: set[str] = set()
-    if settings_path.exists():
-        try:
-            settings = json.loads(settings_path.read_text(encoding="utf-8"))
-            installed_plugins = set(settings.get("enabledPlugins", []))
-        except (json.JSONDecodeError, OSError):
-            pass
-
-    # Plugins that jacked's behaviors and skills depend on
-    required_plugins = dict(_REQUIRED_PLUGINS)
-
-    # Nice-to-have plugins
-    optional_plugins = {
-        "frontend-design@claude-plugins-official": "UI/UX design quality in code review",
-        "code-simplifier@claude-plugins-official": "code simplification agent",
-        "claude-md-management@claude-plugins-official": "CLAUDE.md audit and improvement",
-    }
-
-    for plugin, desc in required_plugins.items():
-        if plugin not in installed_plugins:
-            plugins_needed.append((plugin, desc, True))
-
-    for plugin, desc in optional_plugins.items():
-        if plugin not in installed_plugins:
-            plugins_needed.append((plugin, desc, False))
-
-    if plugins_needed:
-        required = [(p, d) for p, d, r in plugins_needed if r]
-        optional = [(p, d) for p, d, r in plugins_needed if not r]
-
-        if required:
-            console.print("\n[bold]Required Claude Code plugins:[/bold]")
-            console.print("  Enable these in Claude Code settings or via /plugins:")
-            for plugin, desc in required:
-                name = plugin.split("@")[0]
-                console.print(f"    {name:30s} - {desc}")
-
-        if optional:
-            console.print("\n  Optional plugins:")
-            for plugin, desc in optional:
-                name = plugin.split("@")[0]
-                console.print(f"    {name:30s} - {desc}")
+    installed = _installed_plugins()
+    missing_plugins = [(p, d) for p, d in _OPTIONAL_PLUGINS.items() if p not in installed]
+    if missing_plugins:
+        console.print(
+            "\n[bold]Optional Claude Code plugins[/bold] "
+            "(add one with: claude plugin install NAME@claude-plugins-official):"
+        )
+        for plugin, desc in missing_plugins:
+            name = plugin.split("@")[0]
+            console.print(f"    {name:30s} - {desc}")
 
     # ---------------------------------------------------------------
     # External CLI tools
@@ -5741,6 +5543,7 @@ def doctor():
     from jacked import __version__
     from jacked.install_method import detect_install_method
     from jacked.service import DEFAULT_HOST, DEFAULT_PORT, PID_FILE
+    from jacked.service.cpu_meter import cpu_line
     from jacked.service.platform import (
         drift_consequence,
         launchd_job_never_ran,
@@ -5783,10 +5586,7 @@ def doctor():
     # Service health — real probes, not just port availability
     port_free = is_port_available(DEFAULT_HOST, DEFAULT_PORT)
     pid_info = read_pid(PID_FILE)
-    pid_alive = (
-        pid_info is not None
-        and is_process_alive(pid_info.get("pid", 0))
-    )
+    pid_alive = pid_info is not None and is_process_alive(pid_info.get("pid", 0))
     # An owned definition is not proof that it supervises the running
     # service (#128i). The same probe as `jacked service status`, and one
     # `launchctl print` serves both launchd checks.
@@ -5861,6 +5661,8 @@ def doctor():
                     f"(HTTP {resp.status_code})"
                 )
                 console.print("  Recovery: [cyan]jacked service restart[/cyan]")
+            if (cpu := cpu_line(resp)) is not None:
+                console.print(cpu)
         except Exception as exc:
             console.print(
                 f"[bold]Service:[/bold] [red]PORT HELD BUT UNREACHABLE[/red] "
@@ -6066,20 +5868,10 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     retired_integrity.report_removal(home, console)
 
     # Remove only jacked-installed agents (not the whole directory!)
-    agents_src = pkg_root / "agents"
-    agents_dst = home / ".claude" / "agents"
-    if agents_src.exists() and agents_dst.exists():
-        agent_count = 0
-        _agents_kept: list[str] = []
-        for agent_file in agents_src.glob("*.md"):
-            _act = _mani.remove_or_preserve_flat(
-                agents_dst / agent_file.name, "agents", agent_file.name,
-                _uninstall_manifest, src=agent_file,
-            )
-            if _act == "removed":
-                agent_count += 1
-            elif _act == "preserved":
-                _agents_kept.append(agent_file.name)
+    agent_count, _agents_kept = agent_catalog.uninstall_agents(
+        home, pkg_root, _uninstall_manifest
+    )
+    if (home / ".claude" / "agents").exists():
         if agent_count > 0:
             console.print(f"[green][OK][/green] Removed {agent_count} agents")
         elif not _agents_kept:
@@ -6211,11 +6003,11 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     # drive the skills CLI to remove anything, so warn and still clear state.
     try:
         from jacked import packs as _packs
+        from jacked.pack_plan import packs_to_remove
 
         _registry = _packs.load_registry(pkg_root)
-        # Remove every pack that was effectively installed (registry defaults the
-        # user didn't disable, plus explicit-enabled), not just explicit ones.
-        _effective = _packs.effective_enabled_pack_names(home, _registry)
+        # Every pack with skills the lockfile traces to it, on or not.
+        _effective = packs_to_remove(_registry, home)
         _deregistered = [
             n for n in _packs.enabled_pack_names(home) if n not in _registry
         ]
@@ -6258,12 +6050,21 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
 
 @main.group(name="packs")
 def packs_group():
-    """Manage optional third-party skill packs."""
+    """Manage optional third-party skill packs.
+
+    No pack is installed until you run `jacked packs enable NAME`. An upgrade
+    refreshes the packs you have and leaves out a skill folder you deleted.
+    """
 
 
 @packs_group.command(name="list")
 def packs_list():
-    """List available skill packs and their install status."""
+    """List available skill packs and their install status.
+
+    `on` and `off` are your own decision. With no decision, `on (installed)` is
+    a pack that has a skill on this machine, `on (default)` is one that this
+    version turns on, and `off (opt-in)` is one that you never turned on.
+    """
     from rich.table import Table
 
     from jacked import packs as _packs
@@ -6287,7 +6088,9 @@ def packs_list():
         st = _packs.pack_status(pack, home)
         state = _packs.pack_state(home, name)  # explicit decision or None
         if _packs.is_effectively_enabled(pack, home):
-            status = "[green]on[/green]" + (" [dim](default)[/dim]" if state is None else "")
+            # With no decision, say why it is on: the registry, or skills on disk.
+            why = "default" if pack.default else "installed"
+            status = "[green]on[/green]" + (f" [dim]({why})[/dim]" if state is None else "")
         else:
             # Off: distinguish a user's explicit disable from an opt-in pack the
             # user simply never turned on.
@@ -6312,7 +6115,10 @@ def packs_list():
 @packs_group.command(name="enable")
 @click.argument("name")
 def packs_enable(name: str):
-    """Enable a skill pack and install its skills."""
+    """Enable a skill pack and install its skills.
+
+    Installs the whole pack, also a skill that you removed from it before.
+    """
     from jacked import packs as _packs
 
     home = _jacked_home()
@@ -6325,7 +6131,8 @@ def packs_enable(name: str):
     console.print(_pack_trust_line(pack))
 
     # Persist intent first so a failed install still leaves the pack enabled
-    # (a later `jacked packs update` can then repair it).
+    # (a later `jacked packs update` can then repair it, except for a skill
+    # the user had removed: that one needs this command again).
     _packs.set_enabled(home, name, True)
     include_codex = _detect_codex_for_packs()
     res = _packs.install_pack(pack, home, include_codex=include_codex)
@@ -6379,12 +6186,12 @@ def packs_disable(name: str):
 def packs_update(name: str | None):
     """Install or refresh the skills of enabled packs from their upstream repos.
 
-    Scoped to packs that are effectively enabled (default-on packs you didn't
-    disable, plus any you explicitly enabled) -- all of them, or a single NAME.
-    Disabled packs are left alone; enable a pack first to install its skills.
-    Runs the same step as `jacked install`: a pack with a missing or shadowed
-    skill is installed (the collision guard names the shadow), a pack that is
-    fully present is refreshed. Exits 1 when a pack fails or npx is missing.
+    Packs are optional. This covers the ones you enabled and the ones that
+    already have a skill installed: all of them, or a single NAME. To add a
+    pack, run `jacked packs enable NAME`. A skill folder you deleted stays out;
+    the same command brings it back. Runs the same step as `jacked install`: in
+    a pack you enabled it also installs a skill that never landed, and it names
+    a skill of yours that shadows one. Exits 1 when a pack fails or npx is missing.
     """
     from jacked import packs as _packs
 
@@ -6770,7 +6577,7 @@ def dcr_engine_clear():
         console.print("[dim](No config file was present.)[/dim]")
 
 
-for _group in (advisor, issues_group, grok_group, antigravity_group, recorder_group):
+for _group in (advisor, agents_group, issues_group, grok_group, antigravity_group, recorder_group):
     main.add_command(_group)
 main.add_command(antigravity_group, name="agy")
 from jacked.native_update.commands import register_native_commands as _reg_native  # noqa: E402

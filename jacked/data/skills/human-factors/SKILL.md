@@ -1,6 +1,6 @@
 ---
 name: human-factors
-description: Use when a change touches sign-in, sessions, drafts, navigation, Back/Forward, tab return, offline, consent or a third-party handoff (OAuth, EHR, payment, email link), when a flow "flashes", loses what the user typed, or dead-ends after a refusal, or when someone asks whether a flow works the way a person expects. Also use for a cognitive walkthrough or use-error review of critical tasks.
+description: Use when changing sign-in, sessions, drafts, navigation, Back/Forward, tab return, offline, consent or a third-party handoff, when a flow flashes, loses typed text or dead-ends, or to check a flow works as a person expects (cognitive walkthrough).
 ---
 
 First, check if a repo-scoped version exists in the current project:

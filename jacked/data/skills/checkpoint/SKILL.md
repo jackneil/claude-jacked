@@ -1,6 +1,6 @@
 ---
 name: checkpoint
-description: Save and resume working state checkpoints. Captures git state, decisions, research, session context, and remaining work so a new session can pick up exactly where you left off. Use when asked to "checkpoint", "save progress", "where was I", "resume", "what was I working on", or "pick up where I left off".
+description: Save or resume a working-state checkpoint (git state, decisions, context, remaining work) so a new session picks up where you left off. Use on "checkpoint", "save progress", "where was I" or "resume". After a crash with no checkpoint use /recover.
 ---
 
 # Checkpoint

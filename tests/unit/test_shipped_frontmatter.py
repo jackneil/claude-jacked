@@ -7,6 +7,7 @@ and description. On 2026-10-01 eight shipped agents and one skill in another rep
 this defect. These tests keep the whole class out.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,25 @@ def test_the_sweep_finds_every_kind_of_shipped_file():
     kinds = {p.relative_to(REPO_ROOT).parts[2] if p.is_relative_to(DATA) else ".claude" for p in FILES}
     assert {"skills", "commands", "agents", ".claude"} <= kinds
     assert len(FILES) > 40
+
+
+def test_no_shipped_text_tells_a_model_to_invoke_a_skill_only_the_user_can_start():
+    """``disable-model-invocation: true`` makes "invoke <skill>" an instruction
+    that cannot be followed, and it fails without a word (#336)."""
+    user_only = [
+        yaml.safe_load(_yaml_block(path)).get("name") or path.stem
+        for path in FILES
+        if path.is_relative_to(DATA) and yaml.safe_load(_yaml_block(path)).get("disable-model-invocation")
+    ]
+    assert "review-animations" in user_only
+    names = "|".join(re.escape(name) for name in user_only)
+    asks = re.compile(rf"invoke[^.]{{0,80}}\b({names})\b", re.IGNORECASE)
+    hits = [
+        f"{path.relative_to(REPO_ROOT).as_posix()}: {match.group(0)}"
+        for path in sorted(DATA.rglob("*.md"))
+        for match in asks.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert hits == []
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda p: str(p.relative_to(REPO_ROOT)))

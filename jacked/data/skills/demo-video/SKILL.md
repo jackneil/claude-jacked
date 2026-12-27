@@ -1,6 +1,6 @@
 ---
 name: demo-video
-description: Use to produce a polished, narrated product DEMO / walkthrough / how-to video for documentation and education — teaching a feature or capability to end users, to embed in docs, a README, a release note, or onboarding. NOT for bug/regression evidence (that's /qa-video). Triggers include "make a demo video", "record a walkthrough", "feature walkthrough for the docs", "how-to video", "show this feature off", "onboarding video", "educational clip for new users".
+description: Produce a narrated product demo or how-to video that teaches a feature to end users, for docs, a README, a release note or onboarding. Use on "make a demo video" or "record a walkthrough". For bug or regression evidence use /qa-video.
 ---
 
 First, check if a repo-scoped version exists in the current project:

@@ -25,6 +25,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
+from jacked import agent_catalog
 from jacked import install_manifest as m
 from tests._platform import requires_symlinks
 
@@ -1755,7 +1756,8 @@ def test_json_record_keeps_a_skipped_upgrade_out_of_changes(tmp_path, monkeypatc
     assert _listed_in(record, "skills", "dcr") == []
     assert record["skipped"] == [{"name": "dcr", "error": "OSError"}]
     source = m.hash_source(_get_data_root())
-    total = sum(len(source[cat.key]) for cat in m.CATEGORIES)
+    source["agents"] = agent_catalog.wanted_files(_get_data_root(), tmp_path)  # not the optional ones
+    total =sum(len(source[cat.key]) for cat in m.CATEGORIES)
     assert record["unchanged_count"] == total - 1   # every artifact but dcr
     assert "skills/dcr" not in record["pruned"]
     assert "skills/dcr" not in record["kept_in_place"]

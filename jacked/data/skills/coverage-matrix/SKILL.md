@@ -1,6 +1,6 @@
 ---
 name: coverage-matrix
-description: Use to analyze product completeness, find gaps, decide what to build next for best-in-class coverage, audit feature depth across user types, or build a prioritized roadmap. Triggers on "what's missing", "gap analysis", "10/10", "best-in-class", "coverage audit", "feature completeness", "what should we build", "is it actually easy to use", "workflow friction", "how automated are we really".
+description: Score product completeness across user types and find the gaps, to decide what to build next or build a prioritized roadmap. Changes no code. Use on "what's missing", "gap analysis", "10/10", "best-in-class", "is it actually easy to use".
 ---
 
 # Coverage Matrix Analysis

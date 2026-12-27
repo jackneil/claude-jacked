@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 
+from jacked.web.analytics_flags import FlagStore, resolve_retired_flags
 from jacked.web.analytics_metrics import cache_hit_ratio, minutes_between
 
 
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS flags (
     resolved_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_flags_active ON flags(resolved_at);
+CREATE INDEX IF NOT EXISTS idx_flags_session ON flags(session_id, flag_type);
 
 CREATE TABLE IF NOT EXISTS scan_state (
     file_path TEXT PRIMARY KEY,
@@ -214,7 +216,7 @@ def estimate_cost(model: str, input_t: int, output_t: int,
 # AnalyticsDB class
 # ---------------------------------------------------------------------------
 
-class AnalyticsDB:
+class AnalyticsDB(FlagStore):
     """Self-contained SQLite database for token consumption analytics.
 
     >>> db = AnalyticsDB(db_path=":memory:")
@@ -284,6 +286,7 @@ class AnalyticsDB:
                 "UPDATE messages SET cost_source = 'estimate' "
                 "WHERE cost_source IS NULL"
             )
+            resolve_retired_flags(conn)
 
     # ------------------------------------------------------------------
     # Messages
@@ -539,49 +542,6 @@ class AnalyticsDB:
                     f"DELETE FROM scan_state WHERE file_path NOT IN ({placeholders})",
                     tuple(valid_paths),
                 )
-
-    # ------------------------------------------------------------------
-    # Flags
-    # ------------------------------------------------------------------
-
-    def insert_flag(self, flag_type: str, severity: str,
-                    session_id: str | None, project_hash: str | None,
-                    message: str, detail: str | None = None) -> int:
-        """INSERT a flag and return its rowid."""
-        now = datetime.now(timezone.utc).isoformat()
-        with self._writer() as conn:
-            cursor = conn.execute(
-                "INSERT INTO flags (created_at, flag_type, severity, session_id, "
-                " project_hash, message, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (now, flag_type, severity, session_id, project_hash, message, detail),
-            )
-            return cursor.lastrowid
-
-    def get_active_flags(self) -> list[dict]:
-        """WHERE resolved_at IS NULL."""
-        with self._reader() as conn:
-            rows = conn.execute(
-                "SELECT * FROM flags WHERE resolved_at IS NULL ORDER BY created_at DESC"
-            ).fetchall()
-        return [dict(r) for r in rows]
-
-    def resolve_flag(self, flag_id: int) -> None:
-        """UPDATE resolved_at for a single flag."""
-        now = datetime.now(timezone.utc).isoformat()
-        with self._writer() as conn:
-            conn.execute(
-                "UPDATE flags SET resolved_at = ? WHERE id = ?",
-                (now, flag_id),
-            )
-
-    def resolve_flags_for_session(self, session_id: str) -> None:
-        """Bulk resolve all flags for a session."""
-        now = datetime.now(timezone.utc).isoformat()
-        with self._writer() as conn:
-            conn.execute(
-                "UPDATE flags SET resolved_at = ? WHERE session_id = ? AND resolved_at IS NULL",
-                (now, session_id),
-            )
 
     # ------------------------------------------------------------------
     # Settings

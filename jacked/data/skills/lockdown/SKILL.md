@@ -1,6 +1,6 @@
 ---
 name: lockdown
-description: Use when auditing or hardening a repository against software supply-chain attacks — including dependency lockfile integrity, CVE scanning, malware/typosquat detection, GitHub Actions SHA pinning, secrets scanning, provenance/signing, and SLSA/HIPAA control mapping. Triggers on phrases like "lock down dependencies", "supply chain audit", "is this repo secure", "dependency poisoning", "typosquat", "harden actions", "pin actions", "audit deps", or any concern about consuming or shipping third-party code safely.
+description: Audit or harden a repo against supply-chain attacks, covering lockfile integrity, CVE and malware scans, typosquats, pinned GitHub Actions, secrets and provenance. Use on "supply chain audit", "audit deps", "pin actions", "is this repo secure".
 ---
 
 First, check if a repo-scoped version exists in the current project:

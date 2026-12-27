@@ -787,7 +787,7 @@ After presenting the report, remove the screenshot directory:
 rm -rf "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/tmp/ux_screenshots"
 ```
 
-This command is **read-only** — it detects and reports issues but does NOT fix them. The detailed issue list is returned to the parent caller (Claude Code), which should then use `superpowers:writing-plans` to build a fix plan from the findings, let the user iterate on it, and execute with `/dcr` verification.
+This command is **read-only** — it detects and reports issues but does NOT fix them. The detailed issue list is returned to the parent caller (Claude Code), which should then build a fix plan from the findings as HTML, starting from `~/.claude/jacked-templates/plan-template.html` (with `superpowers:writing-plans` when that skill is listed), let the user iterate on it, and execute with `/dcr` verification.
 
 ## HARD RULES
 

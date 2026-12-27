@@ -1,6 +1,6 @@
 ---
 name: logo-forge
-description: Use when designing or upgrading a brand logo, favicon/app icon, or social link-preview cards (Open Graph / Twitter cards that unfurl in iMessage, Slack, X/Twitter) for a repo or product. Triggers on "design a logo", "make me a logo", "better logo / favicon", "brand mark", "app icon", "social card", "og image", "link preview", "iMessage preview", "twitter card", or being pointed at a repo that needs branding. Generates real logos via Higgsfield image models, builds the full favicon + social-card set with ImageMagick, and deploys them into the target repo (Next.js or static; branch+PR; worktree-safe alongside a live session).
+description: Design or upgrade a logo, favicon, app icon and social link-preview cards for a repo or product. Generates logos with an image model, builds the icon and card set, and opens a PR. Use for any logo, favicon, og image or brand mark request.
 ---
 
 # logo-forge
