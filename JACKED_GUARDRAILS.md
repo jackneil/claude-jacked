@@ -1,7 +1,7 @@
 # Design Guardrails
 
 ## Quality Gates
-- Run /dc before any commit to verify code quality.
+- Run /dcr inline before any commit to verify code quality.
 - Run the project linter before pushing. Fix all errors, not just warnings.
 
 ## Size Limits
