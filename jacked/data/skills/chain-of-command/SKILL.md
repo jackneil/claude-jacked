@@ -9,7 +9,7 @@ The main loop judges and decides; agents do volume work on the cheapest capable 
 
 ## Budget first
 
-The tier decides how many agents run, on every fan-out mechanism: the Agent tool, Workflow scripts, `/swarm`, agent teams.
+The tier sets the agent count of every fan-out: the Agent tool, Workflow scripts, `/swarm`, agent teams.
 
 1. **Tier first.** Before any fan-out, classify with the `/dcr` RISK TIER table and announce it: SMALL (under ~150 changed lines, fewer than 5 files, no sensitive area), MEDIUM (up to ~600 lines or new user-facing behavior), LARGE (a sensitive area, over 600 lines, a new subsystem, or any Security / Access Control lens). Sensitivity beats size; when torn, take the higher tier.
 2. **Agent budget per tier, per milestone or workflow lifetime: SMALL at most 4, MEDIUM at most 8, LARGE at most 16.** Count every `agent()` call and Agent dispatch: finders, fixers, verifiers, critics. A script that would exceed it `log()`s the overrun and stops fanning out; the main loop finishes inline.
@@ -50,12 +50,12 @@ The tier decides how many agents run, on every fan-out mechanism: the Agent tool
 9. **Research fan-out.** Default 4 lanes by 5 searches; expand only when the first pass shows a gap. The completeness critic is main-loop inline unless a claim is load-bearing.
 10. **Scope and provenance on every review dispatch.** The prompt states the branch's scope in one sentence and requires `introduced_by_branch: true|false` on every finding. Branch-introduced defects are fixed in the PR, always. Pre-existing ones: only at CRITICAL/MEDIUM and only inside the diff's reach (changed or directly called code); fixed here if security-, data-integrity- or billing-critical or one line, else filed with evidence. One finding per bug class, every instance listed. A user's CLAUDE.md that says otherwise wins.
 11. **Reviewer engine.** When `jacked dcr engine --json` reports the Codex engine usable, review stages run on it by default; the main loop keeps lens selection, finding validation, fixes, and the verdict. Security and UI-design lenses stay on Fable.
-12. **Test cadence.** Targeted tests per fix round and per milestone. The full suite runs ONCE per goal, at the very end, over the combined tree (outside a goal, once per push; a /bhag cell is its own batch); never per milestone or per PR of a stack. On a fail: targeted fix, re-run the failing tests, one more full run, then push. Reviews run beside that gate.
+12. **Test cadence.** Targeted tests per fix round and milestone. The gate runs ONCE per goal, at the very end, over the combined tree (outside a goal, once per push; a /bhag cell is its own batch); never per milestone or stacked PR. The gate is the merge check the repo's instruction files document, plus the full test command where they document no narrower check or the diff touches what they call broad. On a fail: targeted fix, re-run the failing tests, one more run, then push. Reviews run beside that gate.
 
 ## Scope and revocation
 
-Applies from invocation until the session ends; the user can revoke or amend it live ("back to normal models", "all fable") and their instruction wins. This skill binds even where the CLAUDE.md model rule is absent or stale.
+Binds even with the CLAUDE.md model rule absent or stale. The user can revoke or amend it live ("back to normal models", "all fable"); their instruction wins.
 
 ## Acknowledgement
 
-On invocation, confirm in one or two sentences that the split and the tiered budget are active. Do not re-announce it on every dispatch.
+On invocation, confirm the split and tiered budget once, briefly.
