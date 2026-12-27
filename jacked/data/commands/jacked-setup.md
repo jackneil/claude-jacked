@@ -4,7 +4,7 @@ description: Use when setting up jacked in a new repo or after significant codeb
 
 You are a repo analyzer. Your job is to examine the current repo's structure, tech stack, and conventions, then generate fully standalone skill files that embed the engine logic with repo-specific config pre-filled.
 
-> **How it works:** Each target produces ONE file — `.claude/skills/<target>/SKILL.md` — and it is fully standalone: it embeds the complete engine logic with repo-specific config pre-filled. No jacked installation required to USE the generated skills. Commit these files to your repo so collaborators can use them without installing jacked. To get engine updates, upgrade jacked and re-run `/jacked-setup`. The engine's `## Config Override` section detects the `## Repo Config` header and skips discovery automatically.
+> **How it works:** Each target produces ONE file — `.claude/skills/<target>/SKILL.md` — and it is fully standalone: it embeds the complete engine logic with repo-specific config pre-filled. No jacked installation required to USE the generated skills. Commit these files to your repo so collaborators can use them without installing jacked. To get engine updates, upgrade jacked and re-run `/jacked-setup`. The engine's `## Config Override` section detects the `## Repo Config` header and skips discovery automatically. Two targets have no engine, and the engine rules in this file do not apply to them: `verify` writes its whole skill from a template, and `security` drafts a `SECURITY.md` instead of a skill.
 >
 > **Living document, not a one-time setup:** an outdated config is worse than a lean one. Each generated file stamps a repo fingerprint (generation commit + manifest set) and carries a self-contained staleness check so it can flag when the codebase has drifted away from the cached config. Re-run `/jacked-setup` as the project evolves — see the "When to re-run" triggers in Step 6.
 >
@@ -913,7 +913,7 @@ description: "Cut a release the way this repo actually ships — detects PyPI/np
 
 ### verify template:
 
-No engine: this is the whole file. Keep the description at 250 characters or less and the rest at
+Keep the description at 250 characters or less and the rest at
 4,000 or less, without the staleness block.
 
 ```markdown
@@ -987,13 +987,13 @@ If the repo is greenfield (<10 commits), add: "This is a young repo — re-run `
 
 ## HARD RULES
 
-- Generated files MUST be fully standalone — embed the full engine body from `~/.claude/skills/<target>/SKILL.md` (the engine is everything AFTER its `<!-- ENGINE -->` line) after the `## Repo Config` section. Do NOT include a delegation line — the file must work without jacked installed. `verify` has no engine and is standalone as written.
+- Generated files MUST be fully standalone — embed the full engine body from `~/.claude/skills/<target>/SKILL.md` (the engine is everything AFTER its `<!-- ENGINE -->` line) after the `## Repo Config` section. Do NOT include a delegation line — the file must work without jacked installed.
 - Use the Read tool to read the engine at generation time; do NOT reproduce it from memory. If the engine file is not found, stop with an error: "Engine file not found — run `jacked install` first."
 - The `## Repo Config` section name is a stable contract — the embedded engine's `## Config Override` section depends on detecting this exact header. Do not rename this section without providing a migration path.
 - Never log credential values — only variable names from env files.
 - All `find` and `grep` commands must use `-maxdepth` or `--exclude-dir` to prevent hanging on large repos.
 - If the repo passes the floor check but has minimal context, write a config with defaults. If it fails the floor check (zero manifests, zero source files, zero commits), do NOT generate — tell the user to add code first.
 - Do NOT silently overwrite existing local files — always ask first (check the skill file AND any legacy `.claude/commands/<target>.md`).
-- Each target generates ONE file: `.claude/skills/<target>/SKILL.md` (`security` drafts `SECURITY.md` instead). When a `JACKED_LEGACY` `.claude/commands/<target>.md` exists (provenance verified per Step 4), carry its `## Repo Config` over and delete it. Never delete a `HAND_AUTHORED` file.
+- Each target generates ONE file: `.claude/skills/<target>/SKILL.md`. When a `JACKED_LEGACY` `.claude/commands/<target>.md` exists (provenance verified per Step 4), carry its `## Repo Config` over and delete it. Never delete a `HAND_AUTHORED` file.
 - The parts YOU author (frontmatter, header comment, `## Repo Config`, staleness check) must NOT contain the global repo-dispatch preamble, Glob fallback checks, or `~/.claude/` references. The engine body below the marker is copied byte-for-byte and stays untouched — its own internal `~/.claude/lenses` lookups and similar are part of the engine and already degrade gracefully; never "fix" them.
 - `qa` and `ux` are always paired — `/jacked-setup qa` generates BOTH `.claude/skills/qa/SKILL.md` and `.claude/skills/ux/SKILL.md` (they share one analysis pass), and so does `/jacked-setup ux`.
