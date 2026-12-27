@@ -6241,7 +6241,7 @@ def packs_group():
     """Manage optional third-party skill packs.
 
     No pack is installed until you run `jacked packs enable NAME`. An upgrade
-    refreshes the packs you have, and never adds a skill you deleted from one.
+    refreshes the packs you have and leaves out a skill folder you deleted.
     """
 
 
@@ -6376,10 +6376,10 @@ def packs_update(name: str | None):
 
     Packs are optional. This covers the ones you enabled and the ones that
     already have a skill installed: all of them, or a single NAME. To add a
-    pack, run `jacked packs enable NAME`. A skill you removed stays removed;
-    the same command brings it back. Runs the same step as `jacked install`,
-    which also installs a skill that never landed and names a skill of yours
-    that shadows one. Exits 1 when a pack fails or npx is missing.
+    pack, run `jacked packs enable NAME`. A skill folder you deleted stays out;
+    the same command brings it back. Runs the same step as `jacked install`: in
+    a pack you enabled it also installs a skill that never landed, and it names
+    a skill of yours that shadows one. Exits 1 when a pack fails or npx is missing.
     """
     from jacked import packs as _packs
 

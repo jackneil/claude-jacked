@@ -108,14 +108,26 @@ def test_a_broken_skill_folder_is_repaired_and_not_called_removed(box):
     assert "left out" not in out
 
 
-def test_uninstall_takes_a_pack_whose_links_the_user_deleted(tmp_path):
+def test_uninstall_takes_a_pack_whose_links_the_user_deleted(box, monkeypatch):
     """The copies in ~/.agents and the lock entries are still there, and other
     agents read them. A pack the user turned off was already removed."""
+    import jacked.codex.installer as codex_installer
+
     registry = packs.load_registry(DATA_ROOT)
-    _seed(tmp_path, installed=set(), locked=ALL)
-    assert packs_to_remove(registry, tmp_path) == ["marketing"]
-    packs.set_enabled(tmp_path, "marketing", False)
-    assert packs_to_remove(registry, tmp_path) == []
+    _seed(box.home, installed=set(), locked=ALL)
+    assert packs_to_remove(registry, box.home) == ["marketing"]
+    packs.set_enabled(box.home, "marketing", False)
+    assert packs_to_remove(registry, box.home) == []
+    box.state.unlink()
+
+    # The command itself must use that rule: the pack is off, so the old
+    # "packs that are on" list would skip it.
+    monkeypatch.setattr(
+        codex_installer, "uninstall_codex", lambda *a, **k: {"removed": [], "skipped": []}
+    )
+    monkeypatch.setattr(cli, "_remove_chrome_devtools_mcp", lambda *a, **k: False)
+    box.run("uninstall", "--yes")
+    assert [_asked(call) for call in box.calls()] == [("remove", ALL)]
 
 
 def test_a_fresh_install_adds_no_pack_and_records_no_decision(box):
