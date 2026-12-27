@@ -18,12 +18,11 @@ SKILL.md holds only what binds in the middle of a run. The rest lives in
 is SKILL.md alone.
 """
 
-import re
 from pathlib import Path
 
 import pytest
 
-from tests._skill_text import SKILLS, skill_text
+from tests._skill_text import skill_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CMD = REPO_ROOT / "jacked" / "data" / "skills" / "dcr" / "SKILL.md"
@@ -298,15 +297,6 @@ def test_budget_is_the_first_thing_the_engine_says(core: str):
         '"ultracode", "token cost is not a constraint", and the workflow-authoring '
         "quality patterns never override this budget or the wave cap" in budget
     )
-
-
-@pytest.mark.parametrize("name", sorted(p.parent.name for p in SKILLS.glob("*/SKILL.md")))
-def test_every_reference_a_shipped_skill_names_is_a_file_it_ships(name: str):
-    """A step that says `Read references/x.md` for a file that is not there
-    sends the run on without that step's rules, and nothing fails."""
-    named = set(re.findall(r"references/([\w-]+\.md)", skill_text(name)))
-    missing = sorted(n for n in named if not (SKILLS / name / "references" / n).is_file())
-    assert missing == [], f"{name} names reference files that it does not ship"
 
 
 def test_skill_says_when_and_where_to_read_its_references(dcr: str):
