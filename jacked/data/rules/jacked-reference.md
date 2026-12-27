@@ -19,7 +19,7 @@ Read this when the user asks about jacked features, installation, logs, or troub
 | `~/.claude/agents/*.md` | The review/workflow agents that are on (see Smart Reviewers below) |
 | `~/.claude/jacked-agents.json` | Your choices from `jacked agents enable` / `disable` |
 | `~/.claude/commands/*.md` | Slash commands (20 total; the 7 quick ones detailed under Quick Commands below: /dc, /pr, /learn, /blindspot, /redo, /techdebt, /audit-rules) |
-| `~/.claude/skills/*/SKILL.md` | Skills (34 total; every skill is slash-invocable as /name). Ten used to ship as commands: /dcr, /qa, /ux, /qa-video, /demo-video, /docs-sync, /swarm-research, /whats-next, /release, /lockdown. They carry their full engine body in SKILL.md now, so there is no command file for them. /test-diet, /review-animations and /reimagine are skills that only the user starts |
+| `~/.claude/skills/*/SKILL.md` | Skills (34 total; every skill is slash-invocable as /name). Ten used to ship as commands: /dcr, /qa, /ux, /qa-video, /demo-video, /docs-sync, /swarm-research, /whats-next, /release, /lockdown. Their engine is in SKILL.md, plus the `references/` folder beside it for a skill that ships one (/dcr does), so there is no command file for them. /test-diet, /review-animations and /reimagine are skills that only the user starts |
 | `~/.claude/jacked-guardrails/*.md` | Guardrails templates (base + 4 languages) |
 | `~/.claude/jacked-hooks/*.sh` | Git hook templates (installed extensionless) |
 | `~/.claude/jacked-templates/*.html` | HTML scaffolds for human-readable artifacts (plans, specs, research, checkpoints) |
@@ -520,11 +520,11 @@ skills, and the `swarm`, `goal-maker`, `browser-reset`, and `jacked-setup`
 commands (each is wired to Claude Code machinery Codex has no analog for).
 Upgrades prune any previously-shipped copies of these.
 
-Codex does not start the `cleanup` command or the `review-animations`,
+Codex does not start the `cleanup` and `dc` commands or the `review-animations`,
 `test-diet` and `reimagine` skills by itself. Each one sets
 `disable-model-invocation: true`, so the install gives its Codex skill an
 `agents/openai.yaml` with `allow_implicit_invocation: false`. To start one in
-Codex, type `$cleanup`, `$review-animations`, `$test-diet` or `$reimagine`.
+Codex, type `$cleanup`, `$dc`, `$review-animations`, `$test-diet` or `$reimagine`.
 
 Manifest and uninstall: everything above is recorded in
 `~/.codex/jacked-codex-manifest.json` (skills, prompts, agents, mcp, hooks), which
@@ -555,7 +555,7 @@ PasserJack hooks, and any shared `~/.agents/skills` still claimed by Codex.
 Language-specific coding standards enforced through templates and git hooks.
 
 **Templates** (`~/.claude/jacked-guardrails/`):
-- `base.md` — universal rules: size limits, structure, /dc before commits, lint before push
+- `base.md` — universal rules: size limits, structure, /dcr inline before commits, lint before push
 - `python.md`, `node.md`, `rust.md`, `go.md` — language-specific tooling and patterns
 
 **Per-project setup** (`jacked init` or `jacked guardrails init`):
@@ -628,7 +628,7 @@ For instructions that apply to every compaction, add a "Compact Instructions" se
 
 | Command | What It Does |
 |---------|-------------|
-| `/dc` | Double-check reviewer -- auto-detects phase (planning/implementation/post-implementation) |
+| `/dc` | Shortcut for `/dcr inline`: reviews a small change in the main loop with no agents. `/dc grill` questions you instead. Only the user starts it |
 | `/pr` | Pull request workflow -- checks status, creates/updates PRs |
 | `/learn` | Distills a lesson from the current session into a CLAUDE.md rule |
 | `/blindspot` | Pre-build discovery pass: surfaces unknown-unknowns, teaches you to prompt well, asks must-have questions |

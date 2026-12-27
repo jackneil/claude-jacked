@@ -582,7 +582,7 @@ Type these directly in Claude Code:
 
 | Command | What It Does |
 |---------|--------------|
-| `/dc` | **Double-check** - Reviews your recent work for bugs, security issues, and problems |
+| `/dc` | **Double-check** - Shortcut for `/dcr inline`: reviews a small change in the main loop with no agents. `/dc grill` questions you about the change instead |
 | `/swarm` | **Swarm** - Parallel implementation by coordinated agents with file-level isolation. The team size fits the chain-of-command agent budget for the tier. |
 | `/goal-maker` | **Goal Forge** - Packages the work already in front of you (this conversation, a spec, a plan, an in-flight build) into one overnight-sized `/goal` brief. The brief is a file with no size cap, and only the pointer goal that you paste is under 4,000 characters - full scope, TDD, UI/UX + polish gates, evidence-based DONE, plan-ahead `Next:`. Defaults to PR; `merge` arg auto-merges each milestone on green CI |
 | `/bhag` | **Big Hairy Audacious Goal** - Autonomous full-product build-out: drives the entire coverage matrix cell-by-cell and, on a pre-production repo you explicitly authorize, opens a PR and merges each verified improvement to `main` in a loop until built out. Deliberately typed, never auto-triggered; refuses auto-merge on any live-users repo |
@@ -636,7 +636,7 @@ Alongside the commands, `jacked install` ships 34 skills: knowledge packs and en
 
 | Skill | What It Does |
 |-------|--------------|
-| `/dcr` | **Tiered Review** - Reviews a change across 11 lenses (security, performance, logic, UX, observability, data integrity, and more). A risk tier sets the reviewer count and the agent budget (4, 8, or 16 agents). A small mechanical change gets one consolidated reviewer. A large or security-sensitive change gets the full persona and pre-mortem fan-out. The parent validates each finding before it fixes it, and the review stops after two waves by default. Reviewers run on Claude (default) or the OpenAI Codex CLI (`jacked dcr engine set codex`) |
+| `/dcr` | **Tiered Review** - Reviews a change across 12 lenses (intent, security, performance, logic, UX, observability, data integrity, and more). A risk tier sets the reviewer count and the agent budget (4, 8, or 16 agents). A small mechanical change gets one consolidated reviewer. A large or security-sensitive change gets the full persona and pre-mortem fan-out. The parent validates each finding before it fixes it, and the review stops after two waves by default. `/dcr inline` reviews a small change with no agents, and `/dcr grill` questions you instead of reporting. Reviewers run on Claude (default) or the OpenAI Codex CLI (`jacked dcr engine set codex`) |
 | `/qa` | **QA Testing** - Browser-based QA testing of UI changes with Playwright or Chrome DevTools MCP |
 | `/ux` | **UX Testing** - Parallel browser-based UX checks across multiple pages and aspects simultaneously |
 | `/qa-video` | **QA Video** - Records a playable video of a test journey (true-motion via Playwright MCP video + chapters, or a frame-stitched MP4/GIF) plus a video-synced narration doc - for regression evidence and bug repros |

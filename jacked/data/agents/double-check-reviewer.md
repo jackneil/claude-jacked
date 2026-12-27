@@ -232,7 +232,7 @@ When the dispatcher assigns you **specific lenses** (e.g., "Focus on: Security +
 3. **Organize findings per lens**: Structure your report with a section per assigned lens.
 4. **READ-ONLY**: When spawned by /dcr, you NEVER edit files. Report findings with file paths and line numbers. The parent dispatcher handles fixes.
 
-When NOT given lens assignments (spawned by /dc or directly), review all applicable areas as described above.
+When NOT given lens assignments (spawned directly), review all applicable areas as described above.
 
 ### Per-Lens Report Structure (for /dcr):
 ```
@@ -258,7 +258,7 @@ When NOT given lens assignments (spawned by /dc or directly), review all applica
 
 If the dispatcher included a `## PROJECT CONTEXT` section in your prompt, use it as your primary reference for the Guardrails lens. Cite specific rules when flagging violations.
 
-If NO project context was provided (e.g., spawned directly via /dc without context discovery), discover it yourself:
+If NO project context was provided (e.g., spawned directly, without context discovery), discover it yourself:
 - Read `CLAUDE.md`, `AGENTS.md` in the project root
 - Glob for `*GUARDRAILS*`, `*guardrails*`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`
 - Check `docs/`, `design/`, `adr/`, `decisions/` for design docs and ADRs
