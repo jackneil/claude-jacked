@@ -4220,38 +4220,6 @@ def _run_claude_mcp(
         return None
 
 
-def _run_claude_plugin(
-    *args: str, timeout: int = 120
-) -> "subprocess.CompletedProcess[str] | None":
-    """Run a ``claude plugin`` subcommand, returning the result or None on error.
-
-    stdin is closed (DEVNULL) so an unexpected confirmation prompt can never
-    hang ``jacked install``. The updater runs ``jacked install --force`` under
-    the service's system-only PATH, so the binary is resolved with
-    ``find_bin``.
-    """
-    import subprocess
-
-    from jacked.findbin import find_bin
-    from jacked.winproc import NO_WINDOW
-
-    claude_bin = find_bin("claude")
-    if not claude_bin:
-        return None
-
-    try:
-        return subprocess.run(
-            [claude_bin, "plugin", *args],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            stdin=subprocess.DEVNULL,
-            creationflags=NO_WINDOW,
-        )
-    except (subprocess.TimeoutExpired, OSError):
-        return None
-
-
 def _install_chrome_devtools_mcp(force: bool = False) -> None:
     """Install Chrome DevTools MCP server (user-scoped via ``claude mcp add``)."""
     result = _run_claude_mcp("get", "chrome-devtools")
@@ -4695,9 +4663,6 @@ def install(
                 "Delete it yourself if it's a pre-0.96 leftover."
             )
         render_provider_install_summary(console, _prov_info)
-        # Required-plugin blocker only — the full recommendations now live in
-        # `jacked doctor`.
-        _warn_required_plugins_missing()
 
 
 def _run_install(
@@ -4996,9 +4961,6 @@ def _run_install(
 
     # Install Chrome DevTools MCP server (user-scoped)
     _install_chrome_devtools_mcp(force=force)
-
-    # Auto-install required Claude Code plugins (user-scoped, best-effort)
-    _install_required_plugins(force=force)
 
     # Ensure analytics DB exists
     try:
@@ -5509,14 +5471,21 @@ def _tray_import_failure_notice() -> str:
     )
 
 
-# Plugins that jacked's behaviors and skills genuinely depend on. Missing
-# any of these means key workflows are broken, so install surfaces them as a
-# blocker; the full (optional/recommended) list lives in `jacked doctor`.
-_REQUIRED_PLUGINS = {
-    "superpowers@claude-plugins-official": "brainstorming, planning, TDD, subagent workflows",
-    "playwright@claude-plugins-official": "/qa and /ux browser testing",
+# Claude Code plugins that some jacked skills can use when they are on. None is
+# required and jacked installs none of them: each skill that names one says
+# what to do when it is missing (#410). `jacked doctor` lists the ones that
+# are off.
+_OPTIONAL_PLUGINS = {
+    "superpowers@claude-plugins-official": (
+        "brainstorm and plan skills that /jack-it-up uses when present; "
+        "its start hook adds about 4 KB to every session"
+    ),
+    "playwright@claude-plugins-official": "a second browser for /qa and /ux",
     "commit-commands@claude-plugins-official": "/commit, /commit-push-pr",
     "code-review@claude-plugins-official": "/code-review multi-agent PR review",
+    "frontend-design@claude-plugins-official": "UI/UX design quality in code review",
+    "code-simplifier@claude-plugins-official": "code simplification agent",
+    "claude-md-management@claude-plugins-official": "CLAUDE.md audit and improvement",
 }
 
 
@@ -5534,122 +5503,20 @@ def _installed_plugins() -> set[str]:
     return set()
 
 
-def _warn_required_plugins_missing() -> None:
-    """Print one yellow warning per genuinely-required, currently-missing plugin.
-
-    Prints nothing when every required plugin is enabled. This is the only
-    plugin nag the `install` command keeps — full recommendations moved to
-    `jacked doctor`.
-    """
-    installed = _installed_plugins()
-    missing = [(p, d) for p, d in _REQUIRED_PLUGINS.items() if p not in installed]
-    if not missing:
-        return
-    console.print("")
-    for plugin, desc in missing:
-        name = plugin.split("@")[0]
-        console.print(
-            f"[yellow]! Required plugin missing:[/yellow] {name} ({desc}). "
-            "Enable it via /plugins."
-        )
-
-
-def _install_required_plugins(force: bool = False) -> None:
-    """Auto-install jacked's required Claude Code plugins (best-effort).
-
-    Runs ``claude plugin install <id> -s user`` for each required plugin that
-    isn't already present in settings.json's enabledPlugins. Idempotent and
-    non-fatal: a missing ``claude`` binary, a timeout, or a plugin error just
-    prints a warning with the manual fallback — install never aborts over it.
-    A plugin the user explicitly disabled (key present but false) is left alone
-    unless ``force`` is set.
-    """
-    from jacked.findbin import find_bin
-
-    if not find_bin("claude"):
-        console.print(
-            "[yellow][WARN][/yellow] `claude` CLI not found. Skipping plugin "
-            "install. Enable required plugins via /plugins."
-        )
-        return
-
-    installed = _installed_plugins()
-    for plugin, desc in _REQUIRED_PLUGINS.items():
-        name = plugin.split("@")[0]
-        if plugin in installed and not force:
-            console.print(f"[dim][-][/dim] Plugin already configured: {name}")
-            continue
-        result = _run_claude_plugin("install", plugin, "-s", "user")
-        if result is None:
-            console.print(
-                f"[yellow][WARN][/yellow] Could not install {name}. Enable it via /plugins."
-            )
-        elif result.returncode == 0:
-            console.print(f"[green][OK][/green] Plugin installed: {name} ({desc})")
-        else:
-            tail = (result.stderr or result.stdout or "").strip().splitlines()
-            msg = tail[-1] if tail else "unknown error"
-            console.print(
-                f"[yellow][WARN][/yellow] Plugin install failed for {name}: {msg} "
-                "(enable it via /plugins)"
-            )
-
-
 def _recommend_external_tools():
     """Print recommendations for useful external tools and Claude Code plugins."""
-    import json
     import shutil
     import sys
 
     tools = []
-    plugins_needed = []
 
-    # ---------------------------------------------------------------
-    # Claude Code plugins — check which are installed
-    # ---------------------------------------------------------------
-    settings_path = _jacked_home() / ".claude" / "settings.json"
-    installed_plugins: set[str] = set()
-    if settings_path.exists():
-        try:
-            settings = json.loads(settings_path.read_text(encoding="utf-8"))
-            installed_plugins = set(settings.get("enabledPlugins", []))
-        except (json.JSONDecodeError, OSError):
-            pass
-
-    # Plugins that jacked's behaviors and skills depend on
-    required_plugins = dict(_REQUIRED_PLUGINS)
-
-    # Nice-to-have plugins
-    optional_plugins = {
-        "frontend-design@claude-plugins-official": "UI/UX design quality in code review",
-        "code-simplifier@claude-plugins-official": "code simplification agent",
-        "claude-md-management@claude-plugins-official": "CLAUDE.md audit and improvement",
-    }
-
-    for plugin, desc in required_plugins.items():
-        if plugin not in installed_plugins:
-            plugins_needed.append((plugin, desc, True))
-
-    for plugin, desc in optional_plugins.items():
-        if plugin not in installed_plugins:
-            plugins_needed.append((plugin, desc, False))
-
-    if plugins_needed:
-        required = [(p, d) for p, d, r in plugins_needed if r]
-        optional = [(p, d) for p, d, r in plugins_needed if not r]
-
-        if required:
-            console.print("\n[bold]Required Claude Code plugins:[/bold]")
-            console.print("  Enable these in Claude Code settings or via /plugins:")
-            for plugin, desc in required:
-                name = plugin.split("@")[0]
-                console.print(f"    {name:30s} - {desc}")
-
-        if optional:
-            console.print("\n  Optional plugins:")
-            for plugin, desc in optional:
-                name = plugin.split("@")[0]
-                console.print(f"    {name:30s} - {desc}")
+    installed = _installed_plugins()
+    missing_plugins = [(p, d) for p, d in _OPTIONAL_PLUGINS.items() if p not in installed]
+    if missing_plugins:
+        console.print("\n[bold]Optional Claude Code plugins[/bold] (enable with /plugins):")
+        for plugin, desc in missing_plugins:
+            name = plugin.split("@")[0]
+            console.print(f"    {name:30s} - {desc}")
 
     # ---------------------------------------------------------------
     # External CLI tools

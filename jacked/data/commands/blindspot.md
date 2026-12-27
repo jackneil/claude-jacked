@@ -66,7 +66,7 @@ Produce a short blindspot brief the user can drop straight into planning:
 - decisions resolved, plus any still open (each with your recommended default)
 - a tightened one-paragraph problem statement
 
-For a substantial pass, write it as an HTML artifact (jacked artifact rule — start from `~/.claude/jacked-templates/plan-template.html`); a quick pass can stay inline. Then hand off to `superpowers:brainstorming` / `/jack-it-up` Phase 1 — blindspot feeds the brainstorm, it does not replace it.
+For a substantial pass, write it as an HTML artifact (jacked artifact rule — start from `~/.claude/jacked-templates/plan-template.html`); a quick pass can stay inline. Then hand off to `/jack-it-up` Phase 1 (or `superpowers:brainstorming` when that skill is listed) — blindspot feeds the brainstorm, it does not replace it.
 
 ## Anti-patterns
 - Don't ask what a 30-second codebase/config read would answer — discover it, don't interrogate.
