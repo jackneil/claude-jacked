@@ -464,9 +464,9 @@ class TestRemove:
 
 class TestHookRegistration:
     def test_hook_is_in_valid_hook_names(self):
-        from jacked.cli import _valid_hook_names
+        from jacked.hook_launch import valid_hook_names
 
-        assert "session_start" in _valid_hook_names()
+        assert "session_start" in valid_hook_names()
 
     def test_shim_dispatches_to_the_combined_hook(self):
         from click.testing import CliRunner

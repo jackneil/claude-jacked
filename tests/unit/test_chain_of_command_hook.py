@@ -183,6 +183,6 @@ class TestRemove:
 
 class TestHookRegistration:
     def test_hook_is_in_valid_hook_names(self):
-        from jacked.cli import _valid_hook_names
+        from jacked.hook_launch import valid_hook_names
 
-        assert "chain_of_command_context" in _valid_hook_names()
+        assert "chain_of_command_context" in valid_hook_names()

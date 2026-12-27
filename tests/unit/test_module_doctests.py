@@ -23,7 +23,7 @@ _SKIP_PREFIXES = ("jacked.data",)
 def _modules() -> list[str]:
     names = []
     for info in pkgutil.walk_packages(jacked.__path__, prefix="jacked."):
-        # __main__ runs the CLI on import; it holds no doctests.
+        # __main__ is the entry of the program; it holds no doctests.
         if info.name.startswith(_SKIP_PREFIXES) or info.name.endswith(".__main__"):
             continue
         names.append(info.name)

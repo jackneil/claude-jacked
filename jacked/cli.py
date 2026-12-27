@@ -32,40 +32,19 @@ from jacked.memory.settings_io import SettingsUnreadableError as _SettingsUnread
 from jacked.memory.settings_io import read_settings as _read_settings_strict
 from jacked.hook_command import build_hook_command as _build_hook_command
 from jacked.hook_entries import is_managed_hook_path as _is_jacked_managed_hook_path
+from jacked.hook_launch import degrade_unencodable_output, run_hook, setup_logging
 from jacked.hosted import exit_if_app_hosts_jacked, hosted_owner_notice, run_hosted
 from jacked.service import REPLACEMENT_READY_TIMEOUT
 from jacked import __version__ as _JACKED_VERSION, retired_integrity  # the files of the retired settings integrity check (#99i)
 
 
-# Windows legacy consoles (cp1252 / cp437 OEM) can't encode glyphs like → or −;
-# without this, ANY jacked subcommand that prints one dies with
-# UnicodeEncodeError. That crash silently aborted the tray-update batch (a
-# `jacked _update_status`/`jacked install --force` step exits non-zero, the
-# batch's DRIFT_GUARD bails, and the service is never restarted) and made
-# `jacked install` look failed. Degrade unencodable chars to a placeholder
-# instead of raising — ASCII output is unaffected. Belt-and-suspenders with the
-# ASCII-only install summary; this also covers any stray glyph elsewhere.
-if sys.platform == "win32":
-    for _stream in (sys.stdout, sys.stderr):
-        try:
-            _stream.reconfigure(errors="replace")
-        except (AttributeError, ValueError, OSError):
-            pass
+degrade_unencodable_output()
 
 console = Console()
 
 # Extras names are package extras: a bare identifier list, never shell text.
 _EXTRAS_NAME_RE = re.compile(r"[A-Za-z0-9_.,-]{0,64}")
 logger = logging.getLogger(__name__)
-
-
-def setup_logging(verbose: bool = False):
-    """Configure logging based on verbosity."""
-    level = logging.DEBUG if verbose else logging.WARNING
-    logging.basicConfig(
-        level=level,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    )
 
 
 DB_PATH = Path.home() / ".claude" / "jacked.db"
@@ -118,8 +97,8 @@ def _log_to_db(table: str, **kwargs):
 @click.pass_context
 def main(ctx, verbose: bool):
     """Jacked - Cross-machine context for Claude Code sessions."""
-    # Idempotent, and already done by `python -m jacked`. Repeated here because
-    # the `jacked.exe` console-script entry point skips __main__.py entirely,
+    # Idempotent, and already done by jacked/__main__.py. Repeated here because
+    # a console script that an older release wrote calls this function directly,
     # and a GUI-spawned exe can also land here with None std streams.
     from jacked.headless import ensure_std_streams
     ensure_std_streams()
@@ -2354,22 +2333,6 @@ def _spawn_windows_upgrade_helper(
     sys.exit(0)
 
 
-def _valid_hook_names() -> frozenset[str]:
-    """Allowlist of hook names derived from files in data/hooks/.
-
-    Using the filesystem as the single source of truth means adding a
-    new hook doesn't require updating a separate list.
-    """
-    hooks_dir = _get_data_root() / "hooks"
-    if not hooks_dir.exists():
-        return frozenset()
-    return frozenset(
-        p.stem
-        for p in hooks_dir.glob("*.py")
-        if not p.stem.startswith("_")
-    )
-
-
 @main.command(name="_update_status_init", hidden=True)
 @click.argument("from_version")
 @click.argument("to_version")
@@ -2631,31 +2594,9 @@ def _hook_shim(name: str, hook_args: tuple):
 
     Indirection keeps settings.json paths stable across `uv tool upgrade`.
     """
-    if name not in _valid_hook_names():
-        # Retired/unknown hooks FAIL OPEN (exit 0): a stale settings.json entry
-        # (e.g. the removed security_gatekeeper wired as PreToolUse) must never
-        # block the user's tool calls between a package upgrade and the
-        # `jacked install` that prunes the entry. Exit 2 would mean "deny".
-        click.echo(f"Unknown hook: {name} (retired? run `jacked install` to prune)", err=True)
-        sys.exit(0)
-
-    import importlib
-    try:
-        module = importlib.import_module(f"jacked.data.hooks.{name}")
-    except ImportError as e:
-        click.echo(f"Hook import failed: {name} ({e})", err=True)
-        sys.exit(2)
-
-    if not hasattr(module, "main"):
-        click.echo(f"Hook has no main(): {name}", err=True)
-        sys.exit(2)
-
-    # Forward extra argv only when present, so no-parameter hook mains keep
-    # working (they're always invoked without extra args).
-    if hook_args:
-        module.main(list(hook_args))
-    else:
-        module.main()
+    # jacked/__main__.py runs a plain launch before this module is imported,
+    # through the same run_hook (see jacked/hook_launch.py).
+    run_hook(name, hook_args)
 
 
 @main.command()
