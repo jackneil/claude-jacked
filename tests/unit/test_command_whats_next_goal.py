@@ -177,16 +177,18 @@ def test_step_8_big_but_convergent(engine: str) -> None:
 
 
 def test_step_8_char_limit(engine: str) -> None:
-    """The brief is a verbose FILE with NO size budget; only the short
-    pointer-goal pasted into /goal is measured against the hard 4,000-char cap
-    (Jack's standing preference, 2026-07-28: never trim a brief to fit inline).
+    """The brief is a FILE and its core has a 16 KB target, because every
+    session re-reads it; the detail of a milestone goes into its own file, never
+    away (#416). Only the short pointer-goal pasted into /goal is measured
+    against the hard 4,000-char cap.
     The old trim-to-fit HARD SIZE GATE must stay gone."""
     s = _section(engine, "## Step 8")
     assert "3600" not in s and "3,600" not in s  # conservative proxy stays gone
     assert "4,000" in s or "4000" in s          # references the real hard cap
-    assert "NO size budget" in s                 # the file itself is uncapped
-    assert "never trim substance" in s           # detail is never cut to fit
-    assert "verbose BY DESIGN" in s              # file-backed is the default posture
+    assert "It is 16 KB or less" in s            # the core has a target
+    assert "never trims a milestone's deliverables or acceptance signal" in s  # moved, not cut
+    assert "the path of its `M<n>.md`" in s      # each entry names its notes file
+    assert "read that file when its entry starts" in s
     assert "wc -c" in s                          # the POINTER is still measured
     assert "never present unmeasured text" in s  # measurement discipline retained
     assert "HARD SIZE GATE" not in s             # trim-to-fit doctrine removed

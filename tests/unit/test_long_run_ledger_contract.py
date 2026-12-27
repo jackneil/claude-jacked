@@ -6,12 +6,15 @@ forger copies them into the briefs it forges, because the run reads the
 brief, not the forger. The exact phrases live here as constants.
 
 These are string-presence checks on LLM instruction documents, like the
-other command tests. They do not assert runtime behavior.
+other command tests. One test runs the jq filter of the boot drill.
 """
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -56,7 +59,10 @@ SHIPPED_LEDGER = (
     "`<new id> supersedes <old id>`."
 )
 BOOT_DRILL = (
-    "read progress.md, then worklist.json, then run `git log -20 --oneline`, "
+    "read the last 40 lines of progress.md (`tail -n 40 <run-dir>/progress.md`; `grep` it for "
+    "anything older), then the first open entry of worklist.json (`jq 'first(.[] | "
+    "select(.status == \"in-progress\" or .status == \"todo\"))' <run-dir>/worklist.json`), "
+    "then run `git log -20 --oneline`, "
     "then the env init and a test smoke from the brief, then take the first "
     "entry whose status is in-progress or todo and name its id"
 )
@@ -90,6 +96,16 @@ def _contract_section(text: str) -> str:
 @pytest.mark.parametrize("rule", RULES, ids=lambda r: r[:32])
 def test_the_template_carries_each_contract_rule(rule: str) -> None:
     assert rule in _text(TEMPLATE), f"the template is missing ledger rule: {rule!r}"
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_the_boot_drill_finds_the_open_entry_behind_a_blocked_one() -> None:
+    """A filter for "not done" stops at the first blocked entry in every
+    session, so the run never sees the open work behind it (#416)."""
+    program = re.search(r"`jq '([^']+)' <run-dir>/worklist\.json`", _text(TEMPLATE)).group(1)
+    entries = [{"id": f"M{n}", "status": s} for n, s in enumerate(("done", "blocked", "in-progress", "todo"), 1)]
+    out = subprocess.run(["jq", "-c", program], input=json.dumps(entries), capture_output=True, text=True, check=True)
+    assert json.loads(out.stdout) == entries[2]
 
 
 def test_bhag_takes_the_rules_and_the_drill_from_the_template() -> None:
