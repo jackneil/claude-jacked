@@ -108,6 +108,7 @@ class InstalledComponent(BaseModel):
     name: str
     display_name: str
     installed: bool
+    optional: bool = False  # off by default, so "not installed" is no warning
 
 
 class GlobalInstallation(BaseModel):
@@ -586,6 +587,7 @@ def installations_overview(request: Request):
     from pathlib import Path
 
     from jacked import __version__
+    from jacked.agent_catalog import CORE_AGENTS
     from jacked.api.routes.features import (
         CLAUDE_DIR,
         _detect_hook_installed,
@@ -606,14 +608,12 @@ def installations_overview(request: Request):
         settings = {}
 
     # Agents
-    agent_names = _get_valid_agent_names()
-    agents_dst = CLAUDE_DIR / "agents"
     agents = []
-    for name in agent_names:
-        installed = (agents_dst / f"{name}.md").exists()
+    for name in _get_valid_agent_names():
         agents.append(
             InstalledComponent(
-                name=name, display_name=_name_to_display(name), installed=installed
+                name=name, display_name=_name_to_display(name), optional=name not in CORE_AGENTS,
+                installed=(CLAUDE_DIR / "agents" / f"{name}.md").exists(),
             )
         )
 

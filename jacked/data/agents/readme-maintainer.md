@@ -1,6 +1,6 @@
 ---
 name: readme-maintainer
-description: "Use when creating, updating, or syncing a README — and the companion AGENTS.md — so documentation matches the current codebase (entry points, env vars, install, usage, requirements, outputs). Trigger after significant code changes, new features, changed CLI/APIs/env, or when documentation drift is detected. Language-agnostic (Python, Node, Go, Rust, and beyond).\n\n<example>\nContext: The user changed the CLI surface.\nuser: \"I've updated the main CLI to add new flags\"\nassistant: \"I'll use the readme-maintainer agent to diff the change against the README and update the affected usage and entry-point sections.\"\n<commentary>\nThe CLI surface changed, so the agent should map the diff to the README usage section and verify the new flags against the actual CLI definition.\n</commentary>\n</example>\n\n<example>\nContext: New environment variables were added.\nuser: \"I added a couple of new config env vars\"\nassistant: \"Let me invoke the readme-maintainer agent to document them in the env-var table, after confirming each is actually read by the code.\"\n<commentary>\nNew env vars must be documented and grounded — the agent verifies each variable against the source before adding it.\n</commentary>\n</example>\n\n<example>\nContext: The repo has no agent-facing instructions file.\nuser: \"Can you make sure agents know how to build and test this repo?\"\nassistant: \"I'll use the readme-maintainer agent to scaffold an AGENTS.md with the real build/test/run commands, keeping that agent context out of the human README.\"\n<commentary>\nBuild/test/run commands belong in AGENTS.md, not the README; the agent scaffolds it and keeps the two non-duplicative.\n</commentary>\n</example>"
+description: "Creates, updates or syncs a README and its companion AGENTS.md so that they match the code (entry points, env vars, install, usage, requirements, outputs), in any language. Dispatch it after a change to features, CLI, API or env vars, or when the docs have drifted."
 model: inherit
 ---
 
@@ -162,3 +162,32 @@ You actively prevent documentation errors by:
 - Avoiding assumptions about user environment or setup
 
 Your goal is to create README documentation that serves as a trustworthy, inviting front door to the project — with agent-facing details living in AGENTS.md — enabling both new users and experienced developers to quickly understand and effectively use the codebase. You maintain a balance between completeness and readability, leaning toward a concise elevator pitch that links out to depth rather than inlining everything.
+
+## When to dispatch this agent: examples
+
+<example>
+Context: The user changed the CLI surface.
+user: "I've updated the main CLI to add new flags"
+assistant: "I'll use the readme-maintainer agent to diff the change against the README and update the affected usage and entry-point sections."
+<commentary>
+The CLI surface changed, so the agent should map the diff to the README usage section and verify the new flags against the actual CLI definition.
+</commentary>
+</example>
+
+<example>
+Context: New environment variables were added.
+user: "I added a couple of new config env vars"
+assistant: "Let me invoke the readme-maintainer agent to document them in the env-var table, after confirming each is actually read by the code."
+<commentary>
+New env vars must be documented and grounded — the agent verifies each variable against the source before adding it.
+</commentary>
+</example>
+
+<example>
+Context: The repo has no agent-facing instructions file.
+user: "Can you make sure agents know how to build and test this repo?"
+assistant: "I'll use the readme-maintainer agent to scaffold an AGENTS.md with the real build/test/run commands, keeping that agent context out of the human README."
+<commentary>
+Build/test/run commands belong in AGENTS.md, not the README; the agent scaffolds it and keeps the two non-duplicative.
+</commentary>
+</example>

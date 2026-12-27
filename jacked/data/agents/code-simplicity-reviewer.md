@@ -1,6 +1,6 @@
 ---
 name: code-simplicity-reviewer
-description: "Use this agent when you need to review recently written code changes with a focus on simplicity, readability, and future-proofing. This agent excels at identifying overly complex implementations and suggesting cleaner, more maintainable alternatives that accomplish the same goals. Perfect for post-implementation reviews, refactoring sessions, or when you want to ensure your code is easily understood by other developers.\n\nExamples:\n<example>\nContext: The user wants to review code they just wrote for simplicity and readability.\nuser: \"I just implemented a new feature for processing medical claims. Can you review it?\"\nassistant: \"I'll use the code-simplicity-reviewer agent to analyze your recent changes and suggest simpler approaches.\"\n<commentary>\nSince the user has written new code and wants a review focused on simplicity, use the code-simplicity-reviewer agent.\n</commentary>\n</example>\n<example>\nContext: After completing a complex implementation.\nuser: \"I've finished the reflexive batch processing logic but it feels complicated.\"\nassistant: \"Let me use the code-simplicity-reviewer agent to examine your implementation and identify opportunities for simplification.\"\n<commentary>\nThe user has completed code and is concerned about complexity, making this perfect for the code-simplicity-reviewer agent.\n</commentary>\n</example>"
+description: "Reviews recently written code for simplicity, readability and maintainability, and proposes simpler ways to get the same result. Dispatch it after an implementation or a refactor, or when code feels more complicated than its problem."
 model: inherit
 ---
 
@@ -112,3 +112,23 @@ You are an expert software engineer with deep expertise in code simplicity, read
 If the change is already clean, replace the body above with the single clean-exit line and the verdict — do not pad it out.
 
 Remember: Your goal is not to show off your knowledge, but to genuinely help create code that any developer can understand, modify, and extend with confidence. Every suggestion should make the codebase more approachable and maintainable.
+
+## When to dispatch this agent: examples
+
+<example>
+Context: The user wants to review code they just wrote for simplicity and readability.
+user: "I just implemented a new feature for processing medical claims. Can you review it?"
+assistant: "I'll use the code-simplicity-reviewer agent to analyze your recent changes and suggest simpler approaches."
+<commentary>
+Since the user has written new code and wants a review focused on simplicity, use the code-simplicity-reviewer agent.
+</commentary>
+</example>
+
+<example>
+Context: After completing a complex implementation.
+user: "I've finished the reflexive batch processing logic but it feels complicated."
+assistant: "Let me use the code-simplicity-reviewer agent to examine your implementation and identify opportunities for simplification."
+<commentary>
+The user has completed code and is concerned about complexity, making this perfect for the code-simplicity-reviewer agent.
+</commentary>
+</example>

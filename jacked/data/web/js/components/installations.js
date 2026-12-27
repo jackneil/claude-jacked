@@ -68,12 +68,12 @@ function renderGlobalInstallationCard(gi) {
     // Agents and Commands are too numerous to chip out the way hooks/knowledge/
     // skills are (40 chips would wreck the 4-column grid cell they live in), but
     // "8/10" alone cannot answer the only question the number raises: WHICH two
-    // are off. Everything is installed by default, so the disabled set is short
-    // when it exists at all and empty the rest of the time.
+    // are off. An optional agent is off by default, so it is only counted.
     const offList = (items) => {
-        const off = (items || []).filter(i => !i.installed).map(i => i.display_name);
-        if (!off.length) return '';
-        return `<div class="text-xs text-amber-400/80 mt-1 break-words">${off.length} off: ${escapeHtml(off.join(', '))}</div>`;
+        const off = (items || []).filter(i => !i.installed && !i.optional).map(i => i.display_name);
+        const optional = (items || []).filter(i => !i.installed && i.optional).length;
+        return (off.length ? `<div class="text-xs text-amber-400/80 mt-1 break-words">${off.length} off: ${escapeHtml(off.join(', '))}</div>` : '')
+            + (optional ? `<div class="text-xs text-slate-500 mt-1">${optional} optional, not installed</div>` : '');
     };
 
     const hookChips = gi.hooks.map(h => {

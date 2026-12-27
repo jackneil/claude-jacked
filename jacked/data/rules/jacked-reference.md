@@ -16,7 +16,8 @@ Read this when the user asks about jacked features, installation, logs, or troub
 | `~/.claude/settings.json` | Hook configuration (PreToolUse, Stop) |
 | `~/.claude/CLAUDE.md` | Behavioral rules (between `# jacked-behaviors-v2` markers) |
 | `~/.claude/jacked-reference.md` | This reference doc |
-| `~/.claude/agents/*.md` | 10 specialized review/workflow agents |
+| `~/.claude/agents/*.md` | The review/workflow agents that are on (see Smart Reviewers below) |
+| `~/.claude/jacked-agents.json` | Your choices from `jacked agents enable` / `disable` |
 | `~/.claude/commands/*.md` | Slash commands (20 total; the 7 quick ones detailed under Quick Commands below: /dc, /pr, /learn, /blindspot, /redo, /techdebt, /audit-rules) |
 | `~/.claude/skills/*/SKILL.md` | Skills (34 total; every skill is slash-invocable as /name). Ten used to ship as commands: /dcr, /qa, /ux, /qa-video, /demo-video, /docs-sync, /swarm-research, /whats-next, /release, /lockdown. They carry their full engine body in SKILL.md now, so there is no command file for them. /test-diet, /review-animations and /reimagine are skills that only the user starts |
 | `~/.claude/jacked-guardrails/*.md` | Guardrails templates (base + 4 languages) |
@@ -71,6 +72,8 @@ You may keep Markdown for an internal artifact **only** when a downstream tool *
 ```
 jacked install [--sounds] [--force] [--no-packs] [--packs NAME]  # Install suite (+ default skill packs; --no-packs to skip)
 jacked uninstall [--sounds]                         # Remove from Claude Code (also removes enabled skill packs)
+jacked agents list                                  # List the shipped agents: core or optional, on or off, installed or not
+jacked agents enable NAME / disable NAME            # Turn an agent on or off; later installs keep the choice
 jacked packs list                                   # List skill packs + on/off/default status + install counts
 jacked packs enable NAME / disable NAME             # Install / durably remove a pack via the npx skills CLI
 jacked packs update [NAME]                          # Refresh enabled packs from their upstream repos
@@ -500,7 +503,7 @@ What ships to Codex:
 | Skills | `~/.agents/skills/<name>/` | Full directory copy (sidecar files included), the agentskills.io format Codex discovers. |
 | Commands | `~/.codex/prompts/<name>.md` AND `~/.agents/skills/<stem>/SKILL.md` | OpenAI deprecated `~/.codex/prompts` on 2026-01-22 in favor of skills, so each non-excluded command also ships as a command-derived skill; the prompts copy stays for back-compat during the deprecation window. This applies to the command files only. The ten migrated names (`dcr`, `qa`, `ux`, `qa-video`, `demo-video`, `docs-sync`, `swarm-research`, `whats-next`, `release`, `lockdown`) are skills now and ship their full content straight across, with their `$name` prompts generated from the skill. |
 | Rules | managed block in `~/.codex/AGENTS.md` | The Claude-authored behaviors, adapted for Codex: `CLAUDE.md` references rewritten to `AGENTS.md`, plus a "Codex runtime adapter" section that maps Claude vocabulary to Codex equivalents (slash commands to `$skill` invocations, the Task/Agent tool to native subagents, Claude model lanes ignored, `mcp__chrome-devtools__*` names, plan mode). |
-| Review agents | `~/.codex/agents/<name>.toml` | The 10 review agents converted to Codex custom-agent TOML (`name`, `description`, `developer_instructions`), with no model pin so Codex picks its own. |
+| Review agents | `~/.codex/agents/<name>.toml` | The agents that are on (see Smart Reviewers below), converted to Codex custom-agent TOML (`name`, `description`, `developer_instructions`), with no model pin so Codex picks its own. |
 | chrome-devtools MCP | jacked-managed marker block in `~/.codex/config.toml` | Registers the same npx server the Claude side uses, so Codex skills referencing `mcp__chrome-devtools__*` resolve. A user's own chrome-devtools entry is never touched, and a write that would break the TOML is rolled back. |
 | QA-suggest hook | `~/.codex/hooks.json` (Stop event) | The runtime-portable `qa_suggest` hook with `--runtime codex`, so the suggestion reads `$qa` (the Codex skill invocation) instead of `/qa`. Codex requires a one-time trust for this hook: run `/hooks` inside Codex to approve it (the installer prints this reminder when the entry is newly added). |
 
@@ -529,7 +532,7 @@ When Google Antigravity is present (`agy` binary on PATH or `~/.gemini` exists),
 | jacked artifact | Antigravity target | Notes |
 |------|------|------|
 | Skills & command skills | `~/.agents/skills/<name>/SKILL.md` | Shared canonical skills directory with Codex (Claude-only helpers excluded). |
-| Custom agents | `~/.gemini/config/agents/<name>.md` | Claude-specific `model:` and `tools:` frontmatter keys stripped cleanly. |
+| Custom agents | `~/.gemini/config/agents/<name>.md` | The agents that are on. Claude-specific `model:` and `tools:` frontmatter keys stripped cleanly. |
 | Behavioral rules | Managed block in `~/.gemini/GEMINI.md` | `JACKED_BEHAVIORS_START..END` block with Antigravity runtime adapter (`CLAUDE.md` -> `GEMINI.md`). |
 | chrome-devtools MCP | `mcpServers["chrome-devtools"]` in `~/.gemini/config/mcp_config.json` | Key-safe merge (treats empty 0-byte file as `{}`). Preserves all other servers. |
 | QA-suggest hook | `"jacked-qa-suggest"` in `~/.gemini/config/hooks.json` | Flat `PostInvocation` protojson hook (`--runtime antigravity`). Preserves `"passerjack"` and all user keys. |
@@ -624,17 +627,25 @@ For instructions that apply to every compaction, add a "Compact Instructions" se
 | `/techdebt` | Scans for TODOs, oversized files, missing tests, dead code |
 | `/audit-rules` | Audits CLAUDE.md for duplicates, contradictions, stale rules |
 
-## Smart Reviewers (10 Agents)
+## Smart Reviewers (10 agents: 2 core, 8 optional)
 
-| Agent | Focus |
-|-------|-------|
-| double-check-reviewer | Security, auth, RBAC, org isolation, architecture |
-| code-simplicity-reviewer | Over-engineering, unnecessary abstractions |
-| defensive-error-handler | Missing error handling, potential crashes |
-| test-coverage-engineer | Test gaps, coverage analysis |
-| test-coverage-improver | Adds doctests and test files |
-| git-pr-workflow-manager | Branch management, PR organization |
-| pr-workflow-checker | PR status and lifecycle |
-| issue-pr-coordinator | Issue grouping, PR-issue linking |
-| readme-maintainer | README sync with code changes |
-| wiki-documentation-architect | GitHub Wiki maintenance |
+`jacked install` installs the core agents, the ones that a jacked command or skill dispatches. Claude Code sends the description of each installed agent with every request, so the optional agents are off until the user turns one on:
+
+- `jacked agents list` shows each agent and its state.
+- `jacked agents enable NAME` installs one now, and later installs keep it.
+- `jacked agents disable NAME` removes one, a core agent too, and later installs do not bring it back.
+
+The toggles in the dashboard (Settings > Agents) do the same. Codex and Antigravity get the same set on the next `jacked install`. A copy that the user edited is never deleted: an install leaves it in place, and `enable` or `disable` moves it to `~/.claude/jacked-backups/agents/`. If a task needs an agent that is off, tell the user the `enable` command.
+
+| Agent | Kind | Focus |
+|-------|------|-------|
+| double-check-reviewer | core (`/dcr`, `/dc`) | Security, auth, RBAC, org isolation, architecture |
+| pr-workflow-checker | core (`/pr`, `/jack-it-up`) | PR status and lifecycle |
+| code-simplicity-reviewer | optional | Over-engineering, unnecessary abstractions |
+| defensive-error-handler | optional | Missing error handling, potential crashes |
+| test-coverage-engineer | optional | Test gaps, coverage analysis |
+| test-coverage-improver | optional | Adds doctests and test files |
+| git-pr-workflow-manager | optional | Branch management, PR organization |
+| issue-pr-coordinator | optional | Issue grouping, PR-issue linking |
+| readme-maintainer | optional | README sync with code changes |
+| wiki-documentation-architect | optional | GitHub Wiki maintenance |

@@ -23,7 +23,9 @@ from rich.panel import Panel
 # inside the commands that use it so unrelated CLI calls stay fast.
 from jacked.dcr_settings import EFFORT_CHOICES as _DCR_EFFORT_CHOICES
 from jacked.dcr_settings import ENGINE_CHOICES as _DCR_ENGINE_CHOICES
+from jacked import agent_catalog
 from jacked.advisor.command import advisor
+from jacked.agents_cli import agents_group
 from jacked.issues_cli import issues_group
 from jacked.testdiet.commands import recorder_group
 from jacked.antigravity_cli import antigravity_group
@@ -3197,11 +3199,13 @@ def _install_asset_dir(
     *,
     glob_pattern: str = "*.md",
     force: bool = False,
+    files: list[Path] | None = None,
 ) -> tuple[int, int, str | None]:
     """Install assets from src_dir to dst_dir with conflict handling.
 
     Handles: symlink detection, hardlink detection, content comparison,
-    force overwrite, and interactive conflict prompts.
+    force overwrite, and interactive conflict prompts. `files` names the
+    sources to install; the default is each match of glob_pattern.
 
     Returns (installed_count, skipped_count, link_method).
     """
@@ -3213,7 +3217,7 @@ def _install_asset_dir(
     skipped = 0
     link_method = None
 
-    for src_file in sorted(src_dir.glob(glob_pattern)):
+    for src_file in sorted(src_dir.glob(glob_pattern)) if files is None else files:
         dst_file = dst_dir / src_file.name
 
         # Already a correct symlink — always skip
@@ -4491,7 +4495,8 @@ def install(
     session-indexing Stop hook) left behind by older versions.
 
     Default skill packs install too (opt out with --no-packs, or durably
-    remove one with `jacked packs disable NAME`).
+    remove one with `jacked packs disable NAME`). Only the core agents
+    install; add an optional one with `jacked agents enable NAME`.
     """
     import json
 
@@ -4565,6 +4570,8 @@ def install(
     # jacked installed before but no longer ships, then persist the new
     # manifest + the dashboard-readable last-install record.
     _current_hashes = _mani.hash_source(pkg_root)
+    # Before the diff: an agent that is not wanted leaves the disk and the manifest.
+    _retired = agent_catalog.retire_unwanted(home, pkg_root, _prior_manifest, _current_hashes)
     # Full-dir hashes of the skill dirs we just wrote, so a later run can tell a
     # user-edited SIDECAR from jacked's own content (SKILL.md alone can't).
     # Hash ONLY the skills _run_install actually wrote: a skill skipped on
@@ -4604,7 +4611,7 @@ def install(
     _swept, _stale_cmds = _mani.sweep_migrated_commands(
         home, _mani.migrated_skill_names(pkg_root), _prior_manifest,
     )
-    _pruned += _swept
+    _pruned += _swept + [f"agents/{_nm}.md" for _nm in _retired.removed]
     _now = datetime.now(timezone.utc).isoformat()
     _mani.write(_manifest_path, _ver, _current_hashes, _now)
     _record = _isum.build_record(_d, _prior_version, _ver, _now)
@@ -4670,6 +4677,7 @@ def install(
     else:
         console.print("")
         console.print(_isum.render_terminal(_record))
+        agent_catalog.report_retired(_retired, console)
         # render_terminal already lists diff-driven removals; only the sweep's
         # extra deletions and the not-deleted outcomes need their own lines.
         if _swept:
@@ -4861,12 +4869,14 @@ def _run_install(
             atomic_copy_file(ref_src, ref_dst)
             console.print("[green][OK][/green] Installed jacked reference doc")
 
-    # Install agents (symlink for editable, copy otherwise)
+    # Install the wanted agents (symlink for editable, copy otherwise). `install`
+    # removes jacked's copies of the others once it has the prior manifest.
     editable = _is_editable_install()
     agents_src = pkg_root / "agents"
     agents_dst = home / ".claude" / "agents"
     agent_count, agent_skipped, agent_method = _install_asset_dir(
-        agents_src, agents_dst, "agent", glob_pattern="*.md", force=force
+        agents_src, agents_dst, "agent", force=force,
+        files=agent_catalog.wanted_files(pkg_root, home),
     )
     if agents_src.exists():
         method_label = f" ({agent_method})" if agent_method and editable else ""
@@ -6061,20 +6071,10 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     retired_integrity.report_removal(home, console)
 
     # Remove only jacked-installed agents (not the whole directory!)
-    agents_src = pkg_root / "agents"
-    agents_dst = home / ".claude" / "agents"
-    if agents_src.exists() and agents_dst.exists():
-        agent_count = 0
-        _agents_kept: list[str] = []
-        for agent_file in agents_src.glob("*.md"):
-            _act = _mani.remove_or_preserve_flat(
-                agents_dst / agent_file.name, "agents", agent_file.name,
-                _uninstall_manifest, src=agent_file,
-            )
-            if _act == "removed":
-                agent_count += 1
-            elif _act == "preserved":
-                _agents_kept.append(agent_file.name)
+    agent_count, _agents_kept = agent_catalog.uninstall_agents(
+        home, pkg_root, _uninstall_manifest
+    )
+    if (home / ".claude" / "agents").exists():
         if agent_count > 0:
             console.print(f"[green][OK][/green] Removed {agent_count} agents")
         elif not _agents_kept:
@@ -6765,7 +6765,7 @@ def dcr_engine_clear():
         console.print("[dim](No config file was present.)[/dim]")
 
 
-for _group in (advisor, issues_group, grok_group, antigravity_group, recorder_group):
+for _group in (advisor, agents_group, issues_group, grok_group, antigravity_group, recorder_group):
     main.add_command(_group)
 main.add_command(antigravity_group, name="agy")
 from jacked.native_update.commands import register_native_commands as _reg_native  # noqa: E402

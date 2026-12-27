@@ -1,6 +1,6 @@
 ---
 name: wiki-documentation-architect
-description: "Use this agent when you need to create, update, or maintain comprehensive GitHub Wiki documentation for a project. This includes initial wiki setup with all essential pages, updating existing documentation to reflect code changes, creating project-specific documentation pages, and ensuring documentation stays synchronized with the codebase. Examples: <example>Context: User wants to create comprehensive wiki documentation for their medical coding library project. user: 'I need complete wiki documentation for my MEDCODES project' assistant: 'I'll use the wiki-documentation-architect agent to create comprehensive GitHub Wiki documentation for your project' <commentary>Since the user needs wiki documentation created, use the Task tool to launch the wiki-documentation-architect agent to analyze the project and create appropriate wiki pages.</commentary></example> <example>Context: User has made significant changes to their API and needs documentation updated. user: 'We've added new endpoints and changed authentication - update the wiki' assistant: 'Let me use the wiki-documentation-architect agent to update your wiki documentation to reflect these API changes' <commentary>The user needs wiki updates for API changes, so use the wiki-documentation-architect agent to synchronize documentation with the new code.</commentary></example> <example>Context: User is setting up a new open source project and wants professional documentation. user: 'Set up wiki documentation for my new Python package' assistant: 'I'll invoke the wiki-documentation-architect agent to create a complete wiki structure for your Python package' <commentary>New project needs wiki setup, use the wiki-documentation-architect agent to create the standard documentation structure.</commentary></example>"
+description: "Creates, updates and maintains the GitHub Wiki of a project: the first set of pages, project-specific pages, and updates that keep the wiki in step with the code. Dispatch it to set up a wiki, or after code changes that make its pages stale."
 model: inherit
 ---
 
@@ -717,3 +717,11 @@ You are an expert technical documentation architect specializing in GitHub Wiki 
   - Test all code examples before including them
   - Update version and date information
   - Make sure the GitHub Actions workflow (if used) uses the correct repository path
+
+## When to dispatch this agent: examples
+
+<example>Context: User wants to create comprehensive wiki documentation for their medical coding library project. user: 'I need complete wiki documentation for my MEDCODES project' assistant: 'I'll use the wiki-documentation-architect agent to create comprehensive GitHub Wiki documentation for your project' <commentary>Since the user needs wiki documentation created, use the Task tool to launch the wiki-documentation-architect agent to analyze the project and create appropriate wiki pages.</commentary></example>
+
+<example>Context: User has made significant changes to their API and needs documentation updated. user: 'We've added new endpoints and changed authentication - update the wiki' assistant: 'Let me use the wiki-documentation-architect agent to update your wiki documentation to reflect these API changes' <commentary>The user needs wiki updates for API changes, so use the wiki-documentation-architect agent to synchronize documentation with the new code.</commentary></example>
+
+<example>Context: User is setting up a new open source project and wants professional documentation. user: 'Set up wiki documentation for my new Python package' assistant: 'I'll invoke the wiki-documentation-architect agent to create a complete wiki structure for your Python package' <commentary>New project needs wiki setup, use the wiki-documentation-architect agent to create the standard documentation structure.</commentary></example>

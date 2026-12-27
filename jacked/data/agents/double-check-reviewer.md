@@ -1,6 +1,6 @@
 ---
 name: double-check-reviewer
-description: "Use this agent when you've completed a design document, planning session, or code implementation and want a fresh, critical review. This agent operates in two modes: (1) Design Review Mode - when the recent work involved creating specs, design docs, or planning for features/bugs/enhancements, it performs independent research and validates assumptions; (2) Code Review Mode - when recent work involved actual implementation, it acts as CTO/CSO reviewing for security vulnerabilities, auth gaps, cross-org data leaks, and architectural soundness. Examples:\\n\\n<example>\\nContext: User just finished creating a design document for a new billing export feature.\\nuser: \"Okay I think that design doc looks good, let's move on\"\\nassistant: \"Hold up - before we proceed, let me use the double-check-reviewer agent to validate this design with fresh eyes and independent research.\"\\n<commentary>\\nSince the user just completed a design document, use the double-check-reviewer agent in Design Review Mode to independently validate assumptions and research alternatives.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: User just implemented several new API endpoints and database queries for multi-tenant data access.\\nuser: \"Alright that implementation is done, what's next?\"\\nassistant: \"Before we move forward, I'm going to spin up the double-check-reviewer agent to do a security and architecture review of what we just built.\"\\n<commentary>\\nSince the user just wrote implementation code with multi-tenant implications, use the double-check-reviewer agent in Code Review Mode to audit for security, auth, and data isolation issues.\\n</commentary>\\n</example>\\n\\n<example>\\nContext: User completed a feature implementation touching auth routes and user data.\\nuser: \"double check this\"\\nassistant: \"On it - launching the double-check-reviewer to give this implementation the CTO/CSO treatment.\"\\n<commentary>\\nExplicit request for review after code implementation - use the double-check-reviewer agent in Code Review Mode.\\n</commentary>\\n</example>"
+description: "Gives finished work a fresh, critical review. For a design doc, spec or plan it checks the assumptions with independent research; for an implementation it reviews as CTO/CSO for security holes, auth gaps, cross-org data leaks and unsound architecture. Dispatch it when a design, planning session or implementation is complete, or when the user asks for a double check."
 model: inherit
 color: purple
 ---
@@ -263,3 +263,32 @@ If NO project context was provided (e.g., spawned directly via /dc without conte
 - Glob for `*GUARDRAILS*`, `*guardrails*`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`
 - Check `docs/`, `design/`, `adr/`, `decisions/` for design docs and ADRs
 - Read any relevant files found — these inform all review angles, not just Guardrails
+
+## When to dispatch this agent: examples
+
+<example>
+Context: User just finished creating a design document for a new billing export feature.
+user: "Okay I think that design doc looks good, let's move on"
+assistant: "Hold up - before we proceed, let me use the double-check-reviewer agent to validate this design with fresh eyes and independent research."
+<commentary>
+Since the user just completed a design document, use the double-check-reviewer agent in Design Review Mode to independently validate assumptions and research alternatives.
+</commentary>
+</example>
+
+<example>
+Context: User just implemented several new API endpoints and database queries for multi-tenant data access.
+user: "Alright that implementation is done, what's next?"
+assistant: "Before we move forward, I'm going to spin up the double-check-reviewer agent to do a security and architecture review of what we just built."
+<commentary>
+Since the user just wrote implementation code with multi-tenant implications, use the double-check-reviewer agent in Code Review Mode to audit for security, auth, and data isolation issues.
+</commentary>
+</example>
+
+<example>
+Context: User completed a feature implementation touching auth routes and user data.
+user: "double check this"
+assistant: "On it - launching the double-check-reviewer to give this implementation the CTO/CSO treatment."
+<commentary>
+Explicit request for review after code implementation - use the double-check-reviewer agent in Code Review Mode.
+</commentary>
+</example>

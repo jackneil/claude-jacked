@@ -2,7 +2,7 @@
 
 **When you hit a Claude Code usage limit, jacked shows which account has headroom and helps you move deliberately instead of guessing which credentials a session is using.** Run every Claude, Codex, and Grok account you own as one fleet, watch the 5-hour, 7-day, and per-model usage of each Claude and Codex account plus Grok’s weekly usage, and get an auto-swap recommendation before a limit stops you. The whole fleet stays one click away in a macOS menu-bar app, or a system-tray app on Windows and Linux.
 
-It is also a skills manager for Claude Code: one `jacked install` deploys 20 curated slash commands, 34 skills, and 10 review agents into `~/.claude`, mirrors them into Codex when Codex is installed, and keeps them updated from a web dashboard.
+It is also a skills manager for Claude Code: one `jacked install` deploys 20 curated slash commands, 34 skills, and 2 review agents into `~/.claude`, mirrors them into Codex when Codex is installed, and keeps them updated from a web dashboard.
 
 <table>
 <tr>
@@ -17,7 +17,7 @@ It is also a skills manager for Claude Code: one `jacked install` deploys 20 cur
 
 - **Run multiple Claude accounts without losing account truth.** Add every account you own, watch each account's 5-hour (when its plan has one), 7-day, and per-model usage live, and let auto-swap recommend a fresh account before you hit a limit. Credential changes report what was actually verified, and session cards distinguish where a session started, what configuration was later observed, and whether the provider runtime is still unverified. Works for Codex, Grok, and Google Antigravity (`agy`) accounts too, side by side with Claude. Grok shows the weekly limit and reset time. Antigravity shows Gemini 5h/7d windows plus Claude & GPT model limits via `agy usage --json`.
 - **A menu-bar app that actually earns its pixels.** A live pill shows usage for the account jacked can currently resolve next to the clock (`18%·4%·F9%`, tinted green/yellow/red). Left-click drops the whole fleet down in a compact panel: every account, every org, per-model caps, reset times, and the current credential state. Right-click for actions, or pin the panel to your screen edge. It refreshes within about a second of any account switch or usage change, and it tells you when a new jacked version ships: a badge on the icon, a notification banner, and a one-click update.
-- **A curated skills suite, one command to install.** `jacked install` puts 20 battle-tested slash commands, 34 skills, and 10 review agents into Claude Code (`/dcr` risk-tiered multi-lens review, `/qa`/`/ux` browser testing, `/release`, `/whats-next` roadmap advisor, `/lockdown` supply-chain audit, and more; skills are slash-invocable too, so all 54 answer to a `/name`), plus design-engineering skills for UI animation and polish adapted with credit from [Emil Kowalski's skills](https://github.com/emilkowalski/skills) and a website-cloning skill adapted with credit from [JCodesMore's ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template). When Codex is installed too, the same pass deploys the suite into Codex's native formats: skills into `~/.agents/skills`, commands as both prompts and command-derived skills, the behavioral rules (Codex-adapted) into `~/.codex/AGENTS.md`, the 10 review agents as Codex TOML custom agents, the chrome-devtools MCP server, and a `$qa` suggestion hook, with a few Claude-only helpers held back and everything tracked in a Codex manifest so `jacked uninstall` reverses it. Upgrades diff cleanly: added/changed/removed, never touching your own files. On top of the bundled suite, `jacked install` also installs curated third-party skill packs live from their upstream repos (a 28-skill `marketing` pack and a `design-extras` pack, on by default), opt out with `--no-packs` or `jacked packs disable`.
+- **A curated skills suite, one command to install.** `jacked install` puts 20 battle-tested slash commands, 34 skills, and 2 review agents into Claude Code (`/dcr` risk-tiered multi-lens review, `/qa`/`/ux` browser testing, `/release`, `/whats-next` roadmap advisor, `/lockdown` supply-chain audit, and more; skills are slash-invocable too, so all 54 answer to a `/name`), plus design-engineering skills for UI animation and polish adapted with credit from [Emil Kowalski's skills](https://github.com/emilkowalski/skills) and a website-cloning skill adapted with credit from [JCodesMore's ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template). When Codex is installed too, the same pass deploys the suite into Codex's native formats: skills into `~/.agents/skills`, commands as both prompts and command-derived skills, the behavioral rules (Codex-adapted) into `~/.codex/AGENTS.md`, the same review agents as Codex TOML custom agents, the chrome-devtools MCP server, and a `$qa` suggestion hook, with a few Claude-only helpers held back and everything tracked in a Codex manifest so `jacked uninstall` reverses it. Upgrades diff cleanly: added/changed/removed, never touching your own files. On top of the bundled suite, `jacked install` also installs curated third-party skill packs live from their upstream repos (a 28-skill `marketing` pack and a `design-extras` pack, on by default), opt out with `--no-packs` or `jacked packs disable`.
 - **Manage everything from a web dashboard.** Accounts, usage analytics, feature toggles, appearance themes, swap history, logs, all from your browser. No config files, no terminal commands.
 - **Permission hygiene built in.** `jacked permissions audit` finds (and can prune) dangerously broad Bash wildcards in your Claude Code permission allowlists, and the dashboard's Permissions panel manages allow rules with project vs global scope.
 
@@ -149,7 +149,7 @@ Token usage and estimated cost per session, agent activity, hook health, and com
 
 | Feature | What It Does |
 |---------|--------------|
-| **10 Code Reviewers** | Automatic checks for bugs, security issues, complexity, missing tests |
+| **10 Code Reviewers** (2 installed, 8 optional) | Automatic checks for bugs, security issues, complexity, missing tests. `double-check-reviewer` and `pr-workflow-checker` are installed; turn on another with `jacked agents enable NAME` |
 | **20 Slash Commands** | `/dc`, `/pr`, `/learn`, `/remember`, `/blindspot`, `/redo`, `/retry`, `/techdebt`, `/audit-rules`, `/cleanup`, `/swarm`, `/goal-maker`, `/bhag`, `/jacked-setup`, `/cso`, `/retro`, `/canary`, `/benchmark`, `/land-and-deploy`, `/browser-reset` |
 | **34 Skills** | Knowledge packs and engines Claude picks up automatically, every one also typeable as `/name`. `test-diet`, `review-animations` and `reimagine` are skills that only the user starts: Claude never picks them up by itself. Ten used to ship as commands and keep their familiar slash workflow: `/dcr`, `/qa`, `/ux`, `/qa-video`, `/demo-video`, `/docs-sync`, `/swarm-research`, `/release`, `/whats-next`, `/lockdown`. The rest stand alone: `jacked-advisor`, `night-shift`, `jack-it-up`, `coverage-matrix`, `recursive-10-10-product-hardening`, `aesthetic-dogfood-audit`, `human-factors`, `plan-prices`, `chain-of-command`, `deploy-to-railway`, `launch-post`, `logo-forge`, `clone-website`, `claude-md-optimizer`, `memory-librarian`, `checkpoint`, `recover`, `test-diet`, `show-me`, `reimagine`, and the design-engineering set (`emil-design-eng`, `review-animations`, `animation-vocabulary`, `apple-design`) |
 | **Skill Packs** (optional, on by default) | Curated third-party skill collections pulled live from their upstream repos via the `npx skills` CLI, separate from the bundled suite: `marketing` (28 skills) + `design-extras`. Opt out with `--no-packs` or `jacked packs disable` |
@@ -604,14 +604,25 @@ Type these directly in Claude Code:
 
 ### Smart Reviewers
 
-These work automatically when Claude thinks they'd help, or you can ask for them:
+These work automatically when Claude thinks they'd help, or you can ask for them. jacked installs the two that its own commands use. The other eight are optional, because Claude Code sends the description of each installed agent with every request:
 
-| Reviewer | What It Catches |
-|----------|-----------------|
-| **Double-check** | Security holes, authentication gaps, data leaks |
-| **Code Simplicity** | Over-complicated code, unnecessary abstractions |
-| **Error Handler** | Missing error handling, potential crashes |
-| **Test Coverage** | Untested code, missing edge cases |
+| Reviewer | Installed | What It Does |
+|----------|-----------|--------------|
+| `double-check-reviewer` | Yes (`/dcr`, `/dc`) | Catches security holes, authentication gaps, data leaks |
+| `pr-workflow-checker` | Yes (`/pr`) | Checks the PR status and creates or updates the PR |
+| `code-simplicity-reviewer` | Optional | Catches over-complicated code, unnecessary abstractions |
+| `defensive-error-handler` | Optional | Catches missing error handling, potential crashes |
+| `test-coverage-engineer`, `test-coverage-improver` | Optional | Find untested code and add the tests |
+| `git-pr-workflow-manager`, `issue-pr-coordinator` | Optional | Organize branches, PRs and issues |
+| `readme-maintainer`, `wiki-documentation-architect` | Optional | Keep the README and the wiki in step with the code |
+
+```bash
+jacked agents list                              # see which agents are on
+jacked agents enable code-simplicity-reviewer   # install an optional one; it stays on after upgrades
+jacked agents disable code-simplicity-reviewer  # turn it off again, for good
+```
+
+An upgrade from a version that installed all ten removes the optional ones that you did not edit. A copy that you edited stays where it is.
 
 **Example:** After building a new feature:
 ```
@@ -1006,7 +1017,7 @@ Yes, over Tailscale. Remote account authorization works too: the dashboard shows
 
 ### How do I install the slash commands, skills, and review agents?
 
-`uv tool install claude-jacked` then `jacked install`. That deploys 20 slash commands, 34 skills, and 10 review agents into `~/.claude`. Skills are slash-invocable too, so `/dcr`, `/qa`, `/lockdown` and the rest work exactly like the commands do. Teams can install it as a Claude Code plugin instead, with no Python required.
+`uv tool install claude-jacked` then `jacked install`. That deploys 20 slash commands, 34 skills, and 2 review agents into `~/.claude`. Eight more agents are optional: `jacked agents list` shows them, and `jacked agents enable NAME` installs one. Skills are slash-invocable too, so `/dcr`, `/qa`, `/lockdown` and the rest work exactly like the commands do. Teams can install it as a Claude Code plugin instead, with no Python required.
 
 ### Will jacked overwrite my own Claude Code settings?
 

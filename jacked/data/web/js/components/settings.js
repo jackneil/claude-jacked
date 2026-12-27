@@ -448,10 +448,10 @@ function bindToggleEvents(container) {
                 if (name === 'statusline' && res && res.took_over_foreign) {
                     showToast('Your previous statusline was saved. Disable to restore it.', 'info');
                 }
-                // Skill enable moves a same-named user skill dir aside before
-                // installing jacked's copy; tell the user where it went.
-                if (enabled && res && res.preserved_backup) {
-                    showToast(`Your existing ${displayName} skill was saved to ${res.preserved_backup}`, 'info', 8000);
+                // A skill enable or an agent switch moves the user's own copy of
+                // the same name aside; tell the user where it went.
+                if (res && res.preserved_backup) {
+                    showToast(`Your own copy of ${displayName} was saved to ${res.preserved_backup}`, 'info', 8000);
                 }
                 if (name === 'statusline' && res && res.restored_previous) {
                     showToast('Your previous statusline is back.', 'info');
@@ -492,7 +492,7 @@ async function renderAgentsTab(container) {
         }
 
         container.innerHTML = `
-            <p class="text-xs text-slate-500 mb-4 text-pretty">Specialized agents installed to <code class="text-slate-300">~/.claude/agents/</code>. Toggle to enable or disable individual agents.</p>
+            <p class="text-xs text-slate-500 mb-4 text-pretty">Specialized agents installed to <code class="text-slate-300">~/.claude/agents/</code>. The agents that jacked's own commands use are on by default, and the others are optional. Your choice stays after an upgrade.</p>
             ${_renderFeatureFilter('Filter agents...')}
             ${renderFeatureTable(agents, 'agents', { nameHeader: 'Agent', showModel: true })}
         `;

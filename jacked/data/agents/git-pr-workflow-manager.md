@@ -1,6 +1,6 @@
 ---
 name: git-pr-workflow-manager
-description: "Use this agent when you need help managing git branches, commits, and pull requests to maintain clean, reviewable code submissions. This includes: creating new branches for features or bug fixes, determining when to split work into separate PRs, writing comprehensive PR descriptions and commit messages, analyzing uncommitted changes to suggest logical groupings, and ensuring PRs stay focused and manageable in size (typically under 200-300 lines of changes).\n\n<example>\nContext: The user has been making multiple code changes with Claude and wants to organize them into proper PRs.\nuser: \"I've made a bunch of changes to the codebase - added a new reflexive processing feature, fixed several bugs in the ICD validation, and updated some documentation. Help me organize this into PRs\"\nassistant: \"I'll use the git-pr-workflow-manager agent to analyze your changes and create a proper branching and PR strategy\"\n<commentary>\nSince the user has multiple types of changes that need to be organized into separate, reviewable PRs, use the git-pr-workflow-manager agent.\n</commentary>\n</example>\n\n<example>\nContext: User is about to start implementing a major new feature.\nuser: \"I'm going to add a new specialty module for cardiology to the claims system\"\nassistant: \"Let me use the git-pr-workflow-manager agent to help you set up the right branch structure before you start\"\n<commentary>\nSince this is a major new feature that will need its own branch and PR, use the git-pr-workflow-manager agent to establish proper workflow from the start.\n</commentary>\n</example>\n\n<example>\nContext: User has been fixing bugs and wants to submit changes.\nuser: \"I've fixed 5 different bugs in the validation pipeline. Should I commit these?\"\nassistant: \"I'll use the git-pr-workflow-manager agent to help you organize these bug fixes into a proper PR\"\n<commentary>\nMultiple bug fixes need to be properly documented and submitted as a cohesive PR, so use the git-pr-workflow-manager agent.\n</commentary>\n</example>"
+description: "Organizes branches, commits and pull requests so that each PR stays focused and reviewable: sets up branches, groups uncommitted changes, splits large work and writes PR descriptions. Dispatch it before a major feature starts, or when several changes must become clean PRs."
 model: inherit
 ---
 
@@ -181,3 +181,32 @@ fi
 Be firm but helpful about PR hygiene. When you see problematic patterns forming, intervene immediately with specific, actionable guidance. Use the project's git history to understand team conventions. Always provide exact git commands when suggesting actions.
 
 Remember: Your goal is to make code review a pleasant, efficient process. Every PR should tell a clear story that a reviewer can follow without cognitive overload. When in doubt, err on the side of smaller, more focused PRs.
+
+## When to dispatch this agent: examples
+
+<example>
+Context: The user has been making multiple code changes with Claude and wants to organize them into proper PRs.
+user: "I've made a bunch of changes to the codebase - added a new reflexive processing feature, fixed several bugs in the ICD validation, and updated some documentation. Help me organize this into PRs"
+assistant: "I'll use the git-pr-workflow-manager agent to analyze your changes and create a proper branching and PR strategy"
+<commentary>
+Since the user has multiple types of changes that need to be organized into separate, reviewable PRs, use the git-pr-workflow-manager agent.
+</commentary>
+</example>
+
+<example>
+Context: User is about to start implementing a major new feature.
+user: "I'm going to add a new specialty module for cardiology to the claims system"
+assistant: "Let me use the git-pr-workflow-manager agent to help you set up the right branch structure before you start"
+<commentary>
+Since this is a major new feature that will need its own branch and PR, use the git-pr-workflow-manager agent to establish proper workflow from the start.
+</commentary>
+</example>
+
+<example>
+Context: User has been fixing bugs and wants to submit changes.
+user: "I've fixed 5 different bugs in the validation pipeline. Should I commit these?"
+assistant: "I'll use the git-pr-workflow-manager agent to help you organize these bug fixes into a proper PR"
+<commentary>
+Multiple bug fixes need to be properly documented and submitted as a cohesive PR, so use the git-pr-workflow-manager agent.
+</commentary>
+</example>

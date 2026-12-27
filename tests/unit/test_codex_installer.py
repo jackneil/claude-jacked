@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from jacked import agent_catalog
 from jacked.codex import _generate as gen
 from jacked.codex import installer as ins
 
@@ -65,8 +66,15 @@ def _add_command(data_root, name):
     (data_root / "commands" / name).write_text(f"---\ndescription: {name}\n---\nrun\n")
 
 
+def _turn(name, on):
+    """Record the choice for one agent in jacked's (isolated) home: only a wanted
+    agent is installed, and a made-up name is not a core one."""
+    agent_catalog.set_enabled(agent_catalog.jacked_home(), name, on)
+
+
 def _add_agent(data_root, name, desc, body):
-    """Write a frontmattered Claude subagent .md (name/description + markdown body).
+    """Write a frontmattered Claude subagent .md (name/description + markdown body)
+    and turn it on.
 
     Includes Claude-only `tools:` / `model:` keys so tests can assert the Codex
     TOML never carries them over."""
@@ -76,6 +84,7 @@ def _add_agent(data_root, name, desc, body):
         f"---\nname: {name}\ndescription: {desc}\n"
         "tools: All tools\nmodel: inherit\n---\n" + body
     )
+    _turn(name, True)
 
 
 def _body_after_frontmatter(text):
@@ -748,6 +757,7 @@ def test_agent_toml_description_fallback_to_first_body_line(data_root, homes):
     (data_root / "agents" / "nodesc.md").write_text(
         "---\nname: nodesc\n---\n\nFirst real line.\nSecond line.\n"
     )
+    _turn("nodesc", True)
     _install(data_root, homes)
     data = tomllib.loads(
         (ins.codex_agents_dir(homes["home"]) / "nodesc.toml").read_text()
@@ -778,6 +788,23 @@ def test_agents_prune_on_source_removal(data_root, homes):
     assert "agents/reviewer" in summ.removed
     assert not (agents_dir / "reviewer.toml").exists()
     assert "reviewer" not in _manifest(homes)["agents"]
+
+
+def test_agent_that_is_turned_off_is_pruned_unless_the_user_edited_it(data_root, homes):
+    """An agent that is still shipped but no longer wanted leaves Codex too. A
+    TOML that the user edited stays, and the manifest lets go of it."""
+    for name in ("reviewer", "planner", "writer"):
+        _add_agent(data_root, name, "d", "Body.\n")
+    _install(data_root, homes)
+    agents_dir = ins.codex_agents_dir(homes["home"])
+    (agents_dir / "planner.toml").write_text('name = "mine"\n', encoding="utf-8")
+    _turn("reviewer", False)
+    _turn("planner", False)
+    summ = _install(data_root, homes)
+    assert summ.removed == ["agents/reviewer"]
+    assert {f.stem for f in agents_dir.glob("*.toml")} == {"planner", "writer"}
+    assert (agents_dir / "planner.toml").read_text(encoding="utf-8") == 'name = "mine"\n'
+    assert set(_manifest(homes)["agents"]) == {"writer"}
 
 
 def test_uninstall_removes_agent_tomls(data_root, homes):
@@ -824,20 +851,19 @@ def test_real_agents_generate_parseable_tomls():
 
 
 def test_multiline_quoted_description_parses_fully():
-    """double-check-reviewer's description is a YAML double-quoted scalar spanning
-    many lines. The line-folding path must return the FULL text (continuation
-    lines folded to spaces, quote pair stripped) - a regression here silently
-    truncates the description to its first physical line."""
-    import jacked
-
-    agent_md = Path(jacked.__file__).parent / "data" / "agents" / "double-check-reviewer.md"
-    meta, _ = ins._split_command_frontmatter(agent_md.read_text())
-    desc = meta["description"]
-    assert len(desc) > 1000, len(desc)          # full scalar, not the first line
-    assert not desc.startswith('"') and not desc.endswith('"')
-    assert desc.endswith("</example>")           # the scalar's real final text
-    # Continuation lines must not have been misparsed as frontmatter keys.
-    assert set(meta) <= {"name", "description", "model", "color", "tools", "argument-hint"}, sorted(meta)
+    """A YAML double-quoted scalar can span many lines. The line-folding path must
+    return the FULL text (continuation lines folded to spaces, quote pair
+    stripped) - a regression here silently truncates the description to its
+    first physical line."""
+    meta, body = ins._split_command_frontmatter(
+        '---\nname: reviewer\ndescription: "Reviews the work.\n'
+        "  user: check this\n"
+        '  The last line."\nmodel: inherit\n---\nBody.\n'
+    )
+    assert meta["description"] == "Reviews the work. user: check this The last line."
+    # A continuation line must not be read as a frontmatter key.
+    assert set(meta) == {"name", "description", "model"}
+    assert body == "Body.\n"
 
 
 def test_prior_manifest_without_agents_key_is_backward_compatible(data_root, homes):
@@ -2205,6 +2231,7 @@ def test_agent_toml_with_control_char_skipped(data_root, homes, caplog):
         "---\nname: bad\ndescription: has a control char\n---\nbody with \x7f del\n",
         encoding="utf-8",
     )
+    _turn("bad", True)
     _add_agent(data_root, "good", "fine agent", "clean body\n")
     with caplog.at_level(logging.WARNING):
         summ = _install(data_root, homes)

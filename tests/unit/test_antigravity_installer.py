@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from jacked import agent_catalog
 from jacked.antigravity import _managed, installer
 
 
@@ -23,7 +24,7 @@ def test_install_handles_zero_byte_mcp_preserves_passerjack_and_is_idempotent(tm
 
     summary = installer.install_for_antigravity(home=tmp_path)
     assert summary["skills"] > 0
-    assert summary["agents"] == 10
+    assert summary["agents"] == len(agent_catalog.CORE_AGENTS)
     assert summary["rules"] == "updated"
     assert summary["mcp"] == "created"
     assert summary["hooks"] == "updated"
@@ -56,6 +57,26 @@ def test_install_handles_zero_byte_mcp_preserves_passerjack_and_is_idempotent(tm
     assert second["rules"] == "unchanged"
     assert second["mcp"] == "unchanged"
     assert second["hooks"] == "unchanged"
+
+
+def test_an_agent_that_is_turned_off_leaves_unless_the_user_edited_it(tmp_path):
+    """The new manifest forgets an agent that left the set, so a file that this
+    install does not delete stays forever. ``force`` must not hide it either."""
+    names = ["readme-maintainer", "test-coverage-engineer"]
+    for name in names:
+        agent_catalog.set_enabled(tmp_path, name, True)
+    installer.install_for_antigravity(home=tmp_path)
+    agents = tmp_path / ".gemini" / "config" / "agents"
+    assert {f.stem for f in agents.glob("*.md")} == agent_catalog.CORE_AGENTS | set(names)
+
+    (agents / "test-coverage-engineer.md").write_text("my edit\n", encoding="utf-8")
+    for name in names:
+        agent_catalog.set_enabled(tmp_path, name, False)
+    summary = installer.install_for_antigravity(home=tmp_path, force=True)
+
+    assert summary["agents_removed"] == ["readme-maintainer"]
+    assert {f.stem for f in agents.glob("*.md")} == agent_catalog.CORE_AGENTS | {"test-coverage-engineer"}
+    assert (agents / "test-coverage-engineer.md").read_text(encoding="utf-8") == "my edit\n"
 
 
 def test_uninstall_preserves_codex_skills_user_edits_and_passerjack(tmp_path):
