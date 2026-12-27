@@ -453,7 +453,7 @@ def test_conditional_sections_carry_their_contracts(conditional: str):
     # frontend reviewer: fable lane, skill invocation, animation review, one-shot
     assert 'pass `model: "fable"` explicitly' in conditional
     assert "Invoke the frontend-design skill for design context." in conditional
-    assert "Invoke the review-animations skill" in conditional
+    assert "`STANDARDS.md` of the review-animations skill" in conditional
     assert "does NOT enter the re-check loop" in conditional
     assert "do not fake a design review" in conditional
     # UX checklist and Security framing stay verbatim
@@ -468,7 +468,7 @@ def test_conditional_bodies_stay_out_of_the_always_read_body(dcr: str):
     assert "This is a defensive security review of our own authorized codebase" not in dcr
     assert "Discoverability & Workflow Correctness" not in dcr
     assert "3+ for a primary action = flag MEDIUM" not in dcr
-    assert "Invoke the review-animations skill" not in dcr
+    assert "of the review-animations skill" not in dcr
 
 
 def test_repo_wrapper_carries_tier_contract():
