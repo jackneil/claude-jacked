@@ -454,7 +454,7 @@ def list_features():
         settings = {}
         settings_unreadable = True
 
-    # Agents: the toggle shows the decision, as `jacked agents list` does
+    # Agents: on means the decision AND a file, as the Installations card counts
     agents = []
     for row in agent_catalog.rows(CLAUDE_DIR.parent, DATA_ROOT):
         src = DATA_ROOT / "agents" / f"{row['name']}.md"
@@ -463,7 +463,7 @@ def list_features():
             "name": row["name"],
             "display_name": fm.get("name", _name_to_display(row["name"])),
             "description": fm.get("description", ""),
-            "installed": row["on"],
+            "installed": row["on"] and row["copy"] != "",  # a missing file: one click restores it
             "source_available": src.exists(),
             "model": fm.get("model"),
             "core": row["core"],

@@ -64,6 +64,9 @@ def test_the_card_warns_about_a_core_agent_that_is_off_and_only_counts_the_optio
 
     assert "1 off: Pr Workflow Checker<" in card
     assert f"{OPTIONAL} optional, not installed" in card
+    # Settings agrees: on with no file shows as off, so one click restores the file.
+    shown = {a["name"]: a["installed"] for a in client.get("/api/features").json()["agents"]}
+    assert shown["pr-workflow-checker"] is False and shown["double-check-reviewer"] is True
 
 
 def test_a_file_of_the_users_own_does_not_show_as_an_agent_that_is_on(tmp_path, client):
