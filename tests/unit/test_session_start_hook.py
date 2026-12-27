@@ -916,7 +916,8 @@ class TestLoadBudgetStep:
 
         _run(_budget_payload(cwd))
 
-        assert capsys.readouterr().out == HEAD_STUBBED_STDOUT
+        # The recall step is stubbed here, so its sentinel still prints; the digest step is real and skips.
+        assert capsys.readouterr().out == f"{RECALL_SENTINEL}\n"
 
     def test_a_failing_budget_step_leaves_the_other_steps_alone(
         self, steps, budget, capsys, monkeypatch
@@ -1368,6 +1369,31 @@ class TestOutputBudget:
 
         stdout.write.assert_called_once_with("policy\n")
         thread.join.assert_called_once_with(session_start.TRACKER_JOIN_TIMEOUT)
+
+
+@requires_git
+class TestSubagentCompaction:
+    def test_a_compaction_inside_a_subagent_prints_the_git_block_only(self, full_size, capsys):
+        """SessionStart also fires inside a subagent, when its context compacts
+        (#404). ``agent_id`` is the only sign of it: Claude Code sets no
+        environment variable, and ``session_id`` and ``transcript_path`` are the
+        parent's. The steps are the real ones, and the same payload without
+        ``agent_id`` prints every block."""
+        inside = {
+            **full_size(4_300), "source": "compact", "model": "claude-opus-5-6", "prompt_id": "p1",
+            "transcript_path": "/parent/session.jsonl", "agent_id": "a1", "agent_type": "general-purpose",
+        }
+        main_only = ("CHAIN OF COMMAND", "MEMORY VAULT", "Open work", BUDGET_HEADING)
+        capsys.readouterr()
+
+        _run(json.dumps({key: value for key, value in inside.items() if key != "agent_id"}))
+        out = capsys.readouterr().out
+        assert [text for text in (*main_only, GIT_HEADING) if text not in out] == []
+
+        _run(json.dumps(inside))
+        out = capsys.readouterr().out
+        assert [text for text in main_only if text in out] == []
+        assert out.startswith(f"{GIT_HEADING}\n")
 
 
 @pytest.mark.parametrize(

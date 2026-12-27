@@ -43,6 +43,10 @@ so a session start outside a git repo adds zero bytes. Step 6 prints only when
 a file that Claude Code loads at session start (MEMORY.md, a CLAUDE.md) is over
 90% of its load cap, so a healthy machine gets zero bytes from it. It goes last
 because its text changes whenever one of those files grows.
+
+This hook also fires inside a subagent, when the subagent's context compacts
+(#404). The payload then has ``agent_id`` (see ``jacked.subagent``), and only
+the git reality block prints: the other blocks are for the main session.
 """
 
 import json
@@ -125,7 +129,15 @@ def _start_session_tracker(data: dict) -> threading.Thread | None:
 
 
 def _emit_chain_of_command(data: dict) -> str:
-    """Step 2: the digest of the chain-of-command dispatch policy, or ""."""
+    """Step 2: the digest of the chain-of-command dispatch policy, or "".
+
+    The policy is for the main loop, so a subagent (``jacked.subagent``) gets
+    nothing.
+    """
+    from jacked.subagent import is_subagent
+
+    if is_subagent(data):
+        return ""
     from jacked.data.hooks import chain_of_command_context
 
     return chain_of_command_context.render()
@@ -144,10 +156,12 @@ def _emit_issue_queue(data: dict, **caps) -> str:
     The block comes from the cache that the jacked service refreshes every 10
     minutes, so this step starts no subprocess (see
     ``jacked.data.hooks.issue_queue``). The cwd rule is the recall rule. A
-    subagent session gets nothing, the same as the recall brief. ``caps`` goes
-    to ``emit_issue_queue`` (see ``_smaller_issue_queue``).
+    subagent (``jacked.subagent``) gets nothing, the same as the recall brief.
+    ``caps`` goes to ``emit_issue_queue`` (see ``_smaller_issue_queue``).
     """
-    if os.environ.get("CLAUDE_CODE_PARENT_SESSION_ID") or os.environ.get("CLAUDE_CODE_AGENT_TYPE"):
+    from jacked.subagent import is_subagent
+
+    if is_subagent(data):
         return ""
     from jacked.data.hooks import git_reality, issue_queue
 
@@ -172,10 +186,12 @@ def _emit_load_budget(data: dict) -> str:
     that is over 90% of its load cap, or "".
 
     The cwd is the payload's ``cwd``, else the process cwd (the recall rule).
-    A subagent session gets nothing, the same as the recall brief. The step
-    only measures; it never edits a file (see ``jacked.memory.load_budget``).
+    A subagent (``jacked.subagent``) gets nothing, the same as the recall brief.
+    The step only measures; it never edits a file (see ``jacked.memory.load_budget``).
     """
-    if os.environ.get("CLAUDE_CODE_PARENT_SESSION_ID") or os.environ.get("CLAUDE_CODE_AGENT_TYPE"):
+    from jacked.subagent import is_subagent
+
+    if is_subagent(data):
         return ""
     from jacked.memory import load_budget, vault
 
