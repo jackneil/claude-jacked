@@ -747,6 +747,7 @@ Usually off: <lenses unlikely to be relevant>
 When reviewing a plan or design doc (PLANNING phase, no code changes yet):
 Use: Guardrails, Intent & Requirements, Logic & Edge Cases, Maintainability, Simplicity & Reuse
 Skip: Security, Access Control, Performance, UX & Flow, Testing, Observability & Debuggability, Data Integrity & Schema Safety (can't assess without code)
+Security still joins when the plan touches a sensitive area.
 Reviewers focus on: missing edge cases in the design, over-engineering, architectural soundness, plan completeness
 <add any repo-specific emphasis, e.g. "Logic & Edge Cases should check tenant isolation assumptions in any multi-tenant design">
 

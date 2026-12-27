@@ -20,6 +20,7 @@ Usually off: UX & Flow (turn ON when the change touches the `jacked/data/web/` d
 When reviewing a plan or design doc (PLANNING phase, no code changes yet):
 Use: Guardrails, Intent & Requirements, Logic & Edge Cases, Maintainability, Simplicity & Reuse
 Skip: Security, Access Control, Performance, UX & Flow, Testing, Observability & Debuggability, Data Integrity & Schema Safety (can't assess without code)
+Security still joins when the plan touches a sensitive area.
 Reviewers focus on: missing edge cases in the design, over-engineering, architectural soundness, plan completeness. Repo emphasis: any auth/account/hook design must be checked for multi-account credential isolation and for hook-content trust boundaries (everything a hook prints reaches the model; transcript, memory, commit, issue and git text is untrusted input). Any design that writes settings.json must route through the single writer `jacked.memory.settings_io.write_settings`.
 
 ## PROJECT_CONTEXT Paths
@@ -120,8 +121,8 @@ Announce the tier with a one-line justification. An explicit "full dcr" / "max r
 The first argument picks the mode.
 
 - **No mode word:** the engine below.
-- **`inline`:** for a SMALL change only. Work the selected lenses yourself as a checklist against the resolved diff and spawn no agent of any kind: no reviewer, no validator, no re-check agent. Read `references/reviewer-prompt.md` too and hold your own pass to its items 9 and 11 to 15 (project context, with the rule text cited for a Guardrails finding; evidence; DO NOT FLAG; scope and provenance; one finding per bug class; review scope); skip its persona, wild-card and pre-mortem items. Select Security and Access Control, and so promote the tier, only when the diff touches a RISK TIER sensitive area, never from a config default. After a fix, do steps 14 and 15 yourself: one pass over the fix diff by item 7. Setup, the diagnostic pre-gate, validation, the fix phase and the verdict rules apply unchanged otherwise. If the tier comes out MEDIUM or LARGE, say so in one line and run the normal engine.
-- **`grill`:** also any request to be grilled, challenged or stress-tested, or to have holes poked. Read `references/grill.md` and follow it. No tier, no agents, no report.
+- **`inline`:** for a SMALL change only. Work the selected lenses yourself as a checklist against the resolved diff and spawn no agent of any kind: no reviewer, no validator, no re-check agent. Read `references/reviewer-prompt.md` too and hold your own pass to its items 9 and 11 to 15 (project context, with the rule text cited for a Guardrails finding; evidence; DO NOT FLAG; scope and provenance; one finding per bug class; review scope); skip its persona, wild-card and pre-mortem items. Select Security and Access Control, and so promote the tier, only when the diff touches a RISK TIER sensitive area, never from a config default. After a fix, do steps 14 and 15 yourself: one pass over the fix diff by item 7. A fix that lands in a sensitive area ends `inline`: the normal engine does the re-check. Setup, the diagnostic pre-gate, validation, the fix phase and the verdict rules apply unchanged otherwise. If the tier comes out MEDIUM or LARGE, say so in one line and run the normal engine.
+- **`grill`:** only as the first argument, or when the user asks to be questioned themselves ("grill me", "challenge me", "poke holes in my thinking"). Read `references/grill.md` and follow it. No tier, no agents, no report. A request to stress-test or challenge a plan, a diff or code is a review.
 
 ## CONCURRENCY MODEL
 
@@ -134,7 +135,7 @@ The first argument picks the mode.
 Read `references/setup.md` and do steps 0 to 6 in order. Two parts bind every wave:
 
 Step 3 state:
-   - `scope`, `phase`, `tier`, and `engine` with its `model`, `effort`, `keep_on_claude`, `schema_path`
+   - `mode` (`inline` spawns nothing in any wave), `scope`, `phase`, `tier`, and `engine` with its `model`, `effort`, `keep_on_claude`, `schema_path`
    - `covered = Set()` — lenses that passed clean
    - `needs_recheck = Set()` — lenses that found issues, fix applied, must verify
    - `wave = 0`
