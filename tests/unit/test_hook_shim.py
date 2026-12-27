@@ -154,17 +154,11 @@ def test_a_hook_launch_does_not_import_the_cli(entry, tmp_path):
     script ran to the end of a step, so an early exit cannot pass as "imported
     nothing". The child prints ``sys.modules`` as it exits: ``-X importtime``
     does not see what ``importlib.import_module`` loads.
-
-    On Windows the child has a cp1252 stdout, as under an agent, and the policy
-    holds a character outside it: without the encoding rule of the launch, the
-    step fails and the session gets no policy, with no error.
     """
     skill = Path.home() / ".claude" / "skills" / "chain-of-command" / "SKILL.md"
     skill.parent.mkdir(parents=True)
-    skill.write_text("the policy text \u2192 end\n", encoding="utf-8")
+    skill.write_text("the policy text\n", encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(REPO)}
-    if sys.platform == "win32":
-        env["PYTHONIOENCODING"] = "cp1252"
     report = "import atexit, json, sys; atexit.register(lambda: print(json.dumps(list(sys.modules)), file=sys.stderr)); "
     proc = subprocess.run(
         [sys.executable, "-c", report + entry(), "_hook", "session_start"],
@@ -177,3 +171,29 @@ def test_a_hook_launch_does_not_import_the_cli(entry, tmp_path):
     assert "the policy text" in proc.stdout or "CHAIN OF COMMAND (jacked, summary)" in proc.stdout
     assert "jacked.data.hooks.session_start" in imported
     assert not {"jacked.cli", "rich", "click"} & imported
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the encoding rule is for the cp1252 pipes of Windows")
+def test_a_hook_that_prints_past_cp1252_still_gets_its_output_out(tmp_path):
+    """Under an agent on Windows a hook writes to a cp1252 pipe. Without the
+    encoding rule of the launch, one character outside cp1252 kills the hook
+    and the session gets none of its output, with no error to read.
+
+    The hook is a stand-in under a real hook name, so the test does not
+    depend on what a shipped hook prints: the startup hook stopped printing
+    the skill file (#403), and a check that planted a character there went
+    blind.
+    """
+    stand_in = (
+        "import sys, types; hook = types.ModuleType('jacked.data.hooks.qa_suggest'); "
+        "hook.main = lambda: print('before \\u2192 after'); "
+        "sys.modules['jacked.data.hooks.qa_suggest'] = hook; "
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", stand_in + _console_script(), "_hook", "qa_suggest"],
+        input="{}", capture_output=True, encoding="cp1252", errors="replace", timeout=120,
+        cwd=tmp_path,  # -c puts the current folder first on the path: never another checkout
+        env={**os.environ, "PYTHONPATH": str(REPO), "PYTHONIOENCODING": "cp1252"},
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "before" in proc.stdout and "after" in proc.stdout
