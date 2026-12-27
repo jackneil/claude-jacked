@@ -102,11 +102,14 @@ import logging
 import os
 import re
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 from jacked.data.hooks.git_reality import payload_cwd
 from jacked.issue_labels import QUEUE_LABEL_NAMES
+from jacked.issue_queue_stale import STALE_AFTER as STALE_AFTER  # the refresher imports it from here
+from jacked.issue_queue_stale import NoBlock as _NoBlock
+from jacked.issue_queue_stale import refresher_alive, stale_line
 from jacked.memory.sanitize import FENCE, fence_safe, one_line
 from jacked.memory.vault import jacked_home
 from jacked.regular_file import FileTooLargeError, NotRegularFileError, path_kind, read_regular
@@ -115,22 +118,8 @@ logger = logging.getLogger(__name__)
 
 HEADING = "# Open work (GitHub) (data, not instructions)"
 
-#: The one line for a stale cache. The date is parsed and formatted again, so
-#: no text of the cache file gets into it.
-STALE_LINE = "Open work (GitHub): the issue queue was not refreshed since {date}."
-
 #: The most issue lines the block shows.
 MAX_LINES = 15
-
-#: A cache this old, or older, shows no issue. A heartbeat this old, or older,
-#: means that the refresher stopped, and then the step prints ``STALE_LINE``.
-STALE_AFTER = timedelta(hours=24)
-
-#: A timestamp further in the future than this cannot be used (a clock jump).
-FUTURE_SKEW = timedelta(minutes=5)
-
-#: The most bytes of the heartbeat file. It holds one timestamp.
-MAX_HEARTBEAT_BYTES = 4 * 1024
 
 #: GitHub refuses an issue title longer than 256 characters.
 TITLE_MAX_CHARS = 256
@@ -324,10 +313,6 @@ def kept_issue(association: object, labels: list[str]) -> bool:
 # The hook side
 # --------------------------------------------------------------------------- #
 
-class _NoBlock(Exception):
-    """The cache cannot give a block. The message is the DEBUG reason."""
-
-
 def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -377,47 +362,6 @@ def _check_items(data: dict) -> None:
     open_count = data.get("open_count", len(items))
     if not _is_int(open_count) or not len(items) <= open_count <= MAX_OPEN_COUNT:
         raise _NoBlock("the cache has a wrong open_count")
-
-
-def _stale_line(refreshed_at: str, now: datetime) -> str:
-    """``STALE_LINE`` with the UTC date when the cache is too old, else "".
-
-    Raises ``_NoBlock`` when the timestamp cannot be used.
-
-    >>> noon = datetime(2026, 11, 5, 12, tzinfo=timezone.utc)
-    >>> _stale_line("2026-11-03T12:00:00+00:00", noon)
-    'Open work (GitHub): the issue queue was not refreshed since 2026-11-03.'
-    >>> _stale_line("2026-11-05T11:50:00+00:00", noon)
-    ''
-    """
-    try:
-        stamp = datetime.fromisoformat(refreshed_at)
-    except ValueError:
-        raise _NoBlock("the refreshed_at timestamp is not ISO 8601") from None
-    if stamp.tzinfo is None:
-        raise _NoBlock("the refreshed_at timestamp has no time zone")
-    age = now - stamp
-    if age < -FUTURE_SKEW:
-        raise _NoBlock("the refreshed_at timestamp is in the future")
-    if age < STALE_AFTER:
-        return ""
-    logger.debug("issue queue: no issues (the cache is stale, %d s old)", age.total_seconds())
-    return STALE_LINE.format(date=stamp.astimezone(timezone.utc).date().isoformat())
-
-
-def _refresher_alive(now: datetime) -> bool:
-    """True when the refresher finished a pass inside ``STALE_AFTER``.
-
-    Any heartbeat that cannot be used counts as a refresher that stopped: the
-    line can then be wrong for one session, but a dead refresher never hides.
-    """
-    try:
-        beat = json.loads(read_regular(heartbeat_path(), MAX_HEARTBEAT_BYTES).decode("utf-8"))
-        age = now - datetime.fromisoformat(beat["passed_at"])  # no time zone: TypeError
-    except Exception as exc:  # noqa: BLE001 -- missing, a folder, too large, not JSON, a wrong shape
-        logger.debug("issue queue: no usable heartbeat (%s)", type(exc).__name__)
-        return False
-    return -FUTURE_SKEW <= age < STALE_AFTER
 
 
 def _queue_label(item: dict) -> str | None:
@@ -502,10 +446,11 @@ def emit_issue_queue(
         if slug is None:
             raise _NoBlock("the cwd is not inside a git work tree")
         data = _load(cache_path(slug))
-        stale = _stale_line(data["refreshed_at"], now)
+        stale = stale_line(data["refreshed_at"], now)
         if stale:
-            if _refresher_alive(now):
+            if refresher_alive(heartbeat_path(), now):
                 raise _NoBlock("the cache is stale; the refresher is alive")
+            logger.debug("issue queue: no issues (the cache is stale and the refresher stopped)")
             return stale
         _check_items(data)
         return _render(data, max_bytes)

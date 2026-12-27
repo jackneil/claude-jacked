@@ -464,6 +464,7 @@ after the service starts. A cache file from before a restart stays good for 24 h
   <tbody>
     <tr><td><code>jacked/data/rules/jacked_behaviors.md</code></td><td>The discovered-work rule.</td></tr>
     <tr><td><code>jacked/data/hooks/issue_queue.py</code></td><td>The slug, the cache path, the heartbeat path, and the open work block.</td></tr>
+    <tr><td><code>jacked/issue_queue_stale.py</code></td><td>The two age checks of that step: is the cache too old, and did the refresher stop.</td></tr>
     <tr><td><code>jacked/data/hooks/session_start.py</code></td><td>Runs the open work step after the memory brief, and keeps the full output inside one budget.</td></tr>
     <tr><td><code>jacked/service/issue_queue_refresh.py</code></td><td>The refresher loop and <code>ensure_label</code>.</td></tr>
     <tr><td><code>jacked/api/main.py</code></td><td>Starts the refresher loop with the other service loops.</td></tr>
