@@ -376,9 +376,15 @@ def test_step_8_pointer_is_the_only_pasted_thing(engine: str) -> None:
 def test_repo_wrapper_embeds_engine_body_verbatim(engine: str) -> None:
     """The repo wrapper is `repo-config overlay + the shipped engine body
     verbatim`, the same contract the dcr wrapper test guards; containment makes
-    a drift between the two impossible to miss."""
+    a drift between the two impossible to miss. The engine reads the brief
+    template beside it, so the wrapper carries that file too."""
     assert engine in REPO_WRAPPER.read_text(encoding="utf-8"), (
         "repo .claude/skills/whats-next/SKILL.md no longer embeds the shipped engine "
         "body verbatim; rebuild the wrapper (or re-run /jacked-setup whats-next)"
+    )
+    copy = REPO_WRAPPER.parent / TEMPLATE.name
+    assert copy.is_file(), f"{copy} is missing; copy {TEMPLATE} there"
+    assert copy.read_text(encoding="utf-8") == TEMPLATE.read_text(encoding="utf-8"), (
+        f"{copy} is stale; copy {TEMPLATE} over it"
     )
 

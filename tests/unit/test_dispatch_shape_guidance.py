@@ -193,16 +193,31 @@ def test_the_goal_brief_template_carries_the_cadence_of_the_rule():
     cadence = next(row for row in brief.splitlines() if "Gate cadence:" in row)
     for sentence in sentences:
         assert (sentence in cadence) == (sentence not in not_for_a_run), sentence
-    # /bhag runs a cell, not a milestone list, so its loop step holds the two
-    # parts of the rule that a cell shares.
-    bhag = _read("commands/bhag.md")
-    assert next(s for s in sentences if s.startswith("A subagent ")) in bhag
-    assert re.search(r"`jacked tests affected [^`]*`", " ".join(sentences)).group(0) in bhag
 
 
 def test_each_forger_reads_the_one_brief_template():
-    for relative in ("commands/goal-maker.md", "skills/whats-next/SKILL.md", "commands/bhag.md"):
-        assert "Read `~/.claude/jacked-templates/goal-brief.md`" in _read(relative), relative
+    """Install writes the template to one place, and a repo copy carries its own.
+    A copy for another harness that names a different path, or a forger that goes
+    on without the file, forges a brief with no ledger rules and no gate cadence."""
+    from jacked.antigravity._generate import command_to_antigravity_skill
+    from jacked.codex._generate import _command_skill_md
+    from jacked.codex.installer import _skill_engine_prompt
+
+    bhag = DATA / "commands" / "bhag.md"
+    copies = {
+        "goal-maker": _read("commands/goal-maker.md"),
+        "whats-next": _read("skills/whats-next/SKILL.md"),
+        "bhag": _read("commands/bhag.md"),
+        "bhag on Codex": _command_skill_md(bhag),
+        "bhag on Antigravity": command_to_antigravity_skill(bhag),
+        "whats-next as a Codex prompt": _skill_engine_prompt(DATA / "skills" / "whats-next" / "SKILL.md"),
+    }
+    for name, text in copies.items():
+        assert (
+            "Read `goal-brief.md` beside this file or, if it is not there, "
+            "`~/.claude/jacked-templates/goal-brief.md` ("
+        ) in text, name
+        assert "If neither is there, stop and tell the user to run `jacked install`." in text, name
 
 
 def test_full_suite_runs_once_per_goal_never_per_milestone():

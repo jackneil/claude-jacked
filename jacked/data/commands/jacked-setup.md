@@ -545,6 +545,9 @@ Lifecycle lean: <where to weight the Step 6 decision based on lifecycle — e.g.
 [Engine body from `~/.claude/skills/whats-next/SKILL.md` embedded here — everything after its `<!-- ENGINE -->` line]
 ```
 
+When you generate this target, also copy the brief template so the repo copy works without jacked:
+`cp ~/.claude/jacked-templates/goal-brief.md .claude/skills/whats-next/goal-brief.md`.
+
 ### qa standalone template:
 
 ```markdown
