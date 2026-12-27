@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from jacked.agent_catalog import keep_recorded_if_damaged
+from jacked.agent_catalog import wanted_files as wanted_agent_files
 from jacked.antigravity._generate import (
     antigravity_agent_md,
     antigravity_rules_body,
@@ -187,24 +189,38 @@ def install_for_antigravity(
             new_skills[cmd.stem] = _sha_dir(target)
 
     # 3. Custom agents -> ~/.gemini/config/agents/<name>.md
-    agents_src = data / "agents"
-    if agents_src.is_dir():
-        prior_agents = prior.get("agents") or {}
-        for agent_file in sorted(agents_src.glob("*.md")):
-            if not _is_safe_name(agent_file.stem):
-                continue
-            rendered = antigravity_agent_md(agent_file)
-            dest = agents_dir / agent_file.name
-            if not dry_run:
-                if dest.exists():
-                    existing_sha = _sha_text(dest.read_text(encoding="utf-8"))
-                    expected_sha = prior_agents.get(agent_file.name)
-                    if expected_sha and existing_sha != expected_sha and not force:
-                        preserved.append(str(dest))
-                        new_agents[agent_file.name] = expected_sha
-                        continue
-                _atomic_write_text(dest, rendered)
-            new_agents[agent_file.name] = _sha_text(rendered)
+    prior_agents = prior.get("agents") or {}
+    for agent_file in wanted_agent_files(data, home):
+        if not _is_safe_name(agent_file.stem):
+            continue
+        rendered = antigravity_agent_md(agent_file)
+        dest = agents_dir / agent_file.name
+        if not dry_run:
+            if dest.exists():
+                existing_sha = _sha_text(dest.read_text(encoding="utf-8"))
+                expected_sha = prior_agents.get(agent_file.name)
+                if expected_sha and existing_sha != expected_sha and not force:
+                    preserved.append(str(dest))
+                    new_agents[agent_file.name] = expected_sha
+                    continue
+            _atomic_write_text(dest, rendered)
+        new_agents[agent_file.name] = _sha_text(rendered)
+
+    # An agent that left the set. The new manifest forgets it, so a file left
+    # here now would stay forever. Reads the manifest again: `force` blanks `prior`.
+    agents_removed: list[str] = []
+    recorded_agents = (_read_manifest(manifest_file) or {}).get("agents") or {}
+    keep_recorded_if_damaged(new_agents, recorded_agents, home)
+    for filename, recorded_sha in recorded_agents.items():
+        dest = agents_dir / filename
+        if filename in new_agents or not _is_safe_name(filename) or not dest.is_file():
+            continue
+        if _sha_text(dest.read_text(encoding="utf-8")) != recorded_sha:
+            preserved.append(str(dest))
+            continue
+        if not dry_run:
+            dest.unlink()
+        agents_removed.append(dest.stem)
 
     # 4. GEMINI.md rules block
     rules_src = data / "rules" / "jacked_behaviors.md"
@@ -232,6 +248,7 @@ def install_for_antigravity(
     return {
         "skills": len(new_skills),
         "agents": len(new_agents),
+        "agents_removed": agents_removed,
         "rules": rules_status,
         "mcp": mcp_status,
         "hooks": hooks_status,

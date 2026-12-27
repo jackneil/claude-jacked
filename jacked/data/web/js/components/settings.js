@@ -448,11 +448,12 @@ function bindToggleEvents(container) {
                 if (name === 'statusline' && res && res.took_over_foreign) {
                     showToast('Your previous statusline was saved. Disable to restore it.', 'info');
                 }
-                // Skill enable moves a same-named user skill dir aside before
-                // installing jacked's copy; tell the user where it went.
-                if (enabled && res && res.preserved_backup) {
-                    showToast(`Your existing ${displayName} skill was saved to ${res.preserved_backup}`, 'info', 8000);
+                // A skill enable or an agent switch moves the user's own copy of
+                // the same name aside; tell the user where it went.
+                if (res && res.preserved_backup) {
+                    showToast(`Your own copy of ${displayName} was saved to ${res.preserved_backup}`, 'info', 8000);
                 }
+                if (res && res.warning) showToast(res.warning, 'warning', 10000);
                 if (name === 'statusline' && res && res.restored_previous) {
                     showToast('Your previous statusline is back.', 'info');
                 }
@@ -470,80 +471,6 @@ function bindToggleEvents(container) {
             }
         });
     });
-}
-
-// --- Tab: Agents ---
-
-async function renderAgentsTab(container) {
-    container.innerHTML = `
-        <div class="flex items-center justify-center py-12">
-            <div class="spinner"></div>
-            <span class="ml-3 text-slate-400 text-sm">Loading agents...</span>
-        </div>
-    `;
-
-    try {
-        const features = await loadFeatures();
-        const agents = features.agents || [];
-
-        if (agents.length === 0) {
-            container.innerHTML = `<div class="text-center py-12 text-slate-500 text-sm">No agents available.</div>`;
-            return;
-        }
-
-        container.innerHTML = `
-            <p class="text-xs text-slate-500 mb-4 text-pretty">Specialized agents installed to <code class="text-slate-300">~/.claude/agents/</code>. Toggle to enable or disable individual agents.</p>
-            ${_renderFeatureFilter('Filter agents...')}
-            ${renderFeatureTable(agents, 'agents', { nameHeader: 'Agent', showModel: true })}
-        `;
-
-        bindToggleEvents(container);
-        _bindFeatureFilter(container);
-    } catch (e) {
-        container.innerHTML = `
-            <div class="text-center py-12">
-                <div class="text-red-400 text-sm mb-3">Failed to load agents: ${escapeHtml(e.message)}</div>
-                <button onclick="renderSettingsTab('agents')" class="text-xs text-blue-400 hover:text-blue-300 transition active:scale-[0.96]">Retry</button>
-            </div>
-        `;
-    }
-}
-
-// --- Tab: Commands ---
-
-async function renderCommandsTab(container) {
-    container.innerHTML = `
-        <div class="flex items-center justify-center py-12">
-            <div class="spinner"></div>
-            <span class="ml-3 text-slate-400 text-sm">Loading commands...</span>
-        </div>
-    `;
-
-    try {
-        const features = await loadFeatures();
-        const commands = features.commands || [];
-
-        if (commands.length === 0) {
-            container.innerHTML = `<div class="text-center py-12 text-slate-500 text-sm">No commands available.</div>`;
-            return;
-        }
-
-        container.innerHTML = `
-            <p class="text-xs text-slate-500 mb-4 text-pretty">Slash commands installed to <code class="text-slate-300">~/.claude/commands/</code>. Use these with <code class="text-slate-300">/command-name</code> in Claude Code. Skills are slash-invocable too and live under Features.</p>
-            ${_renderFeatureFilter('Filter commands...')}
-            ${renderFeatureTable(commands, 'commands', { nameHeader: 'Command' })}
-        `;
-
-        bindToggleEvents(container);
-        _bindFeatureFilter(container);
-    } catch (e) {
-        container.innerHTML = `
-            <div class="text-center py-12">
-                <div class="text-red-400 text-sm mb-3">Failed to load commands: ${escapeHtml(e.message)}</div>
-                <button onclick="renderSettingsTab('commands')" class="text-xs text-blue-400 hover:text-blue-300 transition active:scale-[0.96]">Retry</button>
-            </div>
-        `;
-    }
 }
 
 // --- Shared: filter over feature rows ---

@@ -108,6 +108,7 @@ class InstalledComponent(BaseModel):
     name: str
     display_name: str
     installed: bool
+    optional: bool = False  # off by default, so "not installed" is no warning
 
 
 class GlobalInstallation(BaseModel):
@@ -585,12 +586,12 @@ def installations_overview(request: Request):
     """Global install state + per-project activity summary."""
     from pathlib import Path
 
-    from jacked import __version__
+    from jacked import __version__, agent_catalog
     from jacked.api.routes.features import (
         CLAUDE_DIR,
+        DATA_ROOT,
         _detect_hook_installed,
         _detect_rules_status,
-        _get_valid_agent_names,
         _get_valid_command_names,
         _get_valid_skill_names,
         _name_to_display,
@@ -605,17 +606,14 @@ def installations_overview(request: Request):
     except SettingsUnreadableError:
         settings = {}
 
-    # Agents
-    agent_names = _get_valid_agent_names()
-    agents_dst = CLAUDE_DIR / "agents"
-    agents = []
-    for name in agent_names:
-        installed = (agents_dst / f"{name}.md").exists()
-        agents.append(
-            InstalledComponent(
-                name=name, display_name=_name_to_display(name), installed=installed
-            )
+    # Agents: installed means on (as in `jacked agents list`) and with a file
+    agents = [
+        InstalledComponent(
+            name=row["name"], display_name=_name_to_display(row["name"]),
+            optional=not row["core"], installed=row["on"] and row["copy"] != "",
         )
+        for row in agent_catalog.rows(CLAUDE_DIR.parent, DATA_ROOT)
+    ]
 
     # Commands
     command_names = _get_valid_command_names()

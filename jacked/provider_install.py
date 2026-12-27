@@ -127,7 +127,7 @@ def render_provider_install_summary(console, info: dict[str, Any]) -> None:
         if cs.removed:
             console.print(
                 f"[green][OK][/green] Codex: removed "
-                f"{len(cs.removed)} no-longer-shipped: "
+                f"{len(cs.removed)} that jacked no longer installs: "
                 + ", ".join(cs.removed)
             )
         for item in cs.preserved:
@@ -154,6 +154,11 @@ def render_provider_install_summary(console, info: dict[str, Any]) -> None:
             f"-> ~/.gemini/config/agents, rules -> GEMINI.md "
             f"(MCP: {ag['mcp']}, hooks: {ag['hooks']})"
         )
+        if ag["agents_removed"]:
+            console.print(
+                f"[green][OK][/green] Antigravity: removed {len(ag['agents_removed'])} agent(s) "
+                "that jacked no longer installs: " + ", ".join(ag["agents_removed"])
+            )
     elif info["agy_failed"]:
         console.print(
             "[yellow][WARN][/yellow] Antigravity pass failed (see logs); "
