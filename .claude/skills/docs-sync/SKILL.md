@@ -20,7 +20,7 @@ description: "Sync docs with code changes: diffs branch, maps to affected docs, 
 - `lessons.md` (recurring pitfalls; a Claude-instruction file, stays Markdown)
 - `docs/architecture/` (`oauth-and-credential-flows.md`, `auto-swap-system.md`, `work-ledger.html`: where rules, issues and PRs each belong)
 - `docs/` (design/plans/research/lockdown: internal design notes, not user-facing; touch only when a plan they describe actually changes)
-- `jacked/data/commands/goal-maker.md` `## Ledger contract` and `jacked/data/skills/whats-next/SKILL.md` (shipped skill text that defines the ledger; tests pin it: `tests/unit/test_long_run_ledger_contract.py`)
+- `jacked/data/commands/goal-maker.md` `## Ledger contract` (defines the ledger files) and `jacked/data/templates/goal-brief.md` (holds the ledger rules and the boot drill). Tests pin both: `tests/unit/test_long_run_ledger_contract.py`
 - `x-article.md` (launch post draft; marketing copy, not a reference doc)
 - No `_wiki/`; no separate `CHANGELOG.md` (the changelog lives in README's "Version History" table)
 - Doc dirs: `docs/` (md + html, depth 3 incl. `architecture/`, `design/`, `plans/`, `lockdown/`, `research/`, `superpowers/`), `design/` (md + html, incl. memory-vault and skill-diet design docs), `.claude/research/` (local html research reports, gitignored)

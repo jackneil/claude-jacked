@@ -177,7 +177,7 @@ def test_step_8_big_but_convergent(engine: str) -> None:
 
 
 def test_step_8_char_limit(engine: str) -> None:
-    """The brief is a FILE and its core has a 16 KB target, because every
+    """The brief is a FILE and the text a forger adds has an 8 KB target, because every
     session re-reads it; the detail of a milestone goes into its own file, never
     away (#416). Only the short pointer-goal pasted into /goal is measured
     against the hard 4,000-char cap.
@@ -185,8 +185,8 @@ def test_step_8_char_limit(engine: str) -> None:
     s = _section(engine, "## Step 8")
     assert "3600" not in s and "3,600" not in s  # conservative proxy stays gone
     assert "4,000" in s or "4000" in s          # references the real hard cap
-    assert "It is 16 KB or less" in s            # the core has a target
-    assert "never trims a milestone's deliverables or acceptance signal" in s  # moved, not cut
+    assert "Keep the text that you add to the template" in s and "to about 8 KB" in s
+    assert "never trimmed, and neither is a milestone's deliverables or acceptance signal" in s  # moved, not cut
     assert "the path of its `M<n>.md`" in s      # each entry names its notes file
     assert "read that file when its entry starts" in s
     assert "wc -c" in s                          # the POINTER is still measured

@@ -64,7 +64,8 @@ BOOT_DRILL = (
     "select(.status == \"in-progress\" or .status == \"todo\"))' <run-dir>/worklist.json`), "
     "then run `git log -20 --oneline`, "
     "then the env init and a test smoke from the brief, then take the first "
-    "entry whose status is in-progress or todo and name its id"
+    "entry whose status is in-progress or todo and name its id; an empty result means that no "
+    "entry is open, so the next step is the gate, unless it already passed on this tree, and then DONE"
 )
 
 RULES = (SCHEMA, STATUSES, VERIFY_REQUIRED, IMMUTABLE, VERIFY_BEFORE_FLIP,
@@ -211,11 +212,19 @@ _ALL_PASS = (
 )
 
 
+def _done_slots() -> list[str]:
+    """The text that each forger puts at the end of the template's DONE line."""
+    return [re.search(r"^- done: (.+)$", _text(path), re.M).group(1) for path in (GOAL_MAKER, WHATS_NEXT)]
+
+
 @pytest.mark.parametrize("name", sorted(ALL))
 def test_every_done_condition_allows_a_blocked_entry_with_a_reason(name: str) -> None:
     done_lines = [line for line in _text(ALL[name]).splitlines()
                   if "DONE when" in line or "DONE line becomes" in line]
     assert done_lines, f"{name} has no DONE condition"
+    if name == "template":
+        assert sum("<forger: done>" in line for line in done_lines) == 1
+        done_lines = [line.replace("<forger: done>", slot) for line in done_lines for slot in _done_slots()]
     for line in done_lines:
         lowered = line.lower()
         for phrase in _ALL_PASS:
