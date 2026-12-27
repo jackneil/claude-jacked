@@ -221,7 +221,7 @@ The pre-mortem runs once (cycle 1 only); its findings merge with the main review
 
 9a. **Document all findings**: every CRITICAL and MEDIUM from the review, the pre-mortem (if spawned), and the determinism gate, with file:line, severity, and a one-line description. List LOWs as non-blocking.
 
-9b. **Create a fix plan**: invoke the `superpowers:writing-plans` skill with the documented findings as the spec, one task (tests + code) per CRITICAL/MEDIUM finding. **Save as HTML, not Markdown:** start from `~/.claude/jacked-templates/plan-template.html`, write to `docs/superpowers/plans/YYYY-MM-DD-<feature>-fixes.html`, and tell the sub-skill: "Output the plan as HTML using the jacked template — do not produce Markdown."
+9b. **Create a fix plan** from the documented findings, one task (tests + code) per CRITICAL/MEDIUM finding. If the `superpowers:writing-plans` skill is listed, use it with the findings as the spec; otherwise write the plan yourself. **Save as HTML, not Markdown:** start from `~/.claude/jacked-templates/plan-template.html`, write to `docs/superpowers/plans/YYYY-MM-DD-<feature>-fixes.html`, and when you use the sub-skill tell it: "Output the plan as HTML using the jacked template — do not produce Markdown."
 
 9c. **Review the fix plan** with this command's PLANNING review, shaped by the tier (SMALL inline; otherwise one reviewer). Fix and re-review until the plan passes clean, under the convergence rule in step 11.
 
