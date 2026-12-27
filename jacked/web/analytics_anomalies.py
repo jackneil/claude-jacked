@@ -87,7 +87,7 @@ def _detect_cache_drop(db: AnalyticsDB, session_ids: list[str] | None = None) ->
             "  COALESCE(SUM(cache_read_tokens), 0) AS total_cache_read, "
             "  COALESCE(SUM(input_tokens), 0) AS total_input, "
             "  COALESCE(SUM(cache_create_tokens), 0) AS total_cache_create "
-            "FROM messages WHERE timestamp >= ?",
+            "FROM messages INDEXED BY idx_messages_ts WHERE timestamp >= ?",  # see AnalyticsDB.get_session_list
             (cutoff,),
         ).fetchone()
 
@@ -204,7 +204,7 @@ def _detect_cost_outlier(db: AnalyticsDB, session_ids: list[str] | None = None) 
             avg_row = conn.execute(
                 "SELECT AVG(session_cost) AS avg_cost FROM ("
                 "  SELECT session_id, SUM(estimated_cost_usd) AS session_cost "
-                "  FROM messages WHERE timestamp >= ? "
+                "  FROM messages INDEXED BY idx_messages_ts WHERE timestamp >= ? "
                 f"  AND session_id NOT IN ({excl_ph}) "
                 "  GROUP BY session_id HAVING COUNT(*) >= ?"
                 ")",
@@ -214,7 +214,7 @@ def _detect_cost_outlier(db: AnalyticsDB, session_ids: list[str] | None = None) 
             avg_row = conn.execute(
                 "SELECT AVG(session_cost) AS avg_cost FROM ("
                 "  SELECT session_id, SUM(estimated_cost_usd) AS session_cost "
-                "  FROM messages WHERE timestamp >= ? "
+                "  FROM messages INDEXED BY idx_messages_ts WHERE timestamp >= ? "
                 "  GROUP BY session_id HAVING COUNT(*) >= ?"
                 ")",
                 (cutoff, COST_OUTLIER_MIN_MESSAGES),
