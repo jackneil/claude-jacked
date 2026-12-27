@@ -93,8 +93,9 @@ def _fake_packs(
 
     * explicit enable/disable decisions (``state_map``: a name maps to
       ``"enabled"``/``"disabled"``, or is absent when no explicit decision was
-      recorded, in which case the registry ``default`` flag decides). Seed with
-      ``enabled_before`` / ``disabled_before``.
+      recorded). Seed with ``enabled_before`` / ``disabled_before``. Which packs
+      are on is never faked: the real ``is_effectively_enabled`` reads this map
+      and the disk below, so these tests cannot drift from its rule.
     * disk-installed skills (``installed_disk``). This is what the install-vs-
       update discriminator in ``_run_packs_phase`` reads via ``pack_status``: a
       pack whose skills are all present routes to a batched update, one that
@@ -111,7 +112,7 @@ def _fake_packs(
         pack_status=[], order=[],
     )
 
-    # Explicit decisions only. Absence == "no explicit decision" (default rules).
+    # Explicit decisions only. Absence == "no explicit decision".
     state_map: dict[str, str] = {}
     for _n in (enabled_before or []):
         state_map[_n] = "enabled"
@@ -151,15 +152,6 @@ def _fake_packs(
     def enabled_pack_names(home):
         # EXPLICITLY-enabled only (default-on-but-untoggled packs excluded).
         return sorted(n for n, s in state_map.items() if s == "enabled")
-
-    def is_effectively_enabled(pack, home):
-        s = state_map.get(pack.name)
-        if s is not None:
-            return s == "enabled"
-        return pack.default
-
-    def effective_enabled_pack_names(home, reg):
-        return sorted(n for n, p in reg.items() if is_effectively_enabled(p, home))
 
     def find_npx():
         return npx
@@ -245,8 +237,6 @@ def _fake_packs(
         set_enabled,
         pack_state,
         enabled_pack_names,
-        is_effectively_enabled,
-        effective_enabled_pack_names,
         find_npx,
         install_pack,
         update_packs,

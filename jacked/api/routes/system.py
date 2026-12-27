@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Any, Literal, Optional
@@ -32,6 +33,7 @@ from jacked.install_summary import last_install_path
 from jacked.memory.vault import atomic_write_text
 from jacked.public_errors import describe, public_message
 from jacked.service import update_status as _update_status_mod
+from jacked.service.cpu_meter import uptime_seconds
 from jacked.web.database import SELECTED_ACCOUNT_KEYS, Database
 
 logger = logging.getLogger(__name__)
@@ -60,6 +62,8 @@ class VersionResponse(BaseModel):
     update_status_file: Optional[str] = None
     install_method: Optional[str] = None
     hosted: bool = Field(default_factory=is_hosted)
+    cpu_seconds: float = Field(default_factory=time.process_time)
+    uptime_seconds: float = Field(default_factory=uptime_seconds)
 
 
 class InstallationResponse(BaseModel):
@@ -108,6 +112,7 @@ class InstalledComponent(BaseModel):
     name: str
     display_name: str
     installed: bool
+    optional: bool = False  # off by default, so "not installed" is no warning
 
 
 class GlobalInstallation(BaseModel):
@@ -148,13 +153,9 @@ def _version_response(result: dict | None) -> "VersionResponse":
     checked_iso = None
     next_iso = None
     if result.get("checked_at"):
-        checked_iso = datetime.fromtimestamp(
-            result["checked_at"], tz=timezone.utc
-        ).isoformat()
+        checked_iso = datetime.fromtimestamp(result["checked_at"], tz=timezone.utc).isoformat()
     if result.get("next_check_at"):
-        next_iso = datetime.fromtimestamp(
-            result["next_check_at"], tz=timezone.utc
-        ).isoformat()
+        next_iso = datetime.fromtimestamp(result["next_check_at"], tz=timezone.utc).isoformat()
 
     return VersionResponse(
         current=__version__,
@@ -585,12 +586,12 @@ def installations_overview(request: Request):
     """Global install state + per-project activity summary."""
     from pathlib import Path
 
-    from jacked import __version__
+    from jacked import __version__, agent_catalog
     from jacked.api.routes.features import (
         CLAUDE_DIR,
+        DATA_ROOT,
         _detect_hook_installed,
         _detect_rules_status,
-        _get_valid_agent_names,
         _get_valid_command_names,
         _get_valid_skill_names,
         _name_to_display,
@@ -605,17 +606,14 @@ def installations_overview(request: Request):
     except SettingsUnreadableError:
         settings = {}
 
-    # Agents
-    agent_names = _get_valid_agent_names()
-    agents_dst = CLAUDE_DIR / "agents"
-    agents = []
-    for name in agent_names:
-        installed = (agents_dst / f"{name}.md").exists()
-        agents.append(
-            InstalledComponent(
-                name=name, display_name=_name_to_display(name), installed=installed
-            )
+    # Agents: installed means on (as in `jacked agents list`) and with a file
+    agents = [
+        InstalledComponent(
+            name=row["name"], display_name=_name_to_display(row["name"]),
+            optional=not row["core"], installed=row["on"] and row["copy"] != "",
         )
+        for row in agent_catalog.rows(CLAUDE_DIR.parent, DATA_ROOT)
+    ]
 
     # Commands
     command_names = _get_valid_command_names()

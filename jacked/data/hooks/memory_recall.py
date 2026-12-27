@@ -9,8 +9,8 @@ Contract:
   - Drain stdin first so the hook never blocks (payload is parsed only for cwd,
     falling back to os.getcwd()).
   - Print the brief to stdout when non-empty; print NOTHING when empty.
-  - A subagent session (CLAUDE_CODE_PARENT_SESSION_ID / CLAUDE_CODE_AGENT_TYPE)
-    prints nothing -- a subagent must not burn its context window on the brief.
+  - A subagent (``agent_id`` in the payload, see ``jacked.subagent``) prints
+    nothing -- a subagent must not burn its context window on the brief.
   - Fail open: any error returns quietly (exit 0). Recall must NEVER break a
     session from starting.
 """
@@ -23,7 +23,7 @@ def render(data: dict | None = None) -> str:
     """Build the recall brief for an already-parsed SessionStart payload.
 
     ``data`` supplies ``cwd``; anything falsy falls back to ``os.getcwd()``.
-    Returns "" for a subagent session, a disabled/empty vault, or ANY failure
+    Returns "" for a subagent payload, a disabled/empty vault, or ANY failure
     (fail open). Split out of main() so the combined SessionStart hook
     (``jacked.data.hooks.session_start``) can run this step in-process, in a
     fixed order, without a second stdin read.
@@ -32,10 +32,10 @@ def render(data: dict | None = None) -> str:
         from jacked.memory import vault as _vault
         _vault.ensure_memory_file_logging()
 
-        # A subagent session must not spend its context on the recall brief.
-        if os.environ.get("CLAUDE_CODE_PARENT_SESSION_ID") or os.environ.get(
-            "CLAUDE_CODE_AGENT_TYPE"
-        ):
+        # A subagent must not spend its context on the recall brief.
+        from jacked.subagent import is_subagent
+
+        if is_subagent(data):
             return ""
 
         cwd = os.getcwd()
@@ -43,8 +43,11 @@ def render(data: dict | None = None) -> str:
             cwd = str(data["cwd"])
 
         from jacked.memory.recall import build_brief
+        from jacked.memory.sanitize import fence_safe
 
-        return build_brief(cwd)
+        # A note can hold a fence of its own. One odd fence here would turn the
+        # fences of the blocks after the brief inside out, so no backtick stays.
+        return fence_safe(build_brief(cwd))
     except BaseException:  # noqa: BLE001 -- a hook must never crash the session
         return ""
 

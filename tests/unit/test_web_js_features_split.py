@@ -169,13 +169,13 @@ def test_filter_placeholder_is_escaped(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _settings_code():
-    """settings.js with line comments stripped.
+def _settings_code(*more):
+    """settings.js, and each script of `more`, with line comments stripped.
 
     The comments explaining this feature name the very identifiers asserted on
     below, so matching raw source would pass on prose alone.
     """
-    src = SETTINGS_JS.read_text(encoding="utf-8")
+    src = "\n".join(path.read_text(encoding="utf-8") for path in (SETTINGS_JS, *more))
     return "\n".join(ln for ln in src.split("\n") if not ln.strip().startswith("//"))
 
 
@@ -184,7 +184,7 @@ def test_every_row_bearing_tab_binds_the_filter():
     A tab that renders the input without binding it looks functional and is
     inert, which is worse than not having it at all.
     """
-    code = _settings_code()
+    code = _settings_code(WEB_JS / "components" / "feature-table.js")  # the Agents and Commands tabs
     # Match call sites only: the bare identifier also hits each function's own
     # declaration, which is how the first version of this guard miscounted.
     assert code.count("${_renderFeatureFilter(") == 3, (

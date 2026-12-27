@@ -10,6 +10,7 @@ from fastapi import APIRouter, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from jacked import agent_catalog
 from jacked.atomic_install import atomic_copy_file
 from jacked.memory import load_budget
 from jacked.memory.settings_io import SETTINGS_MAX_BYTES, SettingsTooLargeError, SettingsUnreadableError, write_settings
@@ -314,11 +315,8 @@ def _write_settings_json(data: dict):
 
 
 def _get_valid_agent_names() -> list[str]:
-    """List agent names from package source."""
-    agents_dir = DATA_ROOT / "agents"
-    if not agents_dir.exists():
-        return []
-    return [f.stem for f in sorted(agents_dir.glob("*.md"))]
+    """List agent names from package source, the optional ones included."""
+    return agent_catalog.shipped_names(DATA_ROOT)
 
 
 def _get_valid_command_names() -> list[str]:
@@ -456,20 +454,20 @@ def list_features():
         settings = {}
         settings_unreadable = True
 
-    # Agents
+    # Agents: on means the decision AND a file, as the Installations card counts
     agents = []
-    agents_src = DATA_ROOT / "agents"
-    for name in _get_valid_agent_names():
-        src = agents_src / f"{name}.md"
-        installed_path = CLAUDE_DIR / "agents" / f"{name}.md"
+    for row in agent_catalog.rows(CLAUDE_DIR.parent, DATA_ROOT):
+        src = DATA_ROOT / "agents" / f"{row['name']}.md"
         fm = _parse_frontmatter(src)
         agents.append({
-            "name": name,
-            "display_name": fm.get("name", _name_to_display(name)),
+            "name": row["name"],
+            "display_name": fm.get("name", _name_to_display(row["name"])),
             "description": fm.get("description", ""),
-            "installed": installed_path.exists(),
+            "installed": row["on"] and row["copy"] != "",  # a missing file: one click restores it
             "source_available": src.exists(),
             "model": fm.get("model"),
+            "core": row["core"],
+            "own_copy": row["copy"] == "yours",
         })
 
     # Commands
@@ -573,24 +571,12 @@ async def toggle_feature(
     # Validate against allowlist
     if category == "agents":
         if name not in _get_valid_agent_names():
-            return JSONResponse(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                content={"error": {"message": f"Unknown agent: {name}", "code": "INVALID_FEATURE"}},
-            )
-        return await _toggle_file_feature(
-            src=DATA_ROOT / "agents" / f"{name}.md",
-            dst=CLAUDE_DIR / "agents" / f"{name}.md",
-            enabled=body.enabled,
-            name=name,
-            category=category,
-        )
+            return _error(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unknown agent: {name}", "INVALID_FEATURE")
+        return await _toggle_agent(name, body.enabled)
 
     if category == "commands":
         if name not in _get_valid_command_names():
-            return JSONResponse(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                content={"error": {"message": f"Unknown command: {name}", "code": "INVALID_FEATURE"}},
-            )
+            return _error(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unknown command: {name}", "INVALID_FEATURE")
         return await _toggle_file_feature(
             src=DATA_ROOT / "commands" / f"{name}.md",
             dst=CLAUDE_DIR / "commands" / f"{name}.md",
@@ -624,8 +610,20 @@ async def toggle_feature(
 
 # --- Toggle helpers ---
 
+async def _toggle_agent(name: str, enabled: bool):
+    """Turn one agent on or off as `jacked agents` does, so the choice survives the next install."""
+    async with _skills_lock:  # the switch also updates the install manifest
+        try:
+            backup = await asyncio.to_thread(agent_catalog.switch, CLAUDE_DIR.parent, DATA_ROOT, name, enabled)
+        except OSError as e:
+            return _error(status.HTTP_500_INTERNAL_SERVER_ERROR,
+                          f"Could not change the {name} agent: {agent_catalog.failure_reason(e)}.", "AGENT_TOGGLE_FAILED")
+    notes = {"preserved_backup": backup and str(backup), "warning": agent_catalog.core_warning(name, enabled)}
+    return {"name": name, "category": "agents", "enabled": enabled, **{k: v for k, v in notes.items() if v}}
+
+
 async def _toggle_file_feature(src: Path, dst: Path, enabled: bool, name: str, category: str):
-    """Enable/disable a file-based feature (agents, commands)."""
+    """Enable/disable a feature that is one file (a command, the reference doc)."""
     if enabled:
         if not src.exists():
             return JSONResponse(

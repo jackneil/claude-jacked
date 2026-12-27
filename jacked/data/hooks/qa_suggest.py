@@ -22,6 +22,7 @@ from pathlib import Path
 
 from jacked.findbin import require_bin
 from jacked.git_guard import GIT_CONFIG_OVERRIDE_ARGS, Capture, guarded_git_env, run_git
+from jacked.subagent import is_subagent
 
 logger = logging.getLogger(__name__)
 
@@ -124,12 +125,12 @@ def _get_changed_files(cwd: str) -> list[str]:
         return []
 
 
-def _should_suggest(session_id: str, cwd: str, dedup_path: Path) -> bool:
+def _should_suggest(session_id: str, cwd: str, dedup_path: Path, payload: dict | None = None) -> bool:
     """Determine if we should suggest /qa for this session.
 
     Returns False if:
     - No .git directory in cwd
-    - Running as a subagent
+    - Running as a subagent (``payload``, the hook input, says so: see ``jacked.subagent``)
     - Already suggested this session (dedup file exists)
     - No UI file changes detected
 
@@ -142,9 +143,7 @@ def _should_suggest(session_id: str, cwd: str, dedup_path: Path) -> bool:
         return False
 
     # Suppress for subagents
-    if os.environ.get("CLAUDE_CODE_PARENT_SESSION_ID") or os.environ.get(
-        "CLAUDE_CODE_AGENT_TYPE"
-    ):
+    if is_subagent(payload):
         return False
 
     # Atomic dedup check — if file already exists, we already suggested
@@ -242,11 +241,11 @@ def _emit_antigravity_noop(runtime: str) -> None:
         print("{}", flush=True)
 
 
-def _handle_stop(session_id: str, cwd: str, runtime: str = "claude"):
+def _handle_stop(session_id: str, cwd: str, runtime: str = "claude", payload: dict | None = None):
     """Handle a Stop / PostInvocation event: check for UI changes and emit suggestion."""
     dedup_path = Path(DEDUP_DIR) / f"jacked-qa-{session_id}"
 
-    if not _should_suggest(session_id, cwd, dedup_path):
+    if not _should_suggest(session_id, cwd, dedup_path, payload):
         _emit_antigravity_noop(runtime)
         return
 
@@ -302,7 +301,8 @@ def main(argv=None):
 
     t = threading.Thread(
         target=_handle_stop,
-        args=(session_id, cwd, runtime),
+        # agent_id is Claude Code's field; another runtime's payload is not read for it
+        args=(session_id, cwd, runtime, data if runtime == "claude" else None),
         daemon=True,
     )
     t.start()

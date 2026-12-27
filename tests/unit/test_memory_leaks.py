@@ -56,7 +56,7 @@ def test_oauth_start_bind_failure_does_not_leak_active_flows():
 
 
 def test_analytics_live_monitor_prunes_stale_active_files_and_seeds_from_db(tmp_path):
-    from jacked.web import analytics_monitor
+    from jacked.web import analytics_monitor, analytics_paths
 
     file_a = tmp_path / "a.jsonl"
     file_b = tmp_path / "b.jsonl"
@@ -92,7 +92,7 @@ def test_analytics_live_monitor_prunes_stale_active_files_and_seeds_from_db(tmp_
         with patch("jacked.api.loop_switches.next_tick", side_effect=fake_next_tick), \
                 patch("jacked.web.analytics_paths.get_claude_data_dirs", return_value=[tmp_path]), \
                 patch("jacked.web.analytics_scanner.parse_jsonl_from_offset", side_effect=fake_parse), \
-                patch.object(analytics_monitor, "_find_active_with_sizes", side_effect=lambda *_: next(batches, [])), \
+                patch.object(analytics_paths.ActiveTranscripts, "poll", side_effect=lambda *_: next(batches, [])), \
                 patch("jacked.web.analytics_monitor.asyncio.sleep", new=AsyncMock()):
             await analytics_monitor.live_monitor_loop(app)
 

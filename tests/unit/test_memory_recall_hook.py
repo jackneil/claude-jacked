@@ -100,9 +100,9 @@ def _cwd_dir(env, name="myrepo"):
 
 
 def _important_path(brief):
-    """The absolute path from the brief's IMPORTANT imperative line."""
+    """The absolute path from the brief's imperative line."""
     for line in brief.splitlines():
-        if line.startswith("IMPORTANT:") and "read " in line:
+        if line.startswith("Before working on ") and "read " in line:
             path = line.rsplit("read ", 1)[1]
             return path[:-1] if path.endswith(".") else path
     return None
@@ -213,7 +213,7 @@ def test_brief_has_imperative_hot_and_last_episodic(env):
 
     # Header + imperative with a real, existing, absolute path.
     assert "=== MEMORY VAULT (myrepo) ===" in brief
-    assert "IMPORTANT:" in brief
+    assert "Before working on myrepo topics, read" in brief
     path = _important_path(brief)
     assert path is not None
     assert os.path.isabs(path)
@@ -259,7 +259,7 @@ def test_oversized_hot_trims_but_keeps_imperative(env):
     assert "[trimmed:" in brief
     # The imperative + header survive regardless of how much was cut.
     assert "=== MEMORY VAULT (myrepo) ===" in brief
-    assert "IMPORTANT: before working on myrepo topics, read" in brief
+    assert "Before working on myrepo topics, read" in brief
     path = _important_path(brief)
     assert path and os.path.exists(path)
 
@@ -489,7 +489,7 @@ def test_shim_prints_brief(env, capsys):
         memory_recall.main()
     out = capsys.readouterr().out
     assert "=== MEMORY VAULT (myrepo) ===" in out
-    assert "IMPORTANT:" in out
+    assert "Before working on myrepo topics, read" in out
 
 
 def test_shim_falls_back_to_getcwd(env, capsys):

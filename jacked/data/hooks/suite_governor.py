@@ -21,9 +21,9 @@ the main session's gate runs anyway, and a wrong refusal blocks real work.
 whole suite itself. The hook only denies, with a fixed reason; no text of the
 command reaches the reason. It never rewrites a command. Every
 error allows the call: a broken governor must never stop a subagent's tool
-calls. Keep the imports at the top to the standard library, because the hook
-shim refuses the call when this module cannot import. Turn it on and off
-with ``jacked tests governor on|off``.
+calls. Keep the imports at the top to the standard library: when this module
+cannot import, the hook shim exits 1 and every call runs, a whole suite too.
+Turn it on and off with ``jacked tests governor on|off``.
 """
 
 from __future__ import annotations

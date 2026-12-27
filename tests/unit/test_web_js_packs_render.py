@@ -179,6 +179,17 @@ def test_partial_install_flags_amber_with_retry(tmp_path):
     assert 'data-pack-retry="marketing"' in html
 
 
+def test_skills_left_out_on_purpose_are_not_a_failed_install(tmp_path):
+    """3 of 9 with the other 6 left out by choice: a plain count line and a
+    link that installs the rest, not the amber repair of a failed install."""
+    pack = {**_pack(enabled=True, installed_count=3, total=9), "left_out": 6}
+    html = _render_packs_section(tmp_path, {"npx_available": True, "packs": [pack]})
+
+    assert "3 of 9 skills installed" in html
+    assert "text-amber-400" not in html and "Retry install" not in html
+    assert "Install the rest" in html and 'data-pack-retry="marketing"' in html
+
+
 def test_fully_installed_enabled_pack_is_not_amber(tmp_path):
     """Enabled and complete (9 of 9): plain slate count line, no amber, no retry
     link — the repair affordance only shows when something is actually missing."""

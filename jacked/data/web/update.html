@@ -47,6 +47,7 @@
         .chg-badge.added { background: #166534; color: #bbf7d0; }
         .chg-badge.changed { background: #92400e; color: #fde68a; }
         .chg-badge.removed { background: #991b1b; color: #fecaca; }
+        .changes .note { margin: 0.6em 0 0; font-size: 0.9em; color: #d1d5db; }
         .changes .unchanged { margin-top: 0.6em; font-size: 0.82em; color: #6b7280; }
     </style>
 </head>
@@ -183,7 +184,9 @@
                 }
             }
         }
-        if (rows.length === 0) return;
+        // Ready lines about removed and kept agents; an older record has none.
+        const notes = (summary.retired_agents && summary.retired_agents.notes) || [];
+        if (rows.length === 0 && notes.length === 0) return;
         if (document.getElementById("change-summary")) return;
 
         const wrap = makeEl("div", "changes");
@@ -195,6 +198,7 @@
             row.appendChild(makeEl("span", null, label + ": " + name));
             wrap.appendChild(row);
         }
+        for (const line of notes) wrap.appendChild(makeEl("p", "note", line));
         const unchanged = Number(summary.unchanged_count) || 0;
         wrap.appendChild(makeEl("div", "unchanged", unchanged + " unchanged"));
 

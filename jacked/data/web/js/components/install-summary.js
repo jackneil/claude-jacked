@@ -11,7 +11,8 @@
  *   { at, from_version, to_version,
  *     changes: { skills|commands|agents|lenses|templates:
  *                  { added:[], changed:[], removed:[] } },
- *     unchanged_count }
+ *     unchanged_count,
+ *     retired_agents: { notes:[] } }   lines for the user, ready to show
  */
 
 const INSTALL_SUMMARY_SEEN_KEY = 'jacked:lastInstallSeen';
@@ -31,6 +32,11 @@ const _INSTALL_SUMMARY_KINDS = {
     changed: { cls: 'badge-warning', word: 'updated' },
     removed: { cls: 'badge-danger', word: 'removed' },
 };
+
+// The lines about removed and kept agents. A record of an older jacked has none.
+function _installSummaryNotes(summary) {
+    return (summary && summary.retired_agents && summary.retired_agents.notes) || [];
+}
 
 function _installSummaryHasChanges(summary) {
     const changes = (summary && summary.changes) || {};
@@ -128,6 +134,13 @@ function renderInstallSummaryPanel(summary) {
     }
     panel.appendChild(body);
 
+    for (const line of _installSummaryNotes(summary)) {
+        const note = document.createElement('p');
+        note.className = 'text-xs text-slate-300 mt-3 break-words';
+        note.textContent = line;
+        panel.appendChild(note);
+    }
+
     // Footer: unchanged count.
     const unchanged = Number(summary.unchanged_count) || 0;
     const foot = document.createElement('div');
@@ -156,7 +169,7 @@ async function loadInstallSummary() {
     const summary = data && data.summary;
     if (!summary || !summary.at) return;
     if (localStorage.getItem(INSTALL_SUMMARY_SEEN_KEY) === summary.at) return;
-    if (!_installSummaryHasChanges(summary)) return;
+    if (!_installSummaryHasChanges(summary) && !_installSummaryNotes(summary).length) return;
 
     // Mark seen first so the panel shows exactly once (reload -> gone).
     localStorage.setItem(INSTALL_SUMMARY_SEEN_KEY, summary.at);

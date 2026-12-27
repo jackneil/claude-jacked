@@ -992,3 +992,15 @@ def test_the_behaviors_rule_points_at_the_compaction_section():
     # The Codex installer rewrites CLAUDE.md to AGENTS.md in this file.
     assert "CLAUDE.md" not in line
     assert "\u2014" not in line
+
+#: The size of the shipped behaviors block, in characters. Lower it when the block shrinks.
+BEHAVIORS_CHARS = 9_400
+
+
+def test_the_behaviors_block_does_not_grow():
+    """The block rides in every request of every agent, subagents included
+    (#406), and Claude Code has no way to give part of a CLAUDE.md to the main
+    session only. To add a rule, shorten another one or move its detail into
+    the skill that it names."""
+    text = (DATA / "rules" / "jacked_behaviors.md").read_text(encoding="utf-8")
+    assert len(text) <= BEHAVIORS_CHARS
