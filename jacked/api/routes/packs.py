@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from jacked import packs
+from jacked.pack_plan import plan_pack
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +123,9 @@ def list_packs():
         # so it must not read as explicit here either (keep the flag consistent
         # with the effective-state contract).
         st["explicit"] = packs.pack_state(home, name) in ("enabled", "disabled")
+        # Skills an automatic refresh leaves alone: the dashboard must not show
+        # them as a failed install.
+        st["left_out"] = len(plan_pack(pack, home).left_out)
         items.append(st)
 
     return {

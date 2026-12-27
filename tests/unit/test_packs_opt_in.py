@@ -18,6 +18,7 @@ from rich.console import Console
 
 import jacked.cli as cli
 from jacked import packs
+from jacked.pack_plan import packs_to_remove
 from tests.test_packs import DATA_ROOT, _calls, skills_env  # noqa: F401 - fixture
 
 MARKETING = packs.load_registry(DATA_ROOT)["marketing"]
@@ -32,7 +33,9 @@ def box(skills_env, monkeypatch):  # noqa: F811 - the imported fixture
     monkeypatch.setenv("JACKED_HOME", str(home))
     monkeypatch.setattr(cli, "_detect_codex_for_packs", lambda: False)
     monkeypatch.setattr(cli, "_run_install", lambda **k: set())
-    monkeypatch.setattr(cli, "_warn_required_plugins_missing", lambda *a, **k: None)
+    monkeypatch.setattr(
+        cli, "_warn_required_plugins_missing", lambda *a, **k: None, raising=False
+    )
 
     def run(*args):
         buf = StringIO()
@@ -83,17 +86,36 @@ def test_a_full_pack_with_no_decision_stays_and_is_updated(box):
     assert not box.state.exists()
 
 
-def test_removed_skills_stay_removed_and_the_rest_is_updated(box):
-    _seed(box.home, installed={"ads"}, locked=ALL)
+@pytest.mark.parametrize("locked", [ALL, {"ads"}], ids=["deleted-by-hand", "never-installed"])
+def test_an_upgrade_adds_no_skill_to_a_pack_with_no_decision(box, locked):
+    _seed(box.home, installed={"ads"}, locked=locked)
     out = box.run("packs", "update")
     assert [_asked(call) for call in box.calls()] == [("update", {"ads"})]
     assert _on_disk(box.home) == {"ads"}
     assert out.count("left out") == 1
     assert (
-        "marketing: left out 27 skills you removed. "
-        "Bring them back with: jacked packs enable marketing"
+        "marketing: left out 27 skills that are not installed. "
+        "Add them with: jacked packs enable marketing"
     ) in out
     assert not box.state.exists()
+
+
+def test_a_broken_skill_folder_is_repaired_and_not_called_removed(box):
+    _seed(box.home, installed=ALL - {"ads"}, locked=ALL)
+    (box.home / ".claude" / "skills" / "ads").mkdir()
+    out = box.run("packs", "update")
+    assert [_asked(call) for call in box.calls()] == [("add", ALL)]
+    assert "left out" not in out
+
+
+def test_uninstall_takes_a_pack_whose_links_the_user_deleted(tmp_path):
+    """The copies in ~/.agents and the lock entries are still there, and other
+    agents read them. A pack the user turned off was already removed."""
+    registry = packs.load_registry(DATA_ROOT)
+    _seed(tmp_path, installed=set(), locked=ALL)
+    assert packs_to_remove(registry, tmp_path) == ["marketing"]
+    packs.set_enabled(tmp_path, "marketing", False)
+    assert packs_to_remove(registry, tmp_path) == []
 
 
 def test_a_fresh_install_adds_no_pack_and_records_no_decision(box):
@@ -104,12 +126,14 @@ def test_a_fresh_install_adds_no_pack_and_records_no_decision(box):
 
 
 def test_a_skill_that_never_landed_is_repaired_beside_a_removed_one(box):
-    """A failed install leaves no lock entry: that gap is jacked's to repair."""
+    """A failed install leaves no lock entry: in a pack the user turned on,
+    that gap is jacked's to repair."""
+    packs.set_enabled(box.home, "marketing", True)
     _seed(box.home, installed=ALL - {"ads", "pricing"}, locked=ALL - {"ads"})
     out = box.run("packs", "update")
     assert [_asked(call) for call in box.calls()] == [("add", ALL - {"pricing"})]
     assert _on_disk(box.home) == ALL - {"pricing"}
-    assert "marketing: left out 1 skill you removed. Bring it back with:" in out
+    assert "marketing: left out 1 skill that is not installed. Add it with:" in out
 
 
 @pytest.mark.parametrize(

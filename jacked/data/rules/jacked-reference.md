@@ -174,8 +174,9 @@ load. Skills land canonical in ~/.agents/skills/ with symlinks in ~/.claude/skil
 tracked by the skills CLI lockfile (~/.agents/.skill-lock.json). Every
 `jacked install` and upgrade refreshes the packs that are on. A pack skill that
 the user removed (gone from ~/.claude/skills, lock entry still there) stays
-removed: the output says how many were left out, and `jacked packs enable NAME`
-brings them back. Dashboard toggles: Settings > Features > Skill
+removed, and a pack that is on only because some of its skills are installed
+never gains the others: the output says how many were left out, and
+`jacked packs enable NAME` adds them. Dashboard toggles: Settings > Features > Skill
 Packs (GET/PUT /api/packs; GET exposes enabled/default/explicit per pack). Exit
 codes from the skills CLI are untrusted (rc=0 even when nothing installs); jacked
 verifies every operation on disk. Removal is lockfile-source-checked and install

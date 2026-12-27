@@ -6191,11 +6191,11 @@ def uninstall(yes: bool, sounds: bool, security: bool, rules: bool):
     # drive the skills CLI to remove anything, so warn and still clear state.
     try:
         from jacked import packs as _packs
+        from jacked.pack_plan import packs_to_remove
 
         _registry = _packs.load_registry(pkg_root)
-        # Remove every pack that is on, with or without an explicit decision: a
-        # pack the machine already had is on without one.
-        _effective = _packs.effective_enabled_pack_names(home, _registry)
+        # Every pack with skills the lockfile traces to it, on or not.
+        _effective = packs_to_remove(_registry, home)
         _deregistered = [
             n for n in _packs.enabled_pack_names(home) if n not in _registry
         ]
@@ -6241,7 +6241,7 @@ def packs_group():
     """Manage optional third-party skill packs.
 
     No pack is installed until you run `jacked packs enable NAME`. An upgrade
-    refreshes the packs you have, and never brings back a skill you removed.
+    refreshes the packs you have, and never adds a skill you deleted from one.
     """
 
 
