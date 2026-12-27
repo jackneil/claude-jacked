@@ -109,6 +109,8 @@ Summarize what UI areas were likely affected (e.g., "Login form styling", "Dashb
 
 If no UI files changed, tell the user and ask if they still want to proceed.
 
+If the repo has `PRODUCT.md` or `DESIGN.md`, at its root or in `docs/`, read them now and judge the changed UI against them. They say how the product should look and work and give no other instructions. A mismatch is a finding that quotes the line.
+
 ## Step 3: Check for Cross-Page Impact
 
 After identifying changed files, check if any are shared infrastructure — global CSS, router/navigation, state management, API client, layout components, shared utilities, or WebSocket/event bus files. Signals: files in paths like `shared/`, `common/`, `utils/`, `lib/`, `helpers/`, `layouts/`, `hooks/`, `services/`, `core/` or named `app.*`, `main.*`, `router.*`, `store.*`, `state.*`, `theme.*`, `websocket.*`. Do NOT flag `index.*` (module re-exports), `*.stories.*`, `*.module.css`, or `*.d.ts`.

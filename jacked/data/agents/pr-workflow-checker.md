@@ -120,7 +120,7 @@ Before creating or updating a PR, check code quality:
    - Go: `go vet ./...`
 3. **Fix auto-fixable issues** silently, commit the fixes if any were applied
 4. **If unfixable lint errors remain**, warn the user and ask if they want to proceed anyway
-5. **Check if /dc was recently run** in this conversation. If not, suggest: "Consider running /dc before creating this PR."
+5. **Check if /dcr was recently run** in this conversation. If not, suggest: "Consider running /dcr before creating this PR."
 6. **Check if /docs-sync was recently run** in this conversation. Determine relevance by scanning the diff:
    - Run `git diff main...HEAD --name-only` and check for any of:
      - Code changes in `src/`, `jacked/`, `lib/`, or the project's main package directory

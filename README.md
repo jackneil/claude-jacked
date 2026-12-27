@@ -581,7 +581,7 @@ Type these directly in Claude Code:
 
 | Command | What It Does |
 |---------|--------------|
-| `/dc` | **Double-check** - Reviews your recent work for bugs, security issues, and problems |
+| `/dc` | **Double-check** - Shortcut for `/dcr inline`: reviews a small change in the main loop with no agents. `/dc grill` questions you about the change instead |
 | `/swarm` | **Swarm** - Parallel implementation by coordinated agents with file-level isolation. The team size fits the chain-of-command agent budget for the tier. |
 | `/goal-maker` | **Goal Forge** - Packages the work already in front of you (this conversation, a spec, a plan, an in-flight build) into one overnight-sized `/goal` brief. The brief is a file. The text that the command adds to its template stays at about 8 KB, and the notes for each milestone go into their own files. Only the pointer goal that you paste has a hard limit, under 4,000 characters - full scope, TDD, UI/UX + polish gates, evidence-based DONE, plan-ahead `Next:`. Defaults to PR; `merge` arg auto-merges each milestone on green CI |
 | `/bhag` | **Big Hairy Audacious Goal** - Autonomous full-product build-out: drives the entire coverage matrix cell-by-cell and, on a pre-production repo you explicitly authorize, opens a PR and merges each verified improvement to `main` in a loop until built out. Deliberately typed, never auto-triggered; refuses auto-merge on any live-users repo |
@@ -594,7 +594,7 @@ Type these directly in Claude Code:
 | `/techdebt` | **Tech Debt** - Scans for TODOs, oversized files, missing tests, dead code |
 | `/audit-rules` | **Audit Rules** - Checks CLAUDE.md for duplicates, contradictions, stale rules |
 | `/cleanup` | **Cleanup** - Verifies git hygiene and safely cleans branches, stashes, stale worktrees, and untracked state. Report-first, confirm-each, never loses work |
-| `/jacked-setup` | **Repo Setup** - Generates repo-specific configs for `/whats-next`, `/qa`, `/ux`, `/dcr`, `/docs-sync` - faster repeat runs |
+| `/jacked-setup` | **Repo Setup** - Generates repo-specific configs for `/whats-next`, `/qa`, `/ux`, `/dcr`, `/docs-sync`, `/release` and `/human-factors` - faster repeat runs. `/jacked-setup verify` writes a skill that says how to prove each kind of change in your repo end to end, and `/jacked-setup security` drafts a `SECURITY.md` for you to edit, which `/cso` then reads |
 | `/cso` | **Security Audit** - Systematic OWASP Top 10 + STRIDE threat model analysis with confidence-gated findings |
 | `/retro` | **Retrospective** - Git history analysis for contributor metrics, test health, velocity trends |
 | `/canary` | **Canary** - Post-deploy monitoring with baselines, console errors, performance checks |
@@ -624,7 +624,7 @@ Alongside the commands, `jacked install` ships 34 skills: knowledge packs and en
 
 | Skill | What It Does |
 |-------|--------------|
-| `/dcr` | **Tiered Review** - Reviews a change across 11 lenses (security, performance, logic, UX, observability, data integrity, and more). A risk tier sets the reviewer count and the agent budget (4, 8, or 16 agents). A small mechanical change gets one consolidated reviewer. A large or security-sensitive change gets the full persona and pre-mortem fan-out. The parent validates each finding before it fixes it, and the review stops after two waves by default. Reviewers run on Claude (default) or the OpenAI Codex CLI (`jacked dcr engine set codex`) |
+| `/dcr` | **Tiered Review** - Reviews a change across 12 lenses (intent, security, performance, logic, UX, observability, data integrity, and more). A risk tier sets the reviewer count and the agent budget (4, 8, or 16 agents). A small mechanical change gets one consolidated reviewer. A large or security-sensitive change gets the full persona and pre-mortem fan-out. The parent validates each finding before it fixes it, and the review stops after two waves by default. `/dcr inline` reviews a small change with no agents, and `/dcr grill` questions you instead of reporting. Reviewers run on Claude (default) or the OpenAI Codex CLI (`jacked dcr engine set codex`) |
 | `/qa` | **QA Testing** - Browser-based QA testing of UI changes with Playwright or Chrome DevTools MCP |
 | `/ux` | **UX Testing** - Parallel browser-based UX checks across multiple pages and aspects simultaneously |
 | `/qa-video` | **QA Video** - Records a playable video of a test journey (true-motion via Playwright MCP video + chapters, or a frame-stitched MP4/GIF) plus a video-synced narration doc - for regression evidence and bug repros |
@@ -645,7 +645,7 @@ The full set, grouped:
 | **Docs & branding** | `docs-sync`, `demo-video`, `launch-post`, `logo-forge`, `claude-md-optimizer`, `reimagine` (redesign a page with Nano Banana 3 through the Higgsfield CLI, review the directions with `show-me`, then implement the pick; priced first, privacy-gated, only the user starts it) |
 | **Ops & infrastructure** | `deploy-to-railway`, `release` (the repo's own ship pipeline, detected rather than assumed), `plan-prices` (re-reads published list prices and reports what moved), `lockdown` (supply-chain audit), `memory-librarian` (dedupes and reconciles the Memory Vault), `chain-of-command` (session model-dispatch policy: top model plans and judges, Opus does volume work, cheap tiers do pure search) |
 
-The four design-engineering skills are adapted from [Emil Kowalski](https://emilkowal.ski)'s excellent [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), built on his years of design-engineering work and his course at [animations.dev](https://animations.dev/). They teach Claude the craft details agents usually get wrong: easing choice, spring parameters, interruptibility, `prefers-reduced-motion`, and when the right animation is no animation. When a diff touches motion code, jacked's `/dcr` frontend reviewer prompt asks for `review-animations` and its ten standards, and it falls back to its own motion focus areas when the skill is not available to it (`review-animations` is a skill that only the user starts).
+The four design-engineering skills are adapted from [Emil Kowalski](https://emilkowal.ski)'s excellent [emilkowalski/skills](https://github.com/emilkowalski/skills) (MIT), built on his years of design-engineering work and his course at [animations.dev](https://animations.dev/). They teach Claude the craft details agents usually get wrong: easing choice, spring parameters, interruptibility, `prefers-reduced-motion`, and when the right animation is no animation. When a diff touches motion code, jacked's `/dcr` frontend reviewer reads the standards file of `review-animations` and judges the motion against its ten standards. It reads the file because `review-animations` is a skill that only the user starts. It falls back to its own motion focus areas when the file is not there.
 
 #### Get a second opinion with `/jacked-advisor`
 
