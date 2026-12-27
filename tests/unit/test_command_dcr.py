@@ -131,14 +131,14 @@ def test_engine_check_scoped_to_claude_code(dcr: str):
     assert "Skip this entire section when NOT running inside Claude Code" in dcr
 
 
-def test_judgment_never_moves_engines(dcr: str, codex_engine: str):
+def test_judgment_never_moves_engines(core: str, codex_engine: str):
     assert (
         "lens selection, finding validation, fixes, and the verdict always run "
-        "in the parent session regardless of engine" in dcr
+        "in the parent session regardless of engine" in core
     )
     # codex findings still gate through validation before fixes: the rule sits
     # in the always-read validation step, and the codex reference restates it
-    assert "Validation is MANDATORY for every Codex CRITICAL/MEDIUM" in dcr
+    assert "Validation is MANDATORY for every Codex CRITICAL/MEDIUM" in core
     assert "Codex findings enter FINDING VALIDATION (step 8b)" in codex_engine
 
 
@@ -238,35 +238,35 @@ def test_pre_mortem_is_large_tier_only(large_tier: str):
     assert "the one-finding-per-bug-class instruction (item 14)" in large_tier
 
 
-def test_recheck_waves_verify_fixes_not_fresh_review(dcr: str):
-    assert "### SUBSEQUENT WAVES — Fix Verification" in dcr
+def test_recheck_waves_verify_fixes_not_fresh_review(core: str, dcr: str):
+    assert "### SUBSEQUENT WAVES — Fix Verification" in core
     assert "Do NOT re-review the rest of the code from scratch" in dcr
     # the old doctrine must be gone
     assert "Do NOT limit your review to verifying prior fixes" not in dcr
     # no repeats: every later wave gets what this run already ruled on
-    assert "`ruled_on = []`" in dcr
+    assert "`ruled_on = []`" in core
     assert "ALREADY RULED ON" in dcr
-    assert "append each of its instances to `ruled_on` with that reason" in dcr
-    assert "append every fixed and every filed instance to `ruled_on`, each with its own ruling" in dcr
-    assert "append each instance to `ruled_on` (ruling: reported, not actioned)" in dcr
-    assert "match each location against `ruled_on` by file, enclosing function or section, and defect" in dcr
-    assert "they still get the already-ruled-on check" in dcr
+    assert "append each of its instances to `ruled_on` with that reason" in core
+    assert "append every fixed and every filed instance to `ruled_on`, each with its own ruling" in core
+    assert "append each instance to `ruled_on` (ruling: reported, not actioned)" in core
+    assert "match each location against `ruled_on` by file, enclosing function or section, and defect" in core
+    assert "they still get the already-ruled-on check" in core
     # ...but a half-fix and a returning class are still reported (they feed /redo)
     assert "a listed instance the fix did not actually close (half-fix)" in dcr
     assert "the class is coming back" in dcr
 
 
-def test_default_wave_cap_is_two_and_the_loop_converges(dcr: str):
-    assert "Default wave cap is **2**" in dcr
+def test_default_wave_cap_is_two_and_the_loop_converges(core: str, dcr: str):
+    assert "Default wave cap is **2**" in core
     assert "Default wave cap is **3**" not in dcr
-    assert "a review loop CONVERGES" in dcr
-    assert "no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one" in dcr
-    assert "split the PR, not to review again" in dcr
+    assert "a review loop CONVERGES" in core
+    assert "no validated branch-introduced CRITICAL/MEDIUM and no critical pre-existing one" in core
+    assert "split the PR, not to review again" in core
     assert "the answer is always yes" not in dcr
-    assert "never a fourth wave" in dcr
+    assert "never a fourth wave" in core
     # the same class coming back means the approach is wrong (Anthropic: step back at the cap)
     assert "Rethink the approach: run /redo" in dcr
-    assert "A fixed bug class that comes back at a new location means /redo, at any cap" in dcr
+    assert "A fixed bug class that comes back at a new location means /redo, at any cap" in core
     assert "(not a half-fix of a listed instance)" in dcr
 
 
@@ -356,18 +356,18 @@ def test_every_finding_carries_scope_provenance(dcr: str, codex_engine: str):
     assert "List every other instance of the same defect in `other_locations`" in codex_engine
 
 
-def test_fix_phase_buckets_findings_by_provenance(dcr: str):
-    assert "**Introduced by this branch** → fixed in this PR, always." in dcr
-    assert "**Pre-existing, discovered adjacent to the branch**" in dcr
-    assert "`gh issue create`" in dcr
-    assert "Filing with evidence is not punting" in dcr
-    assert "A project or global CLAUDE.md that says otherwise wins over this default." in dcr
-    assert "the full-suite gate is per GOAL, at the very end" in dcr
+def test_fix_phase_buckets_findings_by_provenance(core: str, dcr: str):
+    assert "**Introduced by this branch** → fixed in this PR, always." in core
+    assert "**Pre-existing, discovered adjacent to the branch**" in core
+    assert "`gh issue create`" in core
+    assert "Filing with evidence is not punting" in core
+    assert "A project or global CLAUDE.md that says otherwise wins over this default." in core
+    assert "the full-suite gate is per GOAL, at the very end" in core
     assert "**Pre-existing findings filed, not fixed here:**" in dcr
     # a class finding is validated and bucketed instance by instance
-    assert "**Every instance of a class**" in dcr
-    assert "location by location for a class finding" in dcr
-    assert "Fix a class in one pass" in dcr
+    assert "**Every instance of a class**" in core
+    assert "location by location for a class finding" in core
+    assert "Fix a class in one pass" in core
 
 
 def test_one_pre_existing_rule_in_every_prompt(dcr: str):

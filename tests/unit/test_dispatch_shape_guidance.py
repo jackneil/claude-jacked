@@ -89,11 +89,11 @@ def test_chain_of_command_dispatch_shape_is_injected_by_the_session_hook():
 
 
 def test_dcr_validates_findings_in_the_main_loop_by_default():
-    text = skill_text("dcr")
-    assert "never one validator per raw finding" in text
-    assert "per CLUSTER of related findings" in text
-    assert "The FULL suite runs once, on a frozen tree, as the final gate" in text
-    assert "Re-check waves review the fix DELTA only" in text
+    core = skill_text("dcr", ())  # SKILL.md alone: these must survive a compaction
+    assert "never one validator per raw finding" in core
+    assert "per CLUSTER of related findings" in core
+    assert "Re-check waves review the fix DELTA only" in core
+    assert "The FULL suite runs once, on a frozen tree, as the final gate" in skill_text("dcr")
 
 
 def test_retry_resumes_from_the_journal_and_treats_dead_agents_as_incomplete():
@@ -153,7 +153,7 @@ def test_dc_is_the_inline_mode_of_dcr_and_spawns_no_agent():
     assert "spawn no agent of any kind" in modes
     assert "If the tier comes out MEDIUM or LARGE, say so in one line and run the normal engine" in modes
     # The inline review keeps the finding rules and the gates the agent path has.
-    assert "Read `references/reviewer-prompt.md` too and hold your own pass to its items 11 to 15" in modes
+    assert "Read `references/reviewer-prompt.md` too and hold your own pass to its items 9 and 11 to 15" in modes
     assert "Setup, the diagnostic pre-gate, validation, the fix phase and the verdict rules apply unchanged" in modes
     setup = _read("skills/dcr/references/setup.md")
     assert "Guardrails and Intent & Requirements are always included." in setup

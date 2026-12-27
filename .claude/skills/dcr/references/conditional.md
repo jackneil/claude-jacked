@@ -4,13 +4,13 @@ Read a section of this file only when its condition is true. Each section names 
 
 ## PLAN MODE
 
-Condition: a current system reminder contains "Plan mode is active" or "you MUST NOT make any edits" (exact phrases, not partial matches). Then:
+Condition: a current system reminder contains "Plan mode is active" or "you MUST NOT make any edits" (exact phrases, not partial matches), or the arguments name a plan file, in plan mode or out of it. Then:
 
 - Set `phase = PLANNING` and skip step 1 ENTIRELY (both its phase detection and its diff-based tier classification — the phase and tier are settled here). Classify the RISK TIER from the plan's blast radius instead: an architectural/multi-system plan (or one touching a sensitive area) is LARGE; a narrow single-feature plan is MEDIUM. Announce the tier as usual.
-- Find the plan file path in the system reminder and read it as the review target (`.html`, jacked's preferred format, or legacy `.md`; both are valid). If no path is found, ask: "What plan doc should I review?"
-- **Lens selection**: use Planning Phase Lenses from Config Override if present; otherwise apply the defaults listed in Config Override (Guardrails + Intent & Requirements + Logic & Edge Cases + Maintainability + Simplicity & Reuse). Config Override takes precedence over step 0 defaults.
+- A plan file named in the arguments is the review target. Otherwise find the plan file path in the system reminder. Read it as the review target (`.html`, jacked's preferred format, or legacy `.md`; both are valid). If no path is found, ask: "What plan doc should I review?"
+- **Lens selection**: use Planning Phase Lenses from Config Override if present; otherwise apply the defaults listed in Config Override (Guardrails + Intent & Requirements + Logic & Edge Cases + Maintainability + Simplicity & Reuse). Config Override takes precedence over step 0 defaults. With either list, add Security, as its own reviewer (step 4 dispatch rule), when the plan touches a sensitive area, even when a config's planning list leaves it out.
 - Reviewers analyze the plan document: architectural soundness, completeness, missing edge cases, over-engineering, logical gaps. Reviewers remain READ-ONLY as always.
-- **Fix phase**: you edit the plan file to incorporate findings; it is the one file editable in plan mode. Do not edit any other files.
+- **Fix phase**: you edit the plan file to incorporate findings; it is the one file editable in plan mode. Do not edit any other files, in plan mode or out of it.
 
 ## SPECIALIST LENS DISCOVERY
 

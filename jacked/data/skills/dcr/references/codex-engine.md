@@ -1,6 +1,6 @@
 # /dcr CODEX DISPATCH
 
-Read this file only when the ENGINE CHECK in SKILL.md returned `"engine": "codex"` with `"usable": true`. It replaces Task spawns for the non-carve-out reviewers in EVERY wave of this run, re-check waves included. Use the `model`, `effort`, `keep_on_claude`, and `schema_path` values from the `jacked dcr engine --json` output.
+Read this file only when the ENGINE CHECK in `references/setup.md` returned `"engine": "codex"` with `"usable": true`. It replaces Task spawns for the non-carve-out reviewers in EVERY wave of this run, re-check waves included. Use the `model`, `effort`, `keep_on_claude`, and `schema_path` values from the `jacked dcr engine --json` output.
 
 The engine never moves judgment. You, the parent, keep lens selection, finding validation, the fix phase, and the verdict. Codex reviewers count against the RISK TIER agent budget exactly like Task reviewers.
 
