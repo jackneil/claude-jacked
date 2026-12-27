@@ -456,8 +456,9 @@ after the service starts. A cache file from before a restart stays good for 24 h
   <li>4 repos or fewer refresh at the same time. The work runs in worker threads, not on the event loop.</li>
   <li>gh and git are found through the shared lookup (<code>jacked.findbin</code>).</li>
   <li>A repo needs no refresh when it has no <code>origin</code> remote, when the remote is not GitHub, or
-    when gh answers that it cannot see the repo (renamed, deleted, another account). That is a DEBUG line,
-    not a failure.</li>
+    when gh answers that it cannot see a repo that has no cache file (not yours, renamed, deleted). That is
+    a DEBUG line, not a failure. When the repo has a cache file, gh saw it before, so the same answer is a
+    failure: gh is on another account, or its token lost access.</li>
   <li>Everything else that stops a refresh is a failure: git or gh is not found, gh is not signed in, a
     call times out, or the answer is not usable. The service writes no cache file and logs one line with
     the reason. Each different reason is a WARNING once, and a DEBUG line after that. After a pass that

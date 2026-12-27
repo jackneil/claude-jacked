@@ -1547,9 +1547,42 @@ class TestRefreshPass:
         assert asyncio.run(refresh.refresh_pass(app)) == 0
 
         assert len(fakes.run.gh_calls()) == gh_calls
-        assert issue_queue.heartbeat_path().exists()
+        assert list(_beat_now()) == ["passed_at"]
         logged = [(r.levelno, "acme" in r.getMessage()) for r in caplog.records if r.name == REFRESH_LOGGER]
         assert logged == [(logging.DEBUG, False)]
+
+    def test_gh_losing_sight_of_a_repo_it_refreshed_before_is_a_failure(
+        self, home, tmp_path, fakes, caplog
+    ):
+        """gh signed in to another account sees none of the repos. The cache
+        from before says that gh saw this one, so the pass failed."""
+        repo = _repo(tmp_path)
+        healthy = datetime.now(timezone.utc) - timedelta(hours=1)
+        _seed(repo, _items(2), refreshed_at=healthy)
+        _beat(home, _passed_at(healthy))
+        fakes.run.gh = (1, "", "gh: Could not resolve to a Repository with the name 'acme/widgets'.\n")
+        app = SimpleNamespace(state=SimpleNamespace(db=FakeDb([str(repo)])))
+        caplog.set_level(logging.DEBUG, logger=REFRESH_LOGGER)
+
+        assert asyncio.run(refresh.refresh_pass(app)) == 0
+
+        assert _beat_now() == {"passed_at": healthy.isoformat(), "failing": True}
+        logged = [(r.levelno, "acme" in r.getMessage()) for r in caplog.records if r.name == REFRESH_LOGGER]
+        assert logged == [(logging.WARNING, False)]
+
+    def test_a_pass_that_wrote_one_cache_and_failed_another_is_healthy(self, home, fakes):
+        """One repository that cannot refresh does not make a refresher that
+        works look dead. It is no recovery either: its reason stays known."""
+        old = datetime.now(timezone.utc) - timedelta(days=3)
+        _beat(home, json.dumps({"passed_at": old.isoformat(), "failing": True}))
+        health.log_skip("a repo", "gh exited 1")
+
+        health.record_pass(written=True, failed=True)
+
+        beat = _beat_now()
+        assert list(beat) == ["passed_at"]
+        assert datetime.fromisoformat(beat["passed_at"]) > old
+        assert "gh exited 1" in health._warned_skips
 
     def test_a_failure_after_a_recovery_warns_again(self, home, tmp_path, fakes, caplog):
         """The service log shows INFO and up: without this, only the first

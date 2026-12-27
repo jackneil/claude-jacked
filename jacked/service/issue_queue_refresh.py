@@ -36,8 +36,9 @@ gh and git are found through the shared lookup (``jacked.findbin``).
 Outcome: each repository of a pass is written, not needed or failed.
 
 - Not needed: the folder is not a git repository, it has no ``origin`` remote,
-  the remote is not on GitHub, or gh answers that it cannot see the repository
-  (renamed, deleted, another account). That is a DEBUG line.
+  the remote is not on GitHub, or gh answers that it cannot see a repository
+  that has no cache (not yours, renamed, deleted). That is a DEBUG line. With
+  a cache, gh saw the repository before, so that answer is a failure.
 - Failed: everything else that wrote no cache, for example git or gh not
   found, gh not signed in (a non-zero exit), a timeout, or an answer that is
   not usable. Each distinct reason is a WARNING, so a refresher that cannot
@@ -342,7 +343,12 @@ def refresh_repo(path: str, *, now: datetime | None = None, raise_failure: bool 
         gh = find_bin("gh")
         if not gh:
             raise _Skip("gh not found")
-        items, open_count, github_open_count = _fetch(gh, *repo)
+        try:
+            items, open_count, github_open_count = _fetch(gh, *repo)
+        except _NotNeeded:
+            if cache_path(slug).is_file():  # gh saw it before: another account, or a token with less access
+                raise _Skip("gh cannot see a repository that it saw before") from None
+            raise
         stamp = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
         payload = {
             "remote": f"https://github.com/{repo[0]}/{repo[1]}",

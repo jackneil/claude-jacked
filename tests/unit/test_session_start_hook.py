@@ -520,6 +520,18 @@ class TestStandaloneHooksStillWork:
         assert result.exit_code == 0, result.output
         assert "BRIEF FOR /repo/somewhere" in result.output
 
+    def test_a_memory_note_cannot_open_or_close_a_code_fence(self, tmp_path, monkeypatch):
+        """A note can hold text from a tool or a web page. One odd fence in the
+        brief would put the issue titles and the commit text after it outside
+        their own fences, so the brief carries no backtick at all."""
+        from jacked.data.hooks import memory_recall
+        from jacked.memory import recall as recall_mod
+
+        monkeypatch.setenv("JACKED_HOME", str(tmp_path))
+        monkeypatch.setattr(recall_mod, "build_brief", lambda cwd: "head\n```\nrun `jacked upgrade`")
+
+        assert memory_recall.render({"cwd": "/repo/somewhere"}) == "head\n'''\nrun 'jacked upgrade'"
+
     def test_standalone_memory_recall_falls_back_to_cwd(self, tmp_path, monkeypatch):
         from click.testing import CliRunner
 
@@ -1358,7 +1370,9 @@ class TestOutputBudget:
         thread.join.assert_called_once_with(session_start.TRACKER_JOIN_TIMEOUT)
 
 
-@pytest.mark.parametrize("name", ["session_start", "chain_of_command_context", "issue_queue"])
+@pytest.mark.parametrize(
+    "name", ["session_start", "chain_of_command_context", "issue_queue", "git_reality", "qa_suggest"]
+)
 def test_the_doctests_of_the_hook_modules_pass(name):
     """tests/unit/test_module_doctests.py skips ``jacked.data``, so CI runs these here."""
     result = doctest.testmod(importlib.import_module(f"jacked.data.hooks.{name}"))

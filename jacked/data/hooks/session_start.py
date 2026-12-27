@@ -256,9 +256,9 @@ def _smaller_issue_queue(data: dict, text: str, room: int) -> str:
 def _cut_lines(data: dict, text: str, room: int) -> str:
     """The first lines of ``text`` that fit in ``room`` with a marker line, or "".
 
-    The marker is the one of the git block, and its count is exact. A memory
-    note can hold a fenced block of its own. A cut inside it gets a closing
-    fence, so the untrusted text of the blocks after it stays in their fences.
+    For the blocks with no fence: the memory brief carries no backtick
+    (``memory_recall.render``), so a cut at a line cannot leave a fence open.
+    The marker is the one of the git block, and its count is exact.
 
     >>> print(_cut_lines({}, "a\\nb\\nc\\nd\\ne", 34))
     a
@@ -267,32 +267,19 @@ def _cut_lines(data: dict, text: str, room: int) -> str:
     [trimmed: 2 more lines]
     >>> _cut_lines({}, "a\\nb\\nc\\nd\\ne", 33)
     ''
-    >>> note = ["h1", "h2", "h3", "```", "c", "c", "c", "```", "t"]
-    >>> print(_cut_lines({}, "\\n".join(note), 50))
-    h1
-    h2
-    h3
-    ```
-    c
-    ```
-    [trimmed: 4 more lines]
     """
     from jacked.data.hooks.git_reality import _trim_marker
-    from jacked.memory.sanitize import FENCE
 
     lines = text.split("\n")
     for kept in range(len(lines) - 1, MIN_CUT_LINES - 1, -1):
-        is_open = sum(line.lstrip().startswith(FENCE) for line in lines[:kept]) % 2
-        close = [FENCE] if is_open else []
-        cut = "\n".join([*lines[:kept], *close, _trim_marker(len(lines) - kept)])
+        cut = "\n".join([*lines[:kept], _trim_marker(len(lines) - kept)])
         if _size(cut) <= room:
             return cut
     return ""
 
 
-#: How a block gets smaller. A block that is one fenced list has its own
-#: renderer, which keeps the most useful lines and counts what it hides. Any
-#: other block uses ``_cut_lines``, which closes a fence that a cut leaves open.
+#: How a block gets smaller. A fenced block must use its own renderer: a cut
+#: at a line leaves the fence open. Any other block uses ``_cut_lines``.
 _SMALLER = {"git reality": _smaller_git_reality, "open work": _smaller_issue_queue}
 
 
@@ -318,8 +305,9 @@ def _assemble(blocks: dict[str, str], data: dict) -> str:
 
     >>> _assemble({"memory recall": "brief", "load budget": "warn"}, {})
     'brief\\nwarn\\n'
-    >>> _assemble({"chain of command": "c" * 9_600, "memory recall": "m" * 9_600, "load budget": "warn"}, {})
-    'warn\\n[trimmed: chain of command, memory recall]\\n'
+    >>> full = "\\n".join(["m" * 90] * 200)
+    >>> _assemble({"memory recall": full, "open work": "the refresher stopped"}, {}).splitlines()[-2:]
+    ['the refresher stopped', '[trimmed: memory recall]']
     """
     lines = list(blocks.values())
     if sum(map(_size, lines)) > OUTPUT_BUDGET:  # so at least one block does not fit
