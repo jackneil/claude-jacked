@@ -659,7 +659,7 @@ thead, tfoot {
 
 .feature-table.with-model .feature-table-head,
 .feature-table.with-model .feature-table-row {
-    grid-template-columns: minmax(11rem, 16rem) 5.5rem minmax(0, 1fr) 6rem;
+    grid-template-columns: minmax(11rem, 16rem) 5.5rem minmax(0, 1fr) 9rem;
 }
 
 .feature-table-head {
@@ -703,7 +703,7 @@ thead, tfoot {
     line-height: 1.45;
 }
 
-.feature-table-status { justify-self: end; }
+.feature-table-status { display: flex; justify-self: end; align-items: center; gap: 8px; }
 
 @media (max-width: 640px) {
     .feature-table-head { display: none; }

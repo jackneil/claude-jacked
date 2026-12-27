@@ -155,7 +155,7 @@ def _seed_analytics(adb: AnalyticsDB, sessions: int = 2, per_session: int = 3) -
         for i in range(per_session)
     ]
     adb.insert_messages(messages)
-    adb.insert_flag("cost_outlier", "warning", SESSION, TEXT, TEXT, detail=TEXT)
+    adb.upsert_flag("cost_outlier", "warning", SESSION, TEXT, TEXT, detail=TEXT)
     adb.rollup_daily_summaries(datetime.now(timezone.utc).strftime("%Y-%m-%d"))
 
 

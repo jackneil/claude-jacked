@@ -209,7 +209,7 @@ def load_state(home: Path) -> dict:
 
     v2 shape: ``{"version": 2, "packs": {name: {"state": "enabled"|"disabled",
     "at": iso}}}``. A pack with NO entry has made no explicit decision -- the
-    registry's ``default`` flag decides whether it installs (see
+    registry's ``default`` flag and what is installed decide (see
     ``is_effectively_enabled``). This three-state model (enabled / disabled /
     unset) is what lets default-on packs be durably opted out: a plain "drop the
     entry on disable" (the v1 behavior) would make "disabled" and "never
@@ -321,35 +321,34 @@ def set_enabled(home: Path, name: str, enabled: bool) -> None:
 def pack_state(home: Path, name: str) -> str | None:
     """The recorded state string for a pack, or ``None`` if no entry exists.
 
-    Normally ``"enabled"`` / ``"disabled"`` / ``None`` (no decision -> registry
-    default applies). May also return a state string a NEWER jacked wrote that
-    this build doesn't recognize; is_effectively_enabled treats any such value
-    as "no decision" (falls through to the default)."""
+    Normally ``"enabled"`` / ``"disabled"`` / ``None`` (no decision). May also
+    return a state string a NEWER jacked wrote that this build doesn't
+    recognize; is_effectively_enabled treats any such value as "no decision"."""
     entry = load_state(home).get("packs", {}).get(name)
     return entry.get("state") if isinstance(entry, dict) else None
 
 
 def is_effectively_enabled(pack: Pack, home: Path) -> bool:
-    """Whether ``pack`` should be installed: a recognized explicit decision
-    wins, and otherwise the registry ``default`` flag decides.
+    """Whether ``pack`` is on. A recognized explicit decision wins. With none, a
+    pack is on when the registry says ``default: true``, or when at least one of
+    its skills is installed FROM this pack: a pack a machine already has stays
+    on. A user's own skill that only shares a name never turns a pack on.
 
     A state value this build doesn't recognize (a future third state preserved
-    on disk) is NOT treated as disabled -- it falls through to the registry
-    default, matching the "no decision this build can interpret" contract in
-    _normalize_state. A future jacked that understands the state re-honors it.
+    on disk) is NOT treated as disabled -- it counts as no decision, matching
+    the contract in _normalize_state. A future jacked re-honors it.
     """
     state = pack_state(home, pack.name)
-    if state == "enabled":
-        return True
-    if state == "disabled":
-        return False
-    return pack.default
+    if state in ("enabled", "disabled"):
+        return state == "enabled"
+    rows = pack_status(pack, home)["skills"]
+    return pack.default or any(r["installed"] and r["source_ok"] is True for r in rows)
 
 
 def enabled_pack_names(home: Path) -> list[str]:
     """Names of packs with an EXPLICIT ``enabled`` decision, sorted. Does NOT
-    include default-on packs that were never explicitly toggled -- use
-    ``effective_enabled_pack_names`` for "what should be installed"."""
+    include a pack that is on without one -- use
+    ``effective_enabled_pack_names`` for "which packs are on"."""
     packs_map = load_state(home).get("packs", {})
     return sorted(
         n for n, e in packs_map.items()
@@ -358,10 +357,9 @@ def enabled_pack_names(home: Path) -> list[str]:
 
 
 def effective_enabled_pack_names(home: Path, registry: dict[str, "Pack"]) -> list[str]:
-    """Registry packs that should be installed right now, sorted: every pack
-    whose effective state is enabled (explicit ``enabled``, or unset with
-    ``default: true``). Packs in the state file but absent from the registry are
-    ignored here (handled loudly by the callers that surface deregistration)."""
+    """Registry packs that are on right now (``is_effectively_enabled``), sorted.
+    Packs in the state file but absent from the registry are ignored here
+    (handled loudly by the callers that surface deregistration)."""
     return sorted(n for n, p in registry.items() if is_effectively_enabled(p, home))
 
 
@@ -485,7 +483,9 @@ def update_packs(
     each pack is verified independently and, if it has any missing skill, gets
     ONE ``install_pack`` repair (which itself honors the collision guard) and is
     re-verified. Each pack's own outcome is recorded in ``per_pack``; the
-    aggregate ``ok`` is the AND of every pack's ok.
+    aggregate ``ok`` is the AND of every pack's ok. The repair reinstalls any
+    missing skill, so an automatic caller passes the pack of a ``pack_plan``
+    plan, which has no skill that the user removed.
     """
     npx = find_npx()
     if not npx:

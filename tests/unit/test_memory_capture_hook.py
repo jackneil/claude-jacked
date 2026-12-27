@@ -366,6 +366,20 @@ def test_subagent_env_writes_nothing(env):
     assert _episodic_files(env) == []
 
 
+def test_a_subagent_payload_captures_nothing(env):
+    """Inside a subagent the payload's transcript is the PARENT's (#404), so a
+    capture there would file the main session a second time. Only ``agent_id``
+    tells it apart: Claude Code sets no environment variable."""
+    _init_enabled_vault(env)
+    cwd = _cwd_dir(env)
+    transcript = _write_transcript(env.tmp / "parent.jsonl", 5)
+    _mock_triage(env, json.dumps({"episodic": "should not run", "semantic": None}))
+
+    capture.pre_compact({**_payload(transcript, cwd, event="PreCompact"), "agent_id": "a1"})
+
+    assert _episodic_files(env) == []
+
+
 def test_disabled_state_writes_nothing(env):
     # Init vault but leave the feature disabled.
     vault_mod.init_vault(env.vault, [], {})

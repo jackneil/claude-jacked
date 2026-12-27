@@ -448,11 +448,12 @@ function bindToggleEvents(container) {
                 if (name === 'statusline' && res && res.took_over_foreign) {
                     showToast('Your previous statusline was saved. Disable to restore it.', 'info');
                 }
-                // Skill enable moves a same-named user skill dir aside before
-                // installing jacked's copy; tell the user where it went.
-                if (enabled && res && res.preserved_backup) {
-                    showToast(`Your existing ${displayName} skill was saved to ${res.preserved_backup}`, 'info', 8000);
+                // A skill enable or an agent switch moves the user's own copy of
+                // the same name aside; tell the user where it went.
+                if (res && res.preserved_backup) {
+                    showToast(`Your own copy of ${displayName} was saved to ${res.preserved_backup}`, 'info', 8000);
                 }
+                if (res && res.warning) showToast(res.warning, 'warning', 10000);
                 if (name === 'statusline' && res && res.restored_previous) {
                     showToast('Your previous statusline is back.', 'info');
                 }
@@ -470,80 +471,6 @@ function bindToggleEvents(container) {
             }
         });
     });
-}
-
-// --- Tab: Agents ---
-
-async function renderAgentsTab(container) {
-    container.innerHTML = `
-        <div class="flex items-center justify-center py-12">
-            <div class="spinner"></div>
-            <span class="ml-3 text-slate-400 text-sm">Loading agents...</span>
-        </div>
-    `;
-
-    try {
-        const features = await loadFeatures();
-        const agents = features.agents || [];
-
-        if (agents.length === 0) {
-            container.innerHTML = `<div class="text-center py-12 text-slate-500 text-sm">No agents available.</div>`;
-            return;
-        }
-
-        container.innerHTML = `
-            <p class="text-xs text-slate-500 mb-4 text-pretty">Specialized agents installed to <code class="text-slate-300">~/.claude/agents/</code>. Toggle to enable or disable individual agents.</p>
-            ${_renderFeatureFilter('Filter agents...')}
-            ${renderFeatureTable(agents, 'agents', { nameHeader: 'Agent', showModel: true })}
-        `;
-
-        bindToggleEvents(container);
-        _bindFeatureFilter(container);
-    } catch (e) {
-        container.innerHTML = `
-            <div class="text-center py-12">
-                <div class="text-red-400 text-sm mb-3">Failed to load agents: ${escapeHtml(e.message)}</div>
-                <button onclick="renderSettingsTab('agents')" class="text-xs text-blue-400 hover:text-blue-300 transition active:scale-[0.96]">Retry</button>
-            </div>
-        `;
-    }
-}
-
-// --- Tab: Commands ---
-
-async function renderCommandsTab(container) {
-    container.innerHTML = `
-        <div class="flex items-center justify-center py-12">
-            <div class="spinner"></div>
-            <span class="ml-3 text-slate-400 text-sm">Loading commands...</span>
-        </div>
-    `;
-
-    try {
-        const features = await loadFeatures();
-        const commands = features.commands || [];
-
-        if (commands.length === 0) {
-            container.innerHTML = `<div class="text-center py-12 text-slate-500 text-sm">No commands available.</div>`;
-            return;
-        }
-
-        container.innerHTML = `
-            <p class="text-xs text-slate-500 mb-4 text-pretty">Slash commands installed to <code class="text-slate-300">~/.claude/commands/</code>. Use these with <code class="text-slate-300">/command-name</code> in Claude Code. Skills are slash-invocable too and live under Features.</p>
-            ${_renderFeatureFilter('Filter commands...')}
-            ${renderFeatureTable(commands, 'commands', { nameHeader: 'Command' })}
-        `;
-
-        bindToggleEvents(container);
-        _bindFeatureFilter(container);
-    } catch (e) {
-        container.innerHTML = `
-            <div class="text-center py-12">
-                <div class="text-red-400 text-sm mb-3">Failed to load commands: ${escapeHtml(e.message)}</div>
-                <button onclick="renderSettingsTab('commands')" class="text-xs text-blue-400 hover:text-blue-300 transition active:scale-[0.96]">Retry</button>
-            </div>
-        `;
-    }
 }
 
 // --- Shared: filter over feature rows ---
@@ -812,7 +739,9 @@ function _renderPacksSection(packsData, skillListingPanel = '') {
         const displayName = p.display_name || p.name;
         // 'enable' | 'disable' | undefined — a PUT for this pack is running.
         const inflight = _packsInFlight.get(p.name);
-        const partial = !inflight && p.enabled && p.installed_count < p.total;
+        const leftOut = p.left_out || 0;  // skills left out on purpose: not a failed install
+        const partial = !inflight && p.enabled && p.installed_count + leftOut < p.total;
+        const packLink = text => npxAvailable ? `<a href="#" class="pack-retry text-xs text-blue-400 hover:text-blue-300 ml-2 transition-colors" data-pack-retry="${escapeHtml(p.name)}">${text}</a>` : '';
         const countText = `${p.installed_count} of ${p.total} skills installed`;
 
         let statusLine;
@@ -826,12 +755,10 @@ function _renderPacksSection(packsData, skillListingPanel = '') {
             // Enabled but short: some skills failed to land. Flag it amber and
             // offer a one-click repair that re-fires the enable PUT. The link
             // needs npx just like the toggle, so it disappears with it.
-            const retryLink = npxAvailable
-                ? `<a href="#" class="pack-retry text-xs text-blue-400 hover:text-blue-300 ml-2 transition-colors" data-pack-retry="${escapeHtml(p.name)}">Retry install</a>`
-                : '';
-            statusLine = `<div class="text-xs text-amber-400 mt-1 pack-status" role="status" aria-live="polite">${escapeHtml(countText)}${retryLink}</div>`;
+            statusLine = `<div class="text-xs text-amber-400 mt-1 pack-status" role="status" aria-live="polite">${escapeHtml(countText)}${packLink('Retry install')}</div>`;
         } else {
-            statusLine = `<div class="text-xs text-slate-400 mt-1 pack-status" role="status" aria-live="polite">${escapeHtml(countText)}</div>`;
+            const restLink = (p.enabled && leftOut) ? packLink('Install the rest') : '';
+            statusLine = `<div class="text-xs text-slate-400 mt-1 pack-status" role="status" aria-live="polite">${escapeHtml(countText)}${restLink}</div>`;
         }
 
         const homeLink = p.homepage
@@ -1219,8 +1146,8 @@ function _skillListingPackWarning(before, after, displayName) {
     if (!wasFitting && after.dropped_count <= prevDropped) return null;
     const count = _skillListingPlural(after.dropped_count, 'skill now shows', 'skills now show');
     const label = _skillListingWindowLabel(Number(after.context_window));
-    const where = label ? ` for a ${label} context window` : '';
-    return `${displayName} pushed the skill listing over budget${where}. ${count} without a description. Go to Skill listing below the packs and select Apply recommended.`;
+    const next = after.recommendation ? ' Go to Skill listing below the packs and select Apply recommended.' : (after.recommendation_reason === 'used_shown' ? ' Every skill you have used still shows its description.' : ' Turn off packs you do not use.');
+    return `${displayName} pushed the skill listing over budget${label ? ` for a ${label} context window` : ''}. ${count} without a description.${next}`;
 }
 
 function _swapSkillListingPanel(html) {

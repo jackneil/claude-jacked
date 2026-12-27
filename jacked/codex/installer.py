@@ -52,6 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping, Optional
 
+from jacked.agent_catalog import keep_recorded_if_damaged, wanted_files as wanted_agent_files
 from jacked.atomic_install import atomic_copy_file
 from jacked.install_manifest import skill_content_hash as _skill_content_hash
 
@@ -397,30 +398,27 @@ def install_codex(
     #    definitions (data/agents/*.md: YAML frontmatter + a markdown-body system
     #    prompt) are converted to Codex's native TOML custom-agent format via
     #    _agent_toml (name/description/developer_instructions, NO model pin - Codex
-    #    picks its own). Recorded in the `agents` manifest dict keyed by stem ->
-    #    sha of the GENERATED TOML content, so a changed source OR a changed
-    #    conversion re-hashes and re-writes (consistent with the file-sha keys
-    #    used for skills/prompts, just hashing the produced content).
+    #    picks its own). Only the agents that are wanted (jacked.agent_catalog); the
+    #    prune below drops the others. The `agents` manifest dict maps stem -> sha of
+    #    the GENERATED TOML, so a changed source OR conversion re-hashes and re-writes.
     agents: dict = {}
-    agents_src_dir = data_root / "agents"
-    if agents_src_dir.exists():
-        agents_dst.mkdir(parents=True, exist_ok=True)
-        for agent_md in sorted(agents_src_dir.glob("*.md")):
-            content = _agent_toml(agent_md)
-            # Parse-check before writing (mirrors the MCP verify): never persist a
-            # TOML that Codex can't load. A stray control char in the source body
-            # (e.g. U+007F, which json emits literally but TOML basic strings
-            # forbid) would otherwise ship a broken agent file.
-            try:
-                tomllib.loads(content)
-            except tomllib.TOMLDecodeError:
-                logger.warning(
-                    "generated Codex agent TOML for %s did not parse; skipping it",
-                    agent_md.name,
-                )
-                continue
-            _atomic_write_text(agents_dst / f"{agent_md.stem}.toml", content)
-            agents[agent_md.stem] = _sha_text(content)
+    for agent_md in wanted_agent_files(data_root):
+        content = _agent_toml(agent_md)
+        # Parse-check before writing (mirrors the MCP verify): never persist a
+        # TOML that Codex can't load. A stray control char in the source body
+        # (e.g. U+007F, which json emits literally but TOML basic strings
+        # forbid) would otherwise ship a broken agent file.
+        try:
+            tomllib.loads(content)
+        except tomllib.TOMLDecodeError:
+            logger.warning(
+                "generated Codex agent TOML for %s did not parse; skipping it",
+                agent_md.name,
+            )
+            continue
+        _atomic_write_text(agents_dst / f"{agent_md.stem}.toml", content)
+        agents[agent_md.stem] = _sha_text(content)
+    keep_recorded_if_damaged(agents, prior.get("agents") or {})
 
     # 5. chrome-devtools MCP -> a marker-wrapped [mcp_servers.chrome-devtools] table
     #    in config.toml, mirroring the Claude side's npx server so Codex skills that
@@ -480,10 +478,12 @@ def install_codex(
             if f.exists():
                 f.unlink()
                 removed.append(f"prompts/{name}")
-    for name in (prior.get("agents") or {}):
+    for name, recorded in (prior.get("agents") or {}).items():
         if name not in agents and _is_safe_name(name):
             f = agents_dst / f"{name}.toml"
-            if f.exists():
+            if f.exists() and _sha_file(f) != recorded:
+                logger.warning("leaving Codex agent %s in place: you modified it", f)
+            elif f.exists():
                 f.unlink()
                 removed.append(f"agents/{name}")
 
