@@ -209,6 +209,7 @@ async def initial_scan_loop(app) -> None:
         # Schema init runs a migration UPDATE over the messages table, so
         # the open must not run on the event loop either.
         db = await asyncio.to_thread(_open_analytics_db)
+        app.state.analytics_scan_done = False
         app.state.analytics_db = db
 
         data_dirs = await asyncio.to_thread(get_claude_data_dirs)
@@ -232,7 +233,11 @@ async def initial_scan_loop(app) -> None:
             "Analytics: starting initial scan of %d data directories",
             len(data_dirs),
         )
-        result = await scan_all_projects(data_dirs, db, progress_callback=on_progress)
+        try:
+            result = await scan_all_projects(data_dirs, db, progress_callback=on_progress)
+        finally:
+            # A scan that failed is done too: no more history comes from it.
+            app.state.analytics_scan_done = True
         logger.info(
             "Analytics: initial scan complete — %d projects, %d messages",
             result.get("projects", 0),
@@ -317,8 +322,9 @@ async def live_monitor_loop(app, clock: Callable[[], float] = time.time) -> None
     from jacked.web.analytics_paths import ActiveTranscripts, get_claude_data_dirs
     from jacked.web.analytics_scanner import parse_jsonl_from_offset
 
-    # Wait for initial scan to complete (it sets app.state.analytics_db)
-    while not hasattr(app.state, "analytics_db"):
+    # Wait until initial_scan_loop opens the DB. After a restart in the same
+    # process the attribute exists, and it is None until then.
+    while getattr(app.state, "analytics_db", None) is None:
         await asyncio.sleep(5)
 
     db = app.state.analytics_db
@@ -387,8 +393,12 @@ async def live_monitor_loop(app, clock: Callable[[], float] = time.time) -> None
             # Run anomaly detection on affected sessions
             if affected_sessions:
                 try:
+                    # During the initial scan the history is incomplete. A pass then
+                    # reads the baselines itself, so no partial average is kept.
+                    scan_done = getattr(app.state, "analytics_scan_done", False)
                     new_flags = await asyncio.to_thread(
-                        _run_anomaly_pass, db, list(affected_sessions), baselines,
+                        _run_anomaly_pass, db, list(affected_sessions),
+                        baselines if scan_done else None,
                     )
 
                     # Broadcast flag events

@@ -42,6 +42,9 @@ class FlagStore:
         the present time, because the dashboard shows it as the time that the
         problem occurred. The table has no unique index: versions up to
         0.124.2 inserted a row each time, and those rows stay as they are.
+        So the write transaction opens before the lookup: two processes can
+        overlap during an upgrade, and the write lock of this class does not
+        reach across processes.
 
         >>> from jacked.web.analytics_db import AnalyticsDB
         >>> db = AnalyticsDB(":memory:")
@@ -54,6 +57,7 @@ class FlagStore:
         >>> db.close()
         """
         with self._writer() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             newest = conn.execute(
                 "SELECT id FROM flags WHERE session_id IS ? AND flag_type = ? "
                 "ORDER BY id DESC LIMIT 1",

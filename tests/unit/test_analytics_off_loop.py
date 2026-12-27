@@ -373,8 +373,8 @@ def test_analytics_routes_run_db_work_off_the_loop_thread(tmp_path):
 def test_concurrent_anomaly_passes_are_serialized(monkeypatch):
     """The initial full pass and a live pass never run detect at the same time.
 
-    Two overlapping passes would both see "no active flag" and insert
-    duplicate flag rows.
+    Two overlapping passes would both see "no active flag", and both would
+    raise the flag and broadcast it.
     """
     import asyncio as _asyncio
     import threading as _threading

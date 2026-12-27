@@ -172,7 +172,7 @@ CREATE TABLE analytics_settings (
 
 **No model routing recommendations.** Flags focus exclusively on anomalies the user didn't choose.
 
-**Auto-resolution:** Flags for completed sessions auto-resolve 1 hour after the last message in that session. The detectors use the same rule: a session with no message in the last hour gets no flag. One row serves each session and flag type: a flag that comes back reopens its newest row. Active session flags are re-evaluated each scan cycle — if the condition has cleared (e.g., cache recovered), `resolved_at` is set. Resolved flags drop off the active list but remain in DB for history.
+**Auto-resolution:** Flags for completed sessions auto-resolve 1 hour after the last message in that session. The detectors use the same rule: a session with no message in the last hour gets no flag. An open flag stays open until its session goes quiet, also when the condition clears before that. One row serves each session and flag type: a flag that is raised again reuses the newest row, with a new message, severity and time. Resolved flags drop off the active list but remain in DB for history.
 
 **Dismiss/snooze:** Users can dismiss individual flags (sets `resolved_at`) or snooze a flag type for 24 hours (stored in `analytics_settings` as `snooze_{flag_type}_until`). Snoozed types are excluded from detection.
 
@@ -239,7 +239,7 @@ async def _analytics_live_monitor(app):
         await asyncio.sleep(interval)
 ```
 
-`ActiveTranscripts.poll()` reads the size of each known active file. At most once every 60 seconds it also calls `find_active_jsonl_files()`, which lists every project directory with `os.scandir` to find files modified in the last 10 minutes. The 7-day averages that the detectors compare against are computed at most once every 10 minutes and kept in memory.
+`ActiveTranscripts.poll()` reads the size of each known active file. At most once every 60 seconds it also calls `find_active_jsonl_files()`, which lists every project directory with `os.scandir` to find files modified in the last 10 minutes. The 7-day averages that the detectors compare against are computed at most once every 10 minutes and kept in memory. While the initial scan runs, the history is incomplete, so each pass reads the averages again and keeps none.
 
 **WebSocket events:**
 

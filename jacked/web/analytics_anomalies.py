@@ -96,7 +96,7 @@ class Baselines:
     session_costs: dict[str, float]
 
     def average_cost(self, excluding: set[str]) -> float | None:
-        """The average session cost, without the sessions under test.
+        """The average session cost, without the sessions in *excluding*.
 
         >>> week = Baselines(cache_ratio=None, session_costs={"a": 1.0, "b": 3.0, "c": 50.0})
         >>> week.average_cost(excluding={"c"})
@@ -262,10 +262,6 @@ def _detect_cost_outlier(db: AnalyticsDB, session_ids: list[str], week: Baseline
             [*session_ids, COST_OUTLIER_MIN_MESSAGES],
         ).fetchall()
 
-    avg_cost = week.average_cost(excluding={s["session_id"] for s in sessions})
-    if not avg_cost:
-        return []
-
     for s in sessions:
         sid = s["session_id"]
         if _has_active_flag(db, sid, "cost_outlier"):
@@ -280,6 +276,12 @@ def _detect_cost_outlier(db: AnalyticsDB, session_ids: list[str], week: Baseline
             continue
 
         if duration_min < COST_OUTLIER_MIN_DURATION_MIN:
+            continue
+
+        # Only this session is left out, so the result does not depend on
+        # which other sessions share the pass.
+        avg_cost = week.average_cost(excluding={sid})
+        if not avg_cost:
             continue
 
         total_cost = s["total_cost"]

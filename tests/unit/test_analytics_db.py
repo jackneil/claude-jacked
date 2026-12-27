@@ -5,6 +5,7 @@ purge, scan state CRUD, flags lifecycle, settings get/set, and cost estimation.
 """
 
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -443,6 +444,34 @@ class TestFlags:
         with db._reader() as conn:
             assert conn.execute("SELECT COUNT(*) FROM flags").fetchone()[0] == 4
         db.close()
+
+    def test_two_processes_that_raise_the_same_flag_share_one_row(self, tmp_path):
+        """Two services can overlap during an upgrade. Both looked for the row
+        before either had the write lock, and both inserted one. Two stores on
+        one file share no Python lock, the same as two processes."""
+        path = str(tmp_path / "analytics.db")
+        pairs = 20
+        both = threading.Barrier(2, timeout=30)
+
+        def raise_flags(store):
+            store._get_connection()
+            for number in range(pairs):
+                both.wait()
+                store.upsert_flag("cost_outlier", "warning", f"s{number}", "p1", "4x")
+            store.close()
+
+        stores = [AnalyticsDB(path), AnalyticsDB(path)]
+        threads = [threading.Thread(target=raise_flags, args=(store,)) for store in stores]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        assert sorted(f["session_id"] for f in stores[0].get_active_flags()) == sorted(
+            f"s{number}" for number in range(pairs)
+        )
+        for store in stores:
+            store.close()
 
     def test_an_open_flag_of_a_retired_type_is_resolved_at_open(self, tmp_path):
         """An alert that an older version left open must not outlive the upgrade."""

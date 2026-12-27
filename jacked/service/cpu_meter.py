@@ -1,8 +1,9 @@
 """The CPU meter of the service: what it measures, and how doctor reads it.
 
-``GET /api/version`` sends the two numbers and ``jacked doctor`` prints the
-share. The service once used a third of a core for weeks, and no part of
-jacked said so (#418).
+``GET /api/version`` sends two numbers: the CPU seconds of the process and the
+seconds since it started. ``jacked doctor`` prints their ratio as a share of
+one core. The share is an average since the start, so a problem that starts
+late moves it slowly.
 """
 
 from __future__ import annotations

@@ -206,7 +206,9 @@ def find_active_jsonl_files(
     at the project level and inside ``subagents/`` subdirectories. The walk
     lists every project directory, so the live monitor does not call it on
     each tick (see :class:`ActiveTranscripts`). It reads the mtime that the
-    directory listing carries, which costs no call per file on Windows.
+    directory listing carries, which costs no call per file on Windows. On
+    NTFS that mtime can lag for a file that a writer holds open. Claude Code
+    does not hold its transcripts open, so its writes show in the listing.
 
     Parameters
     ----------
@@ -292,9 +294,14 @@ class ActiveTranscripts:
 
     A file leaves the set when it is gone, or when its last write is older
     than *max_age_seconds*, so the set stays as small as the work in progress.
+    :meth:`poll` returns a file that became too old one last time, because it
+    can have grown since the poll before: a laptop can sleep between the two.
 
-    *clock* gives the epoch time. A test replaces it. A step of the clock in
-    either direction causes a walk and does not delay one.
+    *clock* gives the epoch time. A test replaces it. A walk is due when the
+    clock is WALK_SECONDS or more away from the last walk, before or after it.
+    So a clock that is set back by hours does not stop the walks. A step back
+    that ends nearer to the last walk delays the next one, by less than two
+    minutes.
     """
 
     def __init__(
@@ -316,20 +323,22 @@ class ActiveTranscripts:
         self._known.update(dict.fromkeys(found))
 
     def poll(self) -> list[tuple[Path, int]]:
-        """Return the path and size of each active transcript.
+        """Return the path and size of each known transcript.
 
         This reads the disk: call it through ``asyncio.to_thread`` from a loop.
         """
         now = self._clock()
         if self._walked_at is None or abs(now - self._walked_at) >= WALK_SECONDS:
             self.walk()
-        active: list[tuple[Path, int]] = []
+        sizes: list[tuple[Path, int]] = []
+        recent: dict[Path, None] = {}
         for path in self._known:
             try:
                 stat = path.stat()
             except OSError:
                 continue
+            sizes.append((path, stat.st_size))
             if stat.st_mtime >= now - self._max_age:
-                active.append((path, stat.st_size))
-        self._known = dict.fromkeys(path for path, _size in active)
-        return active
+                recent[path] = None
+        self._known = recent
+        return sizes

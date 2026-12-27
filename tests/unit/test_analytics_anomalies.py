@@ -12,6 +12,7 @@ from jacked.web.analytics_anomalies import (
     detect_anomalies,
     auto_resolve_flags,
     compute_baselines,
+    live_session_ids,
     _detect_cache_drop,
     _detect_cost_outlier,
 )
@@ -265,6 +266,24 @@ class TestCostOutlierDetector:
         assert len(flags) == 0
         db.close()
 
+    def test_severity_does_not_depend_on_the_other_sessions_of_the_pass(self):
+        """The average left out every session of the pass, so one session was a
+        warning alone and critical in a pass with nine others."""
+        db = _make_db()
+        for number in range(30):
+            _insert_session(db, f"usual_{number}", "proj1", [{"cost": 0.20}] * 10)
+        busy = [f"busy_{number}" for number in range(10)]
+        for session_id in busy:
+            _insert_session(db, session_id, "proj1", [{"cost": 2.00}] * 10)
+        week = compute_baselines(db)
+
+        alone = _detect_cost_outlier(db, busy[:1], week)
+        together = _detect_cost_outlier(db, busy, week)
+
+        assert [flag["severity"] for flag in alone] == ["warning"]
+        assert [flag for flag in together if flag["session_id"] == busy[0]] == alone
+        db.close()
+
     def test_no_flag_for_normal_cost(self):
         """Session at normal cost should not trigger."""
         db = _make_db()
@@ -353,6 +372,28 @@ class TestDetectAnomalies:
         assert [f["session_id"] for f in raised] == ["live"]
         assert [tuple(r) for r in rows] == [("live", None)]
         db.close()
+
+
+def test_no_query_of_a_pass_scans_a_whole_table():
+    """Without its index hint the cost average read every message ever stored
+    (#389), and without idx_flags_session each flag write reads every flag row.
+    The answers stay right, so no other test sees either one."""
+    db = _make_db()
+    conn = db._get_connection()
+    statements = []
+    conn.set_trace_callback(statements.append)
+    compute_baselines(db)
+    live_session_ids(db)
+    db.upsert_flag("cost_outlier", "warning", "s1", "p1", "4x")
+    db.upsert_flag("cost_outlier", "critical", "s1", "p1", "8x")
+    conn.set_trace_callback(None)
+
+    queries = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "UPDATE"))]
+    steps = [row["detail"] for sql in queries for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}")]
+
+    assert len(queries) == 6
+    assert [step for step in steps if step.startswith("SCAN")] == []
+    db.close()
 
 
 # ---------------------------------------------------------------------------
