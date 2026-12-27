@@ -80,6 +80,20 @@ class TestHookMain:
 
         assert capsys.readouterr().out == DIGEST_TEXT + "\n"
 
+    def test_prints_nothing_inside_a_subagent(self, tmp_path, capsys, monkeypatch):
+        """Wiring from before the combined hook still calls this entry, and a
+        subagent's compaction fires it with ``agent_id`` in the payload (#404)."""
+        from jacked.data.hooks import chain_of_command_context as hook
+
+        _write_fake_skill(tmp_path)
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+        with patch("sys.stdin") as mock_stdin:
+            mock_stdin.read.return_value = '{"hook_event_name": "SessionStart", "agent_id": "a1"}'
+            hook.main()
+
+        assert capsys.readouterr().out == ""
+
     @pytest.mark.parametrize("content", ["", "  \n\n", "---\nname: chain-of-command\n---\n\n"])
     def test_prints_nothing_when_the_skill_file_has_no_body(
         self, tmp_path, monkeypatch, content

@@ -65,7 +65,7 @@ BASELINE: dict[str, int] = {
     "jacked/dcr_settings.py": 737,
     "jacked/install_manifest.py": 601,
     "jacked/launch.py": 1565,
-    "jacked/memory/capture.py": 781,
+    "jacked/memory/capture.py": 774,
     "jacked/memory/migrate.py": 657,
     "jacked/memory/recall.py": 598,
     "jacked/memory/vault.py": 1238,

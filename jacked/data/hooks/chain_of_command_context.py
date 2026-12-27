@@ -18,6 +18,7 @@ file, permission error, bad encoding) is silent for the same reason: this hook
 must NEVER break a session start.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -101,16 +102,21 @@ def render() -> str:
 def main():
     """Inject the chain-of-command digest into session context via stdout.
 
-    Reads and discards stdin (never blocks; tolerates empty/invalid input).
-    If the skill file is absent or unreadable, prints nothing and exits 0.
+    Reads stdin whole (never blocks; tolerates empty/invalid input). Inside a
+    subagent (``jacked.subagent``) it prints nothing: the policy is for the
+    main loop. If the skill file is absent or unreadable, prints nothing and
+    exits 0.
 
     >>> callable(main)
     True
     """
-    # Drain stdin so the hook never blocks; its contents are irrelevant here.
     try:
-        sys.stdin.read()
-    except Exception:
+        raw = sys.stdin.read()
+        from jacked.subagent import is_subagent
+
+        if is_subagent(json.loads(raw)):
+            return
+    except Exception:  # noqa: BLE001 -- unreadable input or a half-upgraded install: print the digest
         pass
 
     block = render()

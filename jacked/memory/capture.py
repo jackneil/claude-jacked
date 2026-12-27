@@ -7,9 +7,9 @@ session from ending or compacting.
 
 What one capture run does (in order):
 
-1. Guards (silent return): feature enabled AND vault initialized; not a subagent
-   session; a readable transcript with at least ``_MIN_HUMAN_MESSAGES`` real
-   human messages.
+1. Guards (silent return): feature enabled AND vault initialized; not inside a
+   subagent (``jacked.subagent``: its payload names the PARENT's transcript); a
+   readable transcript with at least ``_MIN_HUMAN_MESSAGES`` real human messages.
 2. Drain the retry queue: re-triage previously-failed sessions, best effort, up
    to ``_MAX_ATTEMPTS`` total; on the final failure write a deterministic stub
    from the stored metadata and drop the item -- never a silent drop.
@@ -39,6 +39,7 @@ from jacked.git_env import clean_git_env
 from jacked.git_guard import GIT_CONFIG_OVERRIDE_ARGS
 from jacked.memory import vault as vault_mod
 from jacked.memory.sanitize import FENCE, fence_safe
+from jacked.subagent import is_subagent
 from jacked.transcript import parse_jsonl_file
 
 logger = logging.getLogger(__name__)
@@ -196,14 +197,6 @@ def _record_capture_failure(home: Path, error: str) -> None:
 # Orchestration
 # --------------------------------------------------------------------------- #
 
-def _is_subagent() -> bool:
-    """True when running inside a subagent session (qa_suggest.py pattern)."""
-    return bool(
-        os.environ.get("CLAUDE_CODE_PARENT_SESSION_ID")
-        or os.environ.get("CLAUDE_CODE_AGENT_TYPE")
-    )
-
-
 def _capture(payload: dict, kind: str) -> None:
     home = vault_mod.jacked_home()
     state = vault_mod.load_state(home)
@@ -212,7 +205,7 @@ def _capture(payload: dict, kind: str) -> None:
     vault = vault_mod.vault_dir()
     if not vault_mod.is_initialized(vault):
         return
-    if _is_subagent():
+    if is_subagent(payload):
         return
     if os.environ.get(TRIAGE_ENV):
         return
