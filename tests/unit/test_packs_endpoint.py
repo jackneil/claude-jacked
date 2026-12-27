@@ -108,6 +108,29 @@ def test_get_packs_shape(monkeypatch):
     assert by_name["marketing"]["installed_count"] == 0
 
 
+def test_get_counts_the_skills_a_refresh_leaves_out(monkeypatch, tmp_path):
+    """A skill the user deleted from a pack is left out, not a failed install.
+    The dashboard reads ``left_out`` to keep that row plain (#409), so the real
+    status and plan run here against a temporary home."""
+    import json
+
+    monkeypatch.setenv("JACKED_HOME", str(tmp_path))
+    monkeypatch.setattr(packs, "load_registry", lambda data_root: _sample_registry())
+    monkeypatch.setattr(packs, "find_npx", lambda: "/usr/bin/npx")
+    source = _sample_registry()["marketing"].source
+    for folder, names in ((".agents", ("ads", "seo")), (".claude", ("ads",))):
+        for name in names:
+            skill = tmp_path / folder / "skills" / name
+            skill.mkdir(parents=True)
+            (skill / "SKILL.md").write_text("seed\n", encoding="utf-8")
+    lock = {"version": 3, "skills": {name: {"source": source} for name in ("ads", "seo")}}
+    (tmp_path / ".agents" / ".skill-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+
+    body = TestClient(_make_app()).get("/api/packs").json()
+    marketing = {p["name"]: p for p in body["packs"]}["marketing"]
+    assert (marketing["installed_count"], marketing["left_out"]) == (1, 1)
+
+
 def test_get_packs_npx_unavailable(monkeypatch):
     """npx_available is False when find_npx returns None; with nothing enabled,
     every pack reads enabled=False."""

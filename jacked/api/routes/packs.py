@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from jacked import packs
+from jacked.pack_plan import plan_pack
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +113,9 @@ def list_packs():
     for name in sorted(registry):
         pack = registry[name]
         st = packs.pack_status(pack, home)
-        # "enabled" reflects EFFECTIVE state (an explicit decision, or the
-        # registry default when the user never toggled it) so the dashboard
-        # toggle matches what a plain `jacked install` would install.
+        # "enabled" reflects EFFECTIVE state (an explicit decision, or a pack
+        # that is on without one because its skills are already installed) so
+        # the dashboard toggle matches what `jacked install` refreshes.
         st["enabled"] = packs.is_effectively_enabled(pack, home)
         st["default"] = pack.default
         # "explicit" = the user made a decision THIS build recognizes. A future
@@ -122,6 +123,9 @@ def list_packs():
         # so it must not read as explicit here either (keep the flag consistent
         # with the effective-state contract).
         st["explicit"] = packs.pack_state(home, name) in ("enabled", "disabled")
+        # Skills an automatic refresh leaves alone: the dashboard must not show
+        # them as a failed install.
+        st["left_out"] = len(plan_pack(pack, home).left_out)
         items.append(st)
 
     return {

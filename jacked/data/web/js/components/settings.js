@@ -812,7 +812,9 @@ function _renderPacksSection(packsData, skillListingPanel = '') {
         const displayName = p.display_name || p.name;
         // 'enable' | 'disable' | undefined — a PUT for this pack is running.
         const inflight = _packsInFlight.get(p.name);
-        const partial = !inflight && p.enabled && p.installed_count < p.total;
+        const leftOut = p.left_out || 0;  // skills left out on purpose: not a failed install
+        const partial = !inflight && p.enabled && p.installed_count + leftOut < p.total;
+        const packLink = text => npxAvailable ? `<a href="#" class="pack-retry text-xs text-blue-400 hover:text-blue-300 ml-2 transition-colors" data-pack-retry="${escapeHtml(p.name)}">${text}</a>` : '';
         const countText = `${p.installed_count} of ${p.total} skills installed`;
 
         let statusLine;
@@ -826,12 +828,10 @@ function _renderPacksSection(packsData, skillListingPanel = '') {
             // Enabled but short: some skills failed to land. Flag it amber and
             // offer a one-click repair that re-fires the enable PUT. The link
             // needs npx just like the toggle, so it disappears with it.
-            const retryLink = npxAvailable
-                ? `<a href="#" class="pack-retry text-xs text-blue-400 hover:text-blue-300 ml-2 transition-colors" data-pack-retry="${escapeHtml(p.name)}">Retry install</a>`
-                : '';
-            statusLine = `<div class="text-xs text-amber-400 mt-1 pack-status" role="status" aria-live="polite">${escapeHtml(countText)}${retryLink}</div>`;
+            statusLine = `<div class="text-xs text-amber-400 mt-1 pack-status" role="status" aria-live="polite">${escapeHtml(countText)}${packLink('Retry install')}</div>`;
         } else {
-            statusLine = `<div class="text-xs text-slate-400 mt-1 pack-status" role="status" aria-live="polite">${escapeHtml(countText)}</div>`;
+            const restLink = (p.enabled && leftOut) ? packLink('Install the rest') : '';
+            statusLine = `<div class="text-xs text-slate-400 mt-1 pack-status" role="status" aria-live="polite">${escapeHtml(countText)}${restLink}</div>`;
         }
 
         const homeLink = p.homepage
