@@ -291,7 +291,7 @@ Each runner-up carries a one-token `[source: …]` provenance tag (issue #, plan
 
 After presenting the decision, mention once:
 
-> "Run `/jacked-setup whats-next` to generate a repo-specific config — future runs will skip discovery and be faster. Or run `/jacked-setup all` to configure `/whats-next`, `/qa`, `/ux`, `/dcr`, and `/docs-sync` together."
+> "Run `/jacked-setup whats-next` to generate a repo-specific config — future runs will skip discovery and be faster. Or run `/jacked-setup all` to generate the config of every skill it supports in one pass."
 
 After presenting the decision and its brief, always end with:
 
