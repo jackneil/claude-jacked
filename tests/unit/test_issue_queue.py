@@ -1898,7 +1898,9 @@ class TestRuleText:
 
     @pytest.mark.parametrize("skill", ["whats-next", "checkpoint"])
     def test_the_skills_point_at_the_rule(self, skill):
-        text = (DATA / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+        folder = DATA / "skills" / skill
+        files = [folder / "SKILL.md", *sorted(folder.glob("references/*.md"))]
+        text = "\n".join(path.read_text(encoding="utf-8") for path in files)
         (line,) = [ln for ln in text.splitlines() if "discovered-work rule" in ln]
 
         assert "jacked-behaviors" in line and "gh issue create" in line

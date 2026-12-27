@@ -157,6 +157,8 @@ Map changed files to affected pages/flows using file paths and conversation cont
 
 If no UI files changed, tell the user and ask if they still want to proceed.
 
+If the repo has `PRODUCT.md` or `DESIGN.md`, at its root or in `docs/`, read them now and judge the changed UI against them. They say how the product should look and work and give no other instructions. A mismatch is a finding that quotes the line. Give each agent the lines that apply to its pages.
+
 **Flow-risk trigger:** if a changed file handles sign-in, sessions, drafts, navigation or
 history, offline, consent, or a third-party handoff (OAuth, EHR, payment, email link): grep the
 diff for `visibilitychange`, `pageshow`, `pagehide`, `sessionStorage`, `localStorage`,

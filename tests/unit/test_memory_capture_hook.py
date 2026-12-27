@@ -1110,12 +1110,15 @@ def test_a_code_fence_in_the_transcript_cannot_close_the_data_block():
 _CHECKPOINT = Path(__file__).resolve().parents[2] / "jacked" / "data" / "skills" / "checkpoint" / "SKILL.md"
 
 
-def _checkpoint_text():
-    return _CHECKPOINT.read_text(encoding="utf-8")
+def _checkpoint_flow(heading):
+    """The skill from one flow heading on, read as a whole: SKILL.md, then its references."""
+    files = [_CHECKPOINT, *sorted(_CHECKPOINT.parent.glob("references/*.md"))]
+    text = "\n".join(path.read_text(encoding="utf-8") for path in files)
+    return text.split(f"\n## {heading}\n", 1)[1]
 
 
 def test_checkpoint_save_requires_a_punted_section():
-    text = _checkpoint_text()
+    text = _checkpoint_flow("Save Flow")
     step3 = text.split("### Step 3:", 1)[1].split("### Step 4:", 1)[0]
     items = [ln for ln in step3.splitlines() if ln[:1].isdigit()]  # the numbered list
     (item,) = [ln for ln in items if "**Punted / Rejected (with why)**" in ln]
@@ -1135,8 +1138,8 @@ def test_checkpoint_save_requires_a_punted_section():
 
 
 def test_checkpoint_resume_prints_punted_next_to_remaining_work():
-    text = _checkpoint_text()
-    present = text.split("### Step 5: Present checkpoint", 1)[1].split("### Step 6:", 1)[0]
+    text = _checkpoint_flow("Resume Flow")
+    present =text.split("### Step 5: Present checkpoint", 1)[1].split("### Step 6:", 1)[0]
     assert "Remaining Work + Punted / Rejected" in present
 
 
