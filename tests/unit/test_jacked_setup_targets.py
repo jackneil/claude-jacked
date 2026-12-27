@@ -21,4 +21,14 @@ def test_every_target_on_the_menu_is_checked_before_it_is_written():
 
     step4 = rest.split("## Step 4: Check for Existing Local Files\n", 1)[1]
     listing = next(line for line in step4.splitlines() if line.startswith("ls .claude/skills/"))
-    assert set(re.findall(r"\.claude/skills/([\w-]+)/SKILL\.md", listing)) == menu - {"all"}
+    # security drafts SECURITY.md and has its own check, below.
+    assert set(re.findall(r"\.claude/skills/([\w-]+)/SKILL\.md", listing)) == menu - {"all", "security"}
+
+
+def test_the_security_draft_looks_where_cso_reads():
+    """A place that /cso reads and the draft target does not check gets a second,
+    conflicting SECURITY.md (#475)."""
+    places = re.compile(r"^ls (.*SECURITY\.md.*) 2>/dev/null$", re.M)
+    (read,) = places.findall((SETUP.parent / "cso.md").read_text(encoding="utf-8"))
+    (checked,) = places.findall(SETUP.read_text(encoding="utf-8"))
+    assert set(read.split()) == set(checked.split())

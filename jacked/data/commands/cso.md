@@ -19,6 +19,14 @@ Detection is deliberately **two-stage**: you first cast a wide net for candidate
 - `--diff` → only changes on current branch vs main (fastest)
 - `--skills` → audit Claude Code skills/commands for prompt injection or unsafe patterns
 
+## Before Phase 1: the repo's own threat model
+
+```bash
+ls SECURITY.md .github/SECURITY.md docs/SECURITY.md 2>/dev/null
+```
+
+If one exists, read it and judge each finding against it: in scope, out of scope, or not covered. The label sorts the report and never hides a finding.
+
 ## Phase 1: Tech Stack Detection
 
 Identify the technology stack by examining project files:
@@ -222,7 +230,7 @@ Apply STRIDE to the most critical components identified:
 | **D**enial of Service | Can the system be overwhelmed or crashed? |
 | **E**levation of Privilege | Can a low-privilege user gain admin access? |
 
-Focus STRIDE analysis on the 3-5 most critical data flows (auth, payments, PII handling, admin actions, external integrations).
+Focus STRIDE analysis on the 3-5 most critical data flows (auth, payments, PII handling, admin actions, external integrations). When the repo's `SECURITY.md` names assets and adversaries, start from those.
 
 ## Phase 8: Adversarial False-Positive Verification
 
@@ -307,6 +315,7 @@ The exclusions above name *categories*; these rulings resolve the ambiguous midd
 ### [OWASP-CODE] Finding Title
 - **Severity:** HIGH / MEDIUM
 - **Confidence:** [0.70-1.00]  _(for 0.70-0.80, state the conditions the exploit requires)_
+- **Threat model:** in scope / out of scope / not covered  _(when the repo has a `SECURITY.md`)_
 - **Location:** `file:line`
 - **Description:** [What the vulnerability is, and — where relevant — how it DEVIATES from the project's own established secure pattern (Phase 5)]
 - **Exploit scenario:** [Concrete steps an attacker would take]

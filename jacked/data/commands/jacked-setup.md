@@ -24,7 +24,8 @@ Check `$ARGUMENTS` for a target:
 | `release` | Generate config for `/release` (detects the repo's shipping model — PyPI/npm/changesets/CalVer/Cargo/Go-tag/PR-to-main-deploy — and its real gate) |
 | `human-factors` | Generate config for `/human-factors` (personas, critical tasks, seed command, recheck window, vendor handoffs, copy and intake rules) |
 | `verify` | Write the repo's `verify` skill: how to start it, and how to prove each kind of change end to end |
-| `all` | Generate all eight sequentially (qa and ux share one analysis pass) |
+| `security` | Draft a `SECURITY.md` for the owner to edit: what the repo protects, from whom, and what it does not care about |
+| `all` | Generate all eight skills sequentially (qa and ux share one analysis pass), then offer `security` |
 | *(empty)* | Show the explanation below and ask which to generate |
 
 **If no argument provided**, show this:
@@ -41,13 +42,14 @@ Available targets:
   release     — Detect how the repo ships (PyPI/npm/changesets/CalVer/Cargo/Go/PR-to-main) + its gate
   human-factors — Pre-configure personas, critical tasks, seed accounts, recheck window, vendor handoffs
   verify      - Write how to start this repo and prove each kind of change end to end
-  all         — Generate all eight
+  security    - Draft a SECURITY.md for you to edit (never overwrites one)
+  all         — Generate all eight skills, then offer security
 
 Usage: /jacked-setup <target>
 ```
 Then ask which target to generate.
 
-If the argument doesn't match any of the above, say: "Unknown target. Valid options: `whats-next`, `qa`, `ux`, `dcr`, `docs-sync`, `release`, `human-factors`, `verify`, `all`."
+If the argument doesn't match any of the above, say: "Unknown target. Valid options: `whats-next`, `qa`, `ux`, `dcr`, `docs-sync`, `release`, `human-factors`, `verify`, `security`, `all`."
 
 ## Step 2: Common Repo Analysis
 
@@ -391,6 +393,36 @@ path, web.
 - Web: when the repo has a UI, point at `.claude/skills/qa/SKILL.md`, which the `qa` target writes,
   and copy nothing from it. If that file is missing, offer `/jacked-setup qa`.
 - Mark a step that deploys, publishes, sends, spends money or writes to shared data with "ask first".
+
+### For `security`:
+
+This target drafts a document for the owner. It writes no skill, so Steps 4 to 6 do not apply.
+
+```bash
+ls SECURITY.md .github/SECURITY.md docs/SECURITY.md 2>/dev/null
+```
+
+If one exists, leave it alone; when it does not say what the repo protects, show the missing part in
+the chat for the owner to paste. If none exists, run the `dcr` security and tenancy searches above
+and show this draft in the chat:
+
+```markdown
+# Security policy
+
+## What we protect
+<each asset, and the file or store that holds it>
+
+## From whom
+<each adversary, and the access they start with>
+
+## What we do not care about
+<what the owner rules out, and why>
+```
+
+- Draft the first two sections from what you read. Ask the owner for the third: `/cso` labels
+  findings by it, so a guessed line marks a real problem as out of scope.
+- Leave out unfixed holes, internal hostnames and credentials. The file is public when the repo is.
+- Write the root `SECURITY.md` only after the owner has seen the draft and says yes.
 
 ## Step 4: Check for Existing Local Files
 
@@ -962,6 +994,6 @@ If the repo is greenfield (<10 commits), add: "This is a young repo — re-run `
 - All `find` and `grep` commands must use `-maxdepth` or `--exclude-dir` to prevent hanging on large repos.
 - If the repo passes the floor check but has minimal context, write a config with defaults. If it fails the floor check (zero manifests, zero source files, zero commits), do NOT generate — tell the user to add code first.
 - Do NOT silently overwrite existing local files — always ask first (check the skill file AND any legacy `.claude/commands/<target>.md`).
-- Each target generates ONE file: `.claude/skills/<target>/SKILL.md`. When a `JACKED_LEGACY` `.claude/commands/<target>.md` exists (provenance verified per Step 4), carry its `## Repo Config` over and delete it. Never delete a `HAND_AUTHORED` file.
+- Each target generates ONE file: `.claude/skills/<target>/SKILL.md` (`security` drafts `SECURITY.md` instead). When a `JACKED_LEGACY` `.claude/commands/<target>.md` exists (provenance verified per Step 4), carry its `## Repo Config` over and delete it. Never delete a `HAND_AUTHORED` file.
 - The parts YOU author (frontmatter, header comment, `## Repo Config`, staleness check) must NOT contain the global repo-dispatch preamble, Glob fallback checks, or `~/.claude/` references. The engine body below the marker is copied byte-for-byte and stays untouched — its own internal `~/.claude/lenses` lookups and similar are part of the engine and already degrade gracefully; never "fix" them.
 - `qa` and `ux` are always paired — `/jacked-setup qa` generates BOTH `.claude/skills/qa/SKILL.md` and `.claude/skills/ux/SKILL.md` (they share one analysis pass), and so does `/jacked-setup ux`.
