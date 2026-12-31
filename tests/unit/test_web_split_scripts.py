@@ -34,6 +34,7 @@ SPLITS = {
     "/js/components/swap-log.js": ("/js/components/auto-swap.js", ()),
     "/js/components/installations-lessons.js": ("/js/components/installations.js", ()),
     "/js/components/add-account-modal.js": ("/js/components/account-actions.js", ()),
+    "/js/components/codex-daemon.js": ("/js/components/account-actions.js", ()),
     "/js/components/alert-stack.js": ("/js/app.js", ()),
     "/js/components/command-palette.js": ("/js/app.js", ()),
     "/js/components/accounts-polish.js": ("/js/components/accounts.js", ()),

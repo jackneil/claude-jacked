@@ -1771,7 +1771,7 @@ async def use_account(account_id: int, request: Request):
         )
 
     if not is_claude(account):
-        result = await provider_accounts.switch(db, account, request.app)
+        result = await provider_accounts.switch(db, account, request.app, request)
         if result.status_code == 200 and (notify := provider_accounts.ws_notifier(request.app)):
             notify("accounts_changed", {})
         return result

@@ -182,6 +182,18 @@ def _isolate_doctest_home(request, tmp_path_factory, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", _GuardedPopen)
     monkeypatch.setattr(subprocess, "run", _guarded_run)
 
+    # No doctest reads or stops the developer's real Codex daemon: the daemon
+    # code runs only the Codex that a doctest hands it. The twin of
+    # _no_real_codex_daemon in tests/conftest.py.
+    import jacked.codex.daemon as codex_daemon
+
+    real_codex_command = codex_daemon._codex_command
+    monkeypatch.setattr(
+        codex_daemon,
+        "_codex_command",
+        lambda base, env, codex_bin: real_codex_command(base, env, codex_bin) if codex_bin else (None, {}),
+    )
+
     from jacked.native_update import releases as native_releases
 
     monkeypatch.setattr(native_releases, "get_latest_github_release", lambda *a, **kw: None)

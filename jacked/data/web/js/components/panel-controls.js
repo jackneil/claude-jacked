@@ -139,7 +139,7 @@ function renderPanelAutoSwapFooter(autoSwap, remoteLocked) {
 
 let _panelStatusTimer = null;
 
-function _setPanelStatusMsg(text, isError) {
+function _setPanelStatusMsg(text, isError, stay) {
     const el = typeof document !== 'undefined' ? document.getElementById('panel-status-msg') : null;
     if (!el) return;
     if (_panelStatusTimer) {
@@ -154,8 +154,9 @@ function _setPanelStatusMsg(text, isError) {
     el.hidden = false;
     el.className = isError ? 'panel-status-msg is-error' : 'panel-status-msg';
     el.textContent = text;
-    // A confirmation goes once it is read; an error stays until the next click.
-    if (!isError) _panelStatusTimer = setTimeout(() => _setPanelStatusMsg('', false), 5000);
+    // A confirmation goes once it is read; an error stays until the next click,
+    // and so does a message that leaves the person something to do (stay).
+    if (!isError && !stay) _panelStatusTimer = setTimeout(() => _setPanelStatusMsg('', false), 5000);
 }
 
 // The ids the dashboard's own switch sends (utils.js mintSwitchIds). The
@@ -213,7 +214,8 @@ async function _handlePanelClick(ev, onRefresh) {
             const res = await _panelPostJson(
                 `/api/auth/accounts/${encodeURIComponent(useId)}/use`, panelSwitchHeaders()
             );
-            _setPanelStatusMsg((res && res.message) || 'Switched active account.', false);
+            // Codex still runs its old login (#516): the message says how to finish, so it stays.
+            _setPanelStatusMsg((res && res.message) || 'Switched active account.', false, !!(res && res.codex_daemon_stale));
             if (typeof onRefresh === 'function') await onRefresh();
         } catch (err) {
             _setPanelStatusMsg(err && err.message ? err.message : 'Switch failed.', true);

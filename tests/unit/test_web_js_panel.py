@@ -507,14 +507,15 @@ const fetches = [];
 const sent = [];
 const statusEl = { hidden: true, className: '', textContent: '' };
 global.document = { getElementById: (id) => (id === 'panel-status-msg' ? statusEl : null) };
-global.setTimeout = () => 1;
+let timers = 0;
+global.setTimeout = () => { timers++; return 1; };
 global.clearTimeout = () => {};
 const store = {};
 global.sessionStorage = { getItem: (k) => store[k] || null, setItem: (k, v) => { store[k] = v; } };
 global.fetch = async (url, opts) => {
     fetches.push({ url, method: opts && opts.method });
     sent.push((opts && opts.headers) || {});
-    return { ok: true, json: async () => ({ message: 'Switched!' }) };
+    return { ok: true, json: async () => ({ message: 'Switched!', codex_daemon_stale: url.endsWith('/8/use') }) };
 };
 const listeners = {};
 const fakeRoot = { addEventListener: (e, fn) => { listeners.root = fn; } };
@@ -533,16 +534,19 @@ function makeBtn(attrs) {
     };
 }
 await listeners.root({ target: makeBtn({ 'data-panel-use-id': '7' }) });
+const fades = timers;  // a plain confirmation goes after a few seconds
 await listeners.footer({ target: makeBtn({ 'data-panel-swap-action': 'pause' }) });
 await listeners.footer({ target: makeBtn({ 'data-panel-swap-action': 'resume' }) });
+const before = timers;
 await listeners.root({ target: makeBtn({ 'data-panel-use-id': '8' }) });
+const stays = timers - before;  // Codex still runs its old login: that message stays
 
 let wsRefreshed = 0;
 global.setTimeout = (fn) => { fn(); return 1; };
 const matched = handlePanelSocketMessage(JSON.stringify({ type: 'auto_swap_paused', payload: {} }), () => { wsRefreshed++; });
 const ignored = handlePanelSocketMessage(JSON.stringify({ type: 'unrelated_topic', payload: {} }), () => { wsRefreshed++; });
 
-out({ fetches, sent, refreshed, statusText: statusEl.textContent, matched, ignored, wsRefreshed });
+out({ fetches, sent, refreshed, statusText: statusEl.textContent, matched, ignored, wsRefreshed, fades, stays });
 })();
 """)
     assert result["fetches"] == [
@@ -552,6 +556,7 @@ out({ fetches, sent, refreshed, statusText: statusEl.textContent, matched, ignor
         {"url": "/api/auth/accounts/8/use", "method": "POST"},
     ]
     assert result["refreshed"] == 4
+    assert (result["fades"], result["stays"]) == (1, 0)
     assert result["matched"] is True and result["ignored"] is False and result["wsRefreshed"] == 1
     use_7, pause, _resume, use_8 = result["sent"]
     assert {"X-Jacked-Action-Id", "X-Jacked-Operation-Id", "X-Jacked-Page-Session"} <= set(use_7)

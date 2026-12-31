@@ -284,7 +284,7 @@ function renderActionButtons(acct, hasUsage) {
     let setActiveHtml = '';
     if (active) {
         const label = claude ? 'Active in Claude Code' : acct.provider === 'codex'
-            ? 'Active for new Codex sessions' : `Active in ${providerMeta(acct.provider).label}`;
+            ? 'Active Codex login' : `Active in ${providerMeta(acct.provider).label}`;
         setActiveHtml = `<span class="text-xs px-3 py-1.5 bg-green-600/20 text-green-400 border border-green-600/30 rounded font-medium whitespace-nowrap">${escapeHtml(label)}</span>`;
     } else if (acct.is_active) {
         const base = 'text-xs px-3 py-1.5 bg-teal-600/20 text-teal-400 border border-teal-600/30 rounded font-medium whitespace-nowrap transition';
@@ -401,7 +401,7 @@ function renderAccounts(accounts) {
             <div id="session-tip-banner" class="bg-slate-700/50 border border-slate-600 rounded-lg px-4 py-3 mb-4 text-sm text-slate-300">
                 <div class="flex items-start justify-between">
                     <div>
-                        <strong>Use Account</strong> changes the login for one provider. Restart Codex or its app or IDE after switching. To switch, do not sign out of Codex or run <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">codex login</code>: both kill the saved login.
+                        <strong>Use Account</strong> changes the login for one provider. Codex keeps its login in a background service: jacked offers to stop it after a switch, and the next Codex window starts on the new account. The Codex app and IDE keep their own copy: restart those yourself. To switch, do not sign out of Codex or run <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">codex login</code>: both kill the saved login.
                         The numbered badge shows priority. The green badge marks the active login.
                         For a separate Claude session, run <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude &lt;id&gt;</code> or <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude 2 --resume</code>.
                     </div>

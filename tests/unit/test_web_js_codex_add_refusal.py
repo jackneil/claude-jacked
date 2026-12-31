@@ -257,10 +257,28 @@ def test_codex_login_finished_clears_banner_and_refreshes(tmp_path):
     await handleCodexLoginFinished({
         payload: { provider: 'codex', ok: true, message: 'Saved Codex account two@x.com.' }
     });
-    out({ toasts, text: statusEl.textContent, refreshCalls });
+    // A sign-in that became the live login goes through the question of
+    // codex-daemon.js (#516), and the page shows what that returns. This
+    // handler runs in the WebSocket queue: it must return while the
+    // question is still open, or the page gets no live events until then.
+    let answer;
+    global.offerCodexDaemonRestart = (shown, id) => new Promise((resolve) => {
+        answer = () => resolve({ ...shown, message: `stopped for ${id}` });
+    });
+    await handleCodexLoginFinished({
+        payload: { provider: 'codex', ok: true, account_id: 7, codex_daemon: 'needs_restart', message: 'stale' }
+    });
+    const whileOpen = toasts.length;
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    out({ toasts, whileOpen, text: statusEl.textContent, refreshCalls });
     process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });
 """)
-    assert result["toasts"] == [{"msg": "Saved Codex account two@x.com.", "type": "success"}]
+    assert result["toasts"] == [
+        {"msg": "Saved Codex account two@x.com.", "type": "success"},
+        {"msg": "stopped for 7", "type": "success"},
+    ]
+    assert result["whileOpen"] == 1
     assert result["text"] == ""
-    assert result["refreshCalls"] == 1
+    assert result["refreshCalls"] == 2
