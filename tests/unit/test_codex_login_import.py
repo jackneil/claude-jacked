@@ -256,6 +256,36 @@ def test_codex_reauth_verifies_identity_match(db, codex_env, codex_logins):
     assert codex_slot_auth_path(acct["id"], codex_env).read_bytes() == slot_before
 
 
+def test_a_re_auth_of_the_live_account_says_that_codex_still_runs_its_old_login(
+    db, codex_env, monkeypatch
+):
+    """#516: jacked writes the live auth.json itself here, so a Codex daemon
+    that runs keeps the login it started with. The result must say so, and
+    the daemon is read, never restarted, without a yes."""
+    from jacked.codex import daemon
+
+    (codex_env / "config.toml").write_text('cli_auth_credentials_store = "file"\n', encoding="utf-8")
+    one = _auth_json(email="one@example.com", account_id="acct-1")
+    (codex_env / "auth.json").write_text(json.dumps(one), encoding="utf-8")
+    acct = import_codex_account(db, home=codex_env, make_active=True)
+    asked = []
+
+    def sync(email, *, restart, changed, **_kwargs):
+        asked.append((email, restart, changed))
+        return daemon.NEEDS_RESTART
+
+    monkeypatch.setattr(daemon, "sync_daemon", sync)
+
+    live = _finish_isolated(db, codex_env, one, target_id=acct["id"])
+    other = _finish_isolated(db, codex_env, _auth_json(email="two@example.com", account_id="acct-2"))
+
+    assert live["live"] is True
+    assert (live["codex_daemon"], live["codex_daemon_stale"]) == ("needs_restart", True)
+    assert f"`jacked codex use {acct['id']} --restart`" in live["message"]
+    assert asked == [("one@example.com", False, True)]
+    assert other["live"] is False and other["codex_daemon"] is None
+
+
 def _finish_isolated(db, codex_env, auth, target_id=None):
     """Run one isolated sign-in that wrote *auth*, and finish it."""
     name = cli_login.new_login_name()

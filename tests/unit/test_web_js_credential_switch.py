@@ -389,8 +389,8 @@ global.Swal = { fire: async () => { _asked++; return { isConfirmed: %s }; } };
 showCredentialActivationResult = (shown) => { _shown = shown; };
 global.api.post = async (url, body, opts) => {
     _posts.push({url, opts});
-    const daemon = url.endsWith('?restart_codex=1') ? 'restarted' : 'needs_restart';
-    return {success: true, provider: 'codex', restart_required: true, codex_daemon: daemon};
+    if (url.endsWith('?restart_codex=1')) return {success: true, provider: 'codex', codex_daemon: 'restarted', message: 'Restarted.'};
+    return {success: true, provider: 'codex', codex_daemon: 'needs_restart', signed_out_account_id: 9};
 };
 activateAccountFromDashboard('5', 'x@y', btn).then(() => out({
     ...report(), asked: _asked, shown: _shown, timeouts: _posts.map(p => p.opts.timeout),
@@ -406,6 +406,9 @@ activateAccountFromDashboard('5', 'x@y', btn).then(() => out({
         return
     assert urls == ["/api/auth/accounts/5/use", "/api/auth/accounts/5/use?restart_codex=1"]
     assert result["shown"]["codex_daemon"] == "restarted"
+    # Only the first answer knew that Codex had signed out of an account.
+    assert result["shown"]["signed_out_account_id"] == 9
+    assert result["shown"]["message"].startswith("Restarted. Codex had signed out of an account")
     # The restart is its own request: new ids, and a wait long enough for a
     # busy daemon (Codex gives it a minute before it stops it by force).
     first, second = (post["headers"]["X-Jacked-Action-Id"] for post in result["posts"])

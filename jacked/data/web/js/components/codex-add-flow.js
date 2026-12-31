@@ -223,7 +223,9 @@ async function handleCodexLoginFinished(msg) {
     const slot = _codexSlot();
     if (result.ok) {
         if (slot) slot.textContent = '';
-        showToast(result.message || 'The Codex sign-in is done.', 'success');
+        // A sign-in that became the live login: Codex's background service still holds the old one.
+        const shown = typeof offerCodexDaemonRestart === 'function' ? await offerCodexDaemonRestart(result, result.account_id) : result;
+        showToast(shown.message || 'The Codex sign-in is done.', shown.codex_daemon_stale ? 'warning' : 'success', shown.codex_daemon_stale ? 20000 : undefined);
     } else {
         showCodexAddRefusal({ message: result.message || 'The Codex sign-in did not finish.' });
     }

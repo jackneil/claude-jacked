@@ -22,7 +22,7 @@ async function offerCodexDaemonRestart(result, id) {
     showToast('Restarting Codex in the background. A busy Codex can take a minute.', 'info', 8000);
     const { actionId, operationId, pageSessionId } = mintSwitchIds();
     try {
-        return await api.post(`/api/auth/accounts/${encodeURIComponent(id)}/use?restart_codex=1`, undefined, {
+        const restarted = await api.post(`/api/auth/accounts/${encodeURIComponent(id)}/use?restart_codex=1`, undefined, {
             headers: {
                 'X-Jacked-Action-Id': actionId,
                 'X-Jacked-Operation-Id': operationId,
@@ -30,6 +30,13 @@ async function offerCodexDaemonRestart(result, id) {
             },
             timeout: CODEX_DAEMON_RESTART_TIMEOUT_MS,
         });
+        // Only the first answer knows that Codex had signed out of an account.
+        if (!result.signed_out_account_id || restarted.signed_out_account_id) return restarted;
+        return {
+            ...restarted,
+            signed_out_account_id: result.signed_out_account_id,
+            message: `${restarted.message || ''} Codex had signed out of an account before this switch, so that saved login is probably dead. If its card says Re-auth, sign in again there.`.trim(),
+        };
     } catch (e) {
         const why = (e && e.message) ? e.message : String(e);
         return {

@@ -235,7 +235,28 @@ def read_daemon_login(
     _stop_proxy(proc, finished)
     # Decided at the deadline: the hang-up in _stop_proxy lets a late worker
     # read "nothing answered", and that is not "no daemon".
-    return answer[0] if finished and answer else DaemonLogin(True)
+    login = answer[0] if finished and answer else DaemonLogin(True)
+    if not login.running and _pid_file_names_a_live_process(Path(run_env["CODEX_HOME"])):
+        return DaemonLogin(True)
+    return login
+
+
+def _pid_file_names_a_live_process(home: Path) -> bool:
+    """True when the daemon's pid file names a process that runs.
+
+    The proxy is an experimental interface. If it stops reaching a daemon
+    that runs, the read must be "account not read", never "no daemon": that
+    answer would bring back "Restart Codex" for a Codex that no window
+    restart changes.
+    """
+    try:
+        record = json.loads((home / "app-server-daemon" / "daemon.pid").read_text(encoding="utf-8"))
+        pid = record.get("pid")
+    except (OSError, ValueError, AttributeError):
+        return False
+    from jacked.service.process import is_process_alive
+
+    return is_process_alive(pid)
 
 
 def _stop_proxy(proc: subprocess.Popen, finished: bool) -> None:

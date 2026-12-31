@@ -27,6 +27,7 @@ from jacked.codex.credentials import (
     extract_identity,
     read_auth_json,
 )
+from jacked.codex.switch_message import daemon_is_stale
 from jacked.codex.switching import (
     _atomic_write_json,
     _codex_swap_lock,
@@ -302,6 +303,7 @@ def finish_login(
         email = account.get("email") or ""
         if target_id is None and email:
             _cleanup_pending_profile(email)
+        daemon = _daemon_after(stored, email, home)
         payload.update(
             ok=True,
             account_id=account.get("id"),
@@ -309,14 +311,42 @@ def finish_login(
             created=stored["created"],
             live=stored["live"],
             error=None,
-            message=_stored_message(stored, email),
+            codex_daemon=daemon,
+            codex_daemon_stale=daemon_is_stale(daemon),
+            message=_stored_message(stored, email, daemon, account.get("id")),
         )
         return payload
     finally:
         discard_login_dir(home, name)
 
 
-def _stored_message(stored: dict, email: str) -> str:
+def _daemon_after(stored: dict, email: str, home: Optional[Path]) -> Optional[str]:
+    """What Codex's background service is after a sign-in that became the live login.
+
+    jacked wrote the live auth.json itself, so a daemon that runs still holds
+    the login it started with (#516). None when the live login stayed as it was.
+    """
+    if not stored["live"]:
+        return None
+    from .daemon import UNVERIFIED, sync_daemon
+
+    try:
+        return sync_daemon(email, restart=False, changed=True, base=home)
+    except Exception as exc:  # noqa: BLE001 - the sign-in is stored: report, do not fail
+        logger.warning("Codex daemon check failed after a sign-in: %s", type(exc).__name__)
+        return UNVERIFIED
+
+
+def _stored_message(
+    stored: dict, email: str, daemon: Optional[str] = None, account_id: Optional[int] = None
+) -> str:
+    if stored["live"] and daemon_is_stale(daemon):
+        return (
+            f"Signed in to Codex as {email}. It is the active Codex account. A Codex that "
+            "runs now keeps the login it started with until its background service restarts. "
+            f"To restart it, run `jacked codex use {account_id} --restart`. "
+            "A restart stops Codex work that is running."
+        )
     if stored["live"]:
         return f"Signed in to Codex as {email}. It is the active Codex account."
     if stored["store_unswitchable"]:

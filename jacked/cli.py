@@ -8669,7 +8669,7 @@ def codex_add_cmd(make_active, no_login):
     )
     if make_active:
         console.print(
-            "It is now the active Codex account. Restart Codex to pick it up."
+            f"It is now the active Codex account. If Codex still shows the old one, run `jacked codex use {acct['id']} --restart`."
         )
     else:
         console.print(

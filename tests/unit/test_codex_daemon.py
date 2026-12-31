@@ -7,6 +7,7 @@ proxy`` speaks the WebSocket that the real control socket speaks.
 """
 
 import json
+import os
 
 import pytest
 
@@ -209,6 +210,18 @@ def test_a_daemon_that_never_answers_reads_as_running_with_no_account(base, fake
     _daemon(base, running=True, held="b@x.com", mute=True)
 
     assert daemon.read_daemon_login(base, codex_bin=fake, timeout=0.5) == DaemonLogin(True, None)
+
+
+def test_a_proxy_that_reaches_nothing_is_not_no_daemon_while_the_pid_file_names_a_live_process(
+    base, fake
+):
+    """The proxy is an experimental interface. If it stops reaching a daemon
+    that runs, "no daemon" would bring back the false "Restart Codex" line."""
+    _daemon(base, running=False)
+    (base / "app-server-daemon").mkdir()
+    (base / "app-server-daemon" / "daemon.pid").write_text(json.dumps({"pid": os.getpid()}))
+
+    assert daemon.read_daemon_login(base, codex_bin=fake) == DaemonLogin(True, None)
 
 
 @pytest.mark.parametrize(
