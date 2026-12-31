@@ -807,8 +807,15 @@ will reject. The field defaults to `true`, so a client talking to a server that
 predates it behaves as before; the server, not the flag, remains the gate.
 
 This outcome and status contract describes Claude accounts. The Codex branch of
-the same `use` route calls the separate guarded Codex swap implementation and
-reports that Codex must restart because it caches authentication at startup.
+the same `use` route calls the separate guarded Codex swap implementation.
+Codex keeps its login in a background service (one app-server daemon per
+`CODEX_HOME`) that no window restart stops, so the route then asks that service
+which account it holds and reports it as `codex_daemon`: `absent`, `current`,
+`needs_restart`, `stopped`, `restarted`, `unverified` or `failed`. A second
+request with `?restart_codex=1` writes no login and runs `codex app-server
+daemon stop`; it is refused with 403 `CODEX_STOP_ON_HOST` unless it comes from
+the computer that runs jacked. jacked never starts the service: the next Codex
+window does, on the login that is on disk.
 
 A sign-out in Codex revokes the refresh token at OpenAI, and `codex login` signs
 out first. The saved copy in the account's slot holds the same token, so it dies

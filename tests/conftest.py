@@ -772,10 +772,10 @@ def _no_real_claude_binary(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_codex_daemon(monkeypatch):
-    """No test may read or restart the developer's real Codex daemon.
+    """No test may read or stop the developer's real Codex daemon.
 
     A Codex switch (the dashboard's Use Account, ``jacked codex use``) asks
-    Codex's background service which account it holds, and can restart it.
+    Codex's background service which account it holds, and can stop it.
     On a developer machine ``find_bin("codex")`` finds the real CLI, so every
     such test would start it. The daemon code runs only the Codex that a
     test hands it (``codex_bin``); with none it sees no Codex installed.

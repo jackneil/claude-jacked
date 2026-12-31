@@ -375,7 +375,7 @@ activateAccountFromDashboard('5', 'x@y', btn).then(() => out(report()));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-@pytest.mark.parametrize("answer", ["yes", "no", "remote"])
+@pytest.mark.parametrize("answer", ["yes", "no", "remote", "refused", "lost"])
 def test_a_codex_switch_offers_to_stop_the_daemon_and_stops_it_only_on_a_yes(tmp_path, answer):
     """#516: Codex's background service keeps the old login after a switch.
     The stop ends running Codex work, so the page asks first. A page on
@@ -391,6 +391,7 @@ global.Swal = { fire: async () => { _asked++; return { isConfirmed: %s }; } };
 showCredentialActivationResult = (shown) => { _shown = shown; };
 global.api.post = async (url, body, opts) => {
     _posts.push({url, opts});
+    if (url.endsWith('?restart_codex=1') && %s) throw Object.assign(new Error('Why.'), %s);
     if (url.endsWith('?restart_codex=1')) return {success: true, provider: 'codex', codex_daemon: 'stopped', message: 'Stopped.'};
     return {success: true, provider: 'codex', codex_daemon: 'needs_restart', signed_out_account_id: 9};
 };
@@ -400,12 +401,22 @@ activateAccountFromDashboard('5', 'x@y', btn).then(() => out({
 """ % (
         json.dumps(str(WEB_JS / "components" / "codex-daemon.js")),
         json.dumps(answer == "remote"),
-        json.dumps(answer == "yes"),
+        json.dumps(answer in ("yes", "refused", "lost")),
+        json.dumps(answer in ("refused", "lost")),
+        json.dumps({"status": 400} if answer == "refused" else {"status": 0, "code": "TIMEOUT"}),
     ))
 
     urls = [post["url"] for post in result["posts"]]
     assert result["asked"] == (0 if answer == "remote" else 1)
     assert not result["inFlight"] and not result["disabled"]
+    if answer in ("refused", "lost"):
+        # A refusal says why and nothing more. A lost answer is not "not stopped":
+        # the stop may have worked.
+        said = result["shown"]["message"]
+        assert result["shown"]["codex_daemon"] == "unverified"
+        assert (said == "Codex was not stopped. Why.") == (answer == "refused")
+        assert said.startswith("jacked did not hear whether Codex stopped.") == (answer == "lost")
+        return
     if answer != "yes":
         assert urls == ["/api/auth/accounts/5/use"]
         assert result["shown"]["codex_daemon"] == "needs_restart"

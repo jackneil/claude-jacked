@@ -304,6 +304,7 @@ async def switch(db, account: dict, app=None, request=None) -> JSONResponse:
 
         restart = request is not None and request.query_params.get("restart_codex") == "1"
         if restart and not await asyncio.to_thread(request_is_local, request):
+            logger.info("Codex stop refused: the request did not come from this computer")
             return _error("CODEX_STOP_ON_HOST", _CODEX_STOP_ON_HOST, status.HTTP_403_FORBIDDEN)
         try:
             result, daemon = await asyncio.to_thread(

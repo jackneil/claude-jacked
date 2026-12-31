@@ -237,6 +237,8 @@ def test_a_proxy_that_reaches_nothing_is_not_no_daemon_while_the_pid_file_names_
     _daemon(base, running=False)  # the pid file of the first call stays
 
     assert daemon.read_daemon_login(base, codex_bin=fake) == DaemonLogin(True, None)
+    # The same when the service finds no Codex program to ask with.
+    assert daemon.read_daemon_login(base) == DaemonLogin(True, None)
 
 
 _P1, _P2 = {"pid": 1, "start": "t1"}, {"pid": 2, "start": "t2"}
@@ -251,11 +253,16 @@ _P1, _P2 = {"pid": 1, "start": "t1"}, {"pid": 2, "start": "t2"}
         ([DaemonLogin(True, None)], [_P1], False, False, 0, UNVERIFIED),
         # The dashboard's yes arrives after the daemon caught up: Codex work is left alone.
         ([DaemonLogin(True, "a@x.com")], [_P1], True, True, 0, CURRENT),
+        # The same yes, and the new daemon's account cannot be read: it is not the one asked about.
+        ([DaemonLogin(True, None)], [_P1], True, True, 0, UNVERIFIED),
+        # The same yes with no pid file to name the process: nothing shows a new daemon, so it stops.
+        ([DaemonLogin(True, "a@x.com"), DaemonLogin(False)], [None], True, True, 1, STOPPED),
         # `--restart` stops a daemon that runs, whatever jacked thinks of it.
         ([DaemonLogin(True, "a@x.com"), DaemonLogin(False)], [_P1], True, False, 1, STOPPED),
         # A Codex window started a new daemon at once.
         ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, "a@x.com")], [_P1, _P2], True, False, 1, RESTARTED),
-        ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, "b@x.com")], [_P1, _P2], True, False, 1, FAILED),
+        # It did stop: a new process runs. Why it answers as another account, jacked cannot say.
+        ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, "b@x.com")], [_P1, _P2], True, False, 1, UNVERIFIED),
         ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, None)], [_P1, _P2], True, False, 1, UNVERIFIED),
     ],
 )
@@ -313,38 +320,39 @@ def test_the_use_route_reports_the_daemon_and_stops_it_only_from_this_computer(
     assert f"`jacked codex use {a} --restart`" in first["message"]
     assert (refused.status_code, json.loads(refused.body)["error"]["code"]) == (403, "CODEX_STOP_ON_HOST")
     assert (second["codex_daemon"], second["codex_daemon_stale"]) == (STOPPED, False)
-    assert second["message"].startswith("Switched the Codex account and stopped")
+    assert second["message"].startswith("Stopped Codex's background service.")
 
 
 @pytest.mark.parametrize(
-    "flag, answer, stops, questions, phrase",
+    "flag, answer, steps, questions, phrase",
     [
-        (None, True, [True], 1, "and stopped Codex's background service"),
-        (None, False, [], 1, "--restart"),
-        (False, None, [], 0, "--restart"),
+        # (restart, restart_only) of each step. The yes is its own step, and it writes no login.
+        (None, True, [(False, False), (True, True)], 1, "Stopped Codex's background service"),
+        (None, False, [(False, False)], 1, "--restart"),
+        (False, None, [(False, False)], 0, "--restart"),
+        (True, None, [(True, False)], 0, "Stopped Codex's background service"),
     ],
 )
-def test_codex_use_stops_the_daemon_only_with_a_yes(
-    db, monkeypatch, flag, answer, stops, questions, phrase
+def test_codex_use_stops_the_daemon_only_with_a_yes_or_the_flag(
+    db, monkeypatch, flag, answer, steps, questions, phrase
 ):
     target = db.create_account("a@x.com", "t", 9999999999, provider="codex")["id"]
     result = sw.CodexSwapResult(True, target, None, True, False)
-    monkeypatch.setattr(use_cli, "swap_and_sync", lambda db, id, restart: (result, NEEDS_RESTART))
     done, asked = [], []
 
-    def sync(email, *, restart, changed, db):
-        done.append(restart)
-        return STOPPED
+    def swap(db, id, restart, restart_only=False):
+        done.append((restart, restart_only))
+        return result, (STOPPED if restart else NEEDS_RESTART)
 
     def confirm(question):
         asked.append(question)
         return answer
 
-    monkeypatch.setattr(use_cli, "sync_daemon", sync)
+    monkeypatch.setattr(use_cli, "swap_and_sync", swap)
 
     message = use_cli.use_from_cli(db, target, flag, confirm)
 
-    assert (done, len(asked)) == (stops, questions)
+    assert (done, len(asked)) == (steps, questions)
     assert phrase in message
 
 

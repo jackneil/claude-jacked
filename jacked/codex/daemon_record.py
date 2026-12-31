@@ -10,15 +10,21 @@ time in Codex's own pid file.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Optional
 
 from jacked.regular_file import read_regular
 
-# One remembered process: the service handles one Codex home.
-_KEY = "codex_daemon_stale_login"
+# One remembered process: the service handles one Codex home. The leading
+# underscore keeps the key out of the settings list and away from the generic
+# settings route: it decides what a switch reports.
+_KEY = "_codex_daemon_stale_login"
 _PID_FILE_LIMIT = 64 * 1024
+# Codex 0.180 names the file by install kind: a managed standalone install
+# under CODEX_HOME writes the second name.
+_PID_FILES = ("daemon.pid", "app-server.pid")
 
 
 def daemon_record(home: Path) -> Optional[dict]:
@@ -29,21 +35,25 @@ def daemon_record(home: Path) -> Optional[dict]:
     >>> daemon_record(home) is None
     True
     >>> (home / "app-server-daemon").mkdir()
+    >>> _ = (home / "app-server-daemon" / "app-server.pid").write_text('{"pid": 9, "processStartTime": "t0"}')
+    >>> daemon_record(home)
+    {'pid': 9, 'start': 't0'}
     >>> _ = (home / "app-server-daemon" / "daemon.pid").write_text('{"pid": 7, "processStartTime": "t1"}')
     >>> daemon_record(home)
     {'pid': 7, 'start': 't1'}
     >>> _ = (home / "app-server-daemon" / "daemon.pid").write_text('{"pid": true}')
-    >>> daemon_record(home) is None
-    True
+    >>> daemon_record(home)
+    {'pid': 9, 'start': 't0'}
     """
-    try:
-        data = json.loads(read_regular(home / "app-server-daemon" / "daemon.pid", _PID_FILE_LIMIT))
-        pid = data.get("pid")
-    except (OSError, ValueError, AttributeError):
-        return None
-    if isinstance(pid, bool) or not isinstance(pid, int):
-        return None
-    return {"pid": pid, "start": str(data.get("processStartTime") or "")}
+    for name in _PID_FILES:
+        try:
+            data = json.loads(read_regular(home / "app-server-daemon" / name, _PID_FILE_LIMIT))
+            pid = data.get("pid")
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+        if isinstance(pid, int) and not isinstance(pid, bool):
+            return {"pid": pid, "start": str(data.get("processStartTime") or "")}
+    return None
 
 
 def is_alive(record: Optional[dict]) -> bool:
@@ -53,10 +63,16 @@ def is_alive(record: Optional[dict]) -> bool:
     return bool(record) and is_process_alive(record["pid"])
 
 
+def _mark(home: Path, record: dict) -> str:
+    """What is saved for one process: a digest, so no path of the machine is stored."""
+    text = json.dumps([str(home), record["pid"], record["start"]])
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
 def mark_stale(db, home: Path, record: Optional[dict]) -> None:
     """Remember that jacked replaced the login while this daemon process ran."""
     if db is not None and record:
-        db.set_setting(_KEY, json.dumps({"home": str(home), **record}))
+        db.set_setting(_KEY, _mark(home, record))
 
 
 def is_marked_stale(db, home: Path, record: Optional[dict]) -> bool:
@@ -71,11 +87,9 @@ def is_marked_stale(db, home: Path, record: Optional[dict]) -> bool:
     (True, False)
     >>> is_marked_stale(db, home, None), is_marked_stale(None, home, proc)
     (False, False)
+    >>> db.list_settings()
+    []
     """
     if db is None or not record:
         return False
-    try:
-        saved = json.loads(db.get_setting(_KEY) or "null")
-    except ValueError:
-        return False
-    return saved == {"home": str(home), **record}
+    return db.get_setting(_KEY) == _mark(home, record)

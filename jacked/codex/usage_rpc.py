@@ -10,7 +10,7 @@ from jacked.public_errors import PublicError
 REAUTH = "Codex rejected this sign-in. Open the account menu and choose Re-auth."
 REVOKED = (
     "Codex revoked this session. Choose Re-auth for this account. "
-    "To switch later, choose Use Account in jacked. Do not sign out of Codex to switch."
+    "To switch later, choose Use Account in jacked and restart Codex without signing out."
 )
 
 

@@ -1040,12 +1040,12 @@ def _is_protected_setting(key: str) -> bool:
     True
     >>> _is_protected_setting(Database.active_account_setting_key("codex"))
     True
-    >>> _is_protected_setting("desired_account_id_codex")
-    True
+    >>> _is_protected_setting("desired_account_id_codex"), _is_protected_setting("_internal_marker")
+    (True, True)
     >>> _is_protected_setting("color_theme"), _is_protected_setting("active_account_ids_note")
     (False, False)
     """
-    return key in _PROTECTED_SETTING_KEYS or key.startswith(_PROVIDER_POINTER_PREFIXES)
+    return key in _PROTECTED_SETTING_KEYS or key.startswith(("_", *_PROVIDER_POINTER_PREFIXES))
 
 
 def _protected_key_response(key: str) -> JSONResponse:

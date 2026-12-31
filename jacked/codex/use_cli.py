@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from typing import Callable, Optional
 
-from .daemon import NEEDS_RESTART, swap_and_sync, sync_daemon
+from .daemon import NEEDS_RESTART, swap_and_sync
 from .switch_message import switch_message
 
 RESTART_QUESTION = (
@@ -45,6 +45,7 @@ def use_from_cli(
                     return False
 
         if confirm is not None and confirm(RESTART_QUESTION):
-            row = db.get_account(account_id) or {}
-            state = sync_daemon(row.get("email"), restart=True, changed=False, db=db)
+            # The same step as the dashboard's yes: it writes no login, and it
+            # refuses when another account became the live one meanwhile.
+            state = swap_and_sync(db, account_id, restart=True, restart_only=True)[1]
     return switch_message(db, account_id, result.signed_out_id, state)

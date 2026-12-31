@@ -107,7 +107,7 @@ window.jackedState.activeCredentialAccountId = 1;
 out(['claude', 'codex', 'grok', 'antigravity', 'codex'].map((provider, i) =>
     renderActionButtons({id: i + 1, provider, is_active: true, is_active_account: i > 0 && i < 4})));
 """)
-    for card, label in zip(html, ["Claude Code", "new Codex sessions", "Grok", "Antigravity"]):
+    for card, label in zip(html, ["Claude Code", "Active Codex login", "Grok", "Antigravity"]):
         assert "Active" in card and label in card
         assert "btn-use-account" not in card
     assert "btn-use-account" in html[4]

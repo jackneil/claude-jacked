@@ -23,8 +23,8 @@ async function offerCodexDaemonRestart(result, id) {
     });
     if (!choice.isConfirmed) return result;
     showToast('Stopping the Codex background service. A busy Codex can take a minute.', 'info', 8000);
-    const { actionId, operationId, pageSessionId } = mintSwitchIds();
     try {
+        const { actionId, operationId, pageSessionId } = mintSwitchIds();
         const stopped = await api.post(`/api/auth/accounts/${encodeURIComponent(id)}/use?restart_codex=1`, undefined, {
             headers: {
                 'X-Jacked-Action-Id': actionId,
@@ -41,14 +41,19 @@ async function offerCodexDaemonRestart(result, id) {
             message: `${stopped.message || ''} Codex had signed out of an account before this switch, so that saved login is probably dead. If its card says Re-auth, sign in again there.`.trim(),
         };
     } catch (e) {
+        // A refusal (4xx) says why nothing was stopped, and what to do. Anything else (a
+        // timeout, a lost connection, a server error) leaves the result unknown: the stop
+        // may have worked.
+        const refused = !!e && e.status >= 400 && e.status < 500;
         const why = (e && e.message) ? e.message : String(e);
         return {
             ...result,
             codex_daemon: 'unverified',
             codex_daemon_stale: true,
-            message: `Codex was not stopped. ${/[.!?]$/.test(why) ? why : why + '.'} It may still run the login it started with. `
-                + 'Open Codex and check /status. If it shows the old account, close every Codex window, '
-                + 'then run `codex app-server daemon stop`.',
+            message: refused
+                ? `Codex was not stopped. ${why}`
+                : 'jacked did not hear whether Codex stopped. Open Codex and check /status. If Codex still acts '
+                    + 'on the old login, close every Codex window, then run `codex app-server daemon stop`.',
         };
     }
 }

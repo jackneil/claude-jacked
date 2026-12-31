@@ -23,8 +23,8 @@ _HEADS = {
         "work that is running."
     ),
     STOPPED: (
-        "Switched the Codex account and stopped Codex's background service. The next Codex "
-        "window starts on this account. Restart its app or IDE too."
+        "Stopped Codex's background service. The next Codex window starts on this account. "
+        "Restart its app or IDE too."
     ),
     RESTARTED: (
         "Switched the Codex account. Codex's background service started again, and it now "
@@ -32,7 +32,7 @@ _HEADS = {
     ),
     UNVERIFIED: (
         "Switched the saved Codex login, but jacked could not confirm which login Codex runs. "
-        "Open Codex and check /status. If it shows the old account, " + _STOP_BY_HAND + "."
+        "Open Codex and check /status. If Codex still acts on the old login, " + _STOP_BY_HAND + "."
     ),
     FAILED: (
         "Switched the saved Codex login, but Codex's background service did not stop, so Codex "
@@ -66,7 +66,7 @@ def switch_message(
     True
     >>> "`jacked codex use 7 --restart`" in switch_message(db, 7, None, "needs_restart")
     True
-    >>> switch_message(db, 7, None, "stopped").startswith("Switched the Codex account and stopped")
+    >>> switch_message(db, 7, None, "stopped").startswith("Stopped Codex's background service.")
     True
     >>> "Restart Codex" in switch_message(db, 7, a, "stopped")
     False
