@@ -36,7 +36,13 @@ def use_from_cli(
             import click
 
             def confirm(question: str) -> bool:
-                return click.confirm(question, default=True)
+                try:
+                    return click.confirm(question, default=True)
+                except click.Abort:
+                    # Ctrl-C, or nothing to read: on Windows NUL counts as a
+                    # terminal. The switch is done, so say what is left to do.
+                    click.echo()
+                    return False
 
         if confirm is not None and confirm(RESTART_QUESTION):
             row = db.get_account(account_id) or {}

@@ -9,6 +9,7 @@ so every other ``daemon`` verb fails here.
 
 import json
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -276,7 +277,6 @@ def test_the_use_route_reports_the_daemon_and_stops_it_only_from_this_computer(
     db, base, monkeypatch
 ):
     import asyncio
-    from types import SimpleNamespace
 
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -346,6 +346,25 @@ def test_codex_use_stops_the_daemon_only_with_a_yes(
 
     assert (done, len(asked)) == (stops, questions)
     assert phrase in message
+
+
+def test_a_question_that_nobody_answers_still_reports_the_switch(db, monkeypatch):
+    """Seen on Windows: a script's empty stdin (NUL) counts as a terminal, the
+    question aborted, and the command exited 1 with no word on the finished switch."""
+    import click
+
+    target = db.create_account("a@x.com", "t", 9999999999, provider="codex")["id"]
+    result = sw.CodexSwapResult(True, target, None, True, False)
+    monkeypatch.setattr(use_cli, "swap_and_sync", lambda db, id, restart: (result, NEEDS_RESTART))
+    terminal = SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(use_cli, "sys", terminal)
+
+    def no_answer(*_args, **_kwargs):
+        raise click.Abort()
+
+    monkeypatch.setattr(click, "confirm", no_answer)
+
+    assert f"`jacked codex use {target} --restart`" in use_cli.use_from_cli(db, target, None)
 
 
 @pytest.mark.parametrize(
