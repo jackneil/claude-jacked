@@ -770,6 +770,26 @@ def _no_real_claude_binary(request, monkeypatch):
             monkeypatch.setattr(module, "find_bin", resolver)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_codex_daemon(monkeypatch):
+    """No test may read or restart the developer's real Codex daemon.
+
+    A Codex switch (the dashboard's Use Account, ``jacked codex use``) asks
+    Codex's background service which account it holds, and can restart it.
+    On a developer machine ``find_bin("codex")`` finds the real CLI, so every
+    such test would start it. The daemon code runs only the Codex that a
+    test hands it (``codex_bin``); with none it sees no Codex installed.
+    """
+    import jacked.codex.daemon as daemon
+
+    real = daemon._codex_command
+
+    def only_a_given_codex(base, env, codex_bin):
+        return real(base, env, codex_bin) if codex_bin else (None, {})
+
+    monkeypatch.setattr(daemon, "_codex_command", only_a_given_codex)
+
+
 _CLAUDE_NAMES = frozenset({"claude", "claude.exe", "claude.cmd"})
 # Taken before any test runs: a test can replace shutil.which with a fake that
 # answers "/usr/bin/claude" for every name, and the tripwire must not read

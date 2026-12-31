@@ -275,22 +275,27 @@ def no_browser_reauth(account: dict) -> JSONResponse:
     return _error("NOT_OAUTH", "jacked cannot re-authenticate this account in a browser.")
 
 
-async def switch(db, account: dict, app=None) -> JSONResponse:
+async def switch(db, account: dict, app=None, restart_codex: bool = False) -> JSONResponse:
     """Make a Codex or Grok ``account`` the live login of its CLI.
 
     The swap is SYNC and its file lock sleeps up to seconds. The Codex lock is
     shared with the async usage poll, so a swap on the event loop would
     freeze every coroutine (the lock-holding poll too) and deadlock. Both run
     in a worker thread, as the Claude swap path does (usage_monitor).
+
+    Codex keeps its login in a background service. ``codex_daemon`` in the
+    answer says what that service is after the swap, and ``restart_codex``
+    restarts it: the person chose that, because it stops running Codex work.
     """
     account_id = account["id"]
     provider = provider_of(account)
     if provider == CODEX:
-        from jacked.codex.switch_message import switch_message
-        from jacked.codex.switching import CodexSwapError, swap_codex_account
+        from jacked.codex.daemon import swap_and_sync
+        from jacked.codex.switch_message import daemon_is_stale, switch_message
+        from jacked.codex.switching import CodexSwapError
 
         try:
-            result = await asyncio.to_thread(swap_codex_account, db, account_id)
+            result, daemon = await asyncio.to_thread(swap_and_sync, db, account_id, restart_codex)
         except CodexSwapError as exc:
             return _error("CODEX_SWAP_FAILED", exc.public_message)
         if result.signed_out_id is not None:
@@ -306,7 +311,11 @@ async def switch(db, account: dict, app=None) -> JSONResponse:
                 "account_id": account_id,
                 "restart_required": result.restart_required,
                 "signed_out_account_id": result.signed_out_id,
-                "message": await asyncio.to_thread(switch_message, db, account_id, result.signed_out_id),
+                "codex_daemon": daemon,
+                "codex_daemon_stale": daemon_is_stale(daemon),
+                "message": await asyncio.to_thread(
+                    switch_message, db, account_id, result.signed_out_id, daemon
+                ),
             },
         )
     if provider == GROK:

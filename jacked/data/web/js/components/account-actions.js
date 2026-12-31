@@ -170,7 +170,7 @@ function showCredentialActivationResult(result, email) {
     if (result && result.code === 'CC_REAUTH_REQUIRED') {
         showToast(CC_REAUTH_REQUIRED_NOTICE, 'warning', 10000);
     } else if (result && result.restart_required) {
-        showToast(result.message || 'Restart Codex to use the new account.', result.signed_out_account_id ? 'warning' : 'info', 10000);
+        showToast(result.message || 'Restart Codex to use the new account.', (result.signed_out_account_id || result.codex_daemon_stale) ? 'warning' : 'info', result.codex_daemon_stale ? 20000 : 10000);
     } else if (result && result.provider && result.provider !== 'claude' && result.success) {
         showToast(result.message || 'Switched accounts.', 'success', 7000);
     } else if (result.status === 'committed') {
@@ -296,7 +296,7 @@ async function activateAccountFromDashboard(id, email, sourceButton) {
             await refreshAndRender();
             refreshed = true;
             const current = window.jackedState.accounts.find(a => a.id === Number(id));
-            if (current?.is_active_account) showCredentialActivationResult(switched, email);
+            if (current?.is_active_account) showCredentialActivationResult(typeof offerCodexDaemonRestart === 'function' ? await offerCodexDaemonRestart(switched, id) : switched, email);
             else showToast('Could not confirm the new login. Refresh Accounts before switching again.', 'warning', 10000);
         }
     } catch (e) {

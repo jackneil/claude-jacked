@@ -375,6 +375,45 @@ activateAccountFromDashboard('5', 'x@y', btn).then(() => out(report()));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_a_codex_switch_offers_the_daemon_restart_and_restarts_only_on_a_yes(tmp_path, confirmed):
+    """#516: Codex's background service keeps the old login after a switch.
+    The restart stops running Codex work, so the page asks first."""
+    result = _run_switch(tmp_path, """
+// codex-daemon.js loads as a page script: its helpers are page globals.
+global.mintSwitchIds = mintSwitchIds;
+require('vm').runInThisContext(fs.readFileSync(%s, 'utf8'));
+window.jackedState.accounts = [{id: 5, provider: 'codex', is_active_account: true}];
+let _asked = 0, _shown = null;
+global.Swal = { fire: async () => { _asked++; return { isConfirmed: %s }; } };
+showCredentialActivationResult = (shown) => { _shown = shown; };
+global.api.post = async (url, body, opts) => {
+    _posts.push({url, opts});
+    const daemon = url.endsWith('?restart_codex=1') ? 'restarted' : 'needs_restart';
+    return {success: true, provider: 'codex', restart_required: true, codex_daemon: daemon};
+};
+activateAccountFromDashboard('5', 'x@y', btn).then(() => out({
+    ...report(), asked: _asked, shown: _shown, timeouts: _posts.map(p => p.opts.timeout),
+}));
+""" % (json.dumps(str(WEB_JS / "components" / "codex-daemon.js")), json.dumps(confirmed)))
+
+    urls = [post["url"] for post in result["posts"]]
+    assert result["asked"] == 1
+    assert not result["inFlight"] and not result["disabled"]
+    if not confirmed:
+        assert urls == ["/api/auth/accounts/5/use"]
+        assert result["shown"]["codex_daemon"] == "needs_restart"
+        return
+    assert urls == ["/api/auth/accounts/5/use", "/api/auth/accounts/5/use?restart_codex=1"]
+    assert result["shown"]["codex_daemon"] == "restarted"
+    # The restart is its own request: new ids, and a wait long enough for a
+    # busy daemon (Codex gives it a minute before it stops it by force).
+    first, second = (post["headers"]["X-Jacked-Action-Id"] for post in result["posts"])
+    assert UUID_V4_RE.match(second) and first != second
+    assert result["timeouts"][1] >= 120000
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_switch_over_plain_http_restores_the_button_on_the_success_path(
     tmp_path,
 ) -> None:

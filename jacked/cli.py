@@ -8701,20 +8701,20 @@ def codex_list_cmd():
 
 @codex_group.command(name="use")
 @click.argument("account_id", type=int)
-def codex_use_cmd(account_id):
+@click.option("--restart/--no-restart", default=None, help="Restart Codex's background service, which keeps the old login. Stops running Codex work. Asks when not given.")
+def codex_use_cmd(account_id, restart):
     """Make ACCOUNT_ID the active Codex account (swaps ~/.codex/auth.json).
 
-    Restart Codex afterwards. To switch, do not sign out of Codex or run
-    `codex login`: both kill the saved login.
+    To switch, do not sign out of Codex or run `codex login`: both kill the saved login.
 
-    >>> # CLI command: jacked codex use <id>
+    >>> # CLI command: jacked codex use <id> [--restart | --no-restart]
     """
-    from jacked.codex.switch_message import switch_message
-    from jacked.codex.switching import CodexSwapError, swap_codex_account
+    from jacked.codex.switching import CodexSwapError
+    from jacked.codex.use_cli import use_from_cli
 
     db = _codex_db()
     try:
-        message = switch_message(db, account_id, swap_codex_account(db, account_id).signed_out_id)
+        message = use_from_cli(db, account_id, restart)
     except CodexSwapError as exc:
         raise click.ClickException(str(exc))
     finally:

@@ -1,0 +1,44 @@
+// Codex keeps its login in a background service. After a switch that service
+// still answers as the old account until it restarts, and closing the Codex
+// windows does not stop it (#516). The server says so with
+// codex_daemon: 'needs_restart'. A restart stops running Codex work, so the
+// person chooses it here; the second request does the restart and reads the
+// service again.
+const CODEX_DAEMON_RESTART_TIMEOUT_MS = 180000;
+
+async function offerCodexDaemonRestart(result, id) {
+    if (!result || result.codex_daemon !== 'needs_restart') return result;
+    const choice = await Swal.fire({
+        title: 'Restart Codex in the background?',
+        html: 'The saved login is switched, but Codex still runs as the old account. '
+            + 'Its background service keeps a login until it restarts.<br><br>'
+            + 'A restart stops Codex work that is running now. Open your Codex windows again afterwards.',
+        icon: 'warning',
+        showCancelButton: true,
+        confirmButtonText: 'Restart Codex',
+        cancelButtonText: 'Not now',
+    });
+    if (!choice.isConfirmed) return result;
+    showToast('Restarting Codex in the background. A busy Codex can take a minute.', 'info', 8000);
+    const { actionId, operationId, pageSessionId } = mintSwitchIds();
+    try {
+        return await api.post(`/api/auth/accounts/${encodeURIComponent(id)}/use?restart_codex=1`, undefined, {
+            headers: {
+                'X-Jacked-Action-Id': actionId,
+                'X-Jacked-Operation-Id': operationId,
+                'X-Jacked-Page-Session': pageSessionId,
+            },
+            timeout: CODEX_DAEMON_RESTART_TIMEOUT_MS,
+        });
+    } catch (e) {
+        const why = (e && e.message) ? e.message : String(e);
+        return {
+            ...result,
+            codex_daemon: 'unverified',
+            codex_daemon_stale: true,
+            message: `The restart did not finish (${why}). Codex may still run as the old account. `
+                + 'Open Codex and check /status. If it shows the old account, close every Codex window, '
+                + 'then run `codex app-server daemon restart`.',
+        };
+    }
+}
