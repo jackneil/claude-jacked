@@ -10,8 +10,8 @@ async function offerCodexDaemonRestart(result, id) {
     if (!result || result.codex_daemon !== 'needs_restart') return result;
     const choice = await Swal.fire({
         title: 'Restart Codex in the background?',
-        html: 'The saved login is switched, but Codex still runs as the old account. '
-            + 'Its background service keeps a login until it restarts.<br><br>'
+        html: 'The saved Codex login changed, but Codex still runs with the login it started with. '
+            + 'Its background service keeps that login until it restarts.<br><br>'
             + 'A restart stops Codex work that is running now. Open your Codex windows again afterwards.',
         icon: 'warning',
         showCancelButton: true,
