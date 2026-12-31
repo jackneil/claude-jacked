@@ -1,9 +1,10 @@
 """Codex's background service after an account switch (#516).
 
 The stand-in Codex below does what the real daemon does: it keeps the login
-that it read when it started. A swapped ``auth.json`` changes nothing in it
-until ``app-server daemon restart`` (or ``start``) runs. Its ``app-server
-proxy`` speaks the WebSocket that the real control socket speaks.
+that it read when it started. A swapped ``auth.json`` changes nothing in it.
+``app-server daemon stop`` ends it, and its ``app-server proxy`` speaks the
+WebSocket that the real control socket speaks. jacked never starts a daemon,
+so every other ``daemon`` verb fails here.
 """
 
 import json
@@ -57,14 +58,12 @@ state.setdefault("calls", []).append(" ".join(args))
 save(state)
 
 if args[:2] == ["app-server", "daemon"]:
-    verb = args[2]
-    if state.get(verb + "_fails"):
-        # The real restart of a busy daemon: stopped by force, exit 1, nothing runs.
-        state["running"] = False
-        save(state)
-        sys.exit(1)
-    state["running"] = True
-    state["held"] = file_email()
+    if args[2] != "stop" or state.get("stop_fails"):
+        sys.exit(1)  # a stop that fails leaves the daemon as it was
+    state["running"] = False
+    pid_file = os.path.join(home, "app-server-daemon", "daemon.pid")
+    if os.path.exists(pid_file):
+        os.remove(pid_file)
     save(state)
     sys.exit(0)
 
@@ -142,7 +141,13 @@ def fake(tmp_path):
 
 
 def _daemon(base, **state):
+    """A stand-in daemon. One that runs has a pid file that names this test process."""
     (base / "fake-daemon.json").write_text(json.dumps(state), encoding="utf-8")
+    if state.get("running"):
+        (base / "app-server-daemon").mkdir(exist_ok=True)
+        (base / "app-server-daemon" / "daemon.pid").write_text(
+            json.dumps({"pid": os.getpid(), "processStartTime": "t1"}), encoding="utf-8"
+        )
 
 
 def _state(base):
@@ -159,8 +164,9 @@ def _two_accounts(db, base):
     return a["id"], b["id"]
 
 
-def test_a_swapped_login_reaches_a_running_daemon_only_when_it_restarts(db, base, fake):
-    a, _b = _two_accounts(db, base)
+def test_a_swapped_login_reaches_a_running_daemon_only_when_it_stops(db, base, fake, monkeypatch):
+    monkeypatch.setattr(daemon, "_GONE_WAIT", 0.0)  # the pid file names this test, which stays alive
+    a, b = _two_accounts(db, base)
     _daemon(base, running=True, held="b@x.com")
 
     result, state = daemon.swap_and_sync(db, a, base=base, codex_bin=fake)
@@ -171,19 +177,26 @@ def test_a_swapped_login_reaches_a_running_daemon_only_when_it_restarts(db, base
     assert not any("daemon" in call for call in _state(base)["calls"])  # never unasked
 
     # Codex renews the login before the person answers. A second swap would
-    # refuse it (snapshot_older): the restart step must not write the login.
+    # refuse it (snapshot_older): the answer to the question writes no login.
     renewed = _auth("acct-A", email="a@x.com", last_refresh="2026-07-01T00:00:00Z")
     renewed["tokens"]["refresh_token"] = "renewed"
     _write(base / "auth.json", renewed)
 
-    _result, state = daemon.swap_and_sync(db, a, restart=True, base=base, codex_bin=fake)
+    # A yes that names an account that is not the live one stops nothing.
+    with pytest.raises(sw.CodexSwapError) as refused:
+        daemon.swap_and_sync(db, b, restart=True, restart_only=True, base=base, codex_bin=fake)
+    assert refused.value.reason == "restart_target_not_live"
 
-    assert state == RESTARTED
-    assert _state(base)["held"] == "a@x.com"
+    _result, state = daemon.swap_and_sync(db, a, restart=True, restart_only=True, base=base, codex_bin=fake)
+    # A second yes, from another tab: nothing runs any more, so nothing is stopped.
+    _result, again = daemon.swap_and_sync(db, a, restart=True, restart_only=True, base=base, codex_bin=fake)
+
+    assert (state, again) == (STOPPED, ABSENT)
+    assert [call for call in _state(base)["calls"] if "daemon" in call] == ["app-server daemon stop"]
     assert json.loads((base / "auth.json").read_text())["tokens"]["refresh_token"] == "renewed"
 
 
-def test_with_no_daemon_nothing_is_restarted_or_started(base, fake):
+def test_with_no_daemon_nothing_is_stopped(base, fake):
     _write(base / "auth.json", _auth("acct-A", email="a@x.com"))
     _daemon(base, running=False)
 
@@ -191,19 +204,21 @@ def test_with_no_daemon_nothing_is_restarted_or_started(base, fake):
     assert _state(base)["calls"] == ["app-server proxy"]
 
 
-@pytest.mark.parametrize("start_fails, expected", [(False, RESTARTED), (True, STOPPED)])
-def test_a_restart_that_exits_1_with_nothing_running_is_followed_by_start(
-    base, fake, start_fails, expected
+def test_a_stop_that_fails_is_failed_even_when_the_daemon_answers_with_the_target_email(
+    db, base, fake, monkeypatch
 ):
-    """The live restart of 2026-12-31: a busy daemon was stopped by force, the
-    command exited 1, and no daemon ran until ``daemon start``."""
+    """A new sign-in of the live account: the same email before and after. The
+    email cannot say that the stop worked. The process that still runs can."""
+    monkeypatch.setattr(daemon, "_GONE_WAIT", 0.0)
     _write(base / "auth.json", _auth("acct-A", email="a@x.com"))
-    _daemon(base, running=True, held="b@x.com", restart_fails=True, start_fails=start_fails)
+    _daemon(base, running=True, held="a@x.com", stop_fails=True)
 
-    state = daemon.sync_daemon("a@x.com", restart=True, changed=False, base=base, codex_bin=fake)
+    asked = daemon.sync_daemon("a@x.com", restart=False, changed=True, db=db, base=base, codex_bin=fake)
+    # "Not now", then Use on the same account: the file does not change this time.
+    later = daemon.sync_daemon("a@x.com", restart=False, changed=False, db=db, base=base, codex_bin=fake)
+    stopped = daemon.sync_daemon("a@x.com", restart=True, changed=False, db=db, base=base, codex_bin=fake)
 
-    assert state == expected
-    assert _state(base)["calls"][1:3] == ["app-server daemon restart", "app-server daemon start"]
+    assert (asked, later, stopped) == (NEEDS_RESTART, NEEDS_RESTART, FAILED)
 
 
 def test_a_daemon_that_never_answers_reads_as_running_with_no_account(base, fake):
@@ -217,84 +232,109 @@ def test_a_proxy_that_reaches_nothing_is_not_no_daemon_while_the_pid_file_names_
 ):
     """The proxy is an experimental interface. If it stops reaching a daemon
     that runs, "no daemon" would bring back the false "Restart Codex" line."""
-    _daemon(base, running=False)
-    (base / "app-server-daemon").mkdir()
-    (base / "app-server-daemon" / "daemon.pid").write_text(json.dumps({"pid": os.getpid()}))
+    _daemon(base, running=True)
+    _daemon(base, running=False)  # the pid file of the first call stays
 
     assert daemon.read_daemon_login(base, codex_bin=fake) == DaemonLogin(True, None)
 
 
+_P1, _P2 = {"pid": 1, "start": "t1"}, {"pid": 2, "start": "t2"}
+
+
 @pytest.mark.parametrize(
-    "reads, restart, changed, expected",
+    "reads, records, restart, if_stale, stops, expected",
     [
-        ([DaemonLogin(True, "A@x.com")], False, False, CURRENT),
-        # A new sign-in of the same account: the same email, another token.
-        ([DaemonLogin(True, "a@x.com")], False, True, NEEDS_RESTART),
-        ([DaemonLogin(True, "b@x.com")], False, False, NEEDS_RESTART),
-        ([DaemonLogin(True, None)], False, False, NEEDS_RESTART),
-        ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, None)], True, False, UNVERIFIED),
-        ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, "b@x.com")], True, False, FAILED),
+        ([DaemonLogin(True, "A@x.com")], [_P1], False, False, 0, CURRENT),
+        ([DaemonLogin(True, "b@x.com")], [_P1], False, False, 0, NEEDS_RESTART),
+        # The account was not read and jacked wrote nothing: it does not know.
+        ([DaemonLogin(True, None)], [_P1], False, False, 0, UNVERIFIED),
+        # The dashboard's yes arrives after the daemon caught up: Codex work is left alone.
+        ([DaemonLogin(True, "a@x.com")], [_P1], True, True, 0, CURRENT),
+        # `--restart` stops a daemon that runs, whatever jacked thinks of it.
+        ([DaemonLogin(True, "a@x.com"), DaemonLogin(False)], [_P1], True, False, 1, STOPPED),
+        # A Codex window started a new daemon at once.
+        ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, "a@x.com")], [_P1, _P2], True, False, 1, RESTARTED),
+        ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, "b@x.com")], [_P1, _P2], True, False, 1, FAILED),
+        ([DaemonLogin(True, "b@x.com"), DaemonLogin(True, None)], [_P1, _P2], True, False, 1, UNVERIFIED),
     ],
 )
-def test_the_state_follows_what_the_daemon_answers(monkeypatch, reads, restart, changed, expected):
-    answers = iter(reads)
+def test_the_state_follows_what_the_daemon_answers(
+    monkeypatch, reads, records, restart, if_stale, stops, expected
+):
+    answers, processes, stopped = iter(reads), iter(records), []
     monkeypatch.setattr(daemon, "read_daemon_login", lambda *a, **k: next(answers))
-    monkeypatch.setattr(daemon, "restart_daemon", lambda *a, **k: True)
+    monkeypatch.setattr(daemon, "daemon_record", lambda home: next(processes))
+    monkeypatch.setattr(daemon, "is_alive", lambda record: False)
+    monkeypatch.setattr(daemon, "stop_daemon", lambda *a, **k: stopped.append(1))
 
-    assert daemon.sync_daemon("a@x.com", restart=restart, changed=changed) == expected
+    state = daemon.sync_daemon("a@x.com", restart=restart, changed=False, if_stale=if_stale)
+
+    assert (state, len(stopped)) == (expected, stops)
 
 
-def test_the_use_route_reports_the_daemon_and_restarts_it_only_when_asked(
+def test_the_use_route_reports_the_daemon_and_stops_it_only_from_this_computer(
     db, base, monkeypatch
 ):
+    import asyncio
+    from types import SimpleNamespace
+
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from jacked.api import provider_accounts, remote_access
     from jacked.api.routes.auth import router
 
     monkeypatch.setenv("CODEX_HOME", str(base))
+    monkeypatch.setattr(remote_access, "request_is_local", lambda conn: conn.client.host == "127.0.0.1")
     a, _b = _two_accounts(db, base)
     asked = []
 
-    def sync(email, *, restart, changed, **_kwargs):
-        asked.append((email, restart, changed))
-        return RESTARTED if restart else NEEDS_RESTART
+    def sync(email, *, restart, changed, if_stale, **_kwargs):
+        asked.append((email, restart, changed, if_stale))
+        return STOPPED if restart else NEEDS_RESTART
 
     monkeypatch.setattr(daemon, "sync_daemon", sync)
     app = FastAPI()
     app.include_router(router, prefix="/api/auth")
     app.state.db = db
-    client = TestClient(app)
+    here = TestClient(app, client=("127.0.0.1", 50000))
+    # The owner can let another computer switch accounts, and such a request
+    # passes the route's gate. The stop is still refused for it.
+    elsewhere = SimpleNamespace(
+        query_params={"restart_codex": "1"}, client=SimpleNamespace(host="100.64.0.9")
+    )
 
-    first = client.post(f"/api/auth/accounts/{a}/use").json()
-    second = client.post(f"/api/auth/accounts/{a}/use?restart_codex=1").json()
+    first = here.post(f"/api/auth/accounts/{a}/use").json()
+    refused = asyncio.run(provider_accounts.switch(db, db.get_account(a), None, elsewhere))
+    second = here.post(f"/api/auth/accounts/{a}/use?restart_codex=1").json()
 
-    assert asked == [("a@x.com", False, True), ("a@x.com", True, False)]
+    assert asked == [("a@x.com", False, True, False), ("a@x.com", True, False, True)]
     assert (first["codex_daemon"], first["codex_daemon_stale"]) == (NEEDS_RESTART, True)
     assert f"`jacked codex use {a} --restart`" in first["message"]
-    assert (second["codex_daemon"], second["codex_daemon_stale"]) == (RESTARTED, False)
-    assert second["message"].startswith("Switched the Codex account and restarted")
+    assert (refused.status_code, json.loads(refused.body)["error"]["code"]) == (403, "CODEX_STOP_ON_HOST")
+    assert (second["codex_daemon"], second["codex_daemon_stale"]) == (STOPPED, False)
+    assert second["message"].startswith("Switched the Codex account and stopped")
 
 
 @pytest.mark.parametrize(
-    "flag, answer, restarts, questions, phrase",
+    "flag, answer, stops, questions, phrase",
     [
-        (None, True, [True], 1, "and restarted its background service"),
+        (None, True, [True], 1, "and stopped Codex's background service"),
         (None, False, [], 1, "--restart"),
         (False, None, [], 0, "--restart"),
     ],
 )
-def test_codex_use_restarts_the_daemon_only_with_a_yes(
-    db, monkeypatch, flag, answer, restarts, questions, phrase
+def test_codex_use_stops_the_daemon_only_with_a_yes(
+    db, monkeypatch, flag, answer, stops, questions, phrase
 ):
     target = db.create_account("a@x.com", "t", 9999999999, provider="codex")["id"]
     result = sw.CodexSwapResult(True, target, None, True, False)
     monkeypatch.setattr(use_cli, "swap_and_sync", lambda db, id, restart: (result, NEEDS_RESTART))
     done, asked = [], []
 
-    def sync(email, *, restart, changed):
+    def sync(email, *, restart, changed, db):
         done.append(restart)
-        return RESTARTED
+        return STOPPED
 
     def confirm(question):
         asked.append(question)
@@ -304,7 +344,7 @@ def test_codex_use_restarts_the_daemon_only_with_a_yes(
 
     message = use_cli.use_from_cli(db, target, flag, confirm)
 
-    assert (done, len(asked)) == (restarts, questions)
+    assert (done, len(asked)) == (stops, questions)
     assert phrase in message
 
 

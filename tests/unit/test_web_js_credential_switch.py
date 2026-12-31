@@ -375,41 +375,47 @@ activateAccountFromDashboard('5', 'x@y', btn).then(() => out(report()));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-@pytest.mark.parametrize("confirmed", [True, False])
-def test_a_codex_switch_offers_the_daemon_restart_and_restarts_only_on_a_yes(tmp_path, confirmed):
+@pytest.mark.parametrize("answer", ["yes", "no", "remote"])
+def test_a_codex_switch_offers_to_stop_the_daemon_and_stops_it_only_on_a_yes(tmp_path, answer):
     """#516: Codex's background service keeps the old login after a switch.
-    The restart stops running Codex work, so the page asks first."""
+    The stop ends running Codex work, so the page asks first. A page on
+    another computer does not ask: the server stops Codex only for its own."""
     result = _run_switch(tmp_path, """
 // codex-daemon.js loads as a page script: its helpers are page globals.
 global.mintSwitchIds = mintSwitchIds;
 require('vm').runInThisContext(fs.readFileSync(%s, 'utf8'));
 window.jackedState.accounts = [{id: 5, provider: 'codex', is_active_account: true}];
 let _asked = 0, _shown = null;
+global.isRemoteDashboard = () => %s;
 global.Swal = { fire: async () => { _asked++; return { isConfirmed: %s }; } };
 showCredentialActivationResult = (shown) => { _shown = shown; };
 global.api.post = async (url, body, opts) => {
     _posts.push({url, opts});
-    if (url.endsWith('?restart_codex=1')) return {success: true, provider: 'codex', codex_daemon: 'restarted', message: 'Restarted.'};
+    if (url.endsWith('?restart_codex=1')) return {success: true, provider: 'codex', codex_daemon: 'stopped', message: 'Stopped.'};
     return {success: true, provider: 'codex', codex_daemon: 'needs_restart', signed_out_account_id: 9};
 };
 activateAccountFromDashboard('5', 'x@y', btn).then(() => out({
     ...report(), asked: _asked, shown: _shown, timeouts: _posts.map(p => p.opts.timeout),
 }));
-""" % (json.dumps(str(WEB_JS / "components" / "codex-daemon.js")), json.dumps(confirmed)))
+""" % (
+        json.dumps(str(WEB_JS / "components" / "codex-daemon.js")),
+        json.dumps(answer == "remote"),
+        json.dumps(answer == "yes"),
+    ))
 
     urls = [post["url"] for post in result["posts"]]
-    assert result["asked"] == 1
+    assert result["asked"] == (0 if answer == "remote" else 1)
     assert not result["inFlight"] and not result["disabled"]
-    if not confirmed:
+    if answer != "yes":
         assert urls == ["/api/auth/accounts/5/use"]
         assert result["shown"]["codex_daemon"] == "needs_restart"
         return
     assert urls == ["/api/auth/accounts/5/use", "/api/auth/accounts/5/use?restart_codex=1"]
-    assert result["shown"]["codex_daemon"] == "restarted"
+    assert result["shown"]["codex_daemon"] == "stopped"
     # Only the first answer knew that Codex had signed out of an account.
     assert result["shown"]["signed_out_account_id"] == 9
-    assert result["shown"]["message"].startswith("Restarted. Codex had signed out of an account")
-    # The restart is its own request: new ids, and a wait long enough for a
+    assert result["shown"]["message"].startswith("Stopped. Codex had signed out of an account")
+    # The stop is its own request: new ids, and a wait long enough for a
     # busy daemon (Codex gives it a minute before it stops it by force).
     first, second = (post["headers"]["X-Jacked-Action-Id"] for post in result["posts"])
     assert UUID_V4_RE.match(second) and first != second

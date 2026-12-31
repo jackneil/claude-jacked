@@ -401,7 +401,7 @@ function renderAccounts(accounts) {
             <div id="session-tip-banner" class="bg-slate-700/50 border border-slate-600 rounded-lg px-4 py-3 mb-4 text-sm text-slate-300">
                 <div class="flex items-start justify-between">
                     <div>
-                        <strong>Use Account</strong> changes the login for one provider. Codex keeps its login in a background service: jacked offers to restart it after a switch, then open your Codex windows again. To switch, do not sign out of Codex or run <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">codex login</code>: both kill the saved login.
+                        <strong>Use Account</strong> changes the login for one provider. Codex keeps its login in a background service: jacked offers to stop it after a switch, and the next Codex window starts on the new account. To switch, do not sign out of Codex or run <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">codex login</code>: both kill the saved login.
                         The numbered badge shows priority. The green badge marks the active login.
                         For a separate Claude session, run <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude &lt;id&gt;</code> or <code class="bg-slate-800 px-1.5 py-0.5 rounded text-teal-400 text-xs">jacked claude 2 --resume</code>.
                     </div>

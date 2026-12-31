@@ -8701,7 +8701,7 @@ def codex_list_cmd():
 
 @codex_group.command(name="use")
 @click.argument("account_id", type=int)
-@click.option("--restart/--no-restart", default=None, help="Restart Codex's background service, which keeps the old login. Stops running Codex work. Asks when not given.")
+@click.option("--restart/--no-restart", default=None, help="Stop Codex's background service, which keeps the old login. The next Codex window starts it on this account. Ends running Codex work. Asks when not given.")
 def codex_use_cmd(account_id, restart):
     """Make ACCOUNT_ID the active Codex account (swaps ~/.codex/auth.json).
 

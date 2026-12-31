@@ -303,7 +303,7 @@ def finish_login(
         email = account.get("email") or ""
         if target_id is None and email:
             _cleanup_pending_profile(email)
-        daemon = _daemon_after(stored, email, home)
+        daemon = _daemon_after(db, stored, email, home)
         payload.update(
             ok=True,
             account_id=account.get("id"),
@@ -320,7 +320,7 @@ def finish_login(
         discard_login_dir(home, name)
 
 
-def _daemon_after(stored: dict, email: str, home: Optional[Path]) -> Optional[str]:
+def _daemon_after(db, stored: dict, email: str, home: Optional[Path]) -> Optional[str]:
     """What Codex's background service is after a sign-in that became the live login.
 
     jacked wrote the live auth.json itself, so a daemon that runs still holds
@@ -331,7 +331,7 @@ def _daemon_after(stored: dict, email: str, home: Optional[Path]) -> Optional[st
     from .daemon import UNVERIFIED, sync_daemon
 
     try:
-        return sync_daemon(email, restart=False, changed=True, base=home)
+        return sync_daemon(email, restart=False, changed=True, db=db, base=home)
     except Exception as exc:  # noqa: BLE001 - the sign-in is stored: report, do not fail
         logger.warning("Codex daemon check failed after a sign-in: %s", type(exc).__name__)
         return UNVERIFIED
@@ -343,9 +343,9 @@ def _stored_message(
     if stored["live"] and daemon_is_stale(daemon):
         return (
             f"Signed in to Codex as {email}. It is the active Codex account. A Codex that "
-            "runs now keeps the login it started with until its background service restarts. "
-            f"To restart it, run `jacked codex use {account_id} --restart`. "
-            "A restart stops Codex work that is running."
+            "runs now keeps the login it started with until its background service stops. "
+            f"To stop it, run `jacked codex use {account_id} --restart` on the computer that "
+            "runs Codex. That ends Codex work that is running."
         )
     if stored["live"]:
         return f"Signed in to Codex as {email}. It is the active Codex account."

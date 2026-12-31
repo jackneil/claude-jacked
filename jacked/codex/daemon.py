@@ -6,11 +6,16 @@ login in memory. A swap of the file changes nothing in Codex until the
 daemon restarts, and closing every window does not stop it.
 
 This module asks the daemon which account it answers as (``codex app-server
-proxy``: a WebSocket on the daemon's control socket) and restarts it
-(``codex app-server daemon restart``). Both are best effort. The proxy is an
-experimental interface, so a read that fails gives "unverified": it never
-fails the switch. A restart stops the Codex work that is running, so each
-caller asks the person first.
+proxy``: a WebSocket on the daemon's control socket) and stops it (``codex
+app-server daemon stop``). Both are best effort. The proxy is an experimental
+interface, so a read that fails gives "unverified": it never fails the
+switch. A stop ends the Codex work that is running, so each caller asks the
+person first.
+
+jacked stops the daemon and never starts one. A daemon gets the environment
+of the process that starts it, and Codex runs the person's commands in it;
+the jacked service has no user PATH. The next Codex window starts the daemon
+again, with the login that is on disk then.
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ import os
 import struct
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Optional
@@ -30,26 +36,29 @@ from jacked.findbin import build_cli_env, cli_exec_argv, find_bin
 from jacked.winproc import NO_WINDOW
 
 from .credentials import codex_home
+from .daemon_record import daemon_record, is_alive, is_marked_stale, mark_stale
 
 logger = logging.getLogger(__name__)
 
 # What the daemon is, after a switch. The API sends the word; switch_message
 # turns it into the sentence.
 ABSENT = "absent"                # no daemon runs: the next Codex window reads the file
-CURRENT = "current"              # it answers as the target, and the file did not change
+CURRENT = "current"              # it answers as the target, and jacked did not replace its login
 NEEDS_RESTART = "needs_restart"  # it still holds the login it started with
-RESTARTED = "restarted"          # restarted, and it answers as the target
 STOPPED = "stopped"              # stopped: the next Codex window starts a new one
+RESTARTED = "restarted"          # after the stop a new one came up, and it answers as the target
 UNVERIFIED = "unverified"        # the account that it answers as could not be read
-FAILED = "failed"                # after the restart it still answers as another account
+FAILED = "failed"                # the stop did not end it, or a new one answers as another account
 
-# A read takes about half a second. The restart is Codex's own: it waits up
-# to a minute for a busy daemon, stops it by force, and can then exit 1 with
-# no daemon running. `daemon start` covers that case.
+# A read takes about half a second and an idle stop about as long. Codex can
+# wait a minute for a busy daemon before it stops it by force. After the
+# command the old process gets a moment to go.
 _PROBE_TIMEOUT = 8.0
-_RESTART_TIMEOUT = 100.0
-_START_TIMEOUT = 30.0
+_STOP_TIMEOUT = 100.0
+_GONE_WAIT = 15.0
 _MAX_FRAME = 4 * 1024 * 1024
+# One stop at a time in this process: a second click waits, then reads again.
+_STOP_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -219,11 +228,13 @@ def read_daemon_login(
     except (OSError, ValueError):
         return DaemonLogin(False)
     answer: list[DaemonLogin] = []
+    broke: list[str] = []
 
     def talk() -> None:
         try:
             answer.append(_ask(proc))
-        except (_Closed, OSError, ValueError):
+        except (_Closed, OSError, ValueError) as exc:
+            broke.append(type(exc).__name__)
             answer.append(DaemonLogin(True))
 
     # A worker with a deadline: a daemon that accepts and never answers must
@@ -236,27 +247,16 @@ def read_daemon_login(
     # Decided at the deadline: the hang-up in _stop_proxy lets a late worker
     # read "nothing answered", and that is not "no daemon".
     login = answer[0] if finished and answer else DaemonLogin(True)
-    if not login.running and _pid_file_names_a_live_process(Path(run_env["CODEX_HOME"])):
+    # Values-free: an error name or fixed words. A read that works logs nothing.
+    if not (finished and answer) or broke:
+        logger.info("Codex daemon read: %s", broke[0] if broke else "no answer before the deadline")
+    # The proxy is an experimental interface. If it stops reaching a daemon
+    # that runs, the read is "account not read", never "no daemon": that
+    # would bring back "Restart Codex" for a Codex no window restart changes.
+    if not login.running and is_alive(daemon_record(Path(run_env["CODEX_HOME"]))):
+        logger.info("Codex daemon read: nothing on the socket, but the pid file names a live process")
         return DaemonLogin(True)
     return login
-
-
-def _pid_file_names_a_live_process(home: Path) -> bool:
-    """True when the daemon's pid file names a process that runs.
-
-    The proxy is an experimental interface. If it stops reaching a daemon
-    that runs, the read must be "account not read", never "no daemon": that
-    answer would bring back "Restart Codex" for a Codex that no window
-    restart changes.
-    """
-    try:
-        record = json.loads((home / "app-server-daemon" / "daemon.pid").read_text(encoding="utf-8"))
-        pid = record.get("pid")
-    except (OSError, ValueError, AttributeError):
-        return False
-    from jacked.service.process import is_process_alive
-
-    return is_process_alive(pid)
 
 
 def _stop_proxy(proc: subprocess.Popen, finished: bool) -> None:
@@ -280,44 +280,72 @@ def _stop_proxy(proc: subprocess.Popen, finished: bool) -> None:
             pass
 
 
-def _run_daemon_command(codex: str, run_env: dict, verb: str, timeout: float) -> Optional[int]:
-    """The exit code of ``codex app-server daemon <verb>``, or None."""
-    try:
-        done = subprocess.run(
-            cli_exec_argv(codex, "app-server", "daemon", verb),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=run_env,
-            timeout=timeout,
-            creationflags=NO_WINDOW,
-        )
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
-    return done.returncode
-
-
-def restart_daemon(
+def stop_daemon(
     base: Optional[Path] = None,
     env: Optional[Mapping[str, str]] = None,
     codex_bin: Optional[str] = None,
-) -> bool:
-    """Restart the daemon of ``base``. True when Codex reported a running daemon.
+) -> None:
+    """Ask Codex to stop the daemon of ``base``.
 
-    A busy daemon makes ``restart`` wait, stop it by force and exit 1 with no
-    daemon running, so a failed restart is followed by ``start``. The caller
-    reads the daemon afterwards: that read is the result, not this answer.
+    The caller reads the daemon afterwards: that read is the result, not the
+    exit code of this command.
     """
     codex, run_env = _codex_command(base, env, codex_bin)
-    if not codex:
-        return False
-    restarted = _run_daemon_command(codex, run_env, "restart", _RESTART_TIMEOUT)
-    started = None
-    if restarted != 0:
-        started = _run_daemon_command(codex, run_env, "start", _START_TIMEOUT)
-    # Values-free: two exit codes.
-    logger.info("Codex daemon restart: restart=%s start=%s", restarted, started)
-    return restarted == 0 or started == 0
+    outcome: object = "no codex program"
+    if codex:
+        try:
+            outcome = subprocess.run(
+                cli_exec_argv(codex, "app-server", "daemon", "stop"),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=run_env,
+                timeout=_STOP_TIMEOUT,
+                creationflags=NO_WINDOW,
+            ).returncode
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            outcome = type(exc).__name__
+    # Values-free: an exit code, an error name or fixed words.
+    logger.info("Codex daemon stop: %s", outcome)
+
+
+def _state_now(target_email, changed: bool, db, home: Path, env, codex_bin):
+    """``(state, process)`` of the daemon of ``home``, with no stop.
+
+    A daemon that ran while jacked replaced the login needs a restart,
+    whatever email it answers with: a new sign-in of the same account, or the
+    same person in another workspace, changes the login and not the email.
+    jacked remembers that process until it is gone.
+    """
+    login = read_daemon_login(home, env, codex_bin)
+    if not login.running:
+        return ABSENT, None
+    process = daemon_record(home)
+    if changed:
+        mark_stale(db, home, process)
+    if changed or is_marked_stale(db, home, process):
+        return NEEDS_RESTART, process
+    if login.email is None:
+        return UNVERIFIED, process
+    return (CURRENT if _same_email(login.email, target_email) else NEEDS_RESTART), process
+
+
+def _state_after_stop(target_email, before: Optional[dict], home: Path, env, codex_bin) -> str:
+    """What the daemon is after ``stop_daemon``. ``before`` is the process that ran."""
+    deadline = time.monotonic() + _GONE_WAIT
+    # Codex answers "shutdown requested" before the process is gone, and a
+    # read in that moment can still reach the old one.
+    while is_alive(before) and time.monotonic() < deadline:
+        time.sleep(0.25)
+    after = read_daemon_login(home, env, codex_bin)
+    if not after.running:
+        return STOPPED
+    now = daemon_record(home)
+    if before and now == before:
+        return FAILED  # the same process still runs
+    if not before or not now or after.email is None:
+        return UNVERIFIED
+    return RESTARTED if _same_email(after.email, target_email) else FAILED
 
 
 def sync_daemon(
@@ -325,31 +353,33 @@ def sync_daemon(
     *,
     restart: bool,
     changed: bool,
+    db=None,
+    if_stale: bool = False,
     base: Optional[Path] = None,
     env: Optional[Mapping[str, str]] = None,
     codex_bin: Optional[str] = None,
 ) -> str:
-    """Say what the daemon is after a switch, and restart it when asked.
+    """Say what the daemon is after a switch, and stop it when asked.
 
-    ``changed`` says that the switch wrote a different ``auth.json``. Without
-    ``restart`` a running daemon needs one when the file changed or when it
-    answers as another account (a new sign-in of the same account changes the
-    file and not the email). With ``restart`` a running daemon is restarted
-    and read again.
+    ``changed`` says that the switch wrote a different ``auth.json``; ``db``
+    remembers the daemon process that ran then. With ``restart`` a running
+    daemon is stopped, and the state is what a new read finds. ``if_stale``
+    leaves a daemon alone that already answers as the target: a second click
+    on an old question must not end Codex work a second time.
     """
-    login = read_daemon_login(base, env, codex_bin)
-    if not login.running:
-        return ABSENT
+    home = Path(base or codex_home(env))
     if not restart:
-        fresh = not changed and _same_email(login.email, target_email)
-        return CURRENT if fresh else NEEDS_RESTART
-    restart_daemon(base, env, codex_bin)
-    after = read_daemon_login(base, env, codex_bin)
-    if not after.running:
-        return STOPPED
-    if after.email is None:
+        return _state_now(target_email, changed, db, home, env, codex_bin)[0]
+    if not _STOP_LOCK.acquire(timeout=_STOP_TIMEOUT + _GONE_WAIT + 2 * _PROBE_TIMEOUT):
         return UNVERIFIED
-    return RESTARTED if _same_email(after.email, target_email) else FAILED
+    try:
+        state, process = _state_now(target_email, changed, db, home, env, codex_bin)
+        if state == ABSENT or (if_stale and state == CURRENT):
+            return state
+        stop_daemon(home, env, codex_bin)
+        return _state_after_stop(target_email, process, home, env, codex_bin)
+    finally:
+        _STOP_LOCK.release()
 
 
 def _login_in(path: Path):
@@ -382,18 +412,31 @@ def swap_and_sync(
     base: Optional[Path] = None,
     env: Optional[Mapping[str, str]] = None,
     codex_bin: Optional[str] = None,
+    restart_only: bool = False,
 ):
     """Swap the root login to ``target_id``, then deal with the daemon.
 
     Returns ``(CodexSwapResult, daemon state)``. A refused swap raises
     ``CodexSwapError`` as before. The daemon step runs after the swap lock is
-    released (a restart can take over a minute) and never fails the swap.
+    released (a stop can take over a minute) and never fails the swap.
+
+    ``restart_only`` is the answer to jacked's question, some time after the
+    switch: it never writes the login. If another account became the live
+    one since, it refuses, and it leaves a daemon alone that is no longer
+    behind.
     """
-    from .switching import CodexSwapResult, swap_codex_account
+    from .switching import CodexSwapError, CodexSwapResult, swap_codex_account
 
     base = base or codex_home(env)
     root = base / "auth.json"
-    if restart and _already_live(db, target_id, root):
+    live = restart and _already_live(db, target_id, root)
+    if restart_only and not live:
+        raise CodexSwapError(
+            "The active Codex account changed after jacked asked to stop Codex, so nothing "
+            "was stopped. Choose Use Account again.",
+            reason="restart_target_not_live",
+        )
+    if live:
         # The second step of a switch: the login is in place and only the
         # daemon is behind. A second write could meet a login that Codex
         # renewed in between, and the swap refuses that.
@@ -405,7 +448,8 @@ def swap_and_sync(
     try:
         row = db.get_account(target_id) or {}
         state = sync_daemon(
-            row.get("email"), restart=restart, changed=changed, base=base, env=env, codex_bin=codex_bin
+            row.get("email"), restart=restart, changed=changed, db=db, if_stale=restart_only,
+            base=base, env=env, codex_bin=codex_bin,
         )
     except Exception as exc:  # the login is switched: report, do not fail
         logger.warning("Codex daemon check failed after a switch: %s", type(exc).__name__)

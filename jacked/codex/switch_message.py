@@ -4,34 +4,39 @@ from __future__ import annotations
 
 from typing import Optional
 
-from .daemon import FAILED, NEEDS_RESTART, RESTARTED, STOPPED, UNVERIFIED
+from .daemon import CURRENT, FAILED, NEEDS_RESTART, RESTARTED, STOPPED, UNVERIFIED
 
-_RESTART_BY_HAND = "close every Codex window, then run `codex app-server daemon restart`"
+_STOP_BY_HAND = "close every Codex window, then run `codex app-server daemon stop`"
 
 # The first sentences, by what Codex's background service is after the switch.
-# A state with no entry (no service runs, or it is on this account already)
-# gets the plain "Restart Codex" line.
+# With no service running the plain "Restart Codex" line is true: the next
+# Codex window reads the new login.
 _HEADS = {
-    NEEDS_RESTART: (
-        "Switched the saved Codex login, but Codex still runs as the old account: its background "
-        "service keeps a login until it restarts. To restart it, run "
-        "`jacked codex use {id} --restart`. A restart stops Codex work that is running."
+    CURRENT: (
+        "Switched the Codex account. Codex's background service already answers as this "
+        "account. If its app or IDE is open, restart that."
     ),
-    RESTARTED: (
-        "Switched the Codex account and restarted its background service. Codex now answers as "
-        "this account. Open your Codex windows again, and restart its app or IDE."
+    NEEDS_RESTART: (
+        "Switched the saved Codex login, but Codex still runs the login it started with: its "
+        "background service keeps a login until it stops. To stop it, run "
+        "`jacked codex use {id} --restart` on the computer that runs Codex. That ends Codex "
+        "work that is running."
     ),
     STOPPED: (
-        "Switched the Codex account and stopped its background service. The next Codex window "
-        "starts on this account. Restart its app or IDE."
+        "Switched the Codex account and stopped Codex's background service. The next Codex "
+        "window starts on this account. Restart its app or IDE too."
+    ),
+    RESTARTED: (
+        "Switched the Codex account. Codex's background service started again, and it now "
+        "answers as this account. Open your Codex windows again, and restart its app or IDE."
     ),
     UNVERIFIED: (
-        "Switched the saved Codex login, but jacked could not confirm which account Codex answers "
-        "as. Open Codex and check /status. If it shows the old account, " + _RESTART_BY_HAND + "."
+        "Switched the saved Codex login, but jacked could not confirm which login Codex runs. "
+        "Open Codex and check /status. If it shows the old account, " + _STOP_BY_HAND + "."
     ),
     FAILED: (
-        "Switched the saved Codex login, but Codex still answers as another account after a "
-        "restart of its background service. To fix it, " + _RESTART_BY_HAND + "."
+        "Switched the saved Codex login, but Codex's background service did not stop, so Codex "
+        "still runs the login it started with. To fix it, " + _STOP_BY_HAND + "."
     ),
 }
 
@@ -61,9 +66,9 @@ def switch_message(
     True
     >>> "`jacked codex use 7 --restart`" in switch_message(db, 7, None, "needs_restart")
     True
-    >>> switch_message(db, 7, None, "restarted").startswith("Switched the Codex account and restarted")
+    >>> switch_message(db, 7, None, "stopped").startswith("Switched the Codex account and stopped")
     True
-    >>> "Restart Codex" in switch_message(db, 7, a, "restarted")
+    >>> "Restart Codex" in switch_message(db, 7, a, "stopped")
     False
     """
     head = _HEADS.get(daemon, "").format(id=target_id)

@@ -32,6 +32,11 @@ _CODEX_SIGN_IN_ON_HOST = (
     "To sign in to Codex, open the jacked dashboard on the computer that runs jacked. "
     "Do not run `codex login` for this: it kills the login that Codex has now."
 )
+_CODEX_STOP_ON_HOST = (
+    "jacked stops Codex only from the computer that runs it, because that ends the Codex "
+    "work running there. Open the jacked dashboard on that computer, or run "
+    "`codex app-server daemon stop` there."
+)
 
 
 def _error(code: str, message: str, http_status: int = status.HTTP_400_BAD_REQUEST,
@@ -275,7 +280,7 @@ def no_browser_reauth(account: dict) -> JSONResponse:
     return _error("NOT_OAUTH", "jacked cannot re-authenticate this account in a browser.")
 
 
-async def switch(db, account: dict, app=None, restart_codex: bool = False) -> JSONResponse:
+async def switch(db, account: dict, app=None, request=None) -> JSONResponse:
     """Make a Codex or Grok ``account`` the live login of its CLI.
 
     The swap is SYNC and its file lock sleeps up to seconds. The Codex lock is
@@ -284,18 +289,26 @@ async def switch(db, account: dict, app=None, restart_codex: bool = False) -> JS
     in a worker thread, as the Claude swap path does (usage_monitor).
 
     Codex keeps its login in a background service. ``codex_daemon`` in the
-    answer says what that service is after the swap, and ``restart_codex``
-    restarts it: the person chose that, because it stops running Codex work.
+    answer says what that service is after the swap. ``?restart_codex=1`` on
+    ``request`` is the person's yes to jacked's question: it stops that
+    service and writes no login. It counts only from this computer, because
+    it ends the Codex work that runs here.
     """
     account_id = account["id"]
     provider = provider_of(account)
     if provider == CODEX:
+        from jacked.api.remote_access import request_is_local
         from jacked.codex.daemon import swap_and_sync
         from jacked.codex.switch_message import daemon_is_stale, switch_message
         from jacked.codex.switching import CodexSwapError
 
+        restart = request is not None and request.query_params.get("restart_codex") == "1"
+        if restart and not await asyncio.to_thread(request_is_local, request):
+            return _error("CODEX_STOP_ON_HOST", _CODEX_STOP_ON_HOST, status.HTTP_403_FORBIDDEN)
         try:
-            result, daemon = await asyncio.to_thread(swap_and_sync, db, account_id, restart_codex)
+            result, daemon = await asyncio.to_thread(
+                swap_and_sync, db, account_id, restart, restart_only=restart
+            )
         except CodexSwapError as exc:
             return _error("CODEX_SWAP_FAILED", exc.public_message)
         if result.signed_out_id is not None:

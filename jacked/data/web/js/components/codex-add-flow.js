@@ -223,9 +223,11 @@ async function handleCodexLoginFinished(msg) {
     const slot = _codexSlot();
     if (result.ok) {
         if (slot) slot.textContent = '';
+        const say = (shown) => showToast(shown.message || 'The Codex sign-in is done.', shown.codex_daemon_stale ? 'warning' : 'success', shown.codex_daemon_stale ? 20000 : undefined);
         // A sign-in that became the live login: Codex's background service still holds the old one.
-        const shown = typeof offerCodexDaemonRestart === 'function' ? await offerCodexDaemonRestart(result, result.account_id) : result;
-        showToast(shown.message || 'The Codex sign-in is done.', shown.codex_daemon_stale ? 'warning' : 'success', shown.codex_daemon_stale ? 20000 : undefined);
+        // Not awaited: this handler runs in the WebSocket queue, and an open question must not hold the page's live events.
+        if (typeof offerCodexDaemonRestart === 'function' && result.codex_daemon === 'needs_restart') offerCodexDaemonRestart(result, result.account_id).then(say);
+        else say(result);
     } else {
         showCodexAddRefusal({ message: result.message || 'The Codex sign-in did not finish.' });
     }

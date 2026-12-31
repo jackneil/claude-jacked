@@ -9,8 +9,9 @@ from .daemon import NEEDS_RESTART, swap_and_sync, sync_daemon
 from .switch_message import switch_message
 
 RESTART_QUESTION = (
-    "Codex still runs as the old account: its background service keeps a login until it "
-    "restarts. A restart stops Codex work that is running. Restart it now?"
+    "Codex still runs the login it started with: its background service keeps a login until "
+    "it stops. Stopping it ends Codex work that is running, and the next Codex window starts "
+    "on this account. Stop it now?"
 )
 
 
@@ -24,7 +25,9 @@ def use_from_cli(
 
     ``restart`` is the ``--restart/--no-restart`` flag, None when neither was
     given. Then a terminal asks, and a script gets the "needs a restart"
-    line: a restart stops running Codex work, so it never happens unasked.
+    line: a stop ends running Codex work, so it never happens unasked.
+    ``--restart`` stops a daemon that runs, whatever jacked thinks of it:
+    it is the way out when jacked reads the daemon wrong.
     ``confirm`` is the question function (tests pass one).
     """
     result, state = swap_and_sync(db, account_id, restart=bool(restart))
@@ -37,5 +40,5 @@ def use_from_cli(
 
         if confirm is not None and confirm(RESTART_QUESTION):
             row = db.get_account(account_id) or {}
-            state = sync_daemon(row.get("email"), restart=True, changed=False)
+            state = sync_daemon(row.get("email"), restart=True, changed=False, db=db)
     return switch_message(db, account_id, result.signed_out_id, state)
