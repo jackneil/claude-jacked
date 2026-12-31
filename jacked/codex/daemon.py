@@ -255,8 +255,9 @@ def read_daemon_login(
     login = answer[0] if finished and answer else DaemonLogin(True)
     # Values-free: an error name or fixed words. A read that works logs nothing.
     # At the deadline the hang-up above can make a late worker report an error: that is still the deadline.
-    if not finished or broke:
-        logger.info("Codex daemon read: %s", broke[0] if finished else "no answer before the deadline")
+    if not finished or broke or not answer:  # no answer and no error: the worker died on something else
+        why = "no answer before the deadline" if not finished else (broke[0] if broke else "the read died")
+        logger.info("Codex daemon read: %s", why)
     if not login.running:
         return _unreached(Path(run_env["CODEX_HOME"]), "nothing on the socket")
     return login
