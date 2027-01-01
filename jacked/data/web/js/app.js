@@ -310,6 +310,7 @@ async function loadAllData() {
         typeof loadProviderCatalog === 'function' ? loadProviderCatalog() : Promise.resolve(),
         typeof loadActiveCredential === 'function' ? loadActiveCredential() : Promise.resolve(),
         typeof loadAutoSwapSettings === 'function' ? loadAutoSwapSettings() : Promise.resolve(),
+        typeof loadKeepAwake === 'function' ? loadKeepAwake() : Promise.resolve(),
     ]);
 }
 

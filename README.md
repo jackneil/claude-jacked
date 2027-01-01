@@ -286,6 +286,29 @@ jacked install --force                  # wires up hooks AND starts the tray (au
 - **Without an AppIndicator typelib, the service does not start.** When PyGObject loads, pystray tries the AppIndicator tray first. If neither AppIndicator typelib is installed, or the GTK 3 libraries are missing, pystray stops with an error. pystray does not use the GTK tray or the Xorg tray then, so the jacked service does not start at all. The service writes the error to `~/.claude/jacked-tray.log`, for example `ValueError: Namespace AyatanaAppIndicator3 not available`.
 - **With no display, the service does not start.** pystray opens the display when it loads. On a computer with no display, `jacked service start` stops with an error. Use `jacked webux --no-browser` there instead.
 
+### Keep Awake
+
+Keep Awake stops your computer from going to sleep when nobody touches it, for example while an agent works through the night. Turn it on for a set time or until you turn it off:
+
+- **Windows:** the Keep Awake menu of the tray icon.
+- **Mac:** the Keep Awake menu of the menu bar icon.
+- **Dashboard:** the Keep Awake button at the bottom of the sidebar.
+- **Terminal:**
+
+```bash
+jacked awake on --for 2h   # also 90m, 1h30m or a number of minutes, up to 24 hours
+jacked awake on            # until you turn it off
+jacked awake status        # is it on, and until when (--json for scripts)
+jacked awake off           # let the computer sleep again
+```
+
+What to expect:
+
+- It does not stop sleep when you close the lid, press the power button or choose Sleep.
+- On a Windows PC with Modern Standby, the screen stays on too.
+- It stops when Jacked's service stops. If the service starts again before the time is up, Keep Awake comes back.
+- Linux is not supported.
+
 ### Service behavior
 
 - **Exact, per-user auto-start** - `jacked service install` generates an owned launchd definition on macOS, a systemd user unit on Linux, or a Task Scheduler definition on Windows from the current package version and interpreter.
@@ -1268,6 +1291,11 @@ jacked service stop                # Stop running service
 jacked service restart             # Restart service
 jacked service status              # Show evidence-qualified state, build, protocol, port, autostart
 jacked service recover             # Safely reconcile a provably owned native definition
+
+# Keep Awake (needs the running service)
+jacked awake on --for 2h           # Keep this computer awake for 2 hours (no --for: until turned off)
+jacked awake off                   # Let it sleep again
+jacked awake status                # Show whether it is on, and until when
 
 # Slash Commands (29 total)
 # /dc /dcr /docs-sync /pr /learn /blindspot /redo /retry /techdebt /audit-rules /cleanup

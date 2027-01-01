@@ -26,6 +26,7 @@ from jacked.dcr_settings import ENGINE_CHOICES as _DCR_ENGINE_CHOICES
 from jacked import agent_catalog
 from jacked.advisor.command import advisor
 from jacked.agents_cli import agents_group
+from jacked.awake_cli import awake_group
 from jacked.issues_cli import issues_group
 from jacked.testdiet.commands import recorder_group
 from jacked.antigravity_cli import antigravity_group
@@ -37,6 +38,7 @@ from jacked.hook_entries import is_managed_hook_path as _is_jacked_managed_hook_
 from jacked.hook_launch import degrade_unencodable_output, run_hook, setup_logging
 from jacked.hosted import exit_if_app_hosts_jacked, hosted_owner_notice, run_hosted
 from jacked.service import REPLACEMENT_READY_TIMEOUT
+from jacked.service_start_hint import service_start_command as _service_start_command
 from jacked import __version__ as _JACKED_VERSION, retired_integrity  # the files of the retired settings integrity check (#99i)
 
 
@@ -6577,7 +6579,7 @@ def dcr_engine_clear():
         console.print("[dim](No config file was present.)[/dim]")
 
 
-for _group in (advisor, agents_group, issues_group, grok_group, antigravity_group, recorder_group):
+for _group in (advisor, agents_group, awake_group, issues_group, grok_group, antigravity_group, recorder_group):
     main.add_command(_group)
 main.add_command(antigravity_group, name="agy")
 from jacked.native_update.commands import register_native_commands as _reg_native  # noqa: E402
@@ -7613,25 +7615,6 @@ def _rearm_native_owner(port: int) -> bool:
         return False
     console.print("[dim]Re-arming the native supervisor definition[/dim]")
     return _ensure_autostart_and_running(port, label="Service")
-
-
-def _service_start_command() -> str:
-    """The command that brings the service up the right way on this machine.
-
-    With autostart enabled, `jacked service start` runs the service in the
-    foreground (it is also the supervisor's entry point) and never returns,
-    which reads as "stuck" (#178i); `jacked service restart` hands the start to
-    the supervisor instead. Without autostart, `service start` is the command.
-    """
-    try:
-        from jacked.service.autostart import AutostartState
-        from jacked.service.platform import inspect_autostart
-
-        if inspect_autostart().state is AutostartState.OWNED_ENABLED:
-            return "jacked service restart"
-    except Exception:
-        logger.debug("Autostart state unreadable", exc_info=True)
-    return "jacked service start"
 
 
 @service.command(name="status")

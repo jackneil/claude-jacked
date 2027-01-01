@@ -11,8 +11,8 @@ pystray tray with a real menu-bar app:
   all-Spaces NSPanel**, each a ``WKWebView`` at ``/panel`` (same compact page as
   the dashboard, so they can't diverge);
 * **right-click (or control-click) → the actions menu**: Open Dashboard, Open
-  Usage Dropdown, Toggle Side Panel, Auto-swap, Add account, Restart, Quit
-  (clean uvicorn stop).
+  Usage Dropdown, Toggle Side Panel, Add account, Auto-swap, Keep Awake,
+  Restart, Quit (clean uvicorn stop).
 
 It does NOT start its own server: the owning :class:`ServiceRunner` starts the
 single uvicorn on 127.0.0.1:8321 in a daemon thread, and this agent
@@ -30,6 +30,7 @@ import threading
 import webbrowser
 
 from jacked import __version__
+from jacked.service import menubar_keep_awake
 
 logger = logging.getLogger(__name__)
 
@@ -269,15 +270,14 @@ if RUMPS_AVAILABLE:
             self._popover_web = None
             self._screen_observer = None
             self._auto_swap_enabled = False
-            self._current_icon_key = (
-                None  # (color, update) — avoid redundant icon writes
-            )
+            self._current_icon_key = None  # (color, update, provider): avoid redundant icon writes
             self._click_handler = None
             self._appkit_menu = None
             self._click_wired = False
             self._bridge = None  # WKScriptMessageHandler for the in-panel ⋯ button
 
             self._auto_swap_item = rumps.MenuItem("Auto-swap", callback=self._on_toggle_auto_swap)
+            self._keep_awake = menubar_keep_awake.build(rumps, self._base_url, send=_http_send_json, notify=self._mac_notify)
             self._autostart_item = rumps.MenuItem("Start on Login", callback=self._on_toggle_autostart_item)
             # Version / update items — wired to the SAME ServiceRunner machinery
             # the pystray tray uses (version check, click-to-update, last-checked).
@@ -291,6 +291,7 @@ if RUMPS_AVAILABLE:
                 rumps.MenuItem("Open Dashboard", callback=self._on_open_dashboard),
                 rumps.MenuItem("Add Account", callback=self._on_add_account),
                 self._auto_swap_item,
+                self._keep_awake.parent,
                 self._autostart_item,
                 rumps.separator,
                 rumps.MenuItem("Restart", callback=self._on_restart),
@@ -355,6 +356,7 @@ if RUMPS_AVAILABLE:
             from jacked.service.menubar_mac_hud import format_mac_pill_title
 
             upd = self._update_available()
+            data = {}
             try:
                 data = _http_get_json(self._base_url + "/api/menubar-summary")
                 title, color, provider = format_mac_pill_title(data)
@@ -364,6 +366,7 @@ if RUMPS_AVAILABLE:
             except Exception:
                 self.title = " -"  # degraded — server unreachable
                 self._set_icon("gray", upd)
+            menubar_keep_awake.apply_state(self._keep_awake, data.get("keep_awake"))  # no answer: hidden
 
             # Keep the Auto-swap checkmark honest.
             try:
@@ -738,10 +741,7 @@ if RUMPS_AVAILABLE:
             outcome as a banner and refresh the menu text."""
             r = self._runner
             self._check_poll_count = getattr(self, "_check_poll_count", 0) + 1
-            if (
-                getattr(r, "_version_check_in_progress", False)
-                and self._check_poll_count < 24
-            ):
+            if getattr(r, "_version_check_in_progress", False) and self._check_poll_count < 24:
                 return
             timer.stop()
             self._refresh_version_menu()

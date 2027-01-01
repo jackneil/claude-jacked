@@ -23,6 +23,7 @@ from jacked.service.process import (
     is_port_available,
     write_pid,
 )
+from jacked.service.tray_menu import KeepAwakeMenu, build_menu
 from jacked.version_check import check_version_cached
 
 logger = logging.getLogger(__name__)
@@ -269,106 +270,6 @@ def create_icon_image(state: str, update_available: bool = False) -> "Image.Imag
     return img
 
 
-def build_menu(
-    port: int,
-    version: str,
-    autostart_check,
-    on_open_dashboard,
-    on_restart,
-    on_stop,
-    on_toggle_autostart,
-    version_text_fn=None,
-    version_click_fn=None,
-    version_enabled_fn=None,
-    on_check_for_updates=None,
-    last_check_text_fn=None,
-    check_in_progress_fn=None,
-    started_at_text_fn=None,
-    usage_text_fn=None,
-    overlay_text_fn=None,
-    on_toggle_overlay=None,
-) -> "pystray.Menu":
-    """Build the tray right-click menu.
-
-    Open Dashboard is the default item (#232i). On a left click, the
-    backends with a click action (Windows, GTK and the Xorg fallback) run
-    the default item. Windows and GTK show the default item in bold. The
-    AppIndicator backend opens the menu on a left click instead.
-
-    Args:
-        autostart_check: Callable returning bool — evaluated each time
-            the menu is shown, so toggle changes are reflected live.
-        version_text_fn: Optional callable returning the version menu
-            label (e.g. "v0.41.0" or "Update to v0.42.0 ->").
-        version_click_fn: Optional callback invoked when the user clicks
-            the version menu item.
-        version_enabled_fn: Optional callable returning bool — gates
-            whether the version item is clickable (outdated only).
-        on_check_for_updates: Optional callback for a "Check for updates"
-            menu item that forces a fresh PyPI poll bypassing the cache.
-        last_check_text_fn: Optional callable returning a human-readable
-            "Last checked: Xm ago" / "Checking PyPI..." / "Last checked:
-            never" label. Shown under the version item so users with
-            system notifications muted can still see the check happened.
-        check_in_progress_fn: Optional callable returning bool — True
-            while a manual PyPI check is in flight. Disables "Check for
-            updates..." during the check so double-clicks don't pile up.
-        usage_text_fn: Optional callable returning the usage line of the
-            active account. Shown under the header, because the Linux
-            backends have no hover tooltip.
-    """
-    if version_text_fn is not None:
-        version_item = pystray.MenuItem(
-            lambda _: version_text_fn(),
-            version_click_fn,
-            enabled=lambda _: version_enabled_fn(),
-        )
-    else:
-        version_item = pystray.MenuItem(f"v{version}", None, enabled=False)
-
-    items = [pystray.MenuItem("JACKED", None, enabled=False)]
-    if usage_text_fn is not None:
-        items.append(pystray.MenuItem(lambda _: usage_text_fn(), None, enabled=False))
-    items.append(pystray.MenuItem(f"Running on :{port}", None, enabled=False))
-    if started_at_text_fn is not None:
-        items.append(
-            pystray.MenuItem(
-                lambda _: started_at_text_fn(),
-                None,
-                enabled=False,
-            )
-        )
-    items.extend([
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Open Dashboard", on_open_dashboard, default=True),
-        *([pystray.MenuItem(lambda _: overlay_text_fn(), on_toggle_overlay)] if overlay_text_fn is not None and on_toggle_overlay is not None else []),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Restart", on_restart),
-        pystray.MenuItem("Stop", on_stop),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Start on Login", on_toggle_autostart, checked=lambda _: autostart_check()),
-        pystray.Menu.SEPARATOR,
-        version_item,
-    ])
-    if last_check_text_fn is not None:
-        items.append(
-            pystray.MenuItem(lambda _: last_check_text_fn(), None, enabled=False)
-        )
-    if on_check_for_updates is not None:
-        if check_in_progress_fn is not None:
-            items.append(
-                pystray.MenuItem(
-                    "Check for updates...",
-                    on_check_for_updates,
-                    enabled=lambda _: not check_in_progress_fn(),
-                )
-            )
-        else:
-            items.append(pystray.MenuItem("Check for updates...", on_check_for_updates))
-
-    return pystray.Menu(*items)
-
-
 def _spawn_updater_in_fresh_interpreter(parent_pid: int, port: int, target: "str | None") -> None:
     """Run the updater spawn in a new interpreter (the code on disk).
 
@@ -479,6 +380,7 @@ class ServiceRunner:
 
         self._overlay_runtime = OverlayRuntime(self._usage_base_url, lambda: self._icon, self._on_open_dashboard)
         self._usage_tooltip = UsageTooltip(self._usage_base_url, self._stop_event, lambda: self._icon, listener=self._overlay_runtime)
+        self._keep_awake_menu = KeepAwakeMenu(self._usage_base_url, lambda: self._icon, self._notify, self._stop_event)
 
     @staticmethod
     def _resolve_active_legacy_service_pid() -> int | None:
@@ -1608,6 +1510,7 @@ class ServiceRunner:
             target=self._check_version, name="jacked-version-check", daemon=True
         ).start()
         self._overlay_runtime.start()
+        self._keep_awake_menu.start()
         threading.Thread(
             target=self._usage_tooltip.run, name="jacked-usage-tooltip", daemon=True
         ).start()
@@ -2070,6 +1973,8 @@ class ServiceRunner:
             usage_text_fn=self._usage_tooltip.menu_text,
             overlay_text_fn=self._overlay_runtime.menu_toggle_label if self._overlay_runtime.has_hud() else None,
             on_toggle_overlay=self._overlay_runtime.toggle_overlay,
+            keep_awake_state_fn=self._keep_awake_menu.state,
+            on_keep_awake=self._keep_awake_menu.choose,
         )
 
         self._icon = pystray.Icon(

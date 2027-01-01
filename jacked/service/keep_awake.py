@@ -29,6 +29,7 @@ the Restart item) takes the request again until its time has passed.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import subprocess
@@ -37,6 +38,8 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+
+from jacked import usage_events
 
 logger = logging.getLogger(__name__)
 
@@ -95,11 +98,13 @@ def wanted(value: Optional[str], now: datetime) -> tuple[bool, Optional[datetime
     return True, ends
 
 
+@functools.lru_cache(maxsize=1)
 def modern_standby() -> bool:
     """True when this Windows computer sleeps by Modern Standby (S0 low power idle).
 
     It reads ``AoAc`` of ``SYSTEM_POWER_CAPABILITIES``. False on any other
-    system and when the read fails.
+    system and when the read fails. The answer is a property of the
+    hardware, so it is read once: every status asks for it.
     """
     if sys.platform != "win32":
         return False
@@ -365,6 +370,7 @@ class Keeper:
         self._failed = False
         self._until = until
         self._start_watch()
+        usage_events.bump()  # the menu bar reads its summary again within a second
         return True
 
     def _release(self) -> None:
@@ -379,6 +385,7 @@ class Keeper:
         except Exception as exc:  # noqa: BLE001 - the process end drops the request anyway
             logger.warning("Keep Awake: the request did not close (%s)", type(exc).__name__)
         logger.info("Keep Awake: off")
+        usage_events.bump()  # also when the time ran out, which no API call announces
 
     def _store(self, db, value: str) -> None:
         self._db = db if db is not None else self._db

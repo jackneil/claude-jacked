@@ -29,6 +29,7 @@ CHOICES: tuple[tuple[Optional[int], str], ...] = (
 )
 # The copy when a change fails and the dashboard sends no message. No em-dash: it is user-facing.
 FAILED_TEXT = "Keep Awake did not change. Open the dashboard to see why."
+NOT_READY_TEXT = "Keep Awake did not change. Jacked is still starting. Try again in a moment."
 _MAX_BODY_BYTES = 64 * 1024
 
 
