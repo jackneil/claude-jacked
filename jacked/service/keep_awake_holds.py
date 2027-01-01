@@ -30,15 +30,14 @@ _CAFFEINATE = "/usr/bin/caffeinate"
 
 
 @functools.lru_cache(maxsize=1)
-def modern_standby() -> bool:
-    """True when this Windows computer sleeps by Modern Standby (S0 low power idle).
+def _capabilities() -> Optional[bytes]:
+    """``SYSTEM_POWER_CAPABILITIES`` of this Windows computer, or None when it does not read.
 
-    It reads ``AoAc`` of ``SYSTEM_POWER_CAPABILITIES``. False on any other
-    system and when the read fails. The answer is a property of the
-    hardware, so it is read once: every status asks for it.
+    The answer is a property of the hardware, so it is read once: every
+    status asks for it.
     """
     if sys.platform != "win32":
-        return False
+        return None
     try:
         import ctypes
         from ctypes import wintypes
@@ -50,18 +49,35 @@ def modern_standby() -> bool:
         caps = ctypes.create_string_buffer(_CAPABILITIES_SIZE)
         status = call(_SYSTEM_POWER_CAPABILITIES, None, 0, caps, _CAPABILITIES_SIZE)
         if status != 0:
-            logger.warning("Keep Awake: the power capabilities did not read (status %#x), the screen rule is off", status)
-            return False
-        return caps.raw[_AOAC_OFFSET] != 0
+            logger.warning(
+                "Keep Awake: the power capabilities did not read (status %#x), the screen and lid rules are off", status
+            )
+            return None
+        return caps.raw
     except (OSError, AttributeError, ValueError) as exc:
-        logger.warning("Keep Awake: the power capabilities did not read (%s), the screen rule is off", type(exc).__name__)
-        return False
+        logger.warning(
+            "Keep Awake: the power capabilities did not read (%s), the screen and lid rules are off", type(exc).__name__
+        )
+        return None
+
+
+def modern_standby() -> bool:
+    """True when this Windows computer sleeps by Modern Standby (S0 low power idle): ``AoAc``."""
+    caps = _capabilities()
+    return caps is not None and caps[_AOAC_OFFSET] != 0
+
+
+def has_lid() -> bool:
+    """True when the firmware of this Windows computer reports a lid switch: ``LidPresent``."""
+    caps = _capabilities()
+    return caps is not None and caps[_LID_OFFSET] != 0
 
 
 # CallNtPowerInformation: the level of SYSTEM_POWER_CAPABILITIES, its size
-# in bytes, and the offset of its AoAc byte.
+# in bytes, and the offsets of its LidPresent and AoAc bytes.
 _SYSTEM_POWER_CAPABILITIES = 4
 _CAPABILITIES_SIZE = 76
+_LID_OFFSET = 2
 _AOAC_OFFSET = 20
 # POWER_REQUEST_TYPE.
 _DISPLAY_REQUIRED = 0

@@ -8,11 +8,15 @@ dashboard or ``jacked awake``.
 ``jacked.service.keep_awake_holds`` makes the request of each system: a power
 request on Windows, ``caffeinate`` on macOS. Any other system is not supported.
 
-No request of an ordinary program stops the sleep of a closed lid, the power
-button or the Sleep menu, so this one does not either, and the status says so.
+A closed lid is not idle sleep, so the request does not stop it.
+``jacked.service.keep_awake_lid`` covers it where it can (Windows): it makes
+a closed lid do nothing for the time of the hold and puts the setting back.
+The power button and the Sleep menu still put the computer to sleep, and the
+status says what a closed lid does.
 
-The operating system drops the request when the process ends. A service that
-stops or dies never leaves the computer awake. The wanted state is stored
+The operating system drops the request when the process ends. The lid
+setting belongs to the computer: a service that stops puts it back, and a
+service that died puts it back when it starts again. The wanted state is stored
 under an internal settings key, so a service that starts again (an upgrade,
 the Restart item) takes the request again until its time has passed.
 """
@@ -26,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from jacked import usage_events
+from jacked.service import keep_awake_lid
 from jacked.service.keep_awake_holds import (  # noqa: F401 - the names that callers and tests use here
     MacHold,
     WindowsHold,
@@ -47,7 +52,12 @@ MAX_MINUTES = 1440
 CHECK_SECONDS = 30.0
 
 # User-facing copy: no em-dash.
-NOTE_LIMITS = "Keep Awake does not stop sleep when you close the lid, press the power button or choose Sleep."
+NOTE_LID = (
+    "A closed lid does not put this laptop to sleep while Keep Awake is on."
+    " A closed laptop at work gets hot: keep it out of a bag."
+)
+NOTE_LID_SLEEPS = "A closed lid still puts this computer to sleep."
+NOTE_BUTTONS = "The power button and the Sleep menu still put it to sleep."
 NOTE_SCREEN = (
     "The screen stays on too, because on this computer Windows goes to sleep soon after the screen turns off."
 )
@@ -165,6 +175,29 @@ class Keeper:
     >>> _ = idle.turn_off(store); keeper.check(); keeper.status()["active"]
     False
     >>> keeper.shutdown(); other.shutdown(); idle.shutdown()
+
+    A closed lid is covered while the hold is on. Its setting is put back at each
+    end of the hold, and at a start that finds no hold wanted (the service died
+    with the lid covered):
+
+    >>> class Lid:
+    ...     calls = []
+    ...     def kind(self): return "awake"
+    ...     def cover(self, db): Lid.calls.append("cover"); return True
+    ...     def restore(self, db): Lid.calls.append("restore")
+    >>> lidded = Keeper(
+    ...     opener=Hold, clock=lambda: clock[0], is_supported=lambda: True, keeps_screen=lambda: False, lid=Lid()
+    ... )
+    >>> lidded.turn_on(store, 30)["lid"], "cover" in Lid.calls, NOTE_LID in lidded.status()["note"]
+    ('awake', True, True)
+    >>> clock[0] += timedelta(minutes=31); lidded.check(); Lid.calls.count("restore")
+    1
+    >>> _ = lidded.turn_on(store, None); lidded.shutdown(); Lid.calls.count("restore")
+    2
+    >>> store.set_setting(SETTING_KEY, ""); _ = lidded.resume(store); Lid.calls.count("restore")
+    3
+    >>> _ = lidded.turn_off(store); Lid.calls.count("restore"); lidded.shutdown()
+    4
     """
 
     def __init__(
@@ -174,11 +207,15 @@ class Keeper:
         clock: Callable[[], datetime] = _utc_now,
         is_supported: Callable[[], bool] = supported,
         keeps_screen: Callable[[], bool] = modern_standby,
+        lid: Any = None,
     ) -> None:
         self._opener = opener
         self._clock = clock
         self._is_supported = is_supported
         self._keeps_screen = keeps_screen
+        # A keeper with its own opener takes no real request, so it changes no real lid setting either.
+        self._lid = lid if lid is not None else (keep_awake_lid.SYSTEM if opener is None else keep_awake_lid.NONE)
+        self._lid_covered = False
         self._lock = threading.RLock()
         self._hold: Any = None
         self._until: Optional[datetime] = None
@@ -197,7 +234,13 @@ class Keeper:
         with self._lock:
             able = self._is_supported()
             active = self._hold is not None
-            notes = [NOTE_LIMITS] if able else [NOT_SUPPORTED_TEXT]
+            lid = self._lid.kind() if able else keep_awake_lid.NO_LID
+            if active and lid == keep_awake_lid.AWAKE and not self._lid_covered:
+                lid = keep_awake_lid.SLEEPS  # the system refused the change
+            notes = [NOT_SUPPORTED_TEXT]
+            if able:
+                lid_notes = {keep_awake_lid.AWAKE: [NOTE_LID], keep_awake_lid.SLEEPS: [NOTE_LID_SLEEPS]}
+                notes = [*lid_notes.get(lid, []), NOTE_BUTTONS]
             if able and (self._screen if active else self._keeps_screen()):
                 notes.insert(0, NOTE_SCREEN)
             return {
@@ -205,6 +248,7 @@ class Keeper:
                 "active": active,
                 "until": self._until.isoformat() if active and self._until else None,
                 "screen_on": active and self._screen,
+                "lid": lid,
                 "note": " ".join(notes),
                 "error": FAILED_TEXT if self._failed else None,
             }
@@ -214,6 +258,7 @@ class Keeper:
         if minutes is not None and not 1 <= minutes <= MAX_MINUTES:
             raise ValueError(f"minutes must be from 1 to {MAX_MINUTES}")
         with self._lock:
+            self._db = db if db is not None else self._db  # the lid cover stores what it found
             until = None if minutes is None else self._clock() + timedelta(minutes=minutes)
             if self._take(until):
                 self._store(db, FOREVER if until is None else until.isoformat())
@@ -222,7 +267,11 @@ class Keeper:
     def turn_off(self, db) -> dict[str, Any]:
         """Drop the hold and forget the stored state. The new status."""
         with self._lock:
+            self._db = db if db is not None else self._db
+            held = self._hold is not None
             self._release()
+            if not held and self._is_supported():
+                self._lid.restore(self._db)  # a service that died with the lid covered
             self._failed = False
             self._store(db, "")
             return self.status()
@@ -245,6 +294,8 @@ class Keeper:
                 self._store(db, "")
             else:
                 self._value = ""
+            if not hold_wanted and self._is_supported():
+                self._lid.restore(db)  # a service that died with the lid covered
             if db is not None and self._is_supported():
                 self._start_watch()  # also with no hold: another server may store one
             return self.status()
@@ -286,6 +337,8 @@ class Keeper:
                     getattr(self._hold, "exit_code", None),
                 )
                 self._take(self._until)
+            else:
+                self._cover_lid()  # the user chose another power scheme, or another server put it back
 
     def _take(self, until: Optional[datetime]) -> bool:
         """Hold until ``until``. An open hold is kept, so changing the time leaves no gap."""
@@ -306,6 +359,7 @@ class Keeper:
             logger.info("Keep Awake: on%s", ", the screen too" if screen else "")
         self._failed = False
         self._until = until
+        self._cover_lid()
         self._start_watch()
         usage_events.bump()  # the menu bar reads its summary again within a second
         return True
@@ -321,8 +375,13 @@ class Keeper:
             hold.close()
         except Exception as exc:  # noqa: BLE001 - the process end drops the request anyway
             logger.warning("Keep Awake: the request did not close (%s)", type(exc).__name__)
+        self._lid_covered = False
+        self._lid.restore(self._db)
         logger.info("Keep Awake: off")
         usage_events.bump()  # also when the time ran out, which no API call announces
+
+    def _cover_lid(self) -> None:
+        self._lid_covered = bool(self._lid.cover(self._db))
 
     def _store(self, db, value: str) -> None:
         self._db = db if db is not None else self._db

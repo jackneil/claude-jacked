@@ -79,6 +79,39 @@ def test_the_mac_hold_shows_in_the_power_assertions():
     assert _assertions_of(pid) == ""
 
 
+def _lid_action_by_powercfg() -> tuple[int, int]:
+    out = subprocess.run(
+        ["powercfg", "/qh", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION"], capture_output=True, text=True, timeout=30
+    ).stdout
+    mains, battery = (int(line.rsplit(" ", 1)[-1], 16) for line in out.splitlines() if "Power Setting Index" in line)
+    return mains, battery
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows lid close action")
+def test_the_windows_lid_setting_reads_and_writes_what_powercfg_shows():
+    """The calls behind the lid cover reach the real setting, and change nothing here.
+
+    The rules of the cover are doctests over a fake. A fake cannot show a
+    wrong GUID or a wrong argument type, which would leave every Windows
+    laptop asleep under a closed lid. The write puts back the value it read,
+    so a test that dies half-way leaves the computer as it was.
+    """
+    import uuid
+
+    from jacked.service.keep_awake_lid import WindowsLid
+
+    lid = WindowsLid()
+    scheme = lid.active()
+    active = subprocess.run(["powercfg", "/getactivescheme"], capture_output=True, text=True, timeout=30).stdout
+    assert scheme in active.lower()
+    found = lid.read(scheme)
+    assert found == _lid_action_by_powercfg()
+    lid.write(scheme, *found)
+    assert lid.read(scheme) == found
+    with pytest.raises(FileNotFoundError):  # how the restore knows that a scheme is gone
+        lid.read(str(uuid.uuid4()))
+
+
 class _FakeHold:
     def __init__(self, screen: bool) -> None:
         self.open = True

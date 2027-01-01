@@ -304,7 +304,9 @@ jacked awake off           # let the computer sleep again
 
 What to expect:
 
-- It does not stop sleep when you close the lid, press the power button or choose Sleep.
+- On a Windows laptop, a closed lid does not put it to sleep while Keep Awake is on. Jacked sets the lid to do nothing and puts your setting back after. A closed laptop at work gets hot, so keep it out of a bag.
+- On a Mac, a closed lid still puts it to sleep. That part is not built yet.
+- The power button and the Sleep menu still put the computer to sleep.
 - On a Windows PC with Modern Standby, the screen stays on too.
 - It stops when Jacked's service stops. If the service starts again before the time is up, Keep Awake comes back.
 - Linux is not supported.
