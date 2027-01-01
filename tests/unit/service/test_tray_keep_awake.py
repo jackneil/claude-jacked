@@ -49,18 +49,19 @@ def test_the_tray_rebuilds_its_menu_when_keep_awake_changes_elsewhere(monkeypatc
 
     stop = threading.Event()
     off, on = {"supported": True, "active": False}, {"supported": True, "active": True, "until": None}
-    states = iter([off, off, on])
+    refused = {**off, "error": "The system refused."}  # the same title, but Turn Off must become usable
+    states = iter([off, off, on, refused])
 
     def state():
         try:
             return next(states)
         except StopIteration:
             stop.set()
-            return on
+            return refused
 
     icon = MagicMock()
     watcher = tray_menu.KeepAwakeMenu(lambda: None, lambda: icon, MagicMock(), stop)
     monkeypatch.setattr(watcher, "state", state)
     monkeypatch.setattr(tray_menu, "WATCH_SECONDS", 0)
     watcher._watch()
-    assert icon.update_menu.call_count == 2  # the first label, then the change
+    assert icon.update_menu.call_count == 3  # the first label, the change, the refusal

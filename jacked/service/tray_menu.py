@@ -262,7 +262,9 @@ class KeepAwakeMenu:
     def _watch(self) -> None:
         shown = None
         while not self._stop_event.is_set():
-            label = keep_awake_menu.title(_known_state(self.state))
+            state = _known_state(self.state)
+            # The title, and what decides whether Turn Off can be clicked.
+            label = (keep_awake_menu.title(state), bool(state.get("active") or state.get("error")))
             if label != shown:
                 shown = label
                 self._refresh_menu()

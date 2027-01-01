@@ -99,9 +99,10 @@ class Keeper:
 
     The stored state is the truth for every jacked server on this computer
     (a ``jacked webux`` can run beside the service, each with its own
-    keeper): a keeper that holds a request reads the stored state at each
-    check and follows it, so a hold that was turned off in one server ends in
-    the other too.
+    keeper): every keeper reads the stored state at each check and follows
+    it. So a hold that was turned off in one server ends in the other too, and
+    a server that holds nothing takes the hold that another server stored,
+    which makes its controls show it and able to turn it off.
 
     Every change goes through the lock. ``opener``, ``clock``, ``is_supported``
     and ``keeps_screen`` are arguments so that a test takes no real request.
@@ -137,8 +138,8 @@ class Keeper:
 
     The system lost the request (``caffeinate`` died), and the check takes it again:
 
-    >>> _ = keeper.turn_on(store, None); Hold.last.open = False
-    >>> opened = Hold.opened; keeper.check(); keeper.status()["active"], Hold.opened - opened
+    >>> _ = keeper.turn_on(store, None); opened = Hold.opened; Hold.last.open = False
+    >>> keeper.check(); keeper.status()["active"], Hold.opened - opened
     (True, 1)
 
     A second server holds the same stored state and follows each change of it:
@@ -153,6 +154,17 @@ class Keeper:
     (True, 'forever')
     >>> _ = keeper.turn_off(store); other.check(); other.status()["active"]
     False
+
+    A server that holds nothing follows the stored state too, and its Turn Off ends the hold of the other:
+
+    >>> idle = Keeper(opener=Hold, clock=lambda: clock[0], is_supported=lambda: True, keeps_screen=lambda: False)
+    >>> idle.resume(store)["active"]
+    False
+    >>> _ = keeper.turn_on(store, None); idle.check(); idle.status()["active"]
+    True
+    >>> _ = idle.turn_off(store); keeper.check(); keeper.status()["active"]
+    False
+    >>> keeper.shutdown(); other.shutdown(); idle.shutdown()
     """
 
     def __init__(
@@ -178,6 +190,7 @@ class Keeper:
         self._value: Optional[str] = None
         self._wake = threading.Event()
         self._watch: Optional[threading.Thread] = None
+        self._stopped = False  # after shutdown: the watch ends and a check does nothing
 
     def status(self) -> dict[str, Any]:
         """What every surface shows. ``active`` is true only while the system holds the request."""
@@ -225,37 +238,48 @@ class Keeper:
                 return self.status()
             hold_wanted, until = wanted(value, self._clock())
             if hold_wanted:
-                if self._take(until):
-                    self._value = value
+                self._take(until)
+                self._value = value
             elif value:
                 logger.info("Keep Awake: the stored time has passed or is not a time, it is not taken again")
                 self._store(db, "")
+            else:
+                self._value = ""
+            if db is not None and self._is_supported():
+                self._start_watch()  # also with no hold: another server may store one
             return self.status()
 
     def shutdown(self) -> None:
         """Drop the hold and keep the stored state (the service stops)."""
         with self._lock:
+            self._stopped = True
             self._release()
 
     def check(self) -> None:
         """Follow the stored state, drop a hold whose time has passed, take again a hold that the system lost."""
         with self._lock:
-            if self._hold is None:
+            if self._stopped:
                 return
             now = self._clock()
             stored = self._read()
             if stored is not None and self._value is not None and stored != self._value:
+                # Another jacked server on this computer changed it. A refused take is not tried again.
+                self._value = stored
                 hold_wanted, until = wanted(stored, now)
-                if not hold_wanted:
+                if hold_wanted:
+                    logger.info("Keep Awake: following the change of another jacked server on this computer")
+                    self._take(until)
+                elif self._hold is not None:
                     logger.info("Keep Awake: turned off by another jacked server on this computer")
                     self._release()
-                    return
-                logger.info("Keep Awake: the time was changed by another jacked server on this computer")
-                self._until, self._value = until, stored
+                return
+            if self._hold is None:
+                return
             if self._until is not None and now >= self._until:
                 logger.info("Keep Awake: the time has passed, the computer may sleep again")
                 self._release()
-                self._store(self._db, "")
+                if stored is not None and stored == self._value:  # never erase a value that is not this keeper's
+                    self._store(self._db, "")
             elif not self._hold.alive():
                 logger.warning(
                     "Keep Awake: the system lost the request (exit code %s), taking it again",
@@ -323,6 +347,7 @@ class Keeper:
             return None
 
     def _start_watch(self) -> None:
+        self._stopped = False
         self._wake.set()  # a running watch reads the new time at once
         if self._watch is not None and self._watch.is_alive():
             return
@@ -333,16 +358,17 @@ class Keeper:
         """Run ``check`` at the end time and every ``CHECK_SECONDS``, by the wall clock.
 
         The wall clock, not a timer: a computer that slept anyway (a closed
-        lid) wakes up past the end time, and the next check sees it.
+        lid) wakes up past the end time, and the next check sees it. With no
+        hold the watch goes on while there is a stored state to follow.
         """
         while True:
             with self._lock:
-                if self._hold is None:
+                if self._stopped or (self._hold is None and self._db is None):
                     self._watch = None
                     return
                 self._wake.clear()
                 left = CHECK_SECONDS
-                if self._until is not None:
+                if self._hold is not None and self._until is not None:
                     left = min(left, max((self._until - self._clock()).total_seconds(), 0.0))
             self._wake.wait(left)
             try:

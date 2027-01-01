@@ -69,6 +69,8 @@ async function _askKeepAwake(method, body) {
     _applyKeepAwake(state);
 }
 
+const KEEP_AWAKE_RECHECK_MS = 5000;
+
 async function loadKeepAwake() {
     try {
         await _askKeepAwake('get');
@@ -77,16 +79,20 @@ async function loadKeepAwake() {
     }
 }
 
-/** Show a state, and set the timer for its end: the server sends no event when a hold runs out. */
+/**
+ * Show a state, and set the timer for its end: the server sends no event when
+ * a hold runs out. At the end the page asks the server, because another
+ * Jacked server on the computer may have changed the time. While the server
+ * still answers a time that has passed, the page asks again every
+ * KEEP_AWAKE_RECHECK_MS.
+ */
 function _applyKeepAwake(state) {
     _keepAwake.state = state;
     clearTimeout(_keepAwake.endTimer);
     _keepAwake.endTimer = null;
     if (state.active && state.until) {
         const left = new Date(state.until).getTime() - Date.now();
-        _keepAwake.endTimer = setTimeout(
-            () => _applyKeepAwake({ ...state, active: false, until: null }), Math.max(0, left),
-        );
+        _keepAwake.endTimer = setTimeout(loadKeepAwake, left > 0 ? left + 500 : KEEP_AWAKE_RECHECK_MS);
     }
     // The server repeats an error in each answer until a change works.
     if (state.error !== _keepAwake.shownError) _showKeepAwakeError(state.error);

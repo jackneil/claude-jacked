@@ -86,7 +86,7 @@ def _run(tmp_path, snippet):
 
 
 def test_the_button_says_what_keep_awake_does_and_hides_where_it_cannot_work(tmp_path):
-    """The server sends no event when a hold ends, so the page must drop the label itself."""
+    """The server sends no event when a hold ends, so the page must ask it at the end time."""
     seen = _run(tmp_path, r"""
 const seen = { 'before the first answer': shown() };
 bindKeepAwake();
@@ -97,7 +97,15 @@ for (const [name, state] of Object.entries(states)) {
     await pushed.keep_awake_changed();
     seen[name] = shown();
 }
+answer = FOREVER;  // another Jacked server on the computer took the end away
 await advance(3.75 * 3600000 + 1000);
+await flush();
+seen['at the end, changed elsewhere'] = shown();
+answer = { ...FOREVER, until: '2027-01-01T20:00:00+00:00' };
+await pushed.keep_awake_changed();
+answer = OFF;
+await advance(5 * 3600000);
+await flush();
 seen['after the end'] = shown();
 out(seen);
 """)
@@ -109,6 +117,7 @@ out(seen);
         "no end": "Awake until turned off",
         "next day": "Awake until 11:00 AM Sat",
         "timed": "Awake until 3:45 PM",
+        "at the end, changed elsewhere": "Awake until turned off",
         "after the end": "Keep Awake",
     }
 
