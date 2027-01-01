@@ -39,3 +39,28 @@ def test_the_keep_awake_submenu_runs_each_choice_and_hides_where_it_is_not_suppo
     del state["supported"]  # the state function now raises KeyError
     assert item.visible is False
     assert [entry.text for entry in menu if entry.submenu is not None] == []
+
+
+def test_the_tray_rebuilds_its_menu_when_keep_awake_changes_elsewhere(monkeypatch):
+    """pystray builds the menu only in update_menu, so a change from the dashboard or the CLI must call it."""
+    import threading
+
+    from jacked.service import tray_menu
+
+    stop = threading.Event()
+    off, on = {"supported": True, "active": False}, {"supported": True, "active": True, "until": None}
+    states = iter([off, off, on])
+
+    def state():
+        try:
+            return next(states)
+        except StopIteration:
+            stop.set()
+            return on
+
+    icon = MagicMock()
+    watcher = tray_menu.KeepAwakeMenu(lambda: None, lambda: icon, MagicMock(), stop)
+    monkeypatch.setattr(watcher, "state", state)
+    monkeypatch.setattr(tray_menu, "WATCH_SECONDS", 0)
+    watcher._watch()
+    assert icon.update_menu.call_count == 2  # the first label, then the change

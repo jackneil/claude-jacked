@@ -39,7 +39,11 @@ const _keepAwake = {
 function keepAwakeLabel(state) {
     if (!state.active) return 'Keep Awake';
     if (!state.until) return 'Awake until turned off';
-    return 'Awake until ' + new Date(state.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const end = new Date(state.until);
+    const time = end.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    // An end on another day names the day, as the tray and the CLI do.
+    const today = end.toDateString() === new Date(Date.now()).toDateString();
+    return 'Awake until ' + time + (today ? '' : ' ' + end.toLocaleDateString([], { weekday: 'short' }));
 }
 
 /** What a menu choice asks of the API: the method of the api client and the body. */
@@ -105,6 +109,7 @@ async function chooseKeepAwake(choice) {
         await _askKeepAwake(method, body);
     } catch (e) {
         _showKeepAwakeError(e.message || KEEP_AWAKE_FAILED);
+        await loadKeepAwake();  // the change may have landed anyway, or the hold may be gone
     } finally {
         _setKeepAwakeBusy(false);
     }
@@ -132,7 +137,7 @@ function _fillKeepAwakeMenu(menu) {
     divider.setAttribute('role', 'separator');
     const note = document.createElement('p');
     note.id = 'keep-awake-note';
-    note.className = 'px-2 py-1 text-[11px] leading-relaxed text-slate-400 text-pretty';
+    note.className = 'mt-1 px-2 pt-2 pb-1 border-t border-slate-700 text-[11px] leading-relaxed text-slate-400 text-pretty';
     note.setAttribute('role', 'presentation');
     menu.replaceChildren(...choices, divider, turnOff, note);
     _keepAwake.items = [...choices, turnOff];
@@ -141,18 +146,31 @@ function _fillKeepAwakeMenu(menu) {
 function _renderKeepAwake() {
     const state = _keepAwake.state;
     const btn = document.getElementById('btn-keep-awake');
-    btn.classList.toggle('hidden', !state.supported);
-    btn.setAttribute('aria-pressed', String(state.active));
+    // An app that hosts the dashboard refuses this write (jacked.api.write_gate), so it shows no button.
+    const hosted = typeof isHostedDashboard === 'function' && isHostedDashboard();
+    btn.classList.toggle('hidden', !state.supported || hosted);
     for (const cls of KEEP_AWAKE_OFF_TONE) btn.classList.toggle(cls, !state.active);
     for (const cls of KEEP_AWAKE_ON_TONE) btn.classList.toggle(cls, state.active);
     document.getElementById('keep-awake-label').textContent = keepAwakeLabel(state);
     document.getElementById('keep-awake-note').textContent = state.note || '';
-    _keepAwake.items.at(-1).classList.toggle('hidden', !state.active);
+    _syncKeepAwakeItems();
+}
+
+/**
+ * Turn off keeps its place and goes gray while there is nothing to turn off:
+ * a row that disappears moves the other rows under the pointer. It stays
+ * usable after a failure, because it clears the error of the server.
+ */
+function _syncKeepAwakeItems() {
+    const state = _keepAwake.state;
+    for (const item of _keepAwake.items) item.disabled = _keepAwake.busy;
+    if (state && !state.active && !state.error) _keepAwake.items.at(-1).disabled = true;
 }
 
 function _setKeepAwakeBusy(busy) {
     _keepAwake.busy = busy;
-    for (const item of _keepAwake.items) item.disabled = busy;
+    document.getElementById('btn-keep-awake').setAttribute('aria-busy', String(busy));
+    _syncKeepAwakeItems();
 }
 
 function _keepAwakeMenuIsOpen() {

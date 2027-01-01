@@ -99,6 +99,48 @@ def keeper(monkeypatch):
     fake.shutdown()
 
 
+def test_a_timed_hold_ends_by_itself_with_nobody_asking():
+    """The watch thread drops the hold at its end time. Without it a timed hold lasts until the service stops."""
+    import threading
+
+    closed = threading.Event()
+
+    class Hold(_FakeHold):
+        def close(self) -> None:
+            super().close()
+            closed.set()
+
+    start = datetime(2027, 1, 1, 12, tzinfo=timezone.utc)
+    reads = []
+
+    def clock() -> datetime:
+        reads.append(1)  # the first read sets the end time, each later read is past it
+        return start if len(reads) == 1 else start + timedelta(minutes=2)
+
+    timed = keep_awake.Keeper(opener=Hold, clock=clock, is_supported=lambda: True, keeps_screen=lambda: False)
+    assert timed.turn_on(None, 1)["active"] is True
+    assert closed.wait(5), "the watch thread never ended the hold"
+    assert timed.status()["active"] is False
+
+
+def test_a_dashboard_that_another_app_hosts_takes_no_hold_and_keeps_the_stored_state(monkeypatch):
+    """A hosted dashboard refuses the change and has no tray, so a hold that it took could not be turned off."""
+
+    class Store:
+        value = keep_awake.FOREVER
+
+        def get_setting(self, key):
+            return self.value
+
+        def set_setting(self, key, value):
+            self.value = value
+
+    monkeypatch.setattr("jacked.hosted._hosted", True)
+    store = Store()
+    state = keep_awake.Keeper(opener=_FakeHold, keeps_screen=lambda: False).resume(store)
+    assert (state["supported"], state["active"], store.value) == (False, False, keep_awake.FOREVER)
+
+
 def _client(host: str = "127.0.0.1"):
     from starlette.testclient import TestClient
 
@@ -119,6 +161,7 @@ def test_the_host_turns_it_on_for_a_time_and_off(keeper):
         off = client.delete("/api/keep-awake")
         assert off.status_code == 200 and off.json()["active"] is False
         assert client.post("/api/keep-awake", json={"minutes": keep_awake.MAX_MINUTES + 1}).status_code == 422
+        assert client.post("/api/keep-awake", json={"minute": 60}).status_code == 422  # a mistyped field is not "no end"
 
 
 def test_a_remote_browser_cannot_change_it_while_remote_access_is_off(keeper):

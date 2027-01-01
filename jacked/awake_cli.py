@@ -120,15 +120,17 @@ def _ask_service(request: Callable[[str], dict]) -> dict:
     if endpoint.port is None:
         _fail_no_service()
     try:
-        state = request(f"http://{endpoint.host}:{endpoint.port}/api/keep-awake")
+        # Loopback always: the service of this computer, whatever host its record names.
+        state = request(f"http://127.0.0.1:{endpoint.port}/api/keep-awake")
     except HTTPError as error:
-        # 404: the service started before an upgrade brought this route.
-        _fail(OLD_SERVICE_TEXT if error.code == 404 else failure_text(error))
+        # The service started before an upgrade brought this route. Its page
+        # catch-all answers a GET with 404, and a POST or a DELETE with 405.
+        _fail(OLD_SERVICE_TEXT if error.code in (404, 405) else failure_text(error))
     except (OSError, ValueError, HTTPException) as exc:
         logger.debug("Keep Awake: the service gave no answer (%s)", type(exc).__name__)
         _fail_no_service()
-    if "active" not in state:
-        _fail_no_service()
+    if not isinstance(state, dict) or not isinstance(state.get("active"), bool):
+        _fail_no_service()  # another program answers on that port
     return state
 
 

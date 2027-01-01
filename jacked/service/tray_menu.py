@@ -176,7 +176,8 @@ def _keep_awake_item(pystray, state_fn: Callable[[], dict], on_choose: Callable[
         pystray.MenuItem(
             keep_awake_menu.OFF_LABEL,
             lambda: on_choose(None, False),
-            enabled=lambda _: bool(state().get("active")),
+            # Also after a refusal: Turn Off clears the error and the stored state.
+            enabled=lambda _: bool(state().get("active") or state().get("error")),
         ),
     )
     return pystray.MenuItem(

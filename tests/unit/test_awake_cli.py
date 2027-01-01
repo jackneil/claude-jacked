@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import urllib.error
 
 import pytest
@@ -58,6 +59,15 @@ def test_no_service_says_that_it_must_run_and_exits_1(service, command):
     assert result.exit_code == 1
     assert "It must be running to keep this computer awake." in result.output
     assert "Recovery: jacked service start" in result.output
+
+
+@pytest.mark.parametrize(("command", "code"), [("status", 404), ("on", 405), ("off", 405)])
+def test_a_service_from_before_keep_awake_says_to_restart_it(service, command, code):
+    """An older service has only its page catch-all on this path: 404 for a GET, 405 for a write."""
+    service.fail = urllib.error.HTTPError(URL, code, "no such route", None, io.BytesIO(b"{}"))
+    result = CliRunner().invoke(main, ["awake", command])
+    assert result.exit_code == 1
+    assert "jacked service restart" in result.output.replace("\n", " ")
 
 
 def test_a_bad_duration_is_a_usage_error_and_sends_nothing(service):

@@ -79,6 +79,7 @@ def apply_state(items: KeepAwakeItems, state: Optional[dict]) -> None:
         items.parent.title = keep_awake_menu.title(state)
         for minutes, item in items.choices:
             item.state = 1 if keep_awake_menu.is_chosen(state, minutes) else 0
-        items.off.set_callback(items.turn_off if state and state.get("active") else None)
+        # Also after a refusal: Turn Off clears the error and the stored state.
+        items.off.set_callback(items.turn_off if state and (state.get("active") or state.get("error")) else None)
     except Exception:  # noqa: BLE001 - the pill refresh must go on
         logger.exception("Keep Awake menu refresh failed")

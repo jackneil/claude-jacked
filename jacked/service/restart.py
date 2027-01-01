@@ -74,6 +74,9 @@ def restart_service_now() -> None:
     # rather than letting the OSError die on stderr where the tray-log reader
     # never sees why the restart stranded.
     prog, argv = _exec_target()
+    from jacked.service import keep_awake
+
+    keep_awake.KEEPER.shutdown()  # execv keeps the pid, so a caffeinate -w <pid> would never end
     try:
         os.execv(prog, argv)
     except OSError:

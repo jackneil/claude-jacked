@@ -5,18 +5,8 @@ that follows a time with no input. The user turns it on for a number of
 minutes, or until they turn it off, from the tray, the menu bar, the
 dashboard or ``jacked awake``.
 
-What the request is on each system:
-
-- Windows: a power request (``PowerCreateRequest``, then ``PowerSetRequest``
-  with ``PowerRequestSystemRequired``). It belongs to the process and not to
-  a thread, so any thread may make it and clear it. On a computer with Modern
-  Standby the request keeps the screen on too
-  (``PowerRequestDisplayRequired``): there Windows goes to standby when the
-  screen turns off, and on battery it ends a system request 5 minutes later
-  (Microsoft, "PowerSetRequest function", Remarks).
-- macOS: ``caffeinate -i -w <pid of this process>``. It holds off idle sleep
-  and ends when this process ends.
-- Any other system: not supported.
+``jacked.service.keep_awake_holds`` makes the request of each system: a power
+request on Windows, ``caffeinate`` on macOS. Any other system is not supported.
 
 No request of an ordinary program stops the sleep of a closed lid, the power
 button or the Sleep menu, so this one does not either, and the status says so.
@@ -29,17 +19,20 @@ the Restart item) takes the request again until its time has passed.
 
 from __future__ import annotations
 
-import functools
 import logging
-import os
-import subprocess
-import sys
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from jacked import usage_events
+from jacked.service.keep_awake_holds import (  # noqa: F401 - the names that callers and tests use here
+    MacHold,
+    WindowsHold,
+    modern_standby,
+    open_hold,
+    supported,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,14 +47,13 @@ MAX_MINUTES = 1440
 CHECK_SECONDS = 30.0
 
 # User-facing copy: no em-dash.
-NOTE_LIMITS = "It does not stop sleep when you close the lid, press the power button or choose Sleep."
+NOTE_LIMITS = "Keep Awake does not stop sleep when you close the lid, press the power button or choose Sleep."
 NOTE_SCREEN = (
     "The screen stays on too, because on this computer Windows goes to sleep soon after the screen turns off."
 )
 NOT_SUPPORTED_TEXT = "Jacked can keep a Windows PC or a Mac awake. It cannot on this system."
 FAILED_TEXT = "Jacked asked the system to stay awake and the system refused. The service log has the reason."
 
-_CAFFEINATE = "/usr/bin/caffeinate"
 
 
 def wanted(value: Optional[str], now: datetime) -> tuple[bool, Optional[datetime]]:
@@ -98,133 +90,18 @@ def wanted(value: Optional[str], now: datetime) -> tuple[bool, Optional[datetime
     return True, ends
 
 
-@functools.lru_cache(maxsize=1)
-def modern_standby() -> bool:
-    """True when this Windows computer sleeps by Modern Standby (S0 low power idle).
-
-    It reads ``AoAc`` of ``SYSTEM_POWER_CAPABILITIES``. False on any other
-    system and when the read fails. The answer is a property of the
-    hardware, so it is read once: every status asks for it.
-    """
-    if sys.platform != "win32":
-        return False
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        powrprof = ctypes.WinDLL("powrprof")
-        call = powrprof.CallNtPowerInformation
-        call.argtypes = [ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG]
-        call.restype = ctypes.c_long
-        caps = ctypes.create_string_buffer(_CAPABILITIES_SIZE)
-        if call(_SYSTEM_POWER_CAPABILITIES, None, 0, caps, _CAPABILITIES_SIZE) != 0:
-            return False
-        return caps.raw[_AOAC_OFFSET] != 0
-    except (OSError, AttributeError, ValueError):
-        return False
-
-
-# CallNtPowerInformation: the level of SYSTEM_POWER_CAPABILITIES, its size
-# in bytes, and the offset of its AoAc byte.
-_SYSTEM_POWER_CAPABILITIES = 4
-_CAPABILITIES_SIZE = 76
-_AOAC_OFFSET = 20
-# POWER_REQUEST_TYPE.
-_DISPLAY_REQUIRED = 0
-_SYSTEM_REQUIRED = 1
-
-
-class WindowsHold:
-    """One Windows power request. ``screen`` keeps the display on as well."""
-
-    def __init__(self, screen: bool) -> None:
-        import ctypes
-        from ctypes import wintypes
-
-        class ReasonContext(ctypes.Structure):
-            _fields_ = [
-                ("Version", wintypes.ULONG),
-                ("Flags", wintypes.DWORD),
-                ("SimpleReasonString", wintypes.LPWSTR),
-            ]
-
-        self._ctypes = ctypes
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.PowerCreateRequest.restype = wintypes.HANDLE
-        kernel32.PowerCreateRequest.argtypes = [ctypes.POINTER(ReasonContext)]
-        for call in (kernel32.PowerSetRequest, kernel32.PowerClearRequest):
-            call.restype = wintypes.BOOL
-            call.argtypes = [wintypes.HANDLE, ctypes.c_int]
-        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-        self._kernel32 = kernel32
-        # Version 0, POWER_REQUEST_CONTEXT_SIMPLE_STRING. `powercfg /requests` shows the text.
-        context = ReasonContext(0, 0x1, "Jacked: Keep Awake is on")
-        handle = kernel32.PowerCreateRequest(ctypes.byref(context))
-        if not handle or handle == wintypes.HANDLE(-1).value:
-            raise ctypes.WinError(ctypes.get_last_error())
-        self._handle = handle
-        self._kinds = [_SYSTEM_REQUIRED] + ([_DISPLAY_REQUIRED] if screen else [])
-        for kind in self._kinds:
-            if not kernel32.PowerSetRequest(handle, kind):
-                error = ctypes.WinError(ctypes.get_last_error())
-                kernel32.CloseHandle(handle)
-                self._handle = None
-                raise error
-
-    def alive(self) -> bool:
-        return self._handle is not None
-
-    def close(self) -> None:
-        handle, self._handle = self._handle, None
-        if handle is None:
-            return
-        for kind in self._kinds:
-            self._kernel32.PowerClearRequest(handle, kind)
-        self._kernel32.CloseHandle(handle)
-
-
-class MacHold:
-    """One ``caffeinate`` process that holds off idle sleep while this process runs."""
-
-    def __init__(self) -> None:
-        self._process = subprocess.Popen(  # noqa: S603 - a fixed system program, no shell
-            [_CAFFEINATE, "-i", "-w", str(os.getpid())],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-    def alive(self) -> bool:
-        return self._process.poll() is None
-
-    def close(self) -> None:
-        if self._process.poll() is not None:
-            return
-        self._process.terminate()
-        try:
-            self._process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            self._process.kill()
-
-
-def supported() -> bool:
-    """True when jacked can keep this system awake."""
-    return sys.platform == "win32" or (sys.platform == "darwin" and os.path.exists(_CAFFEINATE))
-
-
-def open_hold(screen: bool):
-    """Take the request of this system. Raises OSError when the system refuses."""
-    if sys.platform == "win32":
-        return WindowsHold(screen)
-    return MacHold()
-
-
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
 class Keeper:
     """The one hold of a service process, and the stored state that outlives it.
+
+    The stored state is the truth for every jacked server on this computer
+    (a ``jacked webux`` can run beside the service, each with its own
+    keeper): a keeper that holds a request reads the stored state at each
+    check and follows it, so a hold that was turned off in one server ends in
+    the other too.
 
     Every change goes through the lock. ``opener``, ``clock``, ``is_supported``
     and ``keeps_screen`` are arguments so that a test takes no real request.
@@ -235,7 +112,7 @@ class Keeper:
     ...     def set_setting(self, key, value): self.values[key] = value
     >>> class Hold:
     ...     opened = 0
-    ...     def __init__(self, screen): Hold.opened += 1; self.open = True
+    ...     def __init__(self, screen): Hold.opened += 1; self.open = True; Hold.last = self
     ...     def alive(self): return self.open
     ...     def close(self): self.open = False
     >>> clock = [datetime(2027, 1, 1, 12, tzinfo=timezone.utc)]
@@ -257,6 +134,25 @@ class Keeper:
     >>> _ = keeper.turn_on(store, 30); clock[0] += timedelta(minutes=31)
     >>> keeper.check(); keeper.status()["active"], store.values[SETTING_KEY]
     (False, '')
+
+    The system lost the request (``caffeinate`` died), and the check takes it again:
+
+    >>> _ = keeper.turn_on(store, None); Hold.last.open = False
+    >>> opened = Hold.opened; keeper.check(); keeper.status()["active"], Hold.opened - opened
+    (True, 1)
+
+    A second server holds the same stored state and follows each change of it:
+
+    >>> other = Keeper(opener=Hold, clock=lambda: clock[0], is_supported=lambda: True, keeps_screen=lambda: False)
+    >>> other.resume(store)["active"]
+    True
+    >>> until = keeper.turn_on(store, 60)["until"]; other.check(); other.status()["until"] == until
+    True
+    >>> _ = keeper.turn_on(store, None); clock[0] += timedelta(minutes=61)
+    >>> other.check(); other.status()["active"], store.values[SETTING_KEY]
+    (True, 'forever')
+    >>> _ = keeper.turn_off(store); other.check(); other.status()["active"]
+    False
     """
 
     def __init__(
@@ -277,6 +173,9 @@ class Keeper:
         self._screen = False
         self._failed = False
         self._db: Any = None
+        # The stored value that this keeper wrote or took over. None: not known
+        # (the write failed), so the check does not follow the stored state.
+        self._value: Optional[str] = None
         self._wake = threading.Event()
         self._watch: Optional[threading.Thread] = None
 
@@ -295,7 +194,6 @@ class Keeper:
                 "screen_on": active and self._screen,
                 "note": " ".join(notes),
                 "error": FAILED_TEXT if self._failed else None,
-                "max_minutes": MAX_MINUTES,
             }
 
     def turn_on(self, db, minutes: Optional[int]) -> dict[str, Any]:
@@ -327,8 +225,10 @@ class Keeper:
                 return self.status()
             hold_wanted, until = wanted(value, self._clock())
             if hold_wanted:
-                self._take(until)
+                if self._take(until):
+                    self._value = value
             elif value:
+                logger.info("Keep Awake: the stored time has passed or is not a time, it is not taken again")
                 self._store(db, "")
             return self.status()
 
@@ -338,16 +238,29 @@ class Keeper:
             self._release()
 
     def check(self) -> None:
-        """Drop a hold whose time has passed, and take again a hold that the system lost."""
+        """Follow the stored state, drop a hold whose time has passed, take again a hold that the system lost."""
         with self._lock:
             if self._hold is None:
                 return
-            if self._until is not None and self._clock() >= self._until:
+            now = self._clock()
+            stored = self._read()
+            if stored is not None and self._value is not None and stored != self._value:
+                hold_wanted, until = wanted(stored, now)
+                if not hold_wanted:
+                    logger.info("Keep Awake: turned off by another jacked server on this computer")
+                    self._release()
+                    return
+                logger.info("Keep Awake: the time was changed by another jacked server on this computer")
+                self._until, self._value = until, stored
+            if self._until is not None and now >= self._until:
                 logger.info("Keep Awake: the time has passed, the computer may sleep again")
                 self._release()
                 self._store(self._db, "")
             elif not self._hold.alive():
-                logger.warning("Keep Awake: the system lost the request, taking it again")
+                logger.warning(
+                    "Keep Awake: the system lost the request (exit code %s), taking it again",
+                    getattr(self._hold, "exit_code", None),
+                )
                 self._take(self._until)
 
     def _take(self, until: Optional[datetime]) -> bool:
@@ -389,12 +302,25 @@ class Keeper:
 
     def _store(self, db, value: str) -> None:
         self._db = db if db is not None else self._db
+        self._value = None
         if self._db is None:
+            logger.warning("Keep Awake: no settings store, the state does not outlive this process")
             return
         try:
             self._db.set_setting(SETTING_KEY, value)
+            self._value = value
         except Exception as exc:  # noqa: BLE001 - the hold still works until the service stops
             logger.warning("Keep Awake: the state was not stored (%s)", type(exc).__name__)
+
+    def _read(self) -> Optional[str]:
+        """The stored value ("" for none), or None when it cannot be read."""
+        if self._db is None:
+            return None
+        try:
+            return self._db.get_setting(SETTING_KEY) or ""
+        except Exception as exc:  # noqa: BLE001 - the hold goes on by its own time
+            logger.debug("Keep Awake: the stored state did not read (%s)", type(exc).__name__)
+            return None
 
     def _start_watch(self) -> None:
         self._wake.set()  # a running watch reads the new time at once

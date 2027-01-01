@@ -53,6 +53,11 @@ const realTime = Date.prototype.toLocaleTimeString;
 Date.prototype.toLocaleTimeString = function (_, options) {
     return realTime.call(this, 'en-US', { ...options, timeZone: 'UTC' });
 };
+const realDay = Date.prototype.toLocaleDateString;
+Date.prototype.toLocaleDateString = function (_, options) {
+    return realDay.call(this, 'en-US', { ...options, timeZone: 'UTC' });
+};
+Date.prototype.toDateString = function () { return this.toISOString().slice(0, 10); };
 
 const OFF = { supported: true, active: false, until: null, note: 'A note.', error: null };
 const FOREVER = { ...OFF, active: true };
@@ -62,7 +67,8 @@ let refusal = null;
 const requests = [];
 global.fetch = async (path, { method, body }) => {
     requests.push([method, path, body === undefined ? null : JSON.parse(body)]);
-    if (refusal) return { ok: false, status: 403, json: async () => ({ error: { message: refusal } }) };
+    // A refused browser may still read the state, as on the real server.
+    if (refusal && method !== 'GET') return { ok: false, status: 403, json: async () => ({ error: { message: refusal } }) };
     return { ok: true, status: 200, json: async () => answer };
 };
 // The label that the user sees, or null while the button is hidden.
@@ -84,7 +90,8 @@ def test_the_button_says_what_keep_awake_does_and_hides_where_it_cannot_work(tmp
     seen = _run(tmp_path, r"""
 const seen = { 'before the first answer': shown() };
 bindKeepAwake();
-const states = { unsupported: { ...OFF, supported: false }, off: OFF, 'no end': FOREVER, timed: TIMED };
+const nextDay = { ...FOREVER, until: '2027-01-02T11:00:00+00:00' };
+const states = { unsupported: { ...OFF, supported: false }, off: OFF, 'no end': FOREVER, 'next day': nextDay, timed: TIMED };
 for (const [name, state] of Object.entries(states)) {
     answer = state;
     await pushed.keep_awake_changed();
@@ -100,6 +107,7 @@ out(seen);
         "unsupported": None,
         "off": "Keep Awake",
         "no end": "Awake until turned off",
+        "next day": "Awake until 11:00 AM Sat",
         "timed": "Awake until 3:45 PM",
         "after the end": "Keep Awake",
     }
@@ -123,7 +131,7 @@ async function choose(label, state) {
 await choose('For 2 hours', TIMED);
 const labels = [await choose('Until I turn it off', FOREVER)];
 refusal = 'This browser may not change it.';
-labels.push(await choose('Turn off', OFF));
+labels.push(await choose('Turn off', FOREVER));
 refusal = null;
 labels.push(await choose('Turn off', OFF));
 out({ requests, labels, toasts, menuClosed: menu.classList.contains('hidden') });
@@ -132,6 +140,7 @@ out({ requests, labels, toasts, menuClosed: menu.classList.contains('hidden') })
         ["POST", "/api/keep-awake", {"minutes": 120}],
         ["POST", "/api/keep-awake", {}],
         ["DELETE", "/api/keep-awake", None],
+        ["GET", "/api/keep-awake", None],  # after a refusal the page reads the state again
         ["DELETE", "/api/keep-awake", None],
     ]
     assert result["labels"] == ["Awake until turned off", "Awake until turned off", "Keep Awake"]

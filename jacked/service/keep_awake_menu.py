@@ -66,7 +66,7 @@ def title(state: Optional[dict], *, zone: Optional[tzinfo] = None, today: Option
         return TITLE
     try:
         ends = datetime.fromisoformat(str(state.get("until"))).astimezone(zone)
-    except ValueError:
+    except (ValueError, OSError, OverflowError):  # also a time that the local clock cannot show
         return f"{TITLE}: On"
     now = today if today is not None else datetime.now(ends.tzinfo)
     day = "" if ends.date() == now.date() else f" {ends:%a}"
@@ -121,7 +121,7 @@ def change(
     """Turn Keep Awake on (for ``minutes``, or with no end) or off. The new state, or None when it did not change.
 
     A failure shows the dashboard's own message. The log line names only the
-    kind of failure: the message stays out of the log.
+    kind of failure and its HTTP status: the message stays out of the log.
     """
     url = base_url + "/api/keep-awake"
     try:
@@ -129,6 +129,7 @@ def change(
             return send(url, "DELETE", None)
         return send(url, "POST", {} if minutes is None else {"minutes": minutes})
     except Exception as error:  # noqa: BLE001 - every failure ends in one notification
-        logger.warning("Keep Awake: the change failed (%s)", type(error).__name__)
+        status = error.code if isinstance(error, urllib.error.HTTPError) else "no HTTP status"
+        logger.warning("Keep Awake: the change failed (%s, %s)", type(error).__name__, status)
         notify(failure_text(error))
         return None
