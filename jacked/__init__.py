@@ -11,7 +11,7 @@ multiple Claude/Codex accounts with live usage tracking and auto-swap.
 import os as _os
 import sys as _sys
 
-__version__ = "0.125.1"
+__version__ = "0.126.0"
 
 __all__ = [
     "__version__",
