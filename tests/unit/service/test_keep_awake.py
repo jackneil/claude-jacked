@@ -112,6 +112,53 @@ def test_the_windows_lid_setting_reads_and_writes_what_powercfg_shows():
         lid.read(str(uuid.uuid4()))
 
 
+def test_a_lid_cover_writes_nothing_while_another_jacked_server_holds_the_lid_lock(tmp_path, monkeypatch):
+    """Two jacked servers share the stored lid values, and only one may change them at a time.
+
+    Without the lock, one server clears the stored values just after the
+    other stored them: the lid stays at "Do nothing" and nothing can put it
+    back. The other server is the lock held here, as a second process holds it.
+    """
+    from jacked.credentials.lease import FileSwitchLease
+    from jacked.service import keep_awake_lid
+
+    class Store:
+        db_path = str(tmp_path / "jacked.db")
+        values: dict = {}
+
+        def get_setting(self, key):
+            return self.values.get(key)
+
+        def set_setting(self, key, value):
+            self.values[key] = value
+
+    class Lid:
+        sides = [1, 1]
+
+        def active(self):
+            return "a"
+
+        def read(self, scheme):
+            return tuple(self.sides)
+
+        def write(self, scheme, mains, battery):
+            self.sides = [mains, battery]
+
+        def apply(self, scheme):
+            pass
+
+    monkeypatch.setattr(keep_awake_lid, "_LOCK_WAIT", 0.1)
+    store, lid = Store(), Lid()
+    cover = keep_awake_lid.LidCover(lambda: lid)
+    with FileSwitchLease(tmp_path.joinpath(*keep_awake_lid._LOCK_PATH)).acquire() as held:
+        assert held
+        assert cover.cover(store) is False
+        assert lid.sides == [1, 1] and store.values == {}
+    assert cover.cover(store) is True and lid.sides == [0, 0]
+    cover.restore(store)
+    assert lid.sides == [1, 1] and store.values[keep_awake_lid.LID_KEY] == ""
+
+
 class _FakeHold:
     def __init__(self, screen: bool) -> None:
         self.open = True

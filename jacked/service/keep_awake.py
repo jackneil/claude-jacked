@@ -23,6 +23,7 @@ the Restart item) takes the request again until its time has passed.
 
 from __future__ import annotations
 
+import atexit
 import logging
 import threading
 from collections.abc import Callable
@@ -354,6 +355,8 @@ class Keeper:
                 logger.warning("Keep Awake: the system refused the request (%s: %s)", type(exc).__name__, exc)
                 self._failed = True
                 self._until = None
+                self._lid_covered = False
+                self._lid.restore(self._db)  # a service that died with the lid covered, and no hold now
                 return False
             self._screen = screen
             logger.info("Keep Awake: on%s", ", the screen too" if screen else "")
@@ -438,3 +441,6 @@ class Keeper:
 
 # The keeper of this process. The app lifespan resumes it and shuts it down.
 KEEPER = Keeper()
+# A process that ends before the lifespan does (Ctrl+C in a console, a tray Stop that
+# outruns the teardown) must still put the lid setting back. A second shutdown does nothing.
+atexit.register(KEEPER.shutdown)
