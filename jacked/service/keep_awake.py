@@ -294,6 +294,8 @@ class Keeper:
     def shutdown(self) -> None:
         """Drop the hold and keep the stored state (the service stops)."""
         with self._lock:
+            if self._stopped:
+                return  # the app stop, then the interpreter exit: another server may hold the lid by now
             self._stopped = True
             self._release()
 
@@ -439,10 +441,11 @@ _guarded = False
 def guard_console_end() -> None:
     """Put the lid setting back when Windows ends this process with no Python exit.
 
-    A closed console window and a sign-out run no ``atexit`` handler. The app
-    calls this when it starts: by then the service has installed its own
-    console handler, and Windows calls the newest one first. Only where a
-    lid is covered: nothing else of Keep Awake outlives the process.
+    A closed console window runs no ``atexit`` handler. The app calls this
+    when it starts: by then the service has installed its own console
+    handler, and Windows calls the newest one first. Only where a lid is
+    covered: nothing else of Keep Awake outlives the process. A sign-out and
+    a shutdown are not caught: the next start of the service puts it back.
     """
     global _guarded
     if not _guarded and keep_awake_lid.SYSTEM.kind() == keep_awake_lid.AWAKE:

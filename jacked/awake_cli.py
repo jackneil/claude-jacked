@@ -98,13 +98,20 @@ def _fail(message: str) -> NoReturn:
     raise SystemExit(1)
 
 
+def _lid_may_be_covered() -> bool:
+    """True on a Windows computer with a lid: only there a dead service leaves something behind."""
+    from jacked.service.keep_awake_holds import has_lid
+
+    return sys.platform == "win32" and has_lid()
+
+
 def _fail_no_service(turning_off: bool = False) -> NoReturn:
     console.print(
         "[yellow]Jacked's service does not answer.[/yellow] "
         "It must be running to keep this computer awake.",
         soft_wrap=True,
     )
-    if turning_off and sys.platform == "win32":
+    if turning_off and _lid_may_be_covered():
         # The lid setting belongs to the computer: it outlives a service that was killed.
         console.print(DEAD_SERVICE_LID_TEXT, soft_wrap=True)
     console.print(f"  Recovery: [cyan]{service_start_command()}[/cyan]")
@@ -139,7 +146,7 @@ def _ask_service(request: Callable[[str], dict], *, turning_off: bool = False) -
         logger.debug("Keep Awake: the service gave no answer (%s)", type(exc).__name__)
         _fail_no_service(turning_off)
     if not isinstance(state, dict) or not isinstance(state.get("active"), bool):
-        _fail_no_service()  # another program answers on that port
+        _fail_no_service(turning_off)  # another program answers on that port
     return state
 
 

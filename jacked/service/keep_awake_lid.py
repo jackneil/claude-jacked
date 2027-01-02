@@ -312,8 +312,8 @@ class LidCover:
         self._made = False
         # The schemes that need no more work from this process: written and applied, or left as the user had them.
         self._settled: set[str] = set()
-        # A scheme whose value the system kept or refused, with that value. It is not
-        # stored and written again at every check while it reads the same.
+        # A scheme whose value the system kept after a write that it took, with that value.
+        # It is not stored and written again at every check while it reads the same.
         self._refused: dict[str, tuple[int, int]] = {}
         self._said = ""  # the outcome that the log has: the check runs every 30 seconds
 
@@ -370,7 +370,6 @@ class LidCover:
                 # A side that is not "Do nothing" now is what the user wants after the hold.
                 before[scheme] = [now if _is_action(now) else old for now, old in zip(found, kept)]
                 _save(db, before)  # before the write: a value that is not stored cannot be put back
-                self._refused[scheme] = found  # until the read after the write shows "Do nothing"
                 backend.write(scheme, DO_NOTHING, DO_NOTHING)
             if scheme in before:
                 # Also when it read "Do nothing": an earlier apply failed, or a process died before it.
@@ -386,6 +385,8 @@ class LidCover:
             )
             return False
         if not covered:
+            # Only a value that the system kept. A write that raised is tried again at the next check.
+            self._refused[scheme] = found
             self._say(
                 "kept",
                 logging.WARNING,

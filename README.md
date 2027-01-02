@@ -309,7 +309,7 @@ What to expect:
 - The power button and the Sleep menu still put the computer to sleep.
 - On a Windows PC with Modern Standby, the screen stays on too.
 - It stops when Jacked's service stops. If the service starts again before the time is up, Keep Awake comes back.
-- If the service is killed or the computer loses power while Keep Awake is on, a Windows laptop keeps its lid set to do nothing until Jacked starts again. To set it back yourself, open Control Panel, then Power Options, then "Choose what closing the lid does".
+- If the service is killed, or you sign out, shut down or lose power while Keep Awake is on, a Windows laptop keeps its lid set to do nothing until Jacked starts again. To set it back yourself, open Control Panel, then Power Options, then "Choose what closing the lid does".
 - Linux is not supported.
 
 ### Service behavior

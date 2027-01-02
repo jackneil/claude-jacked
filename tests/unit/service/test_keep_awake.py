@@ -206,20 +206,40 @@ def test_the_console_end_is_guarded_once_and_only_where_a_lid_is_covered(monkeyp
     assert stopped == [True]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows console handler")
+def test_windows_takes_the_console_end_handler():
+    """A wrong argument type in the call leaves the closed window uncovered, and no fake shows it."""
+    import ctypes
+
+    from jacked.service import keep_awake_holds
+
+    assert keep_awake_holds.at_console_end(lambda: None) is True
+    routine = keep_awake_holds._console_handlers.pop()
+    assert ctypes.WinDLL("kernel32").SetConsoleCtrlHandler(routine, False)  # taken out again
+
+
 def test_the_old_lid_values_are_stored_before_the_write():
     """A write that fails, or a process that dies in it, leaves the old values in the store.
 
     Stored after the write, a death between the two leaves the lid at "Do
-    nothing" with nothing to put back.
+    nothing" with nothing to put back. A write that failed is tried again at
+    the next check: one error at the start must not leave the lid uncovered.
     """
 
     class Refuses(_FakeLid):
+        refusing = True
+
         def write(self, scheme, mains, battery):
-            raise OSError(5, "access denied")
+            if self.refusing:
+                raise OSError(5, "access denied")
+            super().write(scheme, mains, battery)
 
     lid, store = Refuses(), _Settings()
-    assert keep_awake_lid.LidCover(lambda: lid).cover(store) is False
+    cover = keep_awake_lid.LidCover(lambda: lid)
+    assert cover.cover(store) is False
     assert json.loads(store.values[keep_awake_lid.LID_KEY]) == {"a": [1, 1]}
+    lid.refusing = False
+    assert cover.cover(store) is True and lid.sides == [0, 0]
 
 
 def test_a_put_back_that_fails_keeps_the_stored_values_for_the_next_try():
@@ -463,8 +483,13 @@ def test_a_system_that_refuses_answers_an_error_and_stores_nothing(monkeypatch):
         assert client.get("/api/keep-awake").json()["error"] == keep_awake.FAILED_TEXT
 
 
-def test_the_app_takes_the_stored_hold_again_and_drops_it_at_stop(keeper):
-    """A service that restarts (an upgrade) keeps the computer awake; one that stops does not."""
+def test_the_app_takes_the_stored_hold_again_and_drops_it_at_stop(keeper, monkeypatch):
+    """A service that restarts (an upgrade) keeps the computer awake; one that stops does not.
+
+    Each start also guards the console end, or a closed terminal window leaves the lid covered.
+    """
+    guards = []
+    monkeypatch.setattr(keep_awake, "guard_console_end", lambda: guards.append(True))
     with _client() as client:
         client.post("/api/keep-awake", json={"minutes": 60})
         stored = client.app.state.db.get_setting(keep_awake.SETTING_KEY)
@@ -473,3 +498,4 @@ def test_the_app_takes_the_stored_hold_again_and_drops_it_at_stop(keeper):
     with _client() as client:
         assert client.app.state.db.get_setting(keep_awake.SETTING_KEY) == stored
         assert client.get("/api/keep-awake").json()["active"] is True
+    assert guards == [True, True]

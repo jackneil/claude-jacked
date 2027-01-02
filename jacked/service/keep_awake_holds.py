@@ -74,8 +74,10 @@ def has_lid() -> bool:
     return caps is not None and caps[_LID_OFFSET] != 0
 
 
-# CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT and CTRL_SHUTDOWN_EVENT: Windows ends the
-# process as soon as its console handlers return.
+# CTRL_CLOSE_EVENT (a closed console window): Windows ends the process as soon as
+# its console handlers return. CTRL_LOGOFF_EVENT and CTRL_SHUTDOWN_EVENT end it
+# the same way, and Windows sends those two only to a process that it runs as a
+# service. At a sign-out it ends an interactive program, the tray too, with no event.
 _CONSOLE_ENDS = frozenset({2, 5, 6})
 # Windows keeps only the address of a handler, so this list keeps each one alive.
 _console_handlers: list = []
@@ -84,10 +86,11 @@ _console_handlers: list = []
 def console_end_handler(callback: Callable[[], object]) -> Callable[[int], bool]:
     """The console handler that runs ``callback`` when Windows ends the process with no Python exit.
 
-    A closed console window, a sign-out and a shutdown end the process when
-    its console handlers return, so no ``atexit`` handler runs. The handler
-    answers False to every event, so the handlers that were registered
-    before it (the stop of the service) still run.
+    A closed console window ends the process when its console handlers
+    return, so no ``atexit`` handler runs. The handler answers False to every
+    event, so the handlers that were registered before it (the stop of the
+    service) still run. It does not see a sign-out or a shutdown of an
+    interactive program: Windows sends no console event for those.
 
     >>> ran = []
     >>> handler = console_end_handler(lambda: ran.append("put back"))
@@ -101,8 +104,8 @@ def console_end_handler(callback: Callable[[], object]) -> Callable[[int], bool]
         if event in _CONSOLE_ENDS:
             try:
                 callback()
-            except Exception:  # noqa: BLE001 - the process ends now, whatever failed here
-                pass
+            except Exception as exc:  # noqa: BLE001 - the process ends now, whatever failed here
+                logger.warning("Keep Awake: the put-back at the console end failed (%s)", type(exc).__name__)
         return False
 
     return handler
