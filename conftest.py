@@ -155,6 +155,16 @@ def _isolate_doctest_home(request, tmp_path_factory, monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "send", guarded_async_send)
     monkeypatch.setattr(httpx.Client, "send", guarded_send)
 
+    # No doctest changes the lid close action of the real computer (the
+    # tests/-only tripwire does not reach doctest items).
+    from jacked.service import keep_awake_lid
+
+    def _refuse_lid(self, *args):
+        pytest.fail("doctest tripwire: a write to the real lid close action")
+
+    monkeypatch.setattr(keep_awake_lid.WindowsLid, "write", _refuse_lid)
+    monkeypatch.setattr(keep_awake_lid.WindowsLid, "apply", _refuse_lid)
+
     # No doctest starts a service, drives a supervisor, or runs a jacked
     # install (the tests/-only tripwire does not reach doctest items).
     real_popen = subprocess.Popen

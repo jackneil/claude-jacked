@@ -22,6 +22,7 @@ import logging
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Optional
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,67 @@ def has_lid() -> bool:
     """True when the firmware of this Windows computer reports a lid switch: ``LidPresent``."""
     caps = _capabilities()
     return caps is not None and caps[_LID_OFFSET] != 0
+
+
+# CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT and CTRL_SHUTDOWN_EVENT: Windows ends the
+# process as soon as its console handlers return.
+_CONSOLE_ENDS = frozenset({2, 5, 6})
+# Windows keeps only the address of a handler, so this list keeps each one alive.
+_console_handlers: list = []
+
+
+def console_end_handler(callback: Callable[[], object]) -> Callable[[int], bool]:
+    """The console handler that runs ``callback`` when Windows ends the process with no Python exit.
+
+    A closed console window, a sign-out and a shutdown end the process when
+    its console handlers return, so no ``atexit`` handler runs. The handler
+    answers False to every event, so the handlers that were registered
+    before it (the stop of the service) still run.
+
+    >>> ran = []
+    >>> handler = console_end_handler(lambda: ran.append("put back"))
+    >>> [handler(event) for event in (0, 1, 2, 5, 6)], ran
+    ([False, False, False, False, False], ['put back', 'put back', 'put back'])
+    >>> console_end_handler(lambda: 1 / 0)(2)
+    False
+    """
+
+    def handler(event: int) -> bool:
+        if event in _CONSOLE_ENDS:
+            try:
+                callback()
+            except Exception:  # noqa: BLE001 - the process ends now, whatever failed here
+                pass
+        return False
+
+    return handler
+
+
+def at_console_end(callback: Callable[[], object]) -> bool:
+    """Give Windows ``console_end_handler(callback)``. True when Windows took it.
+
+    Windows calls the newest handler first, and the handler of the service
+    ends the chain. So call this after the service installed its own.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        routine = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)(console_end_handler(callback))
+        # Its own library object: the argument types set here do not change those of another caller.
+        register = ctypes.WinDLL("kernel32").SetConsoleCtrlHandler
+        register.argtypes = [type(routine), wintypes.BOOL]
+        register.restype = wintypes.BOOL
+        if not register(routine, True):
+            logger.warning("Keep Awake: Windows did not take the console end handler")
+            return False
+        _console_handlers.append(routine)
+        return True
+    except (OSError, AttributeError, ValueError) as exc:
+        logger.warning("Keep Awake: the console end handler was not installed (%s)", type(exc).__name__)
+        return False
 
 
 # CallNtPowerInformation: the level of SYSTEM_POWER_CAPABILITIES, its size

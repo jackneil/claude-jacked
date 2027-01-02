@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 from collections.abc import Callable
 from typing import NoReturn, Optional
 
@@ -29,6 +30,11 @@ console = Console()
 OLD_SERVICE_TEXT = (
     "The running service is an older version of Jacked, without Keep Awake. "
     "Run `jacked service restart`, then try again."
+)
+# User-facing copy: no em-dash.
+DEAD_SERVICE_LID_TEXT = (
+    "If it stopped by force while Keep Awake was on, a closed lid may still do nothing on this laptop."
+    " The service puts that back when it starts."
 )
 _DURATION_RE = re.compile(r"(?:([0-9]{1,5})h)?(?:([0-9]{1,5})m)?|([0-9]{1,5})")
 
@@ -92,17 +98,20 @@ def _fail(message: str) -> NoReturn:
     raise SystemExit(1)
 
 
-def _fail_no_service() -> NoReturn:
+def _fail_no_service(turning_off: bool = False) -> NoReturn:
     console.print(
         "[yellow]Jacked's service does not answer.[/yellow] "
         "It must be running to keep this computer awake.",
         soft_wrap=True,
     )
+    if turning_off and sys.platform == "win32":
+        # The lid setting belongs to the computer: it outlives a service that was killed.
+        console.print(DEAD_SERVICE_LID_TEXT, soft_wrap=True)
     console.print(f"  Recovery: [cyan]{service_start_command()}[/cyan]")
     raise SystemExit(1)
 
 
-def _ask_service(request: Callable[[str], dict]) -> dict:
+def _ask_service(request: Callable[[str], dict], *, turning_off: bool = False) -> dict:
     """The Keep Awake state that ``request`` gets from the running service.
 
     ``request`` takes the URL. No service, and a program on that port that is
@@ -118,7 +127,7 @@ def _ask_service(request: Callable[[str], dict]) -> dict:
     exit_if_app_hosts_jacked()
     endpoint = discover_service()
     if endpoint.port is None:
-        _fail_no_service()
+        _fail_no_service(turning_off)
     try:
         # Loopback always: the service of this computer, whatever host its record names.
         state = request(f"http://127.0.0.1:{endpoint.port}/api/keep-awake")
@@ -128,7 +137,7 @@ def _ask_service(request: Callable[[str], dict]) -> dict:
         _fail(OLD_SERVICE_TEXT if error.code in (404, 405) else failure_text(error))
     except (OSError, ValueError, HTTPException) as exc:
         logger.debug("Keep Awake: the service gave no answer (%s)", type(exc).__name__)
-        _fail_no_service()
+        _fail_no_service(turning_off)
     if not isinstance(state, dict) or not isinstance(state.get("active"), bool):
         _fail_no_service()  # another program answers on that port
     return state
@@ -165,7 +174,7 @@ def awake_off():
     """Let this computer sleep again."""
     from jacked.service import loopback
 
-    state = _ask_service(lambda url: loopback.send_json(url, "DELETE", None))
+    state = _ask_service(lambda url: loopback.send_json(url, "DELETE", None), turning_off=True)
     console.print(f"[green][OK][/green] {escape(state_line(state))}", soft_wrap=True)
 
 

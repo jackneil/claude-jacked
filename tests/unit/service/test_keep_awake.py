@@ -8,17 +8,22 @@ cannot give:
   back from the system itself;
 - the routes refuse a remote browser and never take a real request in a test;
 - the app takes the stored hold again when it starts and drops it when it stops.
+- the lid cover keeps its rules when the system fails (a refused write, a put-back
+  that fails), and the keeper covers the lid with the hold and puts it back at each end.
 """
 
 from __future__ import annotations
 
+import json
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 
 import pytest
 
-from jacked.service import keep_awake
+from jacked.service import keep_awake, keep_awake_lid
 
 _DISPLAY = 0x2  # ES_DISPLAY_REQUIRED in SystemExecutionState
 
@@ -79,37 +84,80 @@ def test_the_mac_hold_shows_in_the_power_assertions():
     assert _assertions_of(pid) == ""
 
 
-def _lid_action_by_powercfg() -> tuple[int, int]:
+def _lid_action_by_powercfg() -> Optional[tuple[int, int]]:
+    """The lid close action that ``powercfg`` shows for the scheme in use, or None when it shows none.
+
+    The two values are the last ``0x`` numbers of the answer. The words around
+    them change with the display language of Windows.
+    """
     out = subprocess.run(
         ["powercfg", "/qh", "SCHEME_CURRENT", "SUB_BUTTONS", "LIDACTION"], capture_output=True, text=True, timeout=30
     ).stdout
-    mains, battery = (int(line.rsplit(" ", 1)[-1], 16) for line in out.splitlines() if "Power Setting Index" in line)
-    return mains, battery
+    values = [int(value, 16) for value in re.findall(r"0x[0-9a-fA-F]{8}", out)]
+    return (values[-2], values[-1]) if len(values) >= 2 else None
 
 
+@pytest.mark.real_lid
 @pytest.mark.skipif(sys.platform != "win32", reason="the Windows lid close action")
 def test_the_windows_lid_setting_reads_and_writes_what_powercfg_shows():
     """The calls behind the lid cover reach the real setting, and change nothing here.
 
-    The rules of the cover are doctests over a fake. A fake cannot show a
-    wrong GUID or a wrong argument type, which would leave every Windows
-    laptop asleep under a closed lid. The write puts back the value it read,
-    so a test that dies half-way leaves the computer as it was.
+    The rules of the cover run over a fake. A fake cannot show a wrong GUID or
+    a wrong argument type, which would leave every Windows laptop asleep under
+    a closed lid. The write puts back the value it read, so a test that dies
+    half-way leaves the computer as it was.
     """
     import uuid
 
-    from jacked.service.keep_awake_lid import WindowsLid
-
-    lid = WindowsLid()
+    shown = _lid_action_by_powercfg()
+    if shown is None:
+        pytest.skip("powercfg shows no lid close action on this Windows")
+    lid = keep_awake_lid.WindowsLid()
     scheme = lid.active()
     active = subprocess.run(["powercfg", "/getactivescheme"], capture_output=True, text=True, timeout=30).stdout
     assert scheme in active.lower()
     found = lid.read(scheme)
-    assert found == _lid_action_by_powercfg()
+    assert found == shown
     lid.write(scheme, *found)
     assert lid.read(scheme) == found
     with pytest.raises(FileNotFoundError):  # how the restore knows that a scheme is gone
         lid.read(str(uuid.uuid4()))
+
+
+class _Settings:
+    """A settings store. With ``db_path`` it names the folder of the lock file, as the database does."""
+
+    def __init__(self, db_path=None) -> None:
+        self.values: dict = {}
+        if db_path is not None:
+            self.db_path = str(db_path)
+
+    def get_setting(self, key):
+        return self.values.get(key)
+
+    def set_setting(self, key, value):
+        self.values[key] = value
+
+
+class _FakeLid:
+    """One power scheme, "a", whose lid close action is Sleep on mains and on battery."""
+
+    def __init__(self) -> None:
+        self.sides = [1, 1]
+        self.calls: list[str] = []
+
+    def active(self):
+        return "a"
+
+    def read(self, scheme):
+        return tuple(self.sides)
+
+    def write(self, scheme, mains, battery):
+        self.calls.append("write")
+        self.sides = [old if new is None else new for old, new in zip(self.sides, (mains, battery))]
+
+    def apply(self, scheme):
+        self.calls.append("apply")
 
 
 def test_a_lid_cover_writes_nothing_while_another_jacked_server_holds_the_lid_lock(tmp_path, monkeypatch):
@@ -120,43 +168,102 @@ def test_a_lid_cover_writes_nothing_while_another_jacked_server_holds_the_lid_lo
     back. The other server is the lock held here, as a second process holds it.
     """
     from jacked.credentials.lease import FileSwitchLease
-    from jacked.service import keep_awake_lid
-
-    class Store:
-        db_path = str(tmp_path / "jacked.db")
-        values: dict = {}
-
-        def get_setting(self, key):
-            return self.values.get(key)
-
-        def set_setting(self, key, value):
-            self.values[key] = value
-
-    class Lid:
-        sides = [1, 1]
-
-        def active(self):
-            return "a"
-
-        def read(self, scheme):
-            return tuple(self.sides)
-
-        def write(self, scheme, mains, battery):
-            self.sides = [mains, battery]
-
-        def apply(self, scheme):
-            pass
 
     monkeypatch.setattr(keep_awake_lid, "_LOCK_WAIT", 0.1)
-    store, lid = Store(), Lid()
+    store, lid = _Settings(tmp_path / "jacked.db"), _FakeLid()
     cover = keep_awake_lid.LidCover(lambda: lid)
     with FileSwitchLease(tmp_path.joinpath(*keep_awake_lid._LOCK_PATH)).acquire() as held:
         assert held
         assert cover.cover(store) is False
         assert lid.sides == [1, 1] and store.values == {}
     assert cover.cover(store) is True and lid.sides == [0, 0]
+    with FileSwitchLease(tmp_path.joinpath(*keep_awake_lid._LOCK_PATH)).acquire() as held:
+        assert held
+        cover.restore(store)  # the lid goes back without the lock, and the stored values stay for its holder
+        assert lid.sides == [1, 1] and json.loads(store.values[keep_awake_lid.LID_KEY]) == {"a": [1, 1]}
     cover.restore(store)
     assert lid.sides == [1, 1] and store.values[keep_awake_lid.LID_KEY] == ""
+
+
+def test_the_console_end_is_guarded_once_and_only_where_a_lid_is_covered(monkeypatch):
+    """A closed console window runs no exit handler, so the app start registers one with Windows.
+
+    Without it the lid stays at "Do nothing" after the window of a service in a terminal is closed.
+    """
+    taken = []
+    monkeypatch.setattr(keep_awake, "at_console_end", lambda callback: taken.append(callback) or True)
+    monkeypatch.setattr(keep_awake, "_guarded", False)
+    monkeypatch.setattr(keep_awake_lid, "SYSTEM", keep_awake_lid.NONE)
+    keep_awake.guard_console_end()
+    assert taken == []
+    monkeypatch.setattr(keep_awake_lid, "SYSTEM", keep_awake_lid.LidCover(_FakeLid))
+    keep_awake.guard_console_end()
+    keep_awake.guard_console_end()
+    assert len(taken) == 1
+    stopped = []
+    monkeypatch.setattr(keep_awake.KEEPER, "shutdown", lambda: stopped.append(True))
+    taken[0]()
+    assert stopped == [True]
+
+
+def test_the_old_lid_values_are_stored_before_the_write():
+    """A write that fails, or a process that dies in it, leaves the old values in the store.
+
+    Stored after the write, a death between the two leaves the lid at "Do
+    nothing" with nothing to put back.
+    """
+
+    class Refuses(_FakeLid):
+        def write(self, scheme, mains, battery):
+            raise OSError(5, "access denied")
+
+    lid, store = Refuses(), _Settings()
+    assert keep_awake_lid.LidCover(lambda: lid).cover(store) is False
+    assert json.loads(store.values[keep_awake_lid.LID_KEY]) == {"a": [1, 1]}
+
+
+def test_a_put_back_that_fails_keeps_the_stored_values_for_the_next_try():
+    """A restore that forgets the values after one failed write leaves the lid at "Do nothing" for good."""
+
+    class FailsOnce(_FakeLid):
+        fail = False
+
+        def write(self, scheme, mains, battery):
+            if self.fail:
+                self.fail = False
+                raise OSError(5, "busy")
+            super().write(scheme, mains, battery)
+
+    lid, store = FailsOnce(), _Settings()
+    cover = keep_awake_lid.LidCover(lambda: lid)
+    assert cover.cover(store) is True and lid.sides == [0, 0]
+    lid.fail = True
+    cover.restore(store)
+    assert lid.sides == [0, 0] and json.loads(store.values[keep_awake_lid.LID_KEY]) == {"a": [1, 1]}
+    cover.restore(store)
+    assert lid.sides == [1, 1] and store.values[keep_awake_lid.LID_KEY] == ""
+
+
+@pytest.mark.parametrize(
+    ("platform", "lid_switch", "changes", "kind"),
+    [
+        ("win32", True, True, "sleeps"),
+        ("win32", False, False, "none"),
+        ("darwin", True, False, "sleeps"),
+        ("linux", True, False, "none"),
+    ],
+)
+def test_the_lid_setting_is_changed_only_on_windows_with_a_lid(monkeypatch, platform, lid_switch, changes, kind):
+    """``kind`` is what the status says when the setting is out of reach: a Windows laptop and a Mac still sleep."""
+
+    class Backend:
+        pass
+
+    monkeypatch.setattr(keep_awake_lid, "WindowsLid", Backend)
+    monkeypatch.setattr(keep_awake_lid, "has_lid", lambda: lid_switch)
+    monkeypatch.setattr(sys, "platform", platform)
+    assert isinstance(keep_awake_lid.system_backend(), Backend) is changes
+    assert keep_awake_lid.LidCover(lambda: None).kind() == kind
 
 
 class _FakeHold:
@@ -177,6 +284,97 @@ def keeper(monkeypatch):
     monkeypatch.setattr(keep_awake, "KEEPER", fake)
     yield fake
     fake.shutdown()
+
+
+def test_only_the_keeper_of_the_service_reaches_the_real_lid_setting():
+    """A keeper with its own opener is a test keeper: it gets the cover that does nothing."""
+    assert keep_awake.Keeper()._lid is keep_awake_lid.SYSTEM
+    assert keep_awake.Keeper(opener=_FakeHold)._lid is keep_awake_lid.NONE
+    assert keep_awake_lid.NONE.kind() == "none" and keep_awake_lid.NONE.cover(_Settings()) is False
+
+
+def test_the_keeper_covers_the_lid_with_the_hold_and_puts_it_back_at_each_end():
+    """The lid setting outlives the process, so every end of the hold puts it back.
+
+    The ends: the time passes, the service stops, a start finds no hold wanted
+    (the service died with the lid covered), the user turns it off, and a
+    start whose request the system refuses. The watch thread also runs
+    ``check``, so the counts are of put-backs, which it adds none to here.
+    """
+
+    class Cover:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def kind(self):
+            return "awake"
+
+        def cover(self, db):
+            self.calls.append("cover")
+            return True
+
+        def restore(self, db):
+            self.calls.append("restore")
+
+    clock = [datetime(2027, 1, 1, 12, tzinfo=timezone.utc)]
+    cover, store = Cover(), _Settings()
+    options = {"clock": lambda: clock[0], "is_supported": lambda: True, "keeps_screen": lambda: False, "lid": cover}
+    lidded = keep_awake.Keeper(opener=_FakeHold, **options)
+    state = lidded.turn_on(store, 30)
+    assert state["lid"] == "awake" and keep_awake.NOTE_LID in state["note"]
+    assert "cover" in cover.calls and "restore" not in cover.calls
+    cover.calls.clear()
+    lidded.check()  # each check covers again: the user may have chosen another power scheme
+    assert "cover" in cover.calls and "restore" not in cover.calls
+    clock[0] += timedelta(minutes=31)
+    lidded.check()
+    assert cover.calls.count("restore") == 1
+    lidded.turn_on(store, None)
+    lidded.shutdown()
+    assert cover.calls.count("restore") == 2
+    store.set_setting(keep_awake.SETTING_KEY, "")
+    lidded.resume(store)
+    assert cover.calls.count("restore") == 3
+    lidded.turn_off(store)
+    assert cover.calls.count("restore") == 4
+    lidded.shutdown()
+
+    def refuse(screen):
+        raise OSError("no")
+
+    cover.calls.clear()
+    store.set_setting(keep_awake.SETTING_KEY, keep_awake.FOREVER)
+    refused = keep_awake.Keeper(opener=refuse, **options)
+    assert refused.resume(store)["active"] is False
+    assert cover.calls == ["restore"]
+    refused.shutdown()
+
+
+def test_a_lid_setting_that_windows_keeps_is_shown_as_still_sleeping():
+    """Where a policy holds the lid close action, the status does not say that a closed lid is safe.
+
+    The value is also not stored and written again at each check of the watch.
+    """
+
+    class Kept(_FakeLid):
+        def write(self, scheme, mains, battery):
+            self.calls.append("write")
+
+    lid, store = Kept(), _Settings()
+    keeper = keep_awake.Keeper(
+        opener=_FakeHold,
+        is_supported=lambda: True,
+        keeps_screen=lambda: False,
+        lid=keep_awake_lid.LidCover(lambda: lid),
+    )
+    try:
+        state = keeper.turn_on(store, None)
+        assert (state["active"], state["lid"]) == (True, "sleeps")
+        assert keep_awake.NOTE_LID_SLEEPS in state["note"] and keep_awake.NOTE_LID not in state["note"]
+        keeper.check()
+        assert lid.calls.count("write") == 1
+    finally:
+        keeper.shutdown()
 
 
 def test_a_timed_hold_ends_by_itself_with_nobody_asking():

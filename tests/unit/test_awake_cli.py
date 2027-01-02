@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import sys
 import urllib.error
 
 import pytest
@@ -13,7 +14,7 @@ from jacked.service import loopback
 from jacked.service.instance_models import Discovery
 
 URL = "http://127.0.0.1:8321/api/keep-awake"
-NOTE = "It does not stop sleep when you close the lid."
+NOTE = "The power button and the Sleep menu still put this computer to sleep."
 
 
 @pytest.fixture
@@ -59,6 +60,9 @@ def test_no_service_says_that_it_must_run_and_exits_1(service, command):
     assert result.exit_code == 1
     assert "It must be running to keep this computer awake." in result.output
     assert "Recovery: jacked service start" in result.output
+    # Only the lid setting outlives a dead service, and only off is the wish to end it.
+    says_lid = "a closed lid may still do nothing" in result.output.replace("\n", " ")
+    assert says_lid == (command == "off" and sys.platform == "win32")
 
 
 @pytest.mark.parametrize(("command", "code"), [("status", 404), ("on", 405), ("off", 405)])

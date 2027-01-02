@@ -58,7 +58,8 @@ def _publish(request: Request, state: dict) -> None:
 def get_keep_awake():
     """The state of Keep Awake: ``supported``, ``active``, ``until``, ``screen_on``, ``lid``, ``note``, ``error``.
 
-    ``lid`` is what a closed lid does while Keep Awake is on: ``awake``, ``sleeps`` or ``none`` (no lid).
+    ``lid`` is what a closed lid does while Keep Awake is on: ``awake``, ``sleeps``, or ``none`` (no lid,
+    or a system where Jacked cannot tell).
     """
     return keep_awake.KEEPER.status()
 

@@ -32,6 +32,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import sys
 import time
 import uuid
@@ -39,7 +40,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Optional
 
-from jacked.credentials.lease import FileSwitchLease
+from jacked.credentials.lease import REFUSAL_UNUSABLE, FileSwitchLease
 from jacked.service.keep_awake_holds import has_lid
 
 logger = logging.getLogger(__name__)
@@ -48,9 +49,8 @@ logger = logging.getLogger(__name__)
 # it: {"<scheme>": [on mains, on battery]}, None for a side it did not change.
 # The leading underscore keeps it out of the settings list and its route.
 LID_KEY = "_keep_awake_lid_before"
-# The lid close action "Do nothing". The others: 1 sleep, 2 hibernate, 3 shut down.
+# The lid close action "Do nothing". Windows lists three more: 1 sleep, 2 hibernate, 3 shut down.
 DO_NOTHING = 0
-_OTHER_ACTIONS = frozenset({1, 2, 3})
 _NOTHING = (DO_NOTHING, DO_NOTHING)
 # The lock file, in the folder of the other service locks beside the settings
 # database, and how long a cover or a restore waits for it, in seconds.
@@ -151,11 +151,36 @@ def system_backend() -> Any:
 
 
 def _without_backend() -> str:
-    return SLEEPS if sys.platform == "darwin" else NO_LID
+    # A Mac is not covered. A Windows laptop whose lid setting is out of reach still has its lid.
+    if sys.platform == "darwin" or (sys.platform == "win32" and has_lid()):
+        return SLEEPS
+    return NO_LID
+
+
+def _is_action(value: object) -> bool:
+    """True for a lid close action to put back: a whole number of Windows other than "Do nothing".
+
+    ``cover`` stores by this rule and ``_load`` reads by it, so a value that is
+    stored is never refused at the restore. True and 1.0 are equal to 1 and
+    are not values that this module writes.
+
+    >>> [_is_action(value) for value in (1, 3, 7, 0, -1, True, 1.0, "1", None)]
+    [True, True, True, False, False, False, False, False, False]
+    """
+    return type(value) is int and 0 < value <= 0xFFFFFFFF
 
 
 def _load(db) -> dict[str, list[Optional[int]]]:
-    """The stored values. Anything that this module did not write is left out."""
+    """The stored values. Anything that this module did not write is left out.
+
+    >>> class Store:
+    ...     def __init__(self, text): self.text = text
+    ...     def get_setting(self, key): return self.text
+    >>> _load(Store('{"a": [1, null], "b": [true, 1], "c": [1], "d": "x", "e": [0, 1]}'))
+    {'a': [1, None]}
+    >>> _load(Store("not json")), _load(Store("[1]")), _load(Store(None))
+    ({}, {}, {})
+    """
     try:
         stored = json.loads(db.get_setting(LID_KEY) or "{}")
     except ValueError:
@@ -164,12 +189,7 @@ def _load(db) -> dict[str, list[Optional[int]]]:
         return {}
     known: dict[str, list[Optional[int]]] = {}
     for scheme, sides in stored.items():
-        # type(...) is int: True and 1.0 are equal to 1 and are not values of this module.
-        if (
-            isinstance(sides, list)
-            and len(sides) == 2
-            and all(side is None or (type(side) is int and side in _OTHER_ACTIONS) for side in sides)
-        ):
+        if isinstance(sides, list) and len(sides) == 2 and all(side is None or _is_action(side) for side in sides):
             known[str(scheme)] = list(sides)
     return known
 
@@ -179,27 +199,29 @@ def _save(db, before: dict[str, list[Optional[int]]]) -> None:
 
 
 @contextlib.contextmanager
-def _only_one(db) -> Iterator[bool]:
-    """Hold the lock of the lid setting. False when another jacked server kept it for ``_LOCK_WAIT``.
+def _only_one(db) -> Iterator[Optional[str]]:
+    """Hold the lock of the lid setting. Gives None when it is held, and else why it is not.
 
-    A store with no file (a test, a memory database) is not shared with
-    another process, so it needs no lock.
+    The reason is a ``REFUSAL_*`` of the lease: another jacked server kept the
+    lock for ``_LOCK_WAIT``, or the lock file does not open, and then no wait
+    helps. A store with no file (a test, a memory database) is not shared
+    with another process, so it needs no lock.
     """
     path = getattr(db, "db_path", None)
-    if not isinstance(path, str) or path == ":memory:":
-        yield True
+    if not isinstance(path, (str, os.PathLike)) or str(path) == ":memory:":
+        yield None
         return
     lease = FileSwitchLease(Path(path).parent.joinpath(*_LOCK_PATH))
     deadline = time.monotonic() + _LOCK_WAIT
     while True:
         with lease.acquire() as held:
             if held:
-                yield True
+                yield None
                 return
-        if time.monotonic() >= deadline:
+        if lease.refusal == REFUSAL_UNUSABLE or time.monotonic() >= deadline:
             break
         time.sleep(0.05)
-    yield False
+    yield lease.refusal
 
 
 class LidCover:
@@ -290,6 +312,16 @@ class LidCover:
         self._made = False
         # The schemes that need no more work from this process: written and applied, or left as the user had them.
         self._settled: set[str] = set()
+        # A scheme whose value the system kept or refused, with that value. It is not
+        # stored and written again at every check while it reads the same.
+        self._refused: dict[str, tuple[int, int]] = {}
+        self._said = ""  # the outcome that the log has: the check runs every 30 seconds
+
+    def _say(self, outcome: str, level: int, message: str, *args: object) -> None:
+        """Log ``message``, unless the last line of this cover said the same ``outcome``."""
+        if outcome != self._said:
+            self._said = outcome
+            logger.log(level, message, *args)
 
     def _get(self) -> Any:
         if not self._made:
@@ -311,9 +343,14 @@ class LidCover:
         backend = self._get()
         if backend is None or db is None:
             return False
-        with _only_one(db) as alone:
-            if not alone:
-                logger.warning("Keep Awake: another jacked server holds the lid setting, the next check tries again")
+        with _only_one(db) as refusal:
+            if refusal:
+                self._say(
+                    "locked " + refusal,
+                    logging.WARNING,
+                    "Keep Awake: the lock of the lid setting is not free (%s), the next check tries again",
+                    refusal,
+                )
                 return False
             return self._cover(backend, db)
 
@@ -324,46 +361,66 @@ class LidCover:
             found = backend.read(scheme)
             if found == _NOTHING and scheme in self._settled:
                 return True
+            if self._refused.get(scheme) == found:
+                return False
             before = _load(db)
             if found != _NOTHING:
                 self._settled.discard(scheme)
                 kept = before.get(scheme, [None, None])
                 # A side that is not "Do nothing" now is what the user wants after the hold.
-                before[scheme] = [now if now != DO_NOTHING else old for now, old in zip(found, kept)]
+                before[scheme] = [now if _is_action(now) else old for now, old in zip(found, kept)]
                 _save(db, before)  # before the write: a value that is not stored cannot be put back
+                self._refused[scheme] = found  # until the read after the write shows "Do nothing"
                 backend.write(scheme, DO_NOTHING, DO_NOTHING)
             if scheme in before:
                 # Also when it read "Do nothing": an earlier apply failed, or a process died before it.
                 backend.apply(scheme)
             covered = backend.read(scheme) == _NOTHING
-            if covered:
-                self._settled.add(scheme)
         except Exception as exc:  # noqa: BLE001 - OSError from the system or the settings store
-            logger.warning(
+            self._say(
+                "failed " + type(exc).__name__,
+                logging.WARNING,
                 "Keep Awake: the lid close action did not change (%s, status %s), a closed lid still sleeps",
                 type(exc).__name__,
                 exc.errno if isinstance(exc, OSError) else None,
             )
             return False
-        if covered and found != _NOTHING:
-            logger.info("Keep Awake: a closed lid does nothing now (it was %s on mains, %s on battery)", *found)
-        elif not covered:
-            logger.warning("Keep Awake: Windows kept the lid close action (a policy may set it), a closed lid still sleeps")
-        return covered
+        if not covered:
+            self._say(
+                "kept",
+                logging.WARNING,
+                "Keep Awake: Windows kept the lid close action (a policy may set it), a closed lid still sleeps",
+            )
+            return False
+        self._settled.add(scheme)
+        self._refused.pop(scheme, None)
+        if found != _NOTHING:
+            self._say(
+                "covered " + scheme,
+                logging.INFO,
+                "Keep Awake: a closed lid does nothing now (it was %s on mains, %s on battery)",
+                *found,
+            )
+        return True
 
     def restore(self, db) -> None:
         """Put back every lid close action that ``cover`` changed and that still is "Do nothing"."""
         backend = self._get()
         if backend is None or db is None:
             return
-        with _only_one(db) as alone:
-            if not alone:
+        with _only_one(db) as refusal:
+            if refusal:
                 # Still put it back: a lid that stays at "Do nothing" is the worse of the two faults.
-                logger.warning("Keep Awake: another jacked server holds the lid setting, putting it back anyway")
-            self._restore(backend, db)
+                # The stored values stay: the holder of the lock may have stored them a moment ago.
+                logger.warning(
+                    "Keep Awake: the lock of the lid setting is not free (%s), putting the lid back anyway", refusal
+                )
+            self._restore(backend, db, forget=refusal is None)
 
-    def _restore(self, backend, db) -> None:
+    def _restore(self, backend, db, *, forget: bool) -> None:
         self._settled.clear()
+        self._refused.clear()
+        self._said = ""
         try:
             before = _load(db)
             if not before:
@@ -391,7 +448,8 @@ class LidCover:
                     exc.errno if isinstance(exc, OSError) else None,
                 )
         try:
-            _save(db, left)
+            if forget:
+                _save(db, left)
         except Exception as exc:  # noqa: BLE001 - a second restore finds "Do nothing" gone and writes nothing
             logger.warning("Keep Awake: the stored lid close action was not cleared (%s)", type(exc).__name__)
         if not left:

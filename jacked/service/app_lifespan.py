@@ -20,6 +20,7 @@ async def start(app) -> None:
     await serve_lifespan.start()
     try:
         await asyncio.to_thread(keep_awake.KEEPER.resume, getattr(app.state, "db", None))
+        keep_awake.guard_console_end()
     except Exception as exc:  # noqa: BLE001 - the server always starts
         logger.warning("Keep Awake did not resume (%s). The server starts.", type(exc).__name__)
 
