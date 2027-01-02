@@ -38,7 +38,7 @@ from jacked.api.websocket import WebSocketRegistry
 from jacked.api.write_gate import MutationRefused, mutation_refused_handler, require_mutation_access
 from jacked.credentials.startup_recovery import recover_pending_switches
 from jacked.hosted import hosted_page, is_hosted
-from jacked.service import serve_lifespan
+from jacked.service import app_lifespan
 from jacked.service.issue_queue_refresh import issue_queue_refresh_loop
 
 logger = logging.getLogger(__name__)
@@ -434,7 +434,7 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Analytics module unavailable: %s", e)
 
-    await serve_lifespan.start()  # one tailscale serve check before serving, then the watch
+    await app_lifespan.start(app)  # one tailscale serve check before serving, then the watch; the Keep Awake hold
     yield
 
     # Shutdown: a running upgrade first, while the log handlers are still
@@ -477,7 +477,7 @@ async def lifespan(app: FastAPI):
     from jacked.web.oauth import cancel_active_flows
 
     await cancel_active_flows()
-    serve_lifespan.stop_watch()
+    app_lifespan.stop(app)
 
     # Let an identity watcher check that is mid-write finish, so a restart
     # does not leave the config lock or a temp file behind.
@@ -627,8 +627,7 @@ from jacked.api.routes import (  # noqa: E402
     features,
     logs,
     permissions,
-    menubar, packs, antigravity_plugins,
-    skill_listing,
+    menubar, packs, antigravity_plugins, skill_listing, keep_awake,
 )
 from jacked.api.routes.settings_swap import router as swap_settings_router  # noqa: E402
 from jacked.api.routes.settings_remote import router as remote_access_router  # noqa: E402
@@ -646,6 +645,7 @@ app.include_router(skill_listing.router, prefix="/api", tags=["packs"])
 app.include_router(logs.router, prefix="/api", tags=["logs"])
 app.include_router(permissions.router, prefix="/api", tags=["permissions"])
 app.include_router(menubar.router, prefix="/api", tags=["menubar"])
+app.include_router(keep_awake.router, prefix="/api", tags=["keep-awake"])
 app.include_router(antigravity_plugins.router, prefix="/api", tags=["antigravity"])
 
 # Auth routes (includes credential switching + session queries)

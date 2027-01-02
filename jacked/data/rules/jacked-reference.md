@@ -84,6 +84,7 @@ jacked check-version                                # Check for newer PyPI versi
 jacked webux                                        # Launch the web dashboard
 jacked service start                                # Start the tray service (menu-bar pill on macOS)
 jacked service restart --host 0.0.0.0               # Expose dashboard beyond loopback (Tailscale/LAN)
+jacked awake on [--for 2h] / off / status           # Keep this computer awake while the service runs (Windows, macOS)
 jacked init [--repo PATH] [--language LANG]          # Set up guardrails + lint hook in project
 jacked guardrails init [--repo PATH] [--force]       # Create JACKED_GUARDRAILS.md from templates
 jacked lint-hook init [--repo PATH] [--force]        # Install pre-push lint hook in .git/hooks/

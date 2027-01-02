@@ -16,6 +16,7 @@ from typing import Any, Optional
 from fastapi import status
 from fastapi.responses import JSONResponse
 
+from jacked.service import keep_awake
 from jacked.service.menubar_summary import safe_account_view, summarize_account
 
 logger = logging.getLogger(__name__)
@@ -285,4 +286,5 @@ def build_menubar_context(
         "overlay_enabled": settings["desktop_overlay_enabled"],
         "alerts_enabled": settings["desktop_alerts_enabled"],
         "remote_locked": remote_locked,
+        "keep_awake": keep_awake.KEEPER.status(),
     }

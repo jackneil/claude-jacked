@@ -55,5 +55,11 @@ async def run_dashboard_native_upgrade(ws_registry, *, port: int = 8321) -> None
         {"message": f"Restarting jacked v{result.to_version}..."},
     )
     await asyncio.sleep(1.5)
-    # _native_finish_handoff is waiting on our PID; clean immediate exit hands off.
-    os._exit(0)
+    try:
+        # os._exit runs no exit handler, so the lid setting of Keep Awake is put back here.
+        from jacked.service import keep_awake
+
+        keep_awake.KEEPER.shutdown()
+    finally:
+        # _native_finish_handoff is waiting on our PID; clean immediate exit hands off.
+        os._exit(0)

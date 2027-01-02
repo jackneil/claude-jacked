@@ -267,13 +267,13 @@ jacked install --force                  # wires up hooks AND starts the tray (au
 - **A live usage pill, always visible.** The menu-bar item is the jacked arm icon, tinted by usage, plus the limits of the resolved account. The pill shows only the limits that the account's plan has, in this order: the 5-hour window, the 7-day window, and the model limit with its one-letter tag (`F` for Fable). Two numbers without a tag are always 5h and 7d, for example `18%·4%·F9%`. A plan with no 5-hour window tags the weekly number, for example `7d 33%·F61%`, so the first number keeps its meaning when auto-swap changes the account. The icon tints green, yellow, or red on the worst of these limits, so a glance at the clock tells you whether you're about to hit a limit. A Fable limit at 100% makes the icon red even when the other windows have headroom. A small dot marks the corner when the resolved account is a Codex account.
 - **Left-click: the fleet dropdown.** A compact panel (the screenshot up top) drops down with every account you've added: 5h and 7d bars with reset times, per-model caps (your Fable or Codex model usage inline), plan badges, multi-org accounts grouped under one login, an `active` badge with a live countdown to the next usage refresh, and a refresh-all button. It's pre-warmed, so it opens instantly.
 - **Pin it as a side panel.** "Toggle Side Panel" docks the same panel to the right edge of your screen, floating above other windows and on every Space, for a permanent fleet view while you work.
-- **Right-click: the actions menu.** Open Usage Dropdown, Toggle Side Panel, Open Dashboard, Add Account, an Auto-swap toggle, Start on Login, Restart, Quit, the version line, "Last checked", and **Check for updates...** to force a fresh PyPI poll on demand.
+- **Right-click: the actions menu.** Open Usage Dropdown, Toggle Side Panel, Open Dashboard, Add Account, an Auto-swap toggle, a Keep Awake menu, Start on Login, Restart, Quit, the version line, "Last checked", and **Check for updates...** to force a fresh PyPI poll on demand.
 - **It never goes stale.** The pill and panel update within about one second of any usage refresh, credential-state change, or Codex swap (an in-process change counter, no polling lag), with a 30-second heartbeat backstop and a 10-minute background refresh across the whole fleet.
 - **Update notifications you'll actually see.** When a new version ships: a blue badge appears on the arm icon, a macOS notification banner fires, and the version line in the menu flips to a clickable `v{current} -> v{latest} (update)`. One click runs the full upgrade (`uv tool install --force` + `jacked install --force` + service restart) in a detached helper that survives its own binary being replaced, with a live progress page in your browser that reconnects on its own while the service restarts.
 
 ### On Windows and Linux
 
-- **System tray icon** (the jacked arm, colored by service state) with the same right-click menu essentials: Open Dashboard, Restart, Stop, Start on Login, version line, and Check for updates.
+- **System tray icon** (the jacked arm, colored by service state) with the same right-click menu essentials: Open Dashboard, Restart, Stop, Start on Login, version line, and Check for updates. On Windows the menu also has Keep Awake.
 - **Left-click opens the dashboard.** Open Dashboard is the default action of the tray icon. On Windows, a left click on the icon opens the dashboard, and a right click opens the menu. On Linux, the GTK tray and the Xorg tray also open the dashboard on a left click. A double-click opens the dashboard one time. The AppIndicator tray opens its menu on a left click, and Open Dashboard is in that menu.
 - **Usage at a glance.** The first line of the tray menu shows the limits of the resolved account with full names, for example `Claude · 7d 74% · Fable 100%`. On Windows, the icon tooltip shows the same line when you hover over the icon. Linux tray icons have no hover tooltip, so use the menu line there. The Xorg tray (the tray that a plain uv install gets on Linux, see [Linux tray notes](#linux-tray-notes)) has no menu at all, so it shows no usage; the dashboard always does. Both change within about one second of a usage refresh or an account switch, with a 30-second heartbeat.
 - **The full update flow**: the icon badge, native tray notifications, the clickable one-click update, and the browser progress page all work the same as on macOS. The usage pill, dropdown panel, and side panel are macOS-only today.
@@ -285,6 +285,32 @@ jacked install --force                  # wires up hooks AND starts the tray (au
 - **The full menu needs PyGObject and system libraries.** First, install the GTK 3 libraries and one AppIndicator typelib (`AppIndicator3` or `AyatanaAppIndicator3`) from the packages of your distribution. Then add PyGObject to the jacked tool environment. Then restart the service with `jacked service restart`. PyGObject has no prebuilt package (wheel) on PyPI, so you must build it on your computer. The pystray FAQ, [How do I use pystray in a virtualenv on Linux?](https://pystray.readthedocs.io/en/latest/faq.html#how-do-i-use-pystray-in-a-virtualenv-on-linux), describes the build. `jacked upgrade` reinstalls the jacked tool environment. The reinstall removes a PyGObject that you added with `--with`.
 - **Without an AppIndicator typelib, the service does not start.** When PyGObject loads, pystray tries the AppIndicator tray first. If neither AppIndicator typelib is installed, or the GTK 3 libraries are missing, pystray stops with an error. pystray does not use the GTK tray or the Xorg tray then, so the jacked service does not start at all. The service writes the error to `~/.claude/jacked-tray.log`, for example `ValueError: Namespace AyatanaAppIndicator3 not available`.
 - **With no display, the service does not start.** pystray opens the display when it loads. On a computer with no display, `jacked service start` stops with an error. Use `jacked webux --no-browser` there instead.
+
+### Keep Awake
+
+Keep Awake stops your computer from going to sleep when nobody touches it, for example while an agent works through the night. Turn it on for a set time or until you turn it off:
+
+- **Windows:** the Keep Awake menu of the tray icon.
+- **Mac:** the Keep Awake menu of the menu bar icon.
+- **Dashboard:** the Keep Awake button at the bottom of the sidebar.
+- **Terminal:**
+
+```bash
+jacked awake on --for 2h   # also 90m, 1h30m or a number of minutes, up to 24 hours
+jacked awake on            # until you turn it off
+jacked awake status        # is it on, and until when (--json for scripts)
+jacked awake off           # let the computer sleep again
+```
+
+What to expect:
+
+- On a Windows laptop, a closed lid does not put it to sleep while Keep Awake is on. Jacked sets the lid to do nothing and puts your setting back after. A closed laptop at work gets hot, so keep it out of a bag.
+- On a Mac, a closed lid still puts it to sleep. That part is not built yet.
+- The power button and the Sleep menu still put the computer to sleep.
+- On a Windows PC with Modern Standby, the screen stays on too.
+- It stops when Jacked's service stops. If the service starts again before the time is up, Keep Awake comes back.
+- If the service is killed, or you sign out, shut down or lose power while Keep Awake is on, a Windows laptop keeps its lid set to do nothing until Jacked starts again. To set it back yourself, open Control Panel, then Power Options, then "Choose what closing the lid does".
+- Linux is not supported.
 
 ### Service behavior
 
@@ -463,7 +489,7 @@ Notes:
 
 #### After install (all platforms)
 
-Run `jacked service status` for the dashboard's actual URL. It normally uses `http://localhost:8321`; a safe quarantine start uses a reported dynamic loopback port instead. On Windows and on the GTK and AppIndicator trays of Linux, the tray icon's right-click menu has Open Dashboard, Restart, Stop, Start on Login, version + "Check for updates...", and the clickable "Update to vX.Y.Z ->" item when a newer version hits PyPI. The Xorg tray has no menu (see [Linux tray notes](#linux-tray-notes)).
+Run `jacked service status` for the dashboard's actual URL. It normally uses `http://localhost:8321`; a safe quarantine start uses a reported dynamic loopback port instead. On Windows and on the GTK and AppIndicator trays of Linux, the tray icon's right-click menu has Open Dashboard, Keep Awake (Windows only), Restart, Stop, Start on Login, version + "Check for updates...", and the clickable "Update to vX.Y.Z ->" item when a newer version hits PyPI. The Xorg tray has no menu (see [Linux tray notes](#linux-tray-notes)).
 
 Upgrading later is one command: `jacked upgrade` (from the terminal) or click the Update line in the tray menu. Both auto-detect that you installed via uv and re-use it. Don't have uv anymore? Reinstall it first: same curl/powershell commands as step 1.
 
@@ -1269,6 +1295,11 @@ jacked service restart             # Restart service
 jacked service status              # Show evidence-qualified state, build, protocol, port, autostart
 jacked service recover             # Safely reconcile a provably owned native definition
 
+# Keep Awake (needs the running service)
+jacked awake on --for 2h           # Keep this computer awake for 2 hours (no --for: until turned off)
+jacked awake off                   # Let it sleep again
+jacked awake status                # Show whether it is on, and until when
+
 # Slash Commands (29 total)
 # /dc /dcr /docs-sync /pr /learn /blindspot /redo /retry /techdebt /audit-rules /cleanup
 # /qa /qa-video /demo-video /ux /swarm /swarm-research /release
@@ -1304,7 +1335,7 @@ The dashboard is a local web application:
 
 All data stays on your machine. The dashboard reads Claude Code's configuration files (`~/.claude/settings.json`, `~/.claude/agents/`, etc.) and provides a visual interface for managing them.
 
-**API endpoints:** `/api/health`, `/api/version`, `/api/features`, `/api/settings/*`, `/api/auth/*`, `/api/analytics/*`, `/api/logs/*`, `/api/claude-settings/*` (permissions), `/api/installations`, `/api/menubar-summary`, `/api/update/status`, `/api/ws` (live updates WebSocket), plus `/panel` (the compact usage page the menu-bar dropdown and side panel render)
+**API endpoints:** `/api/health`, `/api/version`, `/api/features`, `/api/settings/*`, `/api/auth/*`, `/api/analytics/*`, `/api/logs/*`, `/api/claude-settings/*` (permissions), `/api/installations`, `/api/menubar-summary`, `/api/keep-awake`, `/api/update/status`, `/api/ws` (live updates WebSocket), plus `/panel` (the compact usage page the menu-bar dropdown and side panel render)
 
 </details>
 

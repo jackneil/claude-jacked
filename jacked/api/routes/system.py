@@ -857,9 +857,9 @@ async def _run_upgrade_steps(ws_registry, *, port: int = 8321) -> None:
                                  {"message": "Restarting server\u2026"})
         await asyncio.sleep(1.5)  # let WS message flush
         # The resolver also handles non-executable python -m entry points.
-        from jacked.service.restart import _exec_target
-
-        prog, argv = _exec_target()
+        from jacked.service import keep_awake, restart
+        keep_awake.KEEPER.shutdown()  # execv keeps the pid, so a caffeinate -w <pid> would never end
+        prog, argv = restart._exec_target()
         os.execv(prog, argv)
 
     except Exception as exc:
