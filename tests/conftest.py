@@ -612,6 +612,29 @@ def _process_tree_through_subprocess_run(request):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_lid_setting(request, monkeypatch):
+    """Tripwire: a test must never change the lid close action of the real computer.
+
+    The setting belongs to the computer and not to the test process. A run
+    that is killed after the write leaves a laptop awake under a closed lid,
+    with the old value only in the store of the test. The one test of the real
+    Windows calls writes back the value it read, and opts out with
+    ``@pytest.mark.real_lid``. The repo-root ``conftest.py`` does the same for
+    doctests.
+    """
+    if request.node.get_closest_marker("real_lid"):
+        return
+    from jacked.service import keep_awake_lid
+
+    def _refuse(self, *args):
+        # pytest.fail is not an Exception, so the cover cannot catch it and log it away.
+        pytest.fail("test tripwire: a write to the real lid close action")
+
+    monkeypatch.setattr(keep_awake_lid.WindowsLid, "write", _refuse)
+    monkeypatch.setattr(keep_awake_lid.WindowsLid, "apply", _refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_service_processes(request, monkeypatch):
     """Tripwire: a test must never start the real jacked service or drive a
     real supervisor.

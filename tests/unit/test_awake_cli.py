@@ -13,7 +13,7 @@ from jacked.service import loopback
 from jacked.service.instance_models import Discovery
 
 URL = "http://127.0.0.1:8321/api/keep-awake"
-NOTE = "It does not stop sleep when you close the lid."
+NOTE = "The power button and the Sleep menu still put this computer to sleep."
 
 
 @pytest.fixture
@@ -53,12 +53,16 @@ def test_on_sends_the_minutes_or_an_empty_body_for_no_end(service):
 
 
 @pytest.mark.parametrize("command", ["on", "off", "status"])
-def test_no_service_says_that_it_must_run_and_exits_1(service, command):
+def test_no_service_says_that_it_must_run_and_exits_1(service, command, monkeypatch):
+    monkeypatch.setattr("jacked.awake_cli._lid_may_be_covered", lambda: True)  # a Windows laptop
     service.fail = urllib.error.URLError(ConnectionRefusedError())
     result = CliRunner().invoke(main, ["awake", command])
     assert result.exit_code == 1
     assert "It must be running to keep this computer awake." in result.output
     assert "Recovery: jacked service start" in result.output
+    # Only the lid setting outlives a dead service, and only off is the wish to end it.
+    says_lid = "a closed lid may still do nothing" in result.output.replace("\n", " ")
+    assert says_lid == (command == "off")
 
 
 @pytest.mark.parametrize(("command", "code"), [("status", 404), ("on", 405), ("off", 405)])

@@ -8,17 +8,22 @@ dashboard or ``jacked awake``.
 ``jacked.service.keep_awake_holds`` makes the request of each system: a power
 request on Windows, ``caffeinate`` on macOS. Any other system is not supported.
 
-No request of an ordinary program stops the sleep of a closed lid, the power
-button or the Sleep menu, so this one does not either, and the status says so.
+A closed lid is not idle sleep, so the request does not stop it.
+``jacked.service.keep_awake_lid`` covers it where it can (Windows): it makes
+a closed lid do nothing for the time of the hold and puts the setting back.
+The power button and the Sleep menu still put the computer to sleep, and the
+status says what a closed lid does.
 
-The operating system drops the request when the process ends. A service that
-stops or dies never leaves the computer awake. The wanted state is stored
+The operating system drops the request when the process ends. The lid
+setting belongs to the computer: a service that stops puts it back, and a
+service that died puts it back when it starts again. The wanted state is stored
 under an internal settings key, so a service that starts again (an upgrade,
 the Restart item) takes the request again until its time has passed.
 """
 
 from __future__ import annotations
 
+import atexit
 import logging
 import threading
 from collections.abc import Callable
@@ -26,9 +31,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from jacked import usage_events
+from jacked.service import keep_awake_lid
 from jacked.service.keep_awake_holds import (  # noqa: F401 - the names that callers and tests use here
     MacHold,
     WindowsHold,
+    at_console_end,
     modern_standby,
     open_hold,
     supported,
@@ -47,7 +54,12 @@ MAX_MINUTES = 1440
 CHECK_SECONDS = 30.0
 
 # User-facing copy: no em-dash.
-NOTE_LIMITS = "Keep Awake does not stop sleep when you close the lid, press the power button or choose Sleep."
+NOTE_LID = (
+    "A closed lid does not put this laptop to sleep while Keep Awake is on."
+    " A closed laptop at work gets hot: keep it out of a bag."
+)
+NOTE_LID_SLEEPS = "If this computer has a lid, closing it still puts it to sleep."
+NOTE_BUTTONS = "The power button and the Sleep menu still put this computer to sleep."
 NOTE_SCREEN = (
     "The screen stays on too, because on this computer Windows goes to sleep soon after the screen turns off."
 )
@@ -88,6 +100,24 @@ def wanted(value: Optional[str], now: datetime) -> tuple[bool, Optional[datetime
     if ends.tzinfo is None or ends <= now or ends - now > timedelta(minutes=MAX_MINUTES):
         return False, None
     return True, ends
+
+
+def _note(able: bool, lid: str, screen: bool) -> str:
+    """The sentences under the switch: what a closed lid does (``lid``), and a screen that stays on.
+
+    >>> _note(False, keep_awake_lid.AWAKE, True) == NOT_SUPPORTED_TEXT
+    True
+    >>> _note(True, keep_awake_lid.NO_LID, False) == NOTE_BUTTONS
+    True
+    >>> _note(True, keep_awake_lid.SLEEPS, True) == " ".join([NOTE_SCREEN, NOTE_LID_SLEEPS, NOTE_BUTTONS])
+    True
+    >>> _note(True, keep_awake_lid.AWAKE, False) == " ".join([NOTE_LID, NOTE_BUTTONS])
+    True
+    """
+    if not able:
+        return NOT_SUPPORTED_TEXT
+    lid_notes = {keep_awake_lid.AWAKE: [NOTE_LID], keep_awake_lid.SLEEPS: [NOTE_LID_SLEEPS]}
+    return " ".join([*([NOTE_SCREEN] if screen else []), *lid_notes.get(lid, []), NOTE_BUTTONS])
 
 
 def _utc_now() -> datetime:
@@ -165,6 +195,9 @@ class Keeper:
     >>> _ = idle.turn_off(store); keeper.check(); keeper.status()["active"]
     False
     >>> keeper.shutdown(); other.shutdown(); idle.shutdown()
+
+    The cover of a closed lid, and its put-back at each end of the hold, are
+    tests in ``tests/unit/service/test_keep_awake.py``.
     """
 
     def __init__(
@@ -174,11 +207,15 @@ class Keeper:
         clock: Callable[[], datetime] = _utc_now,
         is_supported: Callable[[], bool] = supported,
         keeps_screen: Callable[[], bool] = modern_standby,
+        lid: Any = None,
     ) -> None:
         self._opener = opener
         self._clock = clock
         self._is_supported = is_supported
         self._keeps_screen = keeps_screen
+        # A keeper with its own opener takes no real request, so it changes no real lid setting either.
+        self._lid = lid if lid is not None else (keep_awake_lid.SYSTEM if opener is None else keep_awake_lid.NONE)
+        self._lid_covered = False
         self._lock = threading.RLock()
         self._hold: Any = None
         self._until: Optional[datetime] = None
@@ -197,15 +234,16 @@ class Keeper:
         with self._lock:
             able = self._is_supported()
             active = self._hold is not None
-            notes = [NOTE_LIMITS] if able else [NOT_SUPPORTED_TEXT]
-            if able and (self._screen if active else self._keeps_screen()):
-                notes.insert(0, NOTE_SCREEN)
+            lid = self._lid.kind() if able else keep_awake_lid.NO_LID
+            if active and lid == keep_awake_lid.AWAKE and not self._lid_covered:
+                lid = keep_awake_lid.SLEEPS  # the system refused the change
             return {
                 "supported": able,
                 "active": active,
                 "until": self._until.isoformat() if active and self._until else None,
                 "screen_on": active and self._screen,
-                "note": " ".join(notes),
+                "lid": lid,
+                "note": _note(able, lid, able and bool(self._screen if active else self._keeps_screen())),
                 "error": FAILED_TEXT if self._failed else None,
             }
 
@@ -214,6 +252,7 @@ class Keeper:
         if minutes is not None and not 1 <= minutes <= MAX_MINUTES:
             raise ValueError(f"minutes must be from 1 to {MAX_MINUTES}")
         with self._lock:
+            self._db = db if db is not None else self._db  # the lid cover stores what it found
             until = None if minutes is None else self._clock() + timedelta(minutes=minutes)
             if self._take(until):
                 self._store(db, FOREVER if until is None else until.isoformat())
@@ -222,6 +261,7 @@ class Keeper:
     def turn_off(self, db) -> dict[str, Any]:
         """Drop the hold and forget the stored state. The new status."""
         with self._lock:
+            self._db = db if db is not None else self._db
             self._release()
             self._failed = False
             self._store(db, "")
@@ -245,6 +285,8 @@ class Keeper:
                 self._store(db, "")
             else:
                 self._value = ""
+            if not hold_wanted and self._is_supported():
+                self._lid.restore(db)  # a service that died with the lid covered
             if db is not None and self._is_supported():
                 self._start_watch()  # also with no hold: another server may store one
             return self.status()
@@ -252,6 +294,8 @@ class Keeper:
     def shutdown(self) -> None:
         """Drop the hold and keep the stored state (the service stops)."""
         with self._lock:
+            if self._stopped:
+                return  # the app stop, then the interpreter exit: another server may hold the lid by now
             self._stopped = True
             self._release()
 
@@ -286,6 +330,9 @@ class Keeper:
                     getattr(self._hold, "exit_code", None),
                 )
                 self._take(self._until)
+            else:
+                # The user chose another power scheme, or another server put the setting back.
+                self._lid_covered = bool(self._lid.cover(self._db))
 
     def _take(self, until: Optional[datetime]) -> bool:
         """Hold until ``until``. An open hold is kept, so changing the time leaves no gap."""
@@ -301,11 +348,14 @@ class Keeper:
                 logger.warning("Keep Awake: the system refused the request (%s: %s)", type(exc).__name__, exc)
                 self._failed = True
                 self._until = None
+                self._lid_covered = False
+                self._lid.restore(self._db)  # a service that died with the lid covered, and no hold now
                 return False
             self._screen = screen
             logger.info("Keep Awake: on%s", ", the screen too" if screen else "")
         self._failed = False
         self._until = until
+        self._lid_covered = bool(self._lid.cover(self._db))
         self._start_watch()
         usage_events.bump()  # the menu bar reads its summary again within a second
         return True
@@ -315,6 +365,9 @@ class Keeper:
         self._until = None
         self._screen = False
         self._wake.set()
+        self._lid_covered = False
+        if self._is_supported():  # also with no hold: a service that died left the lid covered
+            self._lid.restore(self._db)
         if hold is None:
             return
         try:
@@ -379,3 +432,21 @@ class Keeper:
 
 # The keeper of this process. The app lifespan resumes it and shuts it down.
 KEEPER = Keeper()
+# A process that ends before the lifespan does (Ctrl+C in a console, a tray Stop that
+# outruns the teardown) must still put the lid setting back. A second shutdown does nothing.
+atexit.register(KEEPER.shutdown)
+_guarded = False
+
+
+def guard_console_end() -> None:
+    """Put the lid setting back when Windows ends this process with no Python exit.
+
+    A closed console window runs no ``atexit`` handler. The app calls this
+    when it starts: by then the service has installed its own console
+    handler, and Windows calls the newest one first. Only where a lid is
+    covered: nothing else of Keep Awake outlives the process. A sign-out and
+    a shutdown are not caught: the next start of the service puts it back.
+    """
+    global _guarded
+    if not _guarded and keep_awake_lid.SYSTEM.kind() == keep_awake_lid.AWAKE:
+        _guarded = at_console_end(lambda: KEEPER.shutdown())

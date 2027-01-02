@@ -129,6 +129,7 @@ markers = [
     "real_process_tree: the test needs the real jacked.service.updater.run_process_tree (opts out of the subprocess.run seam in tests/conftest.py)",
     "real_tailscale_seam: the test needs the real jacked.service.serve_forward._run_cli and mocks subprocess.run itself (opts out of the tailscale CLI tripwire in tests/conftest.py)",
     "real_render_check: the test needs the real /show-me build.render_check, which runs node (opts out of the stub in tests/unit/skills/conftest.py)",
+    "real_lid: the test calls the real Windows lid close action and writes back the value it read (opts out of the lid tripwire in tests/conftest.py)",
 ]
 
 [tool.ruff]
